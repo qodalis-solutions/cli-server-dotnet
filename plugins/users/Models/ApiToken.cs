@@ -1,12 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// Who an API token is for. <see cref="Cli"/> tokens use the CLI server's routes (commands, MCP, files, the
 /// users routes, ...); <see cref="Host"/> tokens, created by the host application through
-/// <c>IApiTokenManager</c>, are accepted only by the host's own guarded routes (<c>[QcliAuthorize]</c>).
+/// <c>IApiTokenManager</c>, are accepted only by the host's own guarded routes (<c>[QdAuthorize]</c>).
 /// </summary>
 public static class ApiTokenAudience
 {
@@ -17,7 +17,7 @@ public static class ApiTokenAudience
 }
 
 /// <summary>
-/// A stored API token: a long-lived, revocable bearer token (<c>qcli_pat_…</c>) for MCP clients,
+/// A stored API token: a long-lived, revocable bearer token (<c>qd_pat_…</c>) for MCP clients,
 /// CI and scripts. Only the SHA-256 hash of the token is stored. Never returned by the API
 /// directly — see <see cref="ApiTokenView"/>.
 /// </summary>

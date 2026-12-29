@@ -1,12 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The user cancelled a prompt (nothing is saved).</summary>
 internal sealed class WizardCancelled : Exception;
@@ -104,7 +104,7 @@ internal sealed class Flags
 
 /// <summary>
 /// The prompts of the report wizards. Every value is a flag first; a missing one is asked when the client can answer, else it takes its default, else the
-/// command ends with the framework's error naming the flag (<see cref="CliPromptUnavailableException"/>).
+/// command ends with the framework's error naming the flag (<see cref="QdPromptUnavailableException"/>).
 /// </summary>
 internal sealed partial class Wizard
 {
@@ -139,7 +139,7 @@ internal sealed partial class Wizard
         if (F.Get(flag) is { } given) return given;
         if (!Interactive)
         {
-            if (required && def == null) throw new CliPromptUnavailableException(message, flag);
+            if (required && def == null) throw new QdPromptUnavailableException(message, flag);
             return def;
         }
         while (true)
@@ -152,29 +152,29 @@ internal sealed partial class Wizard
     }
 
     /// <summary>One choice of a list: the flag, else asked (<paramref name="none"/> adds an option that answers <c>""</c>), else the default.</summary>
-    public async Task<string?> SelectAsync(string flag, string message, IReadOnlyList<CliPromptOption> options, string? def = null, bool required = true, string? none = null)
+    public async Task<string?> SelectAsync(string flag, string message, IReadOnlyList<QdPromptOption> options, string? def = null, bool required = true, string? none = null)
     {
         if (F.Get(flag) is { } given) return given;
         if (!Interactive)
         {
             if (def != null) return def;
-            if (required) throw new CliPromptUnavailableException(message, flag);
+            if (required) throw new QdPromptUnavailableException(message, flag);
             return null;
         }
-        var all = none == null ? options : [new CliPromptOption(none, NoneValue), .. options];
+        var all = none == null ? options : [new QdPromptOption(none, NoneValue), .. options];
         if (all.Count == 0) throw new ArgumentException($"there is nothing to choose for \"{message}\"");
         var answer = await Out.SelectAsync(message, all, def ?? (none != null ? NoneValue : null)) ?? throw new WizardCancelled();
         return answer == NoneValue ? "" : answer;
     }
 
     /// <summary>Several choices (the flag is a comma separated list, or repeats).</summary>
-    public async Task<List<string>?> MultiAsync(string flag, string message, IReadOnlyList<CliPromptOption> options, IReadOnlyList<string>? def = null, bool required = true)
+    public async Task<List<string>?> MultiAsync(string flag, string message, IReadOnlyList<QdPromptOption> options, IReadOnlyList<string>? def = null, bool required = true)
     {
         if (F.Has(flag)) return F.List(flag);
         if (!Interactive)
         {
             if (def != null) return def.ToList();
-            if (required) throw new CliPromptUnavailableException(message, flag);
+            if (required) throw new QdPromptUnavailableException(message, flag);
             return null;
         }
         return (await Out.MultiSelectAsync(message, options, def) ?? throw new WizardCancelled()).ToList();
@@ -190,15 +190,15 @@ internal sealed partial class Wizard
     /// <summary>An <c>--yes</c> confirm that does not ask when the line has it.</summary>
     public Task<bool> YesAsync(string message) => ConfirmAsync(message, "yes");
 
-    public static List<CliPromptOption> Options(IEnumerable<string> values) => values.Select(v => new CliPromptOption(v, v)).ToList();
+    public static List<QdPromptOption> Options(IEnumerable<string> values) => values.Select(v => new QdPromptOption(v, v)).ToList();
 
     // ---- lists of the server
 
-    public async Task<List<CliPromptOption>> PermissionOptionsAsync()
+    public async Task<List<QdPromptOption>> PermissionOptionsAsync()
     {
-        var catalog = Services.GetService<ICliPermissionCatalog>();
+        var catalog = Services.GetService<IQdPermissionCatalog>();
         await Task.CompletedTask;
-        return catalog == null ? [] : catalog.All.Select(p => new CliPromptOption($"{p.Group}: {p.Description} ({p.Name})", p.Name)).ToList();
+        return catalog == null ? [] : catalog.All.Select(p => new QdPromptOption($"{p.Group}: {p.Description} ({p.Name})", p.Name)).ToList();
     }
 
     /// <summary>The permission of a report (<c>--required-permission</c>): one select of the server's catalog, a value outside it only by the flag.</summary>
@@ -213,7 +213,7 @@ internal sealed partial class Wizard
         var options = await PermissionOptionsAsync();
         if (options.Count == 0) return null;
         var keep = current != null && options.All(o => o.Value != current);
-        if (keep) options.Insert(0, new CliPromptOption($"Keep {current} (not in the catalog)", current!));
+        if (keep) options.Insert(0, new QdPromptOption($"Keep {current} (not in the catalog)", current!));
         return await SelectAsync("required-permission", "Permission needed to see and run the report", options, current, required: false, none: "No extra permission (reports:read is enough)");
     }
 
@@ -222,8 +222,8 @@ internal sealed partial class Wizard
         if (F.Has("category")) return F.Get("category");
         if (!Interactive) return current;
         var existing = await Service.CategoriesAsync(Caller, Ct);
-        var options = existing.Select(c => new CliPromptOption(c, c)).ToList();
-        options.Add(new CliPromptOption("A new category...", NewValue));
+        var options = existing.Select(c => new QdPromptOption(c, c)).ToList();
+        options.Add(new QdPromptOption("A new category...", NewValue));
         var choice = await SelectAsync("category", "Category", options, current != null && existing.Contains(current) ? current : null, required: false, none: "No category");
         if (choice != NewValue) return choice;
         return await TextAsync("category", "New category", required: true);
@@ -231,7 +231,7 @@ internal sealed partial class Wizard
 
     public static readonly string[] CronPresets = ["0 8 * * *", "0 8 * * 1-5", "0 8 * * 1", "0 8 1 * *", "0 * * * *", "*/15 * * * *"];
 
-    public static List<CliPromptOption> CronOptions() =>
+    public static List<QdPromptOption> CronOptions() =>
     [
         new("Every day at 08:00", "0 8 * * *"),
         new("Every weekday at 08:00", "0 8 * * 1-5"),
@@ -243,7 +243,7 @@ internal sealed partial class Wizard
     ];
 
     /// <summary>The IANA zones of this machine (a Windows id is turned into its IANA id).</summary>
-    public static List<CliPromptOption> TimeZoneOptions()
+    public static List<QdPromptOption> TimeZoneOptions()
     {
         var ids = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var z in TimeZoneInfo.GetSystemTimeZones())
@@ -252,7 +252,7 @@ internal sealed partial class Wizard
             if (!z.HasIanaId && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && iana != null) id = iana;
             if (id.Contains('/') && ReportsTime.IsValidTimeZone(id)) ids.Add(id);
         }
-        return [new CliPromptOption("UTC", "UTC"), .. ids.Select(i => new CliPromptOption(i, i))];
+        return [new QdPromptOption("UTC", "UTC"), .. ids.Select(i => new QdPromptOption(i, i))];
     }
 
     // ---- shared helpers

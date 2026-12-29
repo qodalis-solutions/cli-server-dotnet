@@ -1,17 +1,17 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Content.EfCore;
+namespace Qodalis.Server.Plugin.Content.EfCore;
 
 /// <summary>Options of the EF Core content store (<c>AddContentEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreContentStoreOptions : QcliTableNameOptions
+public sealed class EfCoreContentStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the content tables on first use when they do not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddContentEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQcliContent()</c>).
+    /// (<c>AddContentEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQdContent()</c>).
     /// Set it explicitly to change that.
     /// </summary>
     public bool? EnsureCreated { get; set; }
@@ -20,7 +20,7 @@ public sealed class EfCoreContentStoreOptions : QcliTableNameOptions
 /// <summary>
 /// <see cref="IContentStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the plugin's
 /// <see cref="ContentDbContext"/>, or a host's <c>DbContext</c> whose model has the content entities
-/// (<see cref="ContentModelBuilderExtensions.ApplyQcliContent"/>). Rows are read without tracking and written in one
+/// (<see cref="ContentModelBuilderExtensions.ApplyQdContent"/>). Rows are read without tracking and written in one
 /// <c>SaveChanges</c> (a transaction) per call.
 /// </summary>
 public sealed class EfCoreContentStore<TContext> : IContentStore where TContext : DbContext
@@ -76,8 +76,8 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, _renames, ct);
-                    await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ContentSourceEntity))!.GetTableName()!, SourceColumns, ct);
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, _renames, ct);
+                    await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ContentSourceEntity))!.GetTableName()!, SourceColumns, ct);
                     _initialized = true;
                 }
             }

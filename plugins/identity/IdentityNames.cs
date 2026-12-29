@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>The user name of a sign-up (contract 12.20, A6; the vectors of A10 are binding).</summary>
 public static class IdentityNames

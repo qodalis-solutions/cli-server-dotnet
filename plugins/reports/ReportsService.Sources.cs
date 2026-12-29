@@ -4,10 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Health;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>One definition source as the API lists it (<c>GET /reports/definition-sources</c>).</summary>
 public sealed class ReportDefinitionSourceInfo
@@ -110,7 +110,7 @@ public sealed partial class ReportsService
 
     private ReportDefinitionLoadContext LoadContext() => new()
     {
-        Logger = _services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Reports") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+        Logger = _services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Reports") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
         Services = _services,
         StateDir = _options.StateDir,
         ContentRoot = _services.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory(),
@@ -351,10 +351,10 @@ public sealed partial class ReportsService
 
     private async Task PublishSourceErrorAsync(SourceState st, string message, bool startup)
     {
-        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
+        if ((_services.GetService(typeof(IQdEventBus)) as IQdEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
-            await bus.PublishAsync(SourceErrorEvent, new Dictionary<string, object?> { ["source"] = st.Id, ["message"] = message, ["startup"] = startup }, CliEventAudience.WithPermission(ReportsPermissions.Admin));
+            await bus.PublishAsync(SourceErrorEvent, new Dictionary<string, object?> { ["source"] = st.Id, ["message"] = message, ["startup"] = startup }, QdEventAudience.WithPermission(ReportsPermissions.Admin));
         }
         catch (Exception ex)
         {
@@ -491,13 +491,13 @@ public sealed partial class ReportsService
     }
 
     /// <summary>The "needs attention" items: one per source whose last load failed.</summary>
-    internal IReadOnlyList<CliAttentionItem> SourceAttention()
+    internal IReadOnlyList<QdAttentionItem> SourceAttention()
     {
         lock (_sources)
-            return _sources.Where(s => s.Error != null).Select(s => new CliAttentionItem
+            return _sources.Where(s => s.Error != null).Select(s => new QdAttentionItem
             {
                 Id = $"reports.source:{s.Id}",
-                Level = CliAttentionLevels.Error,
+                Level = QdAttentionLevels.Error,
                 Title = $"Report source \"{s.Source.Title ?? s.Id}\" failed to load",
                 Detail = s.Error,
                 Time = s.ErrorAt,
@@ -508,10 +508,10 @@ public sealed partial class ReportsService
 }
 
 /// <summary>"Needs attention" from the reports plugin: a definition source that failed to (re)load (kind <c>reports.source</c>, cleared by the next good load).</summary>
-internal sealed class ReportsAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+internal sealed class ReportsAttentionProvider(IServiceProvider services) : IQdAttentionProvider
 {
     public string Source => "reports.source";
 
-    public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<QdAttentionItem>> GetAsync(CancellationToken cancellationToken) =>
         Task.FromResult(services.GetService<ReportsService>()?.SourceAttention() ?? []);
 }

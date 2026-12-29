@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>The permissions of the messaging plugin.</summary>
 public static class MessagingPermissions
@@ -259,7 +259,7 @@ public sealed class OutboundMessage
     /// <summary>Headers a provider that sends mail should add (<c>List-Unsubscribe</c>, …).</summary>
     public Dictionary<string, string>? Headers { get; set; }
 
-    /// <summary>Files to send along: only given to a provider with <see cref="ICliMessageProvider.SupportsAttachments"/>.</summary>
+    /// <summary>Files to send along: only given to a provider with <see cref="IQdMessageProvider.SupportsAttachments"/>.</summary>
     public IReadOnlyList<MessageAttachment>? Attachments { get; set; }
 }
 
@@ -271,7 +271,7 @@ public sealed record ProviderWebhookEvent(string ProviderMessageId, string Statu
 /// <summary>A webhook request as the plugin hands it to a provider: lowercase header names, the raw body text (for the signature).</summary>
 public sealed record ProviderWebhookRequest(IReadOnlyDictionary<string, string> Headers, string Body);
 
-public interface ICliMessageProvider
+public interface IQdMessageProvider
 {
     /// <summary>The instance name (<c>resend</c>, <c>resend-eu</c>).</summary>
     string Id { get; }
@@ -341,7 +341,7 @@ public abstract class MessageProviderType
     public abstract IReadOnlyList<ProviderSettingDefinition> Settings { get; }
 
     /// <summary>Builds the provider; throws <see cref="ArgumentException"/> naming the missing or bad setting.</summary>
-    public abstract ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps);
+    public abstract IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps);
 }
 
 internal static class MessagingIds

@@ -1,15 +1,15 @@
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Insights;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Insights;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// "Needs attention" from the jobs: one warning per job with failed runs in the last 24 hours (the Console jobs
 /// module's rule), worst first; count is the failed runs, path the job's Console page.
 /// </summary>
-internal sealed class JobsAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+internal sealed class JobsAttentionProvider(IServiceProvider services) : IQdAttentionProvider
 {
     /// <summary>Jobs listed, as in the Console.</summary>
     internal const int MaxJobs = 5;
@@ -19,11 +19,11 @@ internal sealed class JobsAttentionProvider(IServiceProvider services) : ICliAtt
 
     public string Source => "jobs";
 
-    public async Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<QdAttentionItem>> GetAsync(CancellationToken cancellationToken)
     {
         // The job manager may be scoped (SetJobManager<T>()): read it in a scope of its own
         await using var scope = services.CreateAsyncScope();
-        var jobs = scope.ServiceProvider.GetService<ICliJobManager>();
+        var jobs = scope.ServiceProvider.GetService<IQdJobManager>();
         if (jobs == null) return [];
 
         var now = DateTime.UtcNow;
@@ -50,10 +50,10 @@ internal sealed class JobsAttentionProvider(IServiceProvider services) : ICliAtt
         if (failing.Count == 0) return [];
 
         var names = (await jobs.GetJobsAsync(cancellationToken)).ToDictionary(j => j.Id, j => j.Name, StringComparer.Ordinal);
-        return failing.Select(g => new CliAttentionItem
+        return failing.Select(g => new QdAttentionItem
         {
             Id = $"jobs:{g.JobId}",
-            Level = CliAttentionLevels.Warning,
+            Level = QdAttentionLevels.Warning,
             Title = names.TryGetValue(g.JobId, out var name) && !string.IsNullOrWhiteSpace(name) ? name : g.JobId,
             Detail = $"{g.Failed.Count} failed {(g.Failed.Count == 1 ? "run" : "runs")} in the last 24 hours",
             Count = g.Failed.Count,

@@ -1,11 +1,11 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Connections;
-using Qodalis.Cli.Connections;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Connections;
+using Qodalis.Server.Connections;
+using Qodalis.Server.Secrets;
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.Cache.Redis;
+namespace Qodalis.Server.Plugin.Cache.Redis;
 
 /// <summary>What the cache-redis plugin does with a connection of type <c>redis</c>: the options to connect with, and the tester of the Connections page.</summary>
 public static class CacheRedisConnections
@@ -19,7 +19,7 @@ public static class CacheRedisConnections
     /// store reads its url (<see cref="RedisCacheStore.ParseUrl"/>). Connecting does not abort on failure and the client timeouts are short, as for the store.
     /// </summary>
     /// <exception cref="InvalidOperationException">The connection has no host (and no override string), or is a live object without fields.</exception>
-    public static ConfigurationOptions ConfigurationOf(CliResolvedConnection connection)
+    public static ConfigurationOptions ConfigurationOf(QdResolvedConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
         if (connection.Opaque) throw new InvalidOperationException($"the connection {connection.Name} is a live object without fields: it cannot be opened by the cache");
@@ -39,10 +39,10 @@ public static class CacheRedisConnections
     /// <c>redis_version</c> from <c>INFO server</c> and disposes the connection. A failure is described in a sentence ("connection refused (host:port)", "authentication failed for
     /// user X") and never carries the password or the connection string. StackExchange.Redis is a hard reference of this plugin, so there is no "driver not installed" answer.
     /// </summary>
-    public static CliConnectionTester Tester() => async resolved =>
+    public static QdConnectionTester Tester() => async resolved =>
     {
         var secrets = SecretsOf(resolved);
-        string Scrub(string? text) => CliLogSafe.Scrub(CliConnectionTesting.ScrubMessage(text, secrets));
+        string Scrub(string? text) => QdLogSafe.Scrub(QdConnectionTesting.ScrubMessage(text, secrets));
         ConfigurationOptions options;
         try
         {
@@ -51,7 +51,7 @@ public static class CacheRedisConnections
         catch (InvalidOperationException ex)
         {
             // The connection has nothing to open (no host)
-            return new CliConnectionTestOutcome(false, Scrub(ex.Message));
+            return new QdConnectionTestOutcome(false, Scrub(ex.Message));
         }
         options.AbortOnConnectFail = true;
         options.AllowAdmin = true; // INFO is an admin command of the client; the tester sends nothing else of them
@@ -63,13 +63,13 @@ public static class CacheRedisConnections
         {
             multiplexer = await ConnectionMultiplexer.ConnectAsync(options);
             await multiplexer.GetDatabase().PingAsync();
-            return new CliConnectionTestOutcome(true, ServerVersion: await VersionOfAsync(multiplexer));
+            return new QdConnectionTestOutcome(true, ServerVersion: await VersionOfAsync(multiplexer));
         }
         catch (Exception ex)
         {
             // The client's own error can be wordy or empty: when the host does not answer, say that
-            var reason = await CliConnectionTesting.PreflightAsync(resolved) ?? CliConnectionTesting.DescribeConnectionError(ex, CliConnectionTesting.TargetOf(resolved), 3);
-            return new CliConnectionTestOutcome(false, Scrub(reason));
+            var reason = await QdConnectionTesting.PreflightAsync(resolved) ?? QdConnectionTesting.DescribeConnectionError(ex, QdConnectionTesting.TargetOf(resolved), 3);
+            return new QdConnectionTestOutcome(false, Scrub(reason));
         }
         finally
         {
@@ -97,7 +97,7 @@ public static class CacheRedisConnections
     }
 
     /// <summary>The connection's own secrets for scrubbing: its password, its override string and its composed string.</summary>
-    private static List<string> SecretsOf(CliResolvedConnection resolved)
+    private static List<string> SecretsOf(QdResolvedConnection resolved)
     {
         var values = new List<string>();
         foreach (var value in new[] { resolved.Text("password"), resolved.Text("connectionString"), resolved.ConnectionString ?? "" })

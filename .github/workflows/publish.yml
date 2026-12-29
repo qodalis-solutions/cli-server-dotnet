@@ -23,27 +23,27 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # The packages embed the Console pages they serve (build/Qcli.ConsoleModules.targets) from npm
+      # The packages embed the Console pages they serve (build/Qd.ConsoleModules.targets) from npm
       - name: Fetch the Console pages
         run: |
           npm install --no-save --no-package-lock --ignore-scripts --prefix . \
-            @qodalis/console-module-databases@3.0.0 @qodalis/console-module-jobs@3.0.0 @qodalis/console-module-audit@3.0.0 \
-            @qodalis/console-module-filesystem@3.0.0 @qodalis/console-module-data-explorer@3.0.0 @qodalis/console-module-tokens@3.0.0 \
-            @qodalis/console-module-users@3.0.0 @qodalis/console-module-weather@3.0.0 \
-            @qodalis/console-module-docker@3.0.0 @qodalis/console-module-content@3.0.0 @qodalis/console-module-messaging@3.0.0 @qodalis/console-module-reports@3.0.0 \
-            @qodalis/console-module-flows@3.0.0 @qodalis/console-module-tasks@3.0.0
+            @qodalis/console-module-databases@3.1.0 @qodalis/console-module-jobs@3.1.0 @qodalis/console-module-audit@3.1.0 \
+            @qodalis/console-module-filesystem@3.1.0 @qodalis/console-module-data-explorer@3.1.0 @qodalis/console-module-tokens@3.1.0 \
+            @qodalis/console-module-users@3.1.0 @qodalis/console-module-weather@3.1.0 \
+            @qodalis/console-module-docker@3.1.0 @qodalis/console-module-content@3.1.0 @qodalis/console-module-messaging@3.1.0 @qodalis/console-module-reports@3.1.0 \
+            @qodalis/console-module-flows@3.1.0 @qodalis/console-module-tasks@3.1.0
           for m in databases jobs audit filesystem data-explorer tokens users weather docker content messaging reports flows tasks; do
             test -f node_modules/@qodalis/console-module-$m/dist/extension.js
           done
 
       - name: Restore dependencies
-        run: dotnet restore src/Qodalis.Cli.sln
+        run: dotnet restore src/Qodalis.Server.sln
 
       - name: Build all projects
-        run: dotnet build src/Qodalis.Cli.sln --configuration Release --no-restore
+        run: dotnet build src/Qodalis.Server.sln --configuration Release --no-restore
 
       - name: Run tests
-        run: dotnet test tests/Qodalis.Cli.Tests/Qodalis.Cli.Tests.csproj --configuration Release --no-build --verbosity normal
+        run: dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --configuration Release --no-build --verbosity normal
 
       - name: NuGet login (trusted publishing)
         uses: NuGet/login@v1

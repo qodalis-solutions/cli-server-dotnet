@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>What one tick of a host's sampler did.</summary>
 public enum SampleResult

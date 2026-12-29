@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The <c>reports</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>run</c>, <c>export</c>, <c>runs</c>, <c>schedules</c> (<c>add</c>, <c>rm</c>, <c>enable</c>, <c>disable</c>, <c>run</c>), <c>schedule run</c>, and the authoring ones (<c>create</c>, <c>edit</c>, <c>set</c>, <c>params</c>, <c>datasets</c>, <c>blocks</c>, <c>import</c>, <c>definition</c>, <c>duplicate</c>, <c>rm</c>, <c>preview</c>). They call <see cref="ReportsService"/>: the API's permissions and audit apply.</summary>
 public sealed class ReportsCommands : ReportsProcessor
@@ -52,7 +52,7 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         try
         {
-            var principal = Services.GetService<IHttpContextAccessor>().GetCliPrincipal();
+            var principal = Services.GetService<IHttpContextAccessor>().GetQdPrincipal();
             return await RunAsync(command, output, ReportsCaller.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is ReportException or ArgumentException or InvalidOperationException)
@@ -96,7 +96,7 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
     }
 
     protected static string Id(CliProcessCommand command, string usage) =>
-        CliValueHelpers.GetPositionals(command).FirstOrDefault() ?? throw new ArgumentException(usage);
+        QdValueHelpers.GetPositionals(command).FirstOrDefault() ?? throw new ArgumentException(usage);
 
     /// <summary>Every <c>--param key=value</c> of the line (the flag may repeat) and <c>--tz</c>.</summary>
     internal static (Dictionary<string, object?> Params, string TimeZone) RunArgs(CliProcessCommand command)
@@ -156,12 +156,12 @@ internal sealed class ListReports : ReportsProcessor
     public ListReports(ReportsService service, IServiceProvider services) : base(service, services, "list", "Lists reports: id, title, category, origin")
     {
         RequiredPermissions = [ReportsPermissions.Read];
-        Parameters = [Param("category", "Only this category"), Param("q", "Text in the id, title or description"), Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("category", "Only this category"), Param("q", "Text in the id, title or description"), Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var (items, total) = await Service.ListReportsAsync(Text(command, "q"), Text(command, "category"), null, false, page.Skip / Math.Max(page.Take, 1) + 1, Math.Min(100, page.Take), caller, ct);
         if (Flag(command, "json")) return Json(output, new { items, total });
         if (items.Count == 0)
@@ -171,7 +171,7 @@ internal sealed class ListReports : ReportsProcessor
         }
         output.Table(items.Select(r => new object?[] { r.Id, r.Title, r.Category ?? "", r.Origin, r.Favorite ? "★" : "" }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Category"), Col.Text("Origin"), Col.Text("Fav")],
-            new CliTableOptions { Total = total, Page = page, RowCommand = row => $"reports show {((object?[])row)[0]}" });
+            new QdTableOptions { Total = total, Page = page, RowCommand = row => $"reports show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -202,7 +202,7 @@ internal sealed class ShowReport : ReportsProcessor
             [Col.Code("Id"), Col.Text("Provider"), Col.Text("Source"), Col.Text("Kind")]);
         output.Heading("Blocks", level: 2);
         output.Table(def.Blocks.Select(b => new object?[] { b.Id, b.Type, b.Dataset ?? "", b.Title ?? "" }).ToList(), [Col.Code("Id"), Col.Text("Type"), Col.Text("Dataset"), Col.Text("Title")]);
-        output.Actions([new CliAction { Label = "Run it", Command = $"reports run {def.Id}" }]);
+        output.Actions([new QdAction { Label = "Run it", Command = $"reports run {def.Id}" }]);
         return 0;
     }
 }
@@ -281,7 +281,7 @@ internal sealed class RunReport : ReportsProcessor
             return;
         }
         string Label(object c) => data.XType == "date" ? Convert.ToString(c)![..Math.Min(10, Convert.ToString(c)!.Length)] : Convert.ToString(c) ?? "";
-        output.Bar(data.Categories.Select((c, i) => new CliChartItem { Label = Label(c), Value = first.Values.ElementAtOrDefault(i) ?? 0 }), title ?? first.Label);
+        output.Bar(data.Categories.Select((c, i) => new QdChartItem { Label = Label(c), Value = first.Values.ElementAtOrDefault(i) ?? 0 }), title ?? first.Label);
     }
 }
 
@@ -360,12 +360,12 @@ internal sealed class ListRuns : ReportsProcessor
     {
         TakesValue();
         RequiredPermissions = [ReportsPermissions.Read];
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var (items, total) = await Service.ListRunsAsync(Id(command, "name the report: reports runs <id>"), page.Skip / Math.Max(page.Take, 1) + 1, Math.Min(100, page.Take), caller, ct);
         if (Flag(command, "json")) return Json(output, new { items, total });
         if (items.Count == 0)
@@ -374,7 +374,7 @@ internal sealed class ListRuns : ReportsProcessor
             return 0;
         }
         output.Table(items.Select(r => new object?[] { r.Id, r.StartedAt, r.Status, r.Trigger, r.User ?? "", r.Duration }).ToList(),
-            [Col.Code("Id"), Col.DateTime("Started"), Col.Text("Status"), Col.Text("Trigger"), Col.Text("User"), Col.Number("ms")], new CliTableOptions { Page = page, Total = total });
+            [Col.Code("Id"), Col.DateTime("Started"), Col.Text("Status"), Col.Text("Trigger"), Col.Text("User"), Col.Number("ms")], new QdTableOptions { Page = page, Total = total });
         return 0;
     }
 }
@@ -428,7 +428,7 @@ internal sealed class ScheduleRun : ReportsProcessor
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var words = CliValueHelpers.GetPositionals(command);
+        var words = QdValueHelpers.GetPositionals(command);
         if (words.Count < 2) throw new ArgumentException("usage: reports schedule run <report-id> <schedule-id>");
         var outcome = await Service.RunScheduleNowAsync(words[0], words[1], caller, ct);
         if (outcome.Queued is { } queued)

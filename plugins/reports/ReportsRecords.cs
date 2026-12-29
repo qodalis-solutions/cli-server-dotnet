@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 public static class ReportsPermissions
 {
@@ -27,7 +27,7 @@ public sealed class ReportsCaller
 
     public static ReportsCaller System(string? name = null) => new() { Name = name };
 
-    public static ReportsCaller Of(Qodalis.Cli.Security.CliPrincipal? principal, string? ip = null) =>
+    public static ReportsCaller Of(Qodalis.Server.Security.QdPrincipal? principal, string? ip = null) =>
         principal == null ? new ReportsCaller { Ip = ip } : new ReportsCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can, Ip = ip };
 }
 
@@ -76,7 +76,7 @@ public sealed class DeliveredFile
 }
 
 /// <summary>The host's own delivery of a scheduled run (<c>delivery: { kind: 'hook' }</c>).</summary>
-public interface ICliReportDelivery
+public interface IQdReportDelivery
 {
     Task DeliverAsync(ReportRun run, IReadOnlyList<DeliveredFile> files, ReportSchedule schedule, CancellationToken cancellationToken);
 }

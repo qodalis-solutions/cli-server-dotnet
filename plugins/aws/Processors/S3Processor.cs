@@ -1,13 +1,13 @@
 using System.Globalization;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Utility methods for S3 URI parsing and byte formatting.
@@ -77,7 +77,7 @@ internal class S3LsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var value = CliValueHelpers.GetPositionalText(command);
+        var value = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
         {
@@ -205,7 +205,7 @@ internal class S3CpProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     /// <summary>Output v2: a progress, then a success text. Not destructive: no confirm.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var source = CliValueHelpers.GetPositionalText(command);
+        var source = QdValueHelpers.GetPositionalText(command);
         var dest = AwsOutput.Arg(command, "dest");
 
         if (string.IsNullOrEmpty(source))
@@ -286,7 +286,7 @@ internal class S3RmProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var value = CliValueHelpers.GetPositionalText(command);
+        var value = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
             return AwsOutput.Error(output, "S3 URI is required. Usage: s3 rm <s3://bucket/key>");
@@ -361,7 +361,7 @@ internal class S3MbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     /// <summary>Output v2: a progress, a success text, then an action List -> <c>aws s3 ls s3://&lt;name&gt;</c>.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var bucketName = CliValueHelpers.GetPositionalText(command);
+        var bucketName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(bucketName))
             return AwsOutput.Error(output, "Bucket name is required. Usage: s3 mb <bucket-name>");
@@ -372,7 +372,7 @@ internal class S3MbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
             await AwsOutput.WithProgress(output, command, $"Creating bucket {bucketName} ...",
                 () => client.PutBucketAsync(new PutBucketRequest { BucketName = bucketName }, cancellationToken));
             output.Success($"Bucket \"{bucketName}\" created successfully.");
-            output.Actions([new CliAction { Label = "List", Command = $"aws s3 ls s3://{bucketName}" }]);
+            output.Actions([new QdAction { Label = "List", Command = $"aws s3 ls s3://{bucketName}" }]);
             return 0;
         }
         catch (Exception ex)
@@ -426,7 +426,7 @@ internal class S3RbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var bucketName = CliValueHelpers.GetPositionalText(command);
+        var bucketName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(bucketName))
             return AwsOutput.Error(output, "Bucket name is required. Usage: s3 rb <bucket-name>");
@@ -502,7 +502,7 @@ internal class S3PresignProcessor : CliCommandProcessor, ICliOutputCommandProces
     /// <summary>Output v2: the pre-signed URL (a text), then an info text "Expires in &lt;n&gt; seconds." (signed locally, no progress).</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var value = CliValueHelpers.GetPositionalText(command);
+        var value = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
             return Task.FromResult(AwsOutput.Error(output, "S3 URI is required. Usage: s3 presign <s3://bucket/key>"));

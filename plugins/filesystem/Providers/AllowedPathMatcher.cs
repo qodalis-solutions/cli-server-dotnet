@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// Checks whether a path lies inside one of the allowed roots. Both sides are compared

@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Server.Abstractions.Health;
 
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
 /// Open-Meteo in the health list (<c>weather</c>, contract 37): listed when the host starts (unknown until the first call), ok when it answered
@@ -9,10 +9,10 @@ namespace Qodalis.Cli.Plugin.Weather;
 /// </summary>
 internal sealed class WeatherHealth
 {
-    private volatile CliPluginHealthHandle? _handle;
+    private volatile QdPluginHealthHandle? _handle;
 
     /// <summary>Lists the entry (the host starts).</summary>
-    public void Start(ICliServiceHealth? health) => _handle = CliPluginHealth.Register(health, "weather", "Weather", "Open-Meteo");
+    public void Start(IQdServiceHealth? health) => _handle = QdPluginHealth.Register(health, "weather", "Weather", "Open-Meteo");
 
     /// <summary>Takes the entry out of the list; calls still in flight no longer report (the host stops).</summary>
     public void Stop() => _handle?.Unregister();
@@ -44,7 +44,7 @@ internal sealed class WeatherHealth
     }
 }
 
-internal sealed class WeatherHealthStartup(WeatherHealth health, ICliServiceHealth? registry) : Microsoft.Extensions.Hosting.IHostedService
+internal sealed class WeatherHealthStartup(WeatherHealth health, IQdServiceHealth? registry) : Microsoft.Extensions.Hosting.IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {

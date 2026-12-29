@@ -3,9 +3,9 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>Answers a <see cref="TasksException"/> with its status and <c>{ error, message, field?, ...details }</c>.</summary>
 internal sealed class TasksErrorsAttribute : ExceptionFilterAttribute
@@ -19,7 +19,7 @@ internal sealed class TasksErrorsAttribute : ExceptionFilterAttribute
 }
 
 /// <summary>
-/// The tasks API (<c>/api/v1/qcli/tasks</c>): thin over <see cref="TasksService"/>, which makes every decision (permissions, limits, errors). A caller without a
+/// The tasks API (<c>/api/v1/qd/tasks</c>): thin over <see cref="TasksService"/>, which makes every decision (permissions, limits, errors). A caller without a
 /// sign-in (a server without authentication) is the system, who may do everything. Answers are written from the JSON nodes the service builds, so their shape is the
 /// same whatever JSON options the host configured.
 /// </summary>
@@ -31,7 +31,7 @@ public sealed class TasksController(TasksService tasks) : ControllerBase
     /// <summary>The most a body takes (2 MB).</summary>
     public const int BodyLimit = 2 * 1024 * 1024;
 
-    private TasksCaller Caller => TasksCaller.Of(HttpContext.GetCliPrincipal());
+    private TasksCaller Caller => TasksCaller.Of(HttpContext.GetQdPrincipal());
 
     private IReadOnlyDictionary<string, string?> Query()
     {

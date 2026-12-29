@@ -1,23 +1,23 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Messaging.Telegram.TelegramPluginEntry), Id = "messaging-telegram", Order = 56)]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Messaging.Telegram.TelegramPluginEntry), Id = "messaging-telegram", Order = 56)]
 
-namespace Qodalis.Cli.Plugin.Messaging.Telegram;
+namespace Qodalis.Server.Plugin.Messaging.Telegram;
 
 /// <summary>Registers the <c>telegram</c> provider type on the messaging plugin.</summary>
-public sealed class TelegramPluginEntry : ICliPluginEntry
+public sealed class TelegramPluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context) => context.Builder.AddMessagingTelegram();
+    public void Register(QdPluginContext context) => context.Builder.AddMessagingTelegram();
 }
 
-public static class CliBuilderTelegramExtensions
+public static class QdBuilderTelegramExtensions
 {
     /// <summary>Adds the <c>telegram</c> provider type (chat) to the messaging plugin.</summary>
-    public static CliBuilder AddMessagingTelegram(this CliBuilder builder)
+    public static QdBuilder AddMessagingTelegram(this QdBuilder builder)
     {
         builder.AddInstalledPlugin(typeof(TelegramProvider).Assembly);
         return builder.AddMessagingProviderType<TelegramProviderType>();
@@ -25,7 +25,7 @@ public static class CliBuilderTelegramExtensions
 }
 
 /// <summary>Sends chat messages through a Telegram bot (<c>sendMessage</c>; the recipients are chat ids).</summary>
-public sealed class TelegramProvider(string id, string botToken, ProviderDeps deps, string baseUrl = "https://api.telegram.org") : ICliMessageProvider
+public sealed class TelegramProvider(string id, string botToken, ProviderDeps deps, string baseUrl = "https://api.telegram.org") : IQdMessageProvider
 {
     private static readonly string[] ParseModes = ["Markdown", "MarkdownV2", "HTML"];
 
@@ -141,7 +141,7 @@ public sealed class TelegramProviderType : MessageProviderType
         new() { Key = "botToken", Label = "Bot token", Required = true, Secret = true, Description = "From @BotFather" },
     ];
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         var token = (settings["botToken"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Trim();
         if (token.Length == 0) throw new ArgumentException("botToken is required", "botToken");

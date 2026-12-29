@@ -9,14 +9,14 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # PostgreSQL for the tests that need a server (QCLI_TEST_POSTGRES): the flows EF store and databases.query; RabbitMQ (QCLI_TEST_RABBITMQ) for the events
-    # transport; Redis (QCLI_TEST_REDIS) for the cache plugin
+    # PostgreSQL for the tests that need a server (QD_TEST_POSTGRES): the flows EF store and databases.query; RabbitMQ (QD_TEST_RABBITMQ) for the events
+    # transport; Redis (QD_TEST_REDIS) for the cache plugin
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: qcli_test
+          POSTGRES_DB: qd_test
         ports:
           - 5432
         options: >-
@@ -43,14 +43,14 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Restore dependencies
-        run: dotnet restore src/Qodalis.Cli.sln
+        run: dotnet restore src/Qodalis.Server.sln
 
       - name: Build
-        run: dotnet build src/Qodalis.Cli.sln --configuration Release --no-restore
+        run: dotnet build src/Qodalis.Server.sln --configuration Release --no-restore
 
       - name: Test
         env:
-          QCLI_TEST_POSTGRES: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/qcli_test
-          QCLI_TEST_RABBITMQ: amqp://guest:guest@localhost:${{ job.services.rabbitmq.ports['5672'] }}
-          QCLI_TEST_REDIS: localhost:${{ job.services.redis.ports['6379'] }}
-        run: dotnet test tests/Qodalis.Cli.Tests/Qodalis.Cli.Tests.csproj --configuration Release --no-build --verbosity normal
+          QD_TEST_POSTGRES: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/qd_test
+          QD_TEST_RABBITMQ: amqp://guest:guest@localhost:${{ job.services.rabbitmq.ports['5672'] }}
+          QD_TEST_REDIS: localhost:${{ job.services.redis.ports['6379'] }}
+        run: dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --configuration Release --no-build --verbosity normal

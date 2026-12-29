@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// Request counters per token and window: a UTC day (<c>yyyy-MM-dd</c>) or a UTC minute (<c>yyyy-MM-ddTHH:mm</c>).
-/// A persistent store shared by several processes (<c>Qodalis.Cli.Plugin.PublicApi.EfCore</c>) makes the limits hold
+/// A persistent store shared by several processes (<c>Qodalis.Server.Plugin.PublicApi.EfCore</c>) makes the limits hold
 /// across them. The guard admits a request by incrementing the token's day and minute counters, reading the account's
 /// sums and, when a limit is exceeded, decrementing both again (fails closed under contention).
 /// </summary>

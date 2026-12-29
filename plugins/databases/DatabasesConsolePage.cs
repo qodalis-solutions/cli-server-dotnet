@@ -1,14 +1,14 @@
-using Qodalis.Cli.Models;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Databases;
+namespace Qodalis.Server.Plugin.Databases;
 
 /// <summary>
-/// The Qodalis Console's Databases page (<c>@qodalis/cli-dashboard-module-databases</c>), embedded in the package
-/// and served at <c>/qcli/databases</c> by <c>CliBuilder.AddConsoleModule</c>; it also shows cards on the Overview.
+/// The Qodalis Console's Databases page (<c>@qodalis/console-module-databases</c>), embedded in the package
+/// and served at <c>/qd/databases</c> by <c>QdBuilder.AddConsoleModule</c>; it also shows cards on the Overview.
 /// </summary>
 internal static class DatabasesConsolePage
 {
-    public static readonly CliConsoleModule Module = new()
+    public static readonly QdConsoleModule Module = new()
     {
         Id = "databases",
         Title = "Databases",
@@ -30,6 +30,6 @@ internal static class DatabasesConsolePage
         Order = 20,
         Permission = DatabasesPermissions.Read,
         Widgets = ["overview"],
-        Prefix = "/qcli/databases",
+        Prefix = "/qd/databases",
     };
 }

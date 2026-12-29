@@ -1,6 +1,6 @@
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// How the Console signs users in: <c>password</c> (the Console's own form, backed by the
@@ -15,16 +15,16 @@ public sealed class AdminAuthMode
     /// <summary>Mode name for sign-in through the host application.</summary>
     public const string External = "external";
 
-    private readonly CliServerOptions _serverOptions;
+    private readonly QdServerOptions _serverOptions;
 
     /// <summary>Initializes a new instance of the <see cref="AdminAuthMode"/> class.</summary>
-    public AdminAuthMode(CliServerOptions serverOptions)
+    public AdminAuthMode(QdServerOptions serverOptions)
     {
         _serverOptions = serverOptions;
     }
 
     /// <summary>
-    /// True when the host application signs users in (<see cref="CliServerOptions.ExternalAuthentication"/>,
+    /// True when the host application signs users in (<see cref="QdServerOptions.ExternalAuthentication"/>,
     /// set by the users plugin's <c>UseExternalAuth</c>).
     /// </summary>
     public bool IsExternal => _serverOptions.ExternalAuthentication;

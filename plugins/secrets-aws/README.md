@@ -1,17 +1,17 @@
-# Qodalis.Cli.Plugin.Secrets.Aws
+# Qodalis.Server.Plugin.Secrets.Aws
 
-[AWS Secrets Manager](https://aws.amazon.com/secrets-manager/) as an external backend of the secrets vault of the [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). A **mount** attaches the secrets of a region (optionally under a name prefix) to a folder of the vault: they appear in lists, folders, the overview, choices and `secret://` references under the same access rules, expiry and usage counting as any other secret.
+[AWS Secrets Manager](https://aws.amazon.com/secrets-manager/) as an external backend of the secrets vault of the [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). A **mount** attaches the secrets of a region (optionally under a name prefix) to a folder of the vault: they appear in lists, folders, the overview, choices and `secret://` references under the same access rules, expiry and usage counting as any other secret.
 
 No SDK and no dependency: the calls are HTTPS requests with `HttpClient`, signed with AWS Signature Version 4 by `System.Security.Cryptography` (`SigV4.Sign`, with test vectors shared with the Node and Python servers). The values are read through an in-memory cache (never written to `secrets.json`, an export, a log, an audit entry or an event), refreshed on the mount's interval and on demand; when AWS cannot be reached the last values are served as `stale` until the mount's maximum age.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Secrets.Aws
+dotnet add package Qodalis.Server.Plugin.Secrets.Aws
 ```
 
 ```csharp
-cli.AddPlugin<AwsSecretsPluginEntry>();   // registers the backend `aws-secrets-manager`; it mounts nothing by itself
+qd.AddPlugin<AwsSecretsPluginEntry>();   // registers the backend `aws-secrets-manager`; it mounts nothing by itself
 ```
 
 ## Mount a region

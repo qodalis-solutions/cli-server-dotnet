@@ -1,0 +1,17 @@
+{
+  "comment": "The spec's mapping (docs/superpowers/specs/2026-12-29-qd-rename-design.md in web-cli), as applied by rename.py to the .NET server. Order: longest match first.",
+  "packages": [
+    ["Qodalis.Cli.Server", "Qodalis.Server.Demo"],
+    ["Qodalis.Cli", "Qodalis.Server"],
+    ["@qodalis/cli-server-portal", "@qodalis/server-portal"],
+    ["qodalis-cli-server", "qodalis-server"],
+    ["qodalis_cli", "qodalis_server"],
+    ["qodalis.cli", "qodalis.server"],
+    ["qodalis-solutions/cli-server-dotnet", "qodalis-solutions/server-dotnet"]
+  ],
+  "words": [["QCLI", "QD"], ["Qcli", "Qd"], ["qcli", "qd"]],
+  "identifiers": [["ICli", "IQd"], ["Cli (a whole PascalCase word part)", "Qd"], ["cli (camelCase part or the builder variable)", "qd"]],
+  "keptIdentifiers": "kept-identifiers.txt",
+  "frozenStrings": "frozen-strings.txt",
+  "removed": "removed-identifiers.txt"
+}

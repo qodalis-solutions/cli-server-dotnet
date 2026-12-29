@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Qodalis.Cli.Plugin.Reports;
+using Qodalis.Server.Plugin.Reports;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// The demo's code reports, written as JSON (the wire format): <c>demo.sales</c> (stats with previous-period compare, weekly bars,

@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Tasks;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Tasks;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>What the daily reminders did.</summary>
 public sealed record ReminderResult(int Checked, int Due, int Overdue, int Notified, bool Skipped);
@@ -89,7 +89,7 @@ public sealed partial class TasksService
             return new JsonObject { ["total"] = waiting, ["totals"] = totals, ["unavailable"] = ArrayOf(provided.Unavailable.Select(s => (JsonNode?)JsonValue.Create(s))) };
         }
         if (Cache == null) return WithDay(await Run());
-        return WithDay(await Cache.GetOrCreateAsync($"mywork-count:{access.Identity}", Run, new CliCacheOptions { Ttl = ListCacheSeconds, Tags = ["lists", "mywork", .. access.UserId != null ? [$"mywork:{access.UserId}"] : Array.Empty<string>()] }));
+        return WithDay(await Cache.GetOrCreateAsync($"mywork-count:{access.Identity}", Run, new QdCacheOptions { Ttl = ListCacheSeconds, Tags = ["lists", "mywork", .. access.UserId != null ? [$"mywork:{access.UserId}"] : Array.Empty<string>()] }));
     }
 
     /// <summary>
@@ -133,7 +133,7 @@ public sealed partial class TasksService
             try
             {
                 await _bus.PublishAsync("task:mentions-read", new Dictionary<string, object?> { ["actor"] = new Dictionary<string, object?> { ["id"] = access.ActorId, ["name"] = access.ActorName }, ["marked"] = marked },
-                    Qodalis.Cli.Abstractions.Events.CliEventAudience.Users([access.UserId]));
+                    Qodalis.Server.Abstractions.Events.QdEventAudience.Users([access.UserId]));
             }
             catch (Exception err)
             {

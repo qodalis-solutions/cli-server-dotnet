@@ -1,10 +1,10 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Qodalis.Cli.Abstractions.Plugins;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Abstractions.Plugins;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugins;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>A plugin the plan installs or updates with the one asked for.</summary>
 public sealed class ServerPluginPlanItem
@@ -161,12 +161,12 @@ public sealed class ServerPluginChangeOptions
 public sealed partial class ServerPluginMarketplace
 {
     /// <summary>A plugin present on this server for the plan: installed from the marketplace, added in code, or a host package.</summary>
-    private sealed record PresentPlugin(string Name, string Package, string? Version, string Source, CliPluginDependencies Dependencies);
+    private sealed record PresentPlugin(string Name, string Package, string? Version, string Source, QdPluginDependencies Dependencies);
 
     /// <summary>One install or update the plan carries out, dependencies first.</summary>
     private sealed record PlanStep(string Action, ServerPluginPlanItem Item);
 
-    private sealed record Planned(string Version, CliPluginDependencies Dependencies, PlanStep? Step);
+    private sealed record Planned(string Version, QdPluginDependencies Dependencies, PlanStep? Step);
 
     private static ServerPluginPlan EmptyPlan(string action, string name, string? version) =>
         new() { Action = action, Plugin = new ServerPluginPlanTarget { Name = name, Version = version } };
@@ -174,19 +174,19 @@ public sealed partial class ServerPluginMarketplace
     /// <summary><c>before:*</c> -&gt; <c>*</c>.</summary>
     private static string RangeOfRequirement(string value)
     {
-        var range = value.StartsWith(CliPluginDependencyResolver.BeforePrefix, StringComparison.Ordinal)
-            ? value[CliPluginDependencyResolver.BeforePrefix.Length..]
+        var range = value.StartsWith(QdPluginDependencyResolver.BeforePrefix, StringComparison.Ordinal)
+            ? value[QdPluginDependencyResolver.BeforePrefix.Length..]
             : value;
         return range.Trim() is { Length: > 0 } r ? r : "*";
     }
 
     /// <summary>The declarations of a marketplace version (<c>requires</c>, <c>optional</c>, <c>requiresCapability</c>, <c>provides</c>).</summary>
-    private static CliPluginDependencies DependenciesOf(JsonObject? version) =>
-        CliPluginDependencyResolver.Normalize(CliPluginDependencyResolver.DeclarationOf(version));
+    private static QdPluginDependencies DependenciesOf(JsonObject? version) =>
+        QdPluginDependencyResolver.Normalize(QdPluginDependencyResolver.DeclarationOf(version));
 
     /// <summary>The declared fields as a record or a view keeps them (null when empty).</summary>
     private static (IReadOnlyDictionary<string, string>? Requires, IReadOnlyDictionary<string, string>? Optional, IReadOnlyList<string>? Capabilities,
-        IReadOnlyList<string>? Provides) Fields(CliPluginDependencies d) => (
+        IReadOnlyList<string>? Provides) Fields(QdPluginDependencies d) => (
         d.Requires.Count > 0 ? new Dictionary<string, string>(d.Requires) : null,
         d.Optional.Count > 0 ? new Dictionary<string, string>(d.Optional) : null,
         d.RequiresCapability.Count > 0 ? [.. d.RequiresCapability] : null,
@@ -199,7 +199,7 @@ public sealed partial class ServerPluginMarketplace
     public async Task<ServerPluginPlan> PlanAsync(string? action, string? name, string? version = null, CancellationToken cancellationToken = default)
     {
         if (action is not ("install" or "update" or "remove")) throw new ConsoleMarketplaceException(400, "invalid action (install, update, remove)");
-        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+        if (!QdServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
         if (action == "remove")
         {
             var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
@@ -224,15 +224,15 @@ public sealed partial class ServerPluginMarketplace
             if (present.TryAdd(p.Name, p)) order.Add(p.Name);
         }
         foreach (var r in _plugins.Records())
-            Add(new PresentPlugin(r.Name, r.Package, r.Version, CliServerPluginSources.Marketplace, CliPluginDependencyResolver.Normalize(r.Declaration())));
+            Add(new PresentPlugin(r.Name, r.Package, r.Version, QdServerPluginSources.Marketplace, QdPluginDependencyResolver.Normalize(r.Declaration())));
         var states = _plugins.States();
-        foreach (var s in states.Where(s => s.Source == CliServerPluginSources.Code))
-            Add(new PresentPlugin(s.Name, s.Package, s.Version, CliServerPluginSources.Code, CliPluginDependencyResolver.Normalize(s.Declaration())));
+        foreach (var s in states.Where(s => s.Source == QdServerPluginSources.Code))
+            Add(new PresentPlugin(s.Name, s.Package, s.Version, QdServerPluginSources.Code, QdPluginDependencyResolver.Normalize(s.Declaration())));
         var entryPackages = states.Select(s => s.Package).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var p in _installed())
         {
-            if (p.Source == CliInstalledPlugin.MarketplaceSource || entryPackages.Contains(p.Id)) continue;
-            Add(new PresentPlugin(CliPluginDependencyResolver.PluginIdOfPackage(p.Id), p.Id, p.Version, "host", CliPluginDependencyResolver.Normalize()));
+            if (p.Source == QdInstalledPlugin.MarketplaceSource || entryPackages.Contains(p.Id)) continue;
+            Add(new PresentPlugin(QdPluginDependencyResolver.PluginIdOfPackage(p.Id), p.Id, p.Version, "host", QdPluginDependencyResolver.Normalize()));
         }
         // Insertion order kept (Dictionary keeps it while nothing is removed)
         return present;
@@ -292,11 +292,11 @@ public sealed partial class ServerPluginMarketplace
         bool Provides(string id, string cap) =>
             id == cap || (planned.TryGetValue(id, out var p) ? p.Dependencies : present.GetValueOrDefault(id)?.Dependencies)?.Provides.Contains(cap) == true;
 
-        async Task Visit(string from, CliPluginDependencies dependencies)
+        async Task Visit(string from, QdPluginDependencies dependencies)
         {
-            foreach (var entry in CliPluginDependencyResolver.Entries(from, dependencies))
+            foreach (var entry in QdPluginDependencyResolver.Entries(from, dependencies))
             {
-                if (entry.Kind == CliPluginDependencyKinds.Optional)
+                if (entry.Kind == QdPluginDependencyKinds.Optional)
                 {
                     if (!plan.Optional.Any(o => o.Name == entry.Id))
                     {
@@ -309,12 +309,12 @@ public sealed partial class ServerPluginMarketplace
                 {
                     Conflict(new ServerPluginPlanConflict
                     {
-                        Id = entry.Id, Kind = entry.Kind == CliPluginDependencyKinds.Capability ? "capability" : "requires", Reason = "invalid",
+                        Id = entry.Id, Kind = entry.Kind == QdPluginDependencyKinds.Capability ? "capability" : "requires", Reason = "invalid",
                         Message = $"{from}: {entry.Invalid}", RequiredBy = [from],
                     });
                     continue;
                 }
-                if (entry.Kind == CliPluginDependencyKinds.Capability)
+                if (entry.Kind == QdPluginDependencyKinds.Capability)
                 {
                     var by = present.Keys.Concat(planned.Keys).Distinct().Where(id => id != from && Provides(id, entry.Id)).ToList();
                     if (by.Count > 0)
@@ -337,7 +337,7 @@ public sealed partial class ServerPluginMarketplace
                 var range = entry.Range;
                 if (planned.TryGetValue(id, out var already))
                 {
-                    if (!CliPluginDependencyResolver.Satisfies(already.Version, range))
+                    if (!QdPluginDependencyResolver.Satisfies(already.Version, range))
                     {
                         Conflict(new ServerPluginPlanConflict
                         {
@@ -349,13 +349,13 @@ public sealed partial class ServerPluginMarketplace
                     continue;
                 }
                 var current = present.GetValueOrDefault(id);
-                if (current is { Version: not null } && CliPluginDependencyResolver.Satisfies(current.Version, range))
+                if (current is { Version: not null } && QdPluginDependencyResolver.Satisfies(current.Version, range))
                 {
                     if (!plan.Satisfied.Any(x => x.Name == id))
                         plan.Satisfied.Add(new ServerPluginPlanSatisfied { Name = id, Version = current.Version, Range = range, Source = current.Source });
                     continue;
                 }
-                if (current != null && current.Source != CliServerPluginSources.Marketplace)
+                if (current != null && current.Source != QdServerPluginSources.Marketplace)
                 {
                     Conflict(new ServerPluginPlanConflict
                     {
@@ -399,7 +399,7 @@ public sealed partial class ServerPluginMarketplace
             var version = Str(target, "version")!;
             foreach (var d in plan.Dependents)
             {
-                if (!CliPluginDependencyResolver.Satisfies(version, d.Range))
+                if (!QdPluginDependencyResolver.Satisfies(version, d.Range))
                 {
                     Conflict(new ServerPluginPlanConflict
                     {
@@ -430,7 +430,7 @@ public sealed partial class ServerPluginMarketplace
             return (null, null, "missing", "the plugin store has no such plugin");
         }
         var own = PlatformsOf(plugin).GetValueOrDefault(Platform);
-        if (Str(plugin, "kind") != "server" || own == null || !CliServerPlugins.IsValidPackage(Str(own, "package")))
+        if (Str(plugin, "kind") != "server" || own == null || !QdServerPlugins.IsValidPackage(Str(own, "package")))
             return (null, null, "blocked", $"not available for {Platform}");
         if (Install == "off") return (null, null, "blocked", "install disabled");
         if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) return (null, null, "blocked", "publisher not verified");
@@ -438,7 +438,7 @@ public sealed partial class ServerPluginMarketplace
         if (AddedInCode(package) is { } code && !IsBuiltIn(name, package, code)) return (null, null, "incompatible", $"added in code: {package}");
         var server = ServerVersion;
         var fitting = ListedVersions(plugin, own)
-            .Where(v => ranges.All(r => CliPluginDependencyResolver.Satisfies(Str(v, "version"), r)) && (server == null || SatisfiesServerRange(server, RangeOf(v, own))))
+            .Where(v => ranges.All(r => QdPluginDependencyResolver.Satisfies(Str(v, "version"), r)) && (server == null || SatisfiesServerRange(server, RangeOf(v, own))))
             .ToList();
         var installable = fitting.FirstOrDefault(v => AutoInstallOf(plugin, own, v).AutoInstall);
         if (installable != null) return (package, installable, null, null);
@@ -457,7 +457,7 @@ public sealed partial class ServerPluginMarketplace
         {
             var body = await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{PlatformQuery()}&provides={Uri.EscapeDataString(capability)}",
                 cancellationToken);
-            return (body?["items"] as JsonArray)?.OfType<JsonObject>().Select(i => Str(i, "name")).OfType<string>().Where(CliServerPlugins.IsValidName).ToList() ?? [];
+            return (body?["items"] as JsonArray)?.OfType<JsonObject>().Select(i => Str(i, "name")).OfType<string>().Where(QdServerPlugins.IsValidName).ToList() ?? [];
         }
         catch (ConsoleMarketplaceException)
         {

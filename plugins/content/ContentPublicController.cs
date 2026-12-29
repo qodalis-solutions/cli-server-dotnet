@@ -6,9 +6,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Net.Http.Headers;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The body of <c>PATCH /comments/{id}</c>.</summary>
 public sealed class ContentCommentEdit
@@ -23,8 +23,8 @@ public sealed class ContentReportInput
 }
 
 /// <summary>
-/// The public read API at <c>/api/qcli/content/public</c> for the host's site: published articles, their approved comments,
-/// the RSS and Atom feeds and the sitemap. Anonymous (<c>CliBuilder.AddPublicRoute</c>); posting a comment needs a signed-in
+/// The public read API at <c>/api/qd/content/public</c> for the host's site: published articles, their approved comments,
+/// the RSS and Atom feeds and the sitemap. Anonymous (<c>QdBuilder.AddPublicRoute</c>); posting a comment needs a signed-in
 /// user, or the <c>allowGuests</c> setting. Every GET carries an <c>ETag</c> (a hash of the body) and
 /// <c>Cache-Control: public, max-age=…</c>, and answers 304 to a matching <c>If-None-Match</c>.
 /// </summary>
@@ -35,7 +35,7 @@ public sealed class ContentReportInput
 [ContentResponseCache]
 public sealed class ContentPublicController(ContentService content) : ControllerBase, IActionFilter
 {
-    public const string Prefix = "/api/qcli/content/public";
+    public const string Prefix = "/api/qd/content/public";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -58,8 +58,8 @@ public sealed class ContentPublicController(ContentService content) : Controller
     {
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..32].ToLowerInvariant() + "\"";
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = isPrivate ? Qodalis.Cli.Abstractions.Http.CliCacheControl.NoStore : $"public, max-age={content.Options.MaxAgeSeconds}";
-        if (Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag))) return StatusCode(StatusCodes.Status304NotModified);
+        Response.Headers.CacheControl = isPrivate ? Qodalis.Server.Abstractions.Http.QdCacheControl.NoStore : $"public, max-age={content.Options.MaxAgeSeconds}";
+        if (Qodalis.Server.Http.QdHttpCacheExtensions.IsNotModified(Request, new Qodalis.Server.Abstractions.Http.QdValidators(etag))) return StatusCode(StatusCodes.Status304NotModified);
         return new ContentResult { Content = body, ContentType = contentType, StatusCode = 200 };
     }
 

@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Config;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>The admin plugin's config providers: <c>auth</c> (read-only), <c>logs</c> and <c>console</c>.</summary>
 public static class AdminConfigProviders
@@ -14,22 +14,22 @@ public static class AdminConfigProviders
     /// default credentials or an explicit JWT secret are in use, the token lifetime and the host's sign-in URL. Never a
     /// password or the secret itself.
     /// </summary>
-    public static ICliConfigProvider Auth(AdminConfig config, Func<string> mode) => new AuthProvider(config, mode);
+    public static IQdConfigProvider Auth(AdminConfig config, Func<string> mode) => new AuthProvider(config, mode);
 
-    private sealed class AuthProvider(AdminConfig config, Func<string> mode) : ICliConfigProvider
+    private sealed class AuthProvider(AdminConfig config, Func<string> mode) : IQdConfigProvider
     {
         public string Id => "auth";
         public string Title => "Authentication";
         public string? Description => "How the Qodalis Console signs users in (read-only)";
         public int Order => 10;
-        public CliConfigProviderStorage? Storage => new() { Kind = CliConfigStorageKinds.Options, Description = "Read from the admin plugin's options" };
+        public QdConfigProviderStorage? Storage => new() { Kind = QdConfigStorageKinds.Options, Description = "Read from the admin plugin's options" };
 
-        public Task<IReadOnlyList<CliConfigSection>> GetSectionsAsync(CliConfigContext context, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<QdConfigSection>> GetSectionsAsync(QdConfigContext context, CancellationToken cancellationToken = default)
         {
             var current = mode();
             static string SourceOf(string variable) =>
-                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? CliConfigSources.Environment : CliConfigSources.Default;
-            IReadOnlyList<CliConfigSection> sections =
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)) ? QdConfigSources.Environment : QdConfigSources.Default;
+            IReadOnlyList<QdConfigSection> sections =
             [
                 new()
                 {
@@ -41,37 +41,37 @@ public static class AdminConfigProviders
                         {
                             Key = "mode", Label = "Sign-in mode",
                             Description = "password: the static admin credentials; users: the users plugin's accounts; external: the host application signs users in",
-                            Type = CliConfigEntryTypes.Enum, Value = current,
-                            Validation = new CliConfigValidation { Options = SignInModes.ToList() },
+                            Type = QdConfigEntryTypes.Enum, Value = current,
+                            Validation = new QdConfigValidation { Options = SignInModes.ToList() },
                         },
                         new()
                         {
                             Key = "username", Label = "Admin username", Description = "The static admin (password mode)",
-                            Type = CliConfigEntryTypes.String, Value = config.Username, Source = SourceOf("QCLI_ADMIN_USERNAME"),
+                            Type = QdConfigEntryTypes.String, Value = config.Username, Source = SourceOf("QD_ADMIN_USERNAME"),
                         },
                         new()
                         {
                             Key = "defaultCredentials", Label = "Default credentials",
                             Description = "The well-known admin / admin credentials are in effect (password mode)",
-                            Type = CliConfigEntryTypes.Boolean, Value = current == "password" && config.UsesDefaultCredentials(),
+                            Type = QdConfigEntryTypes.Boolean, Value = current == "password" && config.UsesDefaultCredentials(),
                         },
                         new()
                         {
                             Key = "jwtSecretConfigured", Label = "JWT secret set",
                             Description = "Whether JWT secret is explicitly set (otherwise random per start)",
-                            Type = CliConfigEntryTypes.Boolean,
-                            Value = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QCLI_ADMIN_JWT_SECRET")),
-                            Source = SourceOf("QCLI_ADMIN_JWT_SECRET"),
+                            Type = QdConfigEntryTypes.Boolean,
+                            Value = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QD_ADMIN_JWT_SECRET")),
+                            Source = SourceOf("QD_ADMIN_JWT_SECRET"),
                         },
                         new()
                         {
                             Key = "jwtExpiry", Label = "Token lifetime", Description = "How long a Console sign-in lasts (password mode)",
-                            Type = CliConfigEntryTypes.Duration, Value = CliConfigValues.FormatDuration(config.JwtExpiry),
+                            Type = QdConfigEntryTypes.Duration, Value = QdConfigValues.FormatDuration(config.JwtExpiry),
                         },
                         new()
                         {
                             Key = "signInUrl", Label = "Sign-in URL", Description = "Where the host application signs users in (external mode)",
-                            Type = CliConfigEntryTypes.String, Value = config.SignInUrl is { } url ? JsonValue.Create(url) : null,
+                            Type = QdConfigEntryTypes.String, Value = config.SignInUrl is { } url ? JsonValue.Create(url) : null,
                         },
                     ],
                 },
@@ -81,11 +81,11 @@ public static class AdminConfigProviders
     }
 
     /// <summary><c>logs</c>: the admin log buffer (what the Console's Logs page and the logs socket show), changeable at runtime.</summary>
-    public static CliStoredConfigProvider Logs(LogRingBuffer buffer)
+    public static QdStoredConfigProvider Logs(LogRingBuffer buffer)
     {
         var capacity = buffer.Capacity;
         var minLevel = buffer.MinLevel;
-        return new CliStoredConfigProvider(new CliStoredConfigProviderOptions
+        return new QdStoredConfigProvider(new QdStoredConfigProviderOptions
         {
             Id = "logs",
             Title = "Logs",
@@ -93,26 +93,26 @@ public static class AdminConfigProviders
             Order = 80,
             Sections =
             [
-                new CliConfigSectionDefinition
+                new QdConfigSectionDefinition
                 {
                     Id = "buffer",
                     Title = "Log buffer",
                     Settings =
                     [
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "capacity", Label = "Entries kept", Description = "How many log entries the server keeps in memory (the newest)",
-                            Type = CliConfigEntryTypes.Number, Default = capacity,
-                            Validation = new CliConfigValidation { Min = LogRingBuffer.MinCapacity, Max = LogRingBuffer.MaxCapacity },
-                            Validate = value => CliConfigValues.IsInteger(value) ? null : "must be a whole number",
-                            Apply = value => buffer.Resize(CliConfigValues.AsNumber(value) is { } n ? (int)n : capacity),
+                            Type = QdConfigEntryTypes.Number, Default = capacity,
+                            Validation = new QdConfigValidation { Min = LogRingBuffer.MinCapacity, Max = LogRingBuffer.MaxCapacity },
+                            Validate = value => QdConfigValues.IsInteger(value) ? null : "must be a whole number",
+                            Apply = value => buffer.Resize(QdConfigValues.AsNumber(value) is { } n ? (int)n : capacity),
                         },
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "minLevel", Label = "Lowest level", Description = "Entries below this level are neither kept nor streamed",
-                            Type = CliConfigEntryTypes.Enum, Default = minLevel,
-                            Validation = new CliConfigValidation { Options = LogRingBuffer.Levels.ToList() },
-                            Apply = value => buffer.MinLevel = CliConfigValues.AsString(value) ?? minLevel,
+                            Type = QdConfigEntryTypes.Enum, Default = minLevel,
+                            Validation = new QdConfigValidation { Options = LogRingBuffer.Levels.ToList() },
+                            Apply = value => buffer.MinLevel = QdConfigValues.AsString(value) ?? minLevel,
                         },
                     ],
                 },
@@ -132,9 +132,9 @@ public static class AdminConfigProviders
     public static ConsoleConfigProvider Console() => new();
 
     /// <summary>The <c>console</c> config provider.</summary>
-    public sealed class ConsoleConfigProvider() : CliStoredConfigProvider(Options())
+    public sealed class ConsoleConfigProvider() : QdStoredConfigProvider(Options())
     {
-        private static CliStoredConfigProviderOptions Options() => new()
+        private static QdStoredConfigProviderOptions Options() => new()
         {
             Id = "console",
             Title = "Qodalis Console",
@@ -142,19 +142,19 @@ public static class AdminConfigProviders
             Order = 85,
             Sections =
             [
-                new CliConfigSectionDefinition
+                new QdConfigSectionDefinition
                 {
                     Id = "navigation",
                     Title = "Navigation",
                     Settings =
                     [
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "hiddenPages", Label = "Pages hidden from the menu",
                             Description = "Console pages (plugin ids) left out of the left menu for every user; they stay reachable from the Plugins page and by their address",
-                            Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
-                            Choices = new CliConfigChoicesDeclaration { Provider = "console-pages", AllowCustom = true },
-                            Validation = new CliConfigValidation { Max = ConsoleHiddenPagesMax, Pattern = "^[A-Za-z0-9._-]+$" },
+                            Type = QdConfigEntryTypes.StringList, Default = new JsonArray(),
+                            Choices = new QdConfigChoicesDeclaration { Provider = "console-pages", AllowCustom = true },
+                            Validation = new QdConfigValidation { Max = ConsoleHiddenPagesMax, Pattern = "^[A-Za-z0-9._-]+$" },
                             Validate = value =>
                             {
                                 if (value is not JsonArray ids) return null;

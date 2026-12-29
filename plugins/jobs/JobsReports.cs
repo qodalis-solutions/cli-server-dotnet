@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Abstractions.Reports;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Reports;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>The reports the jobs plugin ships ("Runs by outcome per day", "Failed runs by job"); the reports plugin adds them when it is mounted.</summary>
-internal sealed class JobsReports(IServiceProvider services) : ICliReportContributor
+internal sealed class JobsReports(IServiceProvider services) : IQdReportContributor
 {
     private const int MaxRuns = 100_000;
     private const int Page = 1000;
@@ -14,7 +14,7 @@ internal sealed class JobsReports(IServiceProvider services) : ICliReportContrib
     private async Task<List<JobExecution>> ExecutionsAsync(IReadOnlyDictionary<string, object?> parameters, string[]? statuses, CancellationToken ct)
     {
         await using var scope = services.CreateAsyncScope();
-        var manager = scope.ServiceProvider.GetRequiredService<ICliJobManager>();
+        var manager = scope.ServiceProvider.GetRequiredService<IQdJobManager>();
         DateTime? since = null, until = null;
         if (parameters.GetValueOrDefault("range") is Dictionary<string, object?> d)
         {
@@ -31,20 +31,20 @@ internal sealed class JobsReports(IServiceProvider services) : ICliReportContrib
         return all;
     }
 
-    public void AddReports(ICliReportsRegistrar reports)
+    public void AddReports(IQdReportsRegistrar reports)
     {
         reports.AddDataSource("jobs.runs-by-outcome", async (p, ct) =>
         {
             var counts = (await ExecutionsAsync(p, null, ct)).GroupBy(e => (Day: e.StartedAt.ToUniversalTime().ToString("yyyy-MM-dd"), Outcome: e.Status.ToWire()))
                 .OrderBy(g => g.Key.Day, StringComparer.Ordinal).ThenBy(g => g.Key.Outcome, StringComparer.Ordinal);
-            return new CliReportRows(["day", "outcome", "runs"], counts.Select(g => new object?[] { g.Key.Day, g.Key.Outcome, g.Count() }).ToList());
+            return new QdReportRows(["day", "outcome", "runs"], counts.Select(g => new object?[] { g.Key.Day, g.Key.Outcome, g.Count() }).ToList());
         });
         reports.AddDataSource("jobs.failed-by-job", async (p, ct) =>
         {
             var byJob = (await ExecutionsAsync(p, ["failed", "timed_out"], ct)).GroupBy(e => e.JobId)
                 .Select(g => (Id: g.Key, Name: g.First().JobName, Failures: g.Count(), Last: g.Max(e => e.StartedAt).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")))
                 .OrderByDescending(j => j.Failures).ThenBy(j => j.Id, StringComparer.Ordinal);
-            return new CliReportRows(["jobId", "job", "failures", "lastFailure"], byJob.Select(j => new object?[] { j.Id, j.Name, j.Failures, j.Last }).ToList());
+            return new QdReportRows(["jobId", "job", "failures", "lastFailure"], byJob.Select(j => new object?[] { j.Id, j.Name, j.Failures, j.Last }).ToList());
         });
         var range = """{ "key": "range", "label": "Range", "type": "dateRange", "default": "last-30-days" }""";
         reports.AddReport(JsonNode.Parse($$"""

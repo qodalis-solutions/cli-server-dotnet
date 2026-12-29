@@ -1,16 +1,16 @@
 using System.Text.Json.Nodes;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.Actions;
-using Qodalis.Cli.Abstractions.Commands;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Security;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Actions;
+using Qodalis.Server.Abstractions.Commands;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Security;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>What a runtime job uses of the server: all looked up when a job runs (the flows plugin may mount after this one).</summary>
 public sealed class RuntimeJobDeps
@@ -20,7 +20,7 @@ public sealed class RuntimeJobDeps
     /// <summary>The seam the flows plugin implements; null without it.</summary>
     public Func<IRunActionHost?> Flows { get; init; } = () => null;
 
-    public Func<ICliNotifications?> Notifications { get; init; } = () => null;
+    public Func<IQdNotifications?> Notifications { get; init; } = () => null;
     public Func<IReadOnlyList<string>> HttpAllowedHosts { get; init; } = () => [];
     public HttpActionDeps? Http { get; init; }
 }
@@ -29,7 +29,7 @@ public sealed class RuntimeJobDeps
 public sealed record JobEventInfo(string Type, string? Id, IReadOnlyDictionary<string, object?> Data, DateTime Timestamp, string Source);
 
 /// <summary>A job built from a definition (contract section 17), run by the scheduler as <c>def:&lt;name&gt;</c>.</summary>
-public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, RuntimeJobDeps deps, string jobId, string origin = JobOrigins.Ui) : ICliJob
+public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, RuntimeJobDeps deps, string jobId, string origin = JobOrigins.Ui) : IQdJob
 {
     private JobEventInfo? _lastEvent;
 
@@ -45,18 +45,18 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
     private static string Text(JsonNode? n) => FlowExpression.IsString(n, out var s) ? s : "";
 
     /// <summary>The caller a runtime job runs as: <c>job:&lt;name&gt;</c> with the definition's permissions.</summary>
-    public static CliPrincipal CallerOf(string name, IEnumerable<string> permissions) => new($"job:{name}", $"job:{name}", [.. permissions]);
+    public static QdPrincipal CallerOf(string name, IEnumerable<string> permissions) => new($"job:{name}", $"job:{name}", [.. permissions]);
 
     /// <inheritdoc />
     public JsonArray? Params => Definition["params"] as JsonArray;
 
-    public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => RunAsync(context, context.Params ?? ParamsOf(null), cancellationToken);
+    public Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken) => RunAsync(context, context.Params ?? ParamsOf(null), cancellationToken);
 
     /// <summary>The values of a run: the definition's parameters with their defaults (a scheduled run has nobody to give any).</summary>
     private JsonObject ParamsOf(JsonObject? given) => ParameterList.Check(Definition["params"], given);
 
     /// <summary>Runs the job with explicit parameter values (a test run, a trigger); the values are checked by the caller.</summary>
-    public async Task RunAsync(ICliJobExecutionContext context, JsonObject paramValues, CancellationToken ct)
+    public async Task RunAsync(IQdJobExecutionContext context, JsonObject paramValues, CancellationToken ct)
     {
         context.Properties["kind"] = Kind;
         if (DefinitionVersion != null) context.Properties["definitionVersion"] = DefinitionVersion.Value;
@@ -82,7 +82,7 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
     public static string FailedKey(string name) => $"jobs:failed:{name}";
 
     /// <summary>The system notification of a run that failed for good (the last retry).</summary>
-    private void Failed(ICliJobExecutionContext context, Exception ex)
+    private void Failed(IQdJobExecutionContext context, Exception ex)
     {
         if (!(Definition["notifyOnFailure"] is { } n && FlowExpression.IsBool(n, out var on) && on)) return;
         var times = Definition["retry"] is JsonObject r && FlowExpression.IsNumber(r["times"], out var t) ? (int)t : 0;
@@ -91,15 +91,15 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
     }
 
     /// <summary>Raises the failure notification of a job (key <c>jobs:failed:&lt;name&gt;</c>).</summary>
-    public static void NotifyFailure(ICliNotifications? notifications, JsonObject def, string message)
+    public static void NotifyFailure(IQdNotifications? notifications, JsonObject def, string message)
     {
         if (notifications == null) return;
         var name = Text(def["name"]);
         var title = Text(def["title"]) is { Length: > 0 } t ? t : name;
         var heading = $"Job {title} failed";
-        notifications.Notify(new CliNotificationInput
+        notifications.Notify(new QdNotificationInput
         {
-            Key = FailedKey(name), Kind = "jobs.failed", Severity = CliNotificationSeverities.Error,
+            Key = FailedKey(name), Kind = "jobs.failed", Severity = QdNotificationSeverities.Error,
             Title = heading.Length > 200 ? heading[..200] : heading,
             Message = message.Length > 2000 ? message[..2000] : message,
             Link = $"/jobs/{Uri.EscapeDataString($"def:{name}")}", RequiredPermission = JobsPermissions.Read,
@@ -113,7 +113,7 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
         return text.Length > max ? text[..max] + "..." : text;
     }
 
-    private async Task RunInnerAsync(ICliJobExecutionContext context, JsonObject paramValues, JobEventInfo? e, CancellationToken ct)
+    private async Task RunInnerAsync(IQdJobExecutionContext context, JsonObject paramValues, JobEventInfo? e, CancellationToken ct)
     {
         var host = deps.Flows();
         var scope = host?.SecretScope();
@@ -172,14 +172,14 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
 
     private static string FlowTimeText(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
-    private sealed class MaskedLog(ICliJobLogger inner, Func<string, string> mask)
+    private sealed class MaskedLog(IQdJobLogger inner, Func<string, string> mask)
     {
         public void Info(string m) => inner.Info(mask(m));
         public void Error(string m) => inner.Error(mask(m));
         public void Warning(string m) => inner.Warning(mask(m));
     }
 
-    private async Task RunKindAsync(JsonObject run, ICliJobExecutionContext context, MaskedLog log, IRunActionHost? host, CancellationToken ct)
+    private async Task RunKindAsync(JsonObject run, IQdJobExecutionContext context, MaskedLog log, IRunActionHost? host, CancellationToken ct)
     {
         var permissions = Definition["permissions"] is JsonArray list ? list.Select(p => Text(p)).ToList() : [];
         var caller = CallerOf(Name, permissions);
@@ -223,7 +223,7 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
                 var answer = await HttpAction.RunAsync(deps.Http ?? new HttpActionDeps(), input, ct);
                 log.Info($"HTTP {answer.Status}");
             }
-            catch (CliActionException ex) when (ex.Code == "http_status")
+            catch (QdActionException ex) when (ex.Code == "http_status")
             {
                 log.Error(ex.Message);
                 throw;
@@ -234,7 +234,7 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
         if (type == RunKinds.Flow)
         {
             // The job may follow the run it started: reading it is part of that
-            var flowsCaller = new CliPrincipal(caller.UserId, caller.UserName, [.. caller.Permissions, "flows:read"]);
+            var flowsCaller = new QdPrincipal(caller.UserId, caller.UserName, [.. caller.Permissions, "flows:read"]);
             var flow = Text(run["flow"]);
             var written = (Definition["run"] as JsonObject)?["flow"];
             var started = await host.StartFlowRunAsync(flow, run["input"] as JsonObject, flowsCaller, ct, FlowExpression.IsString(written, out var writtenFlow) && writtenFlow.Contains("{{", StringComparison.Ordinal));

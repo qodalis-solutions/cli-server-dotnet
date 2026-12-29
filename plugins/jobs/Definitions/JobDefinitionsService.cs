@@ -4,33 +4,33 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Security;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Security;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>What the definitions service needs.</summary>
 public sealed class JobDefinitionsOptions
 {
-    public required CliJobScheduler Scheduler { get; init; }
-    public required ICliJobDefinitionStore Store { get; init; }
+    public required QdJobScheduler Scheduler { get; init; }
+    public required IQdJobDefinitionStore Store { get; init; }
     public required RuntimeJobDeps Deps { get; init; }
-    public ICliEventBus? EventBus { get; init; }
+    public IQdEventBus? EventBus { get; init; }
 
     /// <summary>The event catalog: what a type's audience says about the jobs that may be started by it (contract 3A.1).</summary>
-    public Func<ICliEventCatalog?>? Catalog { get; init; }
+    public Func<IQdEventCatalog?>? Catalog { get; init; }
     public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
     public ILogger? Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
 
     /// <summary>Whether the caller may use the named secret (the rules of the vault, in their own view): a job that newly reads one they may not use is refused.</summary>
-    public Func<CliPrincipal, string, bool>? SecretUse { get; init; }
+    public Func<QdPrincipal, string, bool>? SecretUse { get; init; }
 }
 
 /// <summary>The query of a list: strings as they came in the URL (the service says what is wrong with them).</summary>
@@ -75,7 +75,7 @@ public sealed record JobTestResult(string Status, long Duration, string? Error, 
 public sealed class JobDefinitionsService : IDisposable
 {
     /// <summary>Who may do everything: files and code.</summary>
-    public static readonly CliPrincipal SystemCaller = new("system", "system", ["*"]);
+    public static readonly QdPrincipal SystemCaller = new("system", "system", ["*"]);
 
     public const int MaxDefinitionBytes = 64 * 1024;
     public const int MaxYamlBytes = 256 * 1024;
@@ -85,14 +85,14 @@ public sealed class JobDefinitionsService : IDisposable
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly JobDefinitionsOptions _options;
-    private readonly ICliJobDefinitionStore _store;
-    private readonly CliJobScheduler _scheduler;
-    private readonly ICliEventBus? _bus;
+    private readonly IQdJobDefinitionStore _store;
+    private readonly QdJobScheduler _scheduler;
+    private readonly IQdEventBus? _bus;
     private readonly TimeProvider _time;
     private readonly object _lock = new();
     private readonly Dictionary<string, Registered> _runtimes = new(StringComparer.Ordinal);
     private IDisposable? _subscription;
-    private ICliEventBus? _subscribedTo;
+    private IQdEventBus? _subscribedTo;
     private bool _disposed;
 
     public JobDefinitionsService(JobDefinitionsOptions options)
@@ -112,14 +112,14 @@ public sealed class JobDefinitionsService : IDisposable
 
     private string Now() => Iso(UtcNow);
 
-    private static void Require(CliPrincipal caller, string permission)
+    private static void Require(QdPrincipal caller, string permission)
     {
         if (!caller.Can(permission)) throw JobDefinitionException.Forbidden(permission);
     }
 
-    private static string Actor(CliPrincipal caller) => !string.IsNullOrEmpty(caller.UserName) ? caller.UserName : !string.IsNullOrEmpty(caller.UserId) ? caller.UserId : "system";
+    private static string Actor(QdPrincipal caller) => !string.IsNullOrEmpty(caller.UserName) ? caller.UserName : !string.IsNullOrEmpty(caller.UserId) ? caller.UserId : "system";
 
-    private async Task AuditAsync(string evt, CliPrincipal caller, string name, string details, Dictionary<string, object?>? properties, CancellationToken ct)
+    private async Task AuditAsync(string evt, QdPrincipal caller, string name, string details, Dictionary<string, object?>? properties, CancellationToken ct)
     {
         if (_options.Audit == null) return;
         try
@@ -142,7 +142,7 @@ public sealed class JobDefinitionsService : IDisposable
         if (_bus == null) return;
         try
         {
-            await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(JobsPermissions.Read), ct);
+            await _bus.PublishAsync(type, data, QdEventAudience.WithPermission(JobsPermissions.Read), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -216,14 +216,14 @@ public sealed class JobDefinitionsService : IDisposable
     /// A person who saves a job may only keep a read of a secret they may not use themselves (the rules of the vault) where it was: every input of the run (all of <c>run</c>, which holds
     /// the templates) unchanged. A new, edited, moved or copied read is judged like a new one, by the rules whether or not the secret exists. One message for every refusal.
     /// </summary>
-    private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before)
+    private void CheckSecretUse(QdPrincipal caller, JsonObject definition, JsonObject? before)
     {
         var may = _options.SecretUse;
         if (may == null || ReferenceEquals(caller, SystemCaller)) return;
         var refused = SecretsRead(definition).Where(name => !may(caller, name)).ToList();
         if (refused.Count == 0) return;
         if (before != null && StableText(before["run"]) == StableText(definition["run"])) return;
-        throw JobDefinitionException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {refused[0]}");
+        throw JobDefinitionException.InvalidField("definition", $"{Qodalis.Server.Abstractions.Secrets.QdSecretReferences.Refusal}: {refused[0]}");
     }
 
     /// <summary>A value as text with its keys in order (two values with the same content give the same text).</summary>
@@ -236,7 +236,7 @@ public sealed class JobDefinitionsService : IDisposable
     };
 
     /// <summary>A user may not save a job that can do more than they can (files and code are trusted).</summary>
-    private async Task CheckEscalationAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct, JsonObject? before = null)
+    private async Task CheckEscalationAsync(QdPrincipal caller, JsonObject definition, CancellationToken ct, JsonObject? before = null)
     {
         CheckSecretUse(caller, definition, before);
         var lacking = PermissionsOf(definition).Where(p => !caller.Can(p)).ToList();
@@ -252,10 +252,10 @@ public sealed class JobDefinitionsService : IDisposable
 
     private static string Text(JsonNode? n) => FlowExpression.IsString(n, out var s) ? s : "";
 
-    private CliJobOptions SchedulerOptions(JsonObject def)
+    private QdJobOptions SchedulerOptions(JsonObject def)
     {
         var name = Text(def["name"]);
-        var options = new CliJobOptions
+        var options = new QdJobOptions
         {
             Id = JobDefinitionModel.JobIdOf(name),
             Name = name,
@@ -290,8 +290,8 @@ public sealed class JobDefinitionsService : IDisposable
         var job = new RuntimeJob((JsonObject)def.DeepClone(), version, _options.Deps, id, origin);
         lock (_lock)
         {
-            ((ICliJobRegistry)_scheduler).Unregister(id);
-            ((ICliJobRegistry)_scheduler).Register(job, SchedulerOptions(def));
+            ((IQdJobRegistry)_scheduler).Unregister(id);
+            ((IQdJobRegistry)_scheduler).Register(job, SchedulerOptions(def));
             _runtimes[name] = new Registered(job, origin, revision, source?.Id, source?.Detail);
         }
     }
@@ -300,7 +300,7 @@ public sealed class JobDefinitionsService : IDisposable
     {
         lock (_lock)
         {
-            ((ICliJobRegistry)_scheduler).Unregister(JobDefinitionModel.JobIdOf(name));
+            ((IQdJobRegistry)_scheduler).Unregister(JobDefinitionModel.JobIdOf(name));
             _runtimes.Remove(name);
         }
         _options.Deps.Notifications()?.Resolve(RuntimeJob.FailedKey(name));
@@ -332,31 +332,31 @@ public sealed class JobDefinitionsService : IDisposable
     private readonly HashSet<string> _warnedSkips = [];
 
     /// <summary>Tells the events subscribers service what an event did to a job (contract 27.1); set by the host once it has the handle.</summary>
-    public Action<string, CliEventSubscriberOutcome>? Count { get; set; }
+    public Action<string, QdEventSubscriberOutcome>? Count { get; set; }
 
     /// <summary>Subscribes the <c>on_event</c> jobs to the server's event bus (once per bus).</summary>
-    public void SetEventBus(ICliEventBus? bus)
+    public void SetEventBus(IQdEventBus? bus)
     {
         if (bus == null || ReferenceEquals(_subscribedTo, bus)) return;
         StopListening();
         _subscribedTo = bus;
         // One handler of the group acts on each event, whichever copy took it (contract 8); a failure delivers the event again
-        _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, CliEventGroupDeclarations.Apply(EventGroup, new CliEventSubscribeOptions { Group = EventGroup }));
+        _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, QdEventGroupDeclarations.Apply(EventGroup, new QdEventSubscribeOptions { Group = EventGroup }));
     }
 
     /// <summary>What the group <c>jobs.events</c> does, for <c>GET /events/subscribers</c>: one entry per enabled job with an event trigger (read on every request).</summary>
-    public IReadOnlyList<CliEventSubscriberDraft> EventSubscribers()
+    public IReadOnlyList<QdEventSubscriberDraft> EventSubscribers()
     {
         List<(string Name, Registered Job)> jobs;
         lock (_lock) jobs = [.. _runtimes.Select(r => (r.Key, r.Value))];
-        var list = new List<CliEventSubscriberDraft>();
+        var list = new List<QdEventSubscriberDraft>();
         foreach (var (name, registered) in jobs.OrderBy(j => j.Name, StringComparer.Ordinal))
         {
             var def = registered.Job.Definition;
             if (!FlowExpression.IsString(def["onEvent"], out var pattern) || (def["enabled"] is { } en && FlowExpression.IsBool(en, out var enabled) && !enabled)) continue;
             var id = JobDefinitionModel.JobIdOf(name);
             var title = FlowExpression.IsString(def["title"], out var t) && t.Length > 0 ? t : name;
-            list.Add(new CliEventSubscriberDraft(CliEventSubscriberKinds.Job, pattern, id, title, $"/jobs/{Uri.EscapeDataString(id)}", ReadPermission: JobsPermissions.Read));
+            list.Add(new QdEventSubscriberDraft(QdEventSubscriberKinds.Job, pattern, id, title, $"/jobs/{Uri.EscapeDataString(id)}", ReadPermission: JobsPermissions.Read));
         }
         return list;
     }
@@ -374,9 +374,9 @@ public sealed class JobDefinitionsService : IDisposable
     }
 
     /// <summary>The group handler: returns when the jobs were handed to the scheduler; a failure of the scheduler throws and the event is delivered again.</summary>
-    private Task OnEventAsync(CliEvent e, CancellationToken ct) => HandleEventAsync(e, ct);
+    private Task OnEventAsync(QdEvent e, CancellationToken ct) => HandleEventAsync(e, ct);
 
-    private async Task HandleEventAsync(CliEvent e, CancellationToken ct)
+    private async Task HandleEventAsync(QdEvent e, CancellationToken ct)
     {
         e.Data.TryGetValue("jobId", out var eventJob);
         var eventJobId = eventJob as string ?? (eventJob is JsonElement { ValueKind: JsonValueKind.String } je ? je.GetString() : null);
@@ -394,18 +394,18 @@ public sealed class JobDefinitionsService : IDisposable
         lock (_lock) jobs = [.. _runtimes.Select(r => (r.Key, r.Value))];
         var declared = _options.Catalog?.Invoke()?.Find(e.Type);
         // Types that never start automation (triggers: false, one user's) start no job
-        if (declared != null && (!CliEventPolicy.Triggers(declared) || !CliEventPolicy.TriggerRequirement(declared).Ok)) return;
+        if (declared != null && (!QdEventPolicy.Triggers(declared) || !QdEventPolicy.TriggerRequirement(declared).Ok)) return;
         foreach (var (name, registered) in jobs)
         {
             var def = registered.Job.Definition;
             var id = JobDefinitionModel.JobIdOf(name);
             if (!FlowExpression.IsString(def["onEvent"], out var pattern) || (def["enabled"] is { } en && FlowExpression.IsBool(en, out var enabled) && !enabled)) continue;
-            if (!CliEventPattern.Matches(e.Type, pattern)) continue;
+            if (!QdEventPattern.Matches(e.Type, pattern)) continue;
             // a job does not start itself through its own events
             if (eventJobId == id) continue;
             // A type whose audience names a permission (an internal one: events:admin) starts only a job that holds it
             var jobPermissions = def["permissions"] is JsonArray held ? held.Select(p => FlowExpression.IsString(p, out var text) ? text : "").Where(t => t.Length > 0).ToList() : [];
-            if (CliEventPolicy.CheckTrigger(declared, p => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(jobPermissions, p)) is { } refused)
+            if (QdEventPolicy.CheckTrigger(declared, p => Qodalis.Server.Security.QdPermissionMatcher.HasPermission(jobPermissions, p)) is { } refused)
             {
                 bool first;
                 lock (_lock) first = _warnedSkips.Add($"{name}:{e.Type}");
@@ -440,7 +440,7 @@ public sealed class JobDefinitionsService : IDisposable
             try
             {
                 await _scheduler.TriggerAsync(id, ct);
-                Count?.Invoke(id, CliEventSubscriberOutcome.Started);
+                Count?.Invoke(id, QdEventSubscriberOutcome.Started);
             }
             catch (InvalidOperationException ex)
             {
@@ -449,7 +449,7 @@ public sealed class JobDefinitionsService : IDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Count?.Invoke(id, CliEventSubscriberOutcome.Failed);
+                Count?.Invoke(id, QdEventSubscriberOutcome.Failed);
                 throw;
             }
         }
@@ -481,7 +481,7 @@ public sealed class JobDefinitionsService : IDisposable
 
     // ------------------------------------------------------------------ reads
 
-    public async Task<JsonObject> ListAsync(CliPrincipal caller, JobQuery? query = null, CancellationToken ct = default)
+    public async Task<JsonObject> ListAsync(QdPrincipal caller, JobQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Read);
         query ??= new JobQuery();
@@ -515,13 +515,13 @@ public sealed class JobDefinitionsService : IDisposable
         return new JsonObject { ["items"] = items, ["total"] = rows.Count };
     }
 
-    public async Task<JobDefinitionView> GetAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    public async Task<JobDefinitionView> GetAsync(QdPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Read);
         return (await FindAsync(idOrName, ct)).View;
     }
 
-    public async Task<JsonObject> VersionsAsync(CliPrincipal caller, string idOrName, JobQuery? query = null, CancellationToken ct = default)
+    public async Task<JsonObject> VersionsAsync(QdPrincipal caller, string idOrName, JobQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Read);
         var (skip, size) = Paging(query ?? new JobQuery());
@@ -540,7 +540,7 @@ public sealed class JobDefinitionsService : IDisposable
         };
     }
 
-    public async Task<JsonObject> VersionAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    public async Task<JsonObject> VersionAsync(QdPrincipal caller, string idOrName, int version, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Read);
         var (view, record) = await FindAsync(idOrName, ct);
@@ -554,7 +554,7 @@ public sealed class JobDefinitionsService : IDisposable
 
     // ------------------------------------------------------------------ writes
 
-    private async Task<JobDefinitionRecord> SaveAsync(CliPrincipal caller, JsonObject definition, JobDefinitionRecord? existing, string? note, CancellationToken ct)
+    private async Task<JobDefinitionRecord> SaveAsync(QdPrincipal caller, JsonObject definition, JobDefinitionRecord? existing, string? note, CancellationToken ct)
     {
         var now = Now();
         var by = Actor(caller);
@@ -572,7 +572,7 @@ public sealed class JobDefinitionsService : IDisposable
         return record;
     }
 
-    public async Task<JobDefinitionView> CreateAsync(CliPrincipal caller, JsonNode? definitionNode, CancellationToken ct = default)
+    public async Task<JobDefinitionView> CreateAsync(QdPrincipal caller, JsonNode? definitionNode, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         var definition = DefinitionOf(definitionNode);
@@ -587,7 +587,7 @@ public sealed class JobDefinitionsService : IDisposable
         return ViewOf(record);
     }
 
-    public async Task<JobDefinitionView> UpdateAsync(CliPrincipal caller, string idOrName, JsonNode? definitionNode, JsonNode? expectedRevision, CancellationToken ct = default)
+    public async Task<JobDefinitionView> UpdateAsync(QdPrincipal caller, string idOrName, JsonNode? definitionNode, JsonNode? expectedRevision, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         if (!(FlowExpression.IsNumber(expectedRevision, out var expected) && expected == Math.Floor(expected) && expected >= 1))
@@ -605,7 +605,7 @@ public sealed class JobDefinitionsService : IDisposable
         return ViewOf(saved);
     }
 
-    public async Task RemoveAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    public async Task RemoveAsync(QdPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         var (view, record) = await FindAsync(idOrName, ct);
@@ -616,7 +616,7 @@ public sealed class JobDefinitionsService : IDisposable
         await PublishAsync("job:deleted", new() { ["jobId"] = view.Id, ["name"] = record.Name }, ct);
     }
 
-    public async Task<JobDefinitionView> RestoreAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    public async Task<JobDefinitionView> RestoreAsync(QdPrincipal caller, string idOrName, int version, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         var (_, record) = await FindAsync(idOrName, ct);
@@ -640,7 +640,7 @@ public sealed class JobDefinitionsService : IDisposable
         {
             return ParameterList.Check(definition["params"], given);
         }
-        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        catch (Qodalis.Server.Parameters.ParameterValuesException ex)
         {
             throw JobDefinitionException.InvalidInput(ex.Field, ex.Message);
         }
@@ -650,7 +650,7 @@ public sealed class JobDefinitionsService : IDisposable
     /// Runs the job now, outside its schedule and its history, as itself (<c>job:&lt;name&gt;</c>, its permissions), and answers the finished run with its log. Ends at
     /// the job's timeout (<c>timed_out</c>). Retries and the overlap policy do not apply.
     /// </summary>
-    public async Task<JobTestResult> TestAsync(CliPrincipal caller, string idOrName, JsonNode? paramValues = null, CancellationToken ct = default)
+    public async Task<JobTestResult> TestAsync(QdPrincipal caller, string idOrName, JsonNode? paramValues = null, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Manage);
         var (view, _) = await FindAsync(idOrName, ct);
@@ -658,8 +658,8 @@ public sealed class JobDefinitionsService : IDisposable
         var deps = new RuntimeJobDeps { Executor = _options.Deps.Executor, Flows = _options.Deps.Flows, Notifications = () => null, HttpAllowedHosts = _options.Deps.HttpAllowedHosts, Http = _options.Deps.Http };
         var job = new RuntimeJob((JsonObject)definition.DeepClone(), view.DefinitionVersion, deps, view.Id, view.Origin);
         var values = CheckParams(definition, paramValues);
-        var logger = new CliJobLogger();
-        var context = new CliJobExecutionContext(logger, EmptyServices.Instance, Guid.NewGuid().ToString(), 0);
+        var logger = new QdJobLogger();
+        var context = new QdJobExecutionContext(logger, EmptyServices.Instance, Guid.NewGuid().ToString(), 0);
         var timeoutText = Text(definition["timeout"]) is { Length: > 0 } t ? t : JobDefinitionModel.DefaultTimeout;
         var limit = TimeSpan.FromMilliseconds(JobDefinitionModel.ParseIntervalMs(timeoutText) ?? 300_000);
         using var timeout = new CancellationTokenSource(limit, _time);
@@ -696,7 +696,7 @@ public sealed class JobDefinitionsService : IDisposable
     }
 
     /// <summary>The reader's result for a text: the jobs it gives and the problems with line and column. Writes nothing.</summary>
-    public JsonObject YamlCheck(CliPrincipal caller, JsonNode? yaml)
+    public JsonObject YamlCheck(QdPrincipal caller, JsonNode? yaml)
     {
         Require(caller, JobsPermissions.Read);
         var read = ReadText(yaml);
@@ -712,14 +712,14 @@ public sealed class JobDefinitionsService : IDisposable
     }
 
     /// <summary>The reader's result with its typed jobs and errors (for the commands and tools that act on it).</summary>
-    public JobYamlResult YamlRead(CliPrincipal caller, JsonNode? yaml)
+    public JobYamlResult YamlRead(QdPrincipal caller, JsonNode? yaml)
     {
         Require(caller, JobsPermissions.Read);
         return ReadText(yaml);
     }
 
     /// <summary>YAML text of stored jobs (<paramref name="ids"/>, by id or name) or of one definition in the body.</summary>
-    public async Task<string> ToYamlAsync(CliPrincipal caller, JsonNode? ids, JsonNode? definition, CancellationToken ct = default)
+    public async Task<string> ToYamlAsync(QdPrincipal caller, JsonNode? ids, JsonNode? definition, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Read);
         if (ids != null)
@@ -734,7 +734,7 @@ public sealed class JobDefinitionsService : IDisposable
     }
 
     /// <summary>Imports every job of a text, or none: all are read and checked first; an existing runtime job needs <c>overwrite</c>.</summary>
-    public async Task<JsonObject> ImportYamlAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? overwriteNode, CancellationToken ct = default)
+    public async Task<JsonObject> ImportYamlAsync(QdPrincipal caller, JsonNode? yaml, JsonNode? overwriteNode, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         var overwrite = false;
@@ -781,7 +781,7 @@ public sealed class JobDefinitionsService : IDisposable
         return JobKinds.Of(host != null, host?.Catalog());
     }
 
-    public JsonObject Schema(CliPrincipal caller)
+    public JsonObject Schema(QdPrincipal caller)
     {
         Require(caller, JobsPermissions.Read);
         var kinds = Kinds();

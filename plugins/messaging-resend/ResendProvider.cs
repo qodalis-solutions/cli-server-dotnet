@@ -4,23 +4,23 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Messaging.Resend.ResendPluginEntry), Id = "messaging-resend", Order = 56)]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Messaging.Resend.ResendPluginEntry), Id = "messaging-resend", Order = 56)]
 
-namespace Qodalis.Cli.Plugin.Messaging.Resend;
+namespace Qodalis.Server.Plugin.Messaging.Resend;
 
 /// <summary>Registers the <c>resend</c> provider type on the messaging plugin (a provider of that type is then made in the Console or with <c>options.AddProvider</c>).</summary>
-public sealed class ResendPluginEntry : ICliPluginEntry
+public sealed class ResendPluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context) => context.Builder.AddMessagingResend();
+    public void Register(QdPluginContext context) => context.Builder.AddMessagingResend();
 }
 
-public static class CliBuilderResendExtensions
+public static class QdBuilderResendExtensions
 {
     /// <summary>Adds the <c>resend</c> provider type (email) to the messaging plugin.</summary>
-    public static CliBuilder AddMessagingResend(this CliBuilder builder)
+    public static QdBuilder AddMessagingResend(this QdBuilder builder)
     {
         builder.AddInstalledPlugin(typeof(ResendProvider).Assembly);
         return builder.AddMessagingProviderType<ResendProviderType>();
@@ -30,7 +30,7 @@ public static class CliBuilderResendExtensions
 public sealed record ResendSettings(string ApiKey, string From, string? WebhookSecret, string BaseUrl);
 
 /// <summary>Sends email through the Resend API and reads its delivery webhooks (signed with Svix headers).</summary>
-public sealed class ResendProvider(string id, ResendSettings settings, ProviderDeps deps) : ICliMessageProvider
+public sealed class ResendProvider(string id, ResendSettings settings, ProviderDeps deps) : IQdMessageProvider
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
 
@@ -183,11 +183,11 @@ public sealed class ResendProviderType : MessageProviderType
     [
         new() { Key = "apiKey", Label = "API key", Required = true, Secret = true },
         new() { Key = "from", Label = "From", Required = true, Description = "Ana <ana@example.com>, a verified domain" },
-        new() { Key = "webhookSecret", Label = "Webhook signing secret", Secret = true, Description = "whsec_...; the webhook URL is /api/qcli/messaging/webhooks/<provider id>" },
+        new() { Key = "webhookSecret", Label = "Webhook signing secret", Secret = true, Description = "whsec_...; the webhook URL is /api/qd/messaging/webhooks/<provider id>" },
         new() { Key = "baseUrl", Label = "API URL", Default = "https://api.resend.com", Endpoint = true },
     ];
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         string Get(string key) => settings[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
         if (Get("apiKey").Length == 0) throw new ArgumentException("apiKey is required", "apiKey");

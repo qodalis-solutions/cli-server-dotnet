@@ -2,24 +2,24 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.PublicApi.EfCore;
+namespace Qodalis.Server.Plugin.PublicApi.EfCore;
 
 /// <summary>Options of <see cref="EfCorePublicApiUsageStore"/> (<c>AddEfCorePublicApiUsageStore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCorePublicApiUsageStoreOptions : QcliTableNameOptions
+public sealed class EfCorePublicApiUsageStoreOptions : QdTableNameOptions
 {
     /// <summary>
-    /// Creates the <c>QcliApiUsage</c> table on first use when it does not exist (renaming the <c>qcli_api_usage</c> of
-    /// 1.0.0-beta.29 unless <see cref="QcliTableNameOptions.LegacyTableNames"/>). On by default; turn it off when the
+    /// Creates the <c>QdApiUsage</c> table on first use when it does not exist (renaming the <c>qcli_api_usage</c> of
+    /// 1.0.0-beta.29 unless <see cref="QdTableNameOptions.LegacyTableNames"/>). On by default; turn it off when the
     /// host's own migrations create the table (<c>modelBuilder.ApplyPublicApiUsageModel()</c>).
     /// </summary>
     public bool EnsureCreated { get; set; } = true;
 }
 
 /// <summary>
-/// <see cref="IPublicApiUsageStore"/> backed by EF Core (table <c>QcliApiUsage</c>): the counters are shared by every
+/// <see cref="IPublicApiUsageStore"/> backed by EF Core (table <c>QdApiUsage</c>): the counters are shared by every
 /// process that serves the API, so the quotas hold across them (the guard's increment-then-check-then-compensate never
 /// admits more than a limit; under contention a request may be refused while the count is just below it).
 /// </summary>
@@ -37,7 +37,7 @@ public class EfCorePublicApiUsageStore : IPublicApiUsageStore
     /// <param name="options">Store options (defaults when not given).</param>
     /// <param name="renames">The previous release's table to rename on first use (registered by <c>AddEfCorePublicApiUsageStore</c>).</param>
     public EfCorePublicApiUsageStore(IDbContextFactory<PublicApiUsageDbContext> dbFactory,
-        EfCorePublicApiUsageStoreOptions? options = null, QcliEfStoreRenames<PublicApiUsageDbContext>? renames = null)
+        EfCorePublicApiUsageStoreOptions? options = null, QdEfStoreRenames<PublicApiUsageDbContext>? renames = null)
     {
         _dbFactory = dbFactory;
         Options = options ?? new EfCorePublicApiUsageStoreOptions();
@@ -152,5 +152,5 @@ public class EfCorePublicApiUsageStore : IPublicApiUsageStore
     /// the table in a database that already exists (the host's own, whose other tables make <c>EnsureCreated</c> do
     /// nothing). An existing table is kept.
     /// </summary>
-    private Task EnsureTableAsync(PublicApiUsageDbContext db, CancellationToken ct) => QcliEfStoreSchema.EnsureAsync(db, _renames, ct);
+    private Task EnsureTableAsync(PublicApiUsageDbContext db, CancellationToken ct) => QdEfStoreSchema.EnsureAsync(db, _renames, ct);
 }

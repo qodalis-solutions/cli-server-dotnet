@@ -2,13 +2,13 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Cronos;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>A job's origin: <c>ui</c> (made in the Console, the terminal or the API), <c>file</c> (a definition file), or <c>code</c> (not a runtime job).</summary>
 public static class JobOrigins
@@ -183,7 +183,7 @@ public static class JobDefinitionModel
         JsonObject => "[object Object]",
         _ when FlowExpression.IsString(value, out var s) => s,
         _ when FlowExpression.IsBool(value, out var b) => b ? "true" : "false",
-        _ when FlowExpression.IsNumber(value, out var n) => CliJavaScript.NumberToString(n),
+        _ when FlowExpression.IsNumber(value, out var n) => QdJavaScript.NumberToString(n),
         _ => "",
     };
 
@@ -298,7 +298,7 @@ public static class JobDefinitionModel
         return issues;
     }
 
-    /// <summary>The problem of a job's tags (as <see cref="CliJobTags"/> normalizes them), or null.</summary>
+    /// <summary>The problem of a job's tags (as <see cref="QdJobTags"/> normalizes them), or null.</summary>
     private static string? TagsProblem(JsonNode? value)
     {
         if (value == null) return null;
@@ -311,7 +311,7 @@ public static class JobDefinitionModel
         }
         try
         {
-            CliJobTags.Normalize(texts);
+            QdJobTags.Normalize(texts);
             return null;
         }
         catch (ArgumentException e)

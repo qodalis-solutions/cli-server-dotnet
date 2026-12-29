@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using static Qodalis.Cli.Plugin.Docker.DockerCommandSupport;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using static Qodalis.Server.Plugin.Docker.DockerCommandSupport;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// docker run, create and update (contract section 13, cli-server-node's commands.ts).
+// docker run, create and update (contract section 13, server-node's commands.ts).
 
 internal static class DockerCreateSupport
 {
@@ -49,7 +49,7 @@ internal abstract class CreateProcessor : DockerProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         Service.AssertWritable();
-        var (host, words) = DockerRunOptions.WordsAfterVerb(CliValueHelpers.SplitShellWords(command.RawCommand ?? ""), Command);
+        var (host, words) = DockerRunOptions.WordsAfterVerb(QdValueHelpers.SplitShellWords(command.RawCommand ?? ""), Command);
         var parsed = DockerRunOptions.Parse(words, false);
         if (parsed.Positionals.Count == 0) return Fail(output, $"name an image: docker {Command} [options] <image> [command...]");
         var image = parsed.Positionals[0];
@@ -109,7 +109,7 @@ internal sealed class UpdateProcessor : DockerProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         Service.AssertWritable();
-        var (host, words) = DockerRunOptions.WordsAfterVerb(CliValueHelpers.SplitShellWords(command.RawCommand ?? ""), "update");
+        var (host, words) = DockerRunOptions.WordsAfterVerb(QdValueHelpers.SplitShellWords(command.RawCommand ?? ""), "update");
         var parsed = DockerRunOptions.Parse(words, true);
         if (parsed.Positionals.Count == 0) return Fail(output, "name a container: docker update [options] <container>");
         if (parsed.Positionals.Count > 1) return Fail(output, "docker update takes one container");

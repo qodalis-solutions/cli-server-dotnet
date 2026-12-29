@@ -1,21 +1,21 @@
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Publishes every entry the <see cref="LogRingBuffer"/> captures as a <c>log:entry</c> event (<c>timestamp</c>,
 /// <c>level</c>, <c>message</c>, <c>source</c>; audience <c>logs:read</c>), which the Console's Logs page follows
 /// live. Registered by <c>AddAdmin</c>; publishes while the host runs.
 /// </summary>
-public sealed class LogEntryEvents(LogRingBuffer buffer, ICliEventBus bus) : IHostedService, IDisposable
+public sealed class LogEntryEvents(LogRingBuffer buffer, IQdEventBus bus) : IHostedService, IDisposable
 {
     /// <summary>The event type.</summary>
     public const string EventType = "log:entry";
 
     /// <summary>Who receives the entries: the sockets of users who may read the logs.</summary>
-    public static readonly CliEventAudience Audience = CliEventAudience.WithPermission(CliRoutePolicy.LogsRead);
+    public static readonly QdEventAudience Audience = QdEventAudience.WithPermission(QdRoutePolicy.LogsRead);
 
     /// <summary>
     /// Set while an entry is delivered: a line logged meanwhile (the bus about a failing handler, a socket about a

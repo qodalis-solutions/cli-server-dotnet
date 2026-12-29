@@ -1,11 +1,11 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using static Qodalis.Cli.Plugin.Docker.DockerCommandSupport;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using static Qodalis.Server.Plugin.Docker.DockerCommandSupport;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// The registry commands (section 14.1; cli-server-node's RegistriesProcessor, LoginProcessor and LogoutProcessor): all docker:admin.
+// The registry commands (section 14.1; server-node's RegistriesProcessor, LoginProcessor and LogoutProcessor): all docker:admin.
 
 internal sealed class RegistriesProcessor : DockerProcessor
 {

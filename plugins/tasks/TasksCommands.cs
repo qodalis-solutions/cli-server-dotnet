@@ -2,12 +2,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// <c>todo</c>: the verbs of the tasks plugin on the server (<c>ls</c>, <c>add</c>, <c>edit</c>, <c>done</c>, <c>toggle</c>, <c>rm</c>, <c>show</c>, <c>move</c>, <c>assign</c>,
@@ -44,7 +44,7 @@ public sealed class TasksCommands : CliCommandProcessor, ICliOutputCommandProces
 
 internal abstract class TodoProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
-    protected static readonly Dictionary<string, string> PriorityTones = new() { ["urgent"] = CliTones.Error, ["high"] = CliTones.Warning, ["medium"] = CliTones.Info, ["low"] = CliTones.Muted, ["none"] = CliTones.Muted };
+    protected static readonly Dictionary<string, string> PriorityTones = new() { ["urgent"] = QdTones.Error, ["high"] = QdTones.Warning, ["medium"] = QdTones.Info, ["low"] = QdTones.Muted, ["none"] = QdTones.Muted };
 
     /// <summary>The short forms the commands know: <c>-p KEY</c>, <c>-a @user</c>, <c>-l label</c>, <c>-d date</c>.</summary>
     protected static readonly Dictionary<string, string> ShortForms = new() { ["p"] = "project", ["a"] = "assignee", ["l"] = "label", ["d"] = "due" };
@@ -75,7 +75,7 @@ internal abstract class TodoProcessor : CliCommandProcessor, ICliOutputCommandPr
     protected IEnumerable<string> Names => [Command, .. Aliases ?? []];
 
     /// <summary>The caller of the terminal command being run: the signed-in user, or (a server without sign-in) the system.</summary>
-    private TasksCaller Caller => TasksCaller.Of(Services.GetService<IHttpContextAccessor>().GetCliPrincipal());
+    private TasksCaller Caller => TasksCaller.Of(Services.GetService<IHttpContextAccessor>().GetQdPrincipal());
 
     /// <summary>
     /// What the line says: parsed from the raw line (repeated and signed values survive), and for a caller that sent only structured <c>args</c> and <c>positionals</c>
@@ -86,7 +86,7 @@ internal abstract class TodoProcessor : CliCommandProcessor, ICliOutputCommandPr
         var words = TasksLine.WordsAfter(command.RawCommand, [.. Names]);
         if (words.Count > 0 || (command.Args.Count == 0 && (command.Positionals == null || command.Positionals.Count == 0))) return TasksLine.Parse(words, LineSpec);
         var parsed = new ParsedLine();
-        parsed.Positionals.AddRange(CliValueHelpers.GetPositionals(command));
+        parsed.Positionals.AddRange(QdValueHelpers.GetPositionals(command));
         foreach (var (key, raw) in command.Args)
         {
             var name = LineSpec.Short.TryGetValue(key, out var full) ? full : key;
@@ -167,7 +167,7 @@ internal abstract class TodoProcessor : CliCommandProcessor, ICliOutputCommandPr
     protected static object?[] TaskRow(JsonNode t) =>
         [Str(t["ref"]), Str(t["title"]), Str(t["status"]?["name"]), Str(t["priority"]), People(t["assignees"]), ((JsonArray)t["labels"]!).Select(l => Str(l?["name"])).ToArray(), t["dueAt"] is { } d ? Str(d) : null];
 
-    protected static List<CliColumn> TaskColumns() =>
+    protected static List<QdColumn> TaskColumns() =>
         [Col.Code("Ref"), Col.Text("Title"), Col.Text("Status"), Col.Status("Priority", PriorityTones), Col.Text("Assignees"), Col.Tags("Labels"), Col.DateTime("Due")];
 }
 
@@ -208,7 +208,7 @@ internal sealed class TodoList : TodoProcessor
         var size = double.TryParse(V("size"), out var s) && s > 0 ? (int)Math.Min(s, 100) : 20;
         var page = double.TryParse(V("page"), out var p) && p > 0 ? (int)p : 1;
         output.Table(items.Select(t => TaskRow(t!)).ToList(), TaskColumns(),
-            new CliTableOptions { Page = new CliPageRequest((page - 1) * size, size), Total = result["total"]!.GetValue<int>(), RowCommand = row => $"todo show {((object?[])row)[0]}" });
+            new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = result["total"]!.GetValue<int>(), RowCommand = row => $"todo show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -348,9 +348,9 @@ internal sealed class TodoShow : TodoProcessor
         {
             new("Project", Str(task["projectKey"])), new("Status", Str(task["status"]?["name"])), new("Priority", Str(task["priority"])), new("Assignees", People(task["assignees"])),
             new("Reporter", Str(task["reporter"]?["name"])), new("Labels", string.Join(", ", ((JsonArray)task["labels"]!).Select(l => Str(l?["name"])))),
-            new("Due", task["dueAt"] != null ? new CliTyped(Str(task["dueAt"]), CliColumnTypes.DateTime) : ""), new("Parent", Str(task["parentRef"])),
+            new("Due", task["dueAt"] != null ? new QdTyped(Str(task["dueAt"]), QdColumnTypes.DateTime) : ""), new("Parent", Str(task["parentRef"])),
             new("Subtasks", task["subtaskCount"]!.GetValue<int>().ToString()), new("Watching", task["watching"]?.GetValue<bool>() == true ? "yes" : "no"),
-            new("Created", new CliTyped(Str(task["createdAt"]), CliColumnTypes.DateTime)), new("Updated", new CliTyped(Str(task["updatedAt"]), CliColumnTypes.DateTime)),
+            new("Created", new QdTyped(Str(task["createdAt"]), QdColumnTypes.DateTime)), new("Updated", new QdTyped(Str(task["updatedAt"]), QdColumnTypes.DateTime)),
         });
         if (Str(task["description"]).Length > 0) output.Text(Str(task["description"]));
         var items = (JsonArray)comments["items"]!;
@@ -437,7 +437,7 @@ internal sealed class TodoBoard : TodoProcessor
             }
             output.Table(items.Select(t => (object?[])[Str(t!["ref"]), Str(t["title"]), Str(t["priority"]), People(t["assignees"]), t["dueAt"] is { } d ? Str(d) : null]).ToList(),
                 [Col.Code("Ref"), Col.Text("Title"), Col.Status("Priority", PriorityTones), Col.Text("Assignees"), Col.DateTime("Due")],
-                new CliTableOptions { Total = status["total"]!.GetValue<int>(), RowCommand = row => $"todo show {((object?[])row)[0]}" });
+                new QdTableOptions { Total = status["total"]!.GetValue<int>(), RowCommand = row => $"todo show {((object?[])row)[0]}" });
         }
         return 0;
     }
@@ -462,8 +462,8 @@ internal sealed class TodoProjects : TodoProcessor
         }
         output.Table(items.Select(p => (object?[])[Str(p!["key"]), Str(p["name"]), Str(p["role"]), p["openCount"]?.GetValue<int>() ?? 0, p["taskCount"]?.GetValue<int>() ?? 0,
                 p["private"]!.GetValue<bool>() ? "private" : "public", p["archived"]!.GetValue<bool>() ? "archived" : "active"]).ToList(),
-            [Col.Code("Key"), Col.Text("Name"), Col.Text("Role"), Col.Number("Open"), Col.Number("Tasks"), Col.Text("Visibility"), Col.Status("State", new() { ["active"] = CliTones.Success, ["archived"] = CliTones.Muted })],
-            new CliTableOptions { Total = result["total"]!.GetValue<int>(), RowCommand = row => $"todo board {((object?[])row)[0]}" });
+            [Col.Code("Key"), Col.Text("Name"), Col.Text("Role"), Col.Number("Open"), Col.Number("Tasks"), Col.Text("Visibility"), Col.Status("State", new() { ["active"] = QdTones.Success, ["archived"] = QdTones.Muted })],
+            new QdTableOptions { Total = result["total"]!.GetValue<int>(), RowCommand = row => $"todo board {((object?[])row)[0]}" });
         return 0;
     }
 }

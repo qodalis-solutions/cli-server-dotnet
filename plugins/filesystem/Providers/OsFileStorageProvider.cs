@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// File storage provider backed by the host operating system's filesystem.

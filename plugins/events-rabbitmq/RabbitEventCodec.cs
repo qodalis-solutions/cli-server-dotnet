@@ -1,16 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
-using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Server.Abstractions.Events;
 
-namespace Qodalis.Cli.Plugin.Events.RabbitMq;
+namespace Qodalis.Server.Plugin.Events.RabbitMq;
 
 /// <summary>Message headers and the signature of the RabbitMQ events transport (contract section 6, 3A.5).</summary>
 public static class RabbitEventCodec
 {
-    public const string SignatureHeader = "x-qcli-signature";
-    public const string AttemptsHeader = "x-qcli-attempts";
-    public const string ErrorHeader = "x-qcli-error";
-    public const string FailedAtHeader = "x-qcli-failed-at";
+    public const string SignatureHeader = "x-qd-signature";
+    public const string AttemptsHeader = "x-qd-attempts";
+    public const string ErrorHeader = "x-qd-error";
+    public const string FailedAtHeader = "x-qd-failed-at";
     public const string ContentType = "application/cloudevents+json";
 
     /// <summary>Hex HMAC-SHA256 of the body (lower case).</summary>
@@ -23,15 +23,15 @@ public static class RabbitEventCodec
         return CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body), Convert.FromHexString(signature));
     }
 
-    /// <summary>The CloudEvents 1.0 structured JSON of an event with the qcli extension attributes.</summary>
-    public static byte[] Encode(CliEvent e) => Encoding.UTF8.GetBytes(CliEventWire.ToCloudEvent(e).ToJsonString());
+    /// <summary>The CloudEvents 1.0 structured JSON of an event with the qd extension attributes.</summary>
+    public static byte[] Encode(QdEvent e) => Encoding.UTF8.GetBytes(QdEventWire.ToCloudEvent(e).ToJsonString());
 
     /// <summary>The event of a message body; null when it is not a CloudEvents document of ours.</summary>
-    public static CliEvent? Decode(ReadOnlySpan<byte> body)
+    public static QdEvent? Decode(ReadOnlySpan<byte> body)
     {
         try
         {
-            return CliEventWire.FromCloudEvent(System.Text.Json.Nodes.JsonNode.Parse(body));
+            return QdEventWire.FromCloudEvent(System.Text.Json.Nodes.JsonNode.Parse(body));
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException or FormatException or OverflowException)
         {

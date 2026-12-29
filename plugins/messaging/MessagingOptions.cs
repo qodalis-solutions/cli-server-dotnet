@@ -1,20 +1,20 @@
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>Who is calling: the signed-in user with their permissions, or (code, jobs, a server without sign-in) the system, which may do everything.</summary>
 public sealed record MessagingCaller(string? UserId, string? Name, bool SignedIn, Func<string, bool> Can)
 {
     public static MessagingCaller System { get; } = new(null, null, false, _ => true);
 
-    public static MessagingCaller Of(Qodalis.Cli.Security.CliPrincipal? principal) =>
+    public static MessagingCaller Of(Qodalis.Server.Security.QdPrincipal? principal) =>
         principal == null ? System : new MessagingCaller(principal.UserId, principal.UserName, true, principal.Can);
 }
 
 /// <summary>A default template a plugin registers in code (an admin override wins).</summary>
 public sealed record TemplateDefault(string Key, string Channel, string Text, string Language = "en", string? Subject = null, string? Html = null);
 
-/// <summary>What <see cref="ICliMessaging.SendAsync"/> takes (the <c>Message</c> of the spec).</summary>
+/// <summary>What <see cref="IQdMessaging.SendAsync"/> takes (the <c>Message</c> of the spec).</summary>
 public sealed class SendInput
 {
     public string? Channel { get; set; }
@@ -36,7 +36,7 @@ public sealed class SendInput
     public string? IdempotencyKey { get; set; }
     public string? Provider { get; set; }
 
-    /// <summary>Files to send along: up to 10, together up to <see cref="MessagingOptions.MaxAttachmentBytes"/>; the channel's provider must support them (<see cref="ICliMessaging.SupportsAttachments"/>).</summary>
+    /// <summary>Files to send along: up to 10, together up to <see cref="MessagingOptions.MaxAttachmentBytes"/>; the channel's provider must support them (<see cref="IQdMessaging.SupportsAttachments"/>).</summary>
     public List<AttachmentInput>? Attachments { get; set; }
 }
 
@@ -46,8 +46,8 @@ public sealed record SendResult(string Id, string Status, IReadOnlyList<string>?
     public IReadOnlyList<string> Ids { get; init; } = Ids ?? [Id];
 }
 
-/// <summary>The public face of the plugin for other plugins and the host (<c>services.GetRequiredService&lt;ICliMessaging&gt;()</c>).</summary>
-public interface ICliMessaging
+/// <summary>The public face of the plugin for other plugins and the host (<c>services.GetRequiredService&lt;IQdMessaging&gt;()</c>).</summary>
+public interface IQdMessaging
 {
     Task<SendResult> SendAsync(SendInput message, MessagingCaller? caller = null, CancellationToken ct = default);
 
@@ -58,7 +58,7 @@ public interface ICliMessaging
     void RegisterTemplate(TemplateDefault template);
 }
 
-/// <summary>The options of the messaging plugin (<c>cli.AddMessaging(m =&gt; m.PerRecipientPerHour = 50)</c>).</summary>
+/// <summary>The options of the messaging plugin (<c>qd.AddMessaging(m =&gt; m.PerRecipientPerHour = 50)</c>).</summary>
 public sealed class MessagingOptions
 {
     /// <summary>Messages per channel and address per hour (default 20; transactional <c>high</c> priority is exempt; 0 turns it off).</summary>
@@ -106,11 +106,11 @@ public sealed class MessagingOptions
     /// <summary>Maps a user id to addresses when a message has no <c>to</c> (the host's contact data).</summary>
     public Func<string, string, CancellationToken, Task<IReadOnlyList<string>>>? RecipientResolver { get; set; }
 
-    internal List<(ICliMessageProvider Provider, int Priority)> CodeProviders { get; } = [];
+    internal List<(IQdMessageProvider Provider, int Priority)> CodeProviders { get; } = [];
     internal List<TemplateDefault> Templates { get; } = [];
 
     /// <summary>Adds a provider made in code (read-only in the Console); <paramref name="priority"/> orders the failover (lower first).</summary>
-    public MessagingOptions AddProvider(ICliMessageProvider provider, int priority = 100)
+    public MessagingOptions AddProvider(IQdMessageProvider provider, int priority = 100)
     {
         CodeProviders.Add((provider, priority));
         return this;

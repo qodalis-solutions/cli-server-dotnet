@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
-/// <summary>The weather plugin's options (<c>cli.AddWeather(o =&gt; …)</c>).</summary>
+/// <summary>The weather plugin's options (<c>qd.AddWeather(o =&gt; …)</c>).</summary>
 public sealed class WeatherOptions
 {
     /// <summary>The place when a command or request names none, read every time (null or blank: London).</summary>

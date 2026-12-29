@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem.EfCore;
+namespace Qodalis.Server.Plugin.FileSystem.EfCore;
 
 /// <summary>
 /// Entity representing a file or directory stored in the database.

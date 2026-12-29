@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>One item of a feed, as read from RSS 2.0 or Atom 1.0.</summary>
 public sealed record ContentFeedItem(string? Title, string? Link, string? Summary, DateTimeOffset? Date, string? ImageUrl);
@@ -88,7 +88,7 @@ public sealed partial class ContentImporter : IDisposable
     /// (169.254/16, fe80::/10), carrier-grade NAT (100.64/10), unique local (fc00::/7), multicast or unspecified; an IPv4-mapped IPv6
     /// address is judged as its IPv4 address.
     /// </summary>
-    public static bool IsPublicAddress(IPAddress address) => Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress(address);
+    public static bool IsPublicAddress(IPAddress address) => Qodalis.Server.Security.QdAddressGuard.IsPublicAddress(address);
 
     private async Task CheckHostAsync(Uri uri, CancellationToken ct)
     {

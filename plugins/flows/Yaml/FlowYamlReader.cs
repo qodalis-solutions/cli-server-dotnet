@@ -1,11 +1,11 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
-using Pos = Qodalis.Cli.Definitions.YamlPos;
-using Entry = Qodalis.Cli.Definitions.YamlEntry;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
+using Pos = Qodalis.Server.Definitions.YamlPos;
+using Entry = Qodalis.Server.Definitions.YamlEntry;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Server.Plugin.Flows.Yaml;
 
 /// <summary>One problem of a text: <c>Line</c> and <c>Column</c> count from 1 from the start of the whole text.</summary>
 public sealed record FlowYamlError(int Line, int Column, string Code, string Message, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Field = null);

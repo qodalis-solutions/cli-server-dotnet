@@ -1,21 +1,21 @@
-# Qodalis.Cli.Plugin.DataExplorer.Mssql
+# Qodalis.Server.Plugin.DataExplorer.Mssql
 
-Microsoft SQL Server data explorer provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Enables querying SQL Server databases through the Data Explorer UI with full SQL support and automatic schema introspection.
+Microsoft SQL Server data explorer provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Enables querying SQL Server databases through the Data Explorer UI with full SQL support and automatic schema introspection.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.DataExplorer.Mssql
+dotnet add package Qodalis.Server.Plugin.DataExplorer.Mssql
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.DataExplorer.Mssql;
+using Qodalis.Server.Plugin.DataExplorer.Mssql;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddDataExplorerMssql(
+    qd.AddDataExplorerMssql(
         "Server=localhost;Database=MyDb;User Id=sa;Password=...;TrustServerCertificate=True",
         o =>
         {
@@ -88,12 +88,12 @@ The package declares an entry point (`MssqlPluginEntry`, plugin id `data-explore
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<MssqlPluginEntry>();
+qd.AddPlugin<MssqlPluginEntry>();
 ```
 
 It registers the source type `mssql` and a connection tester for `mssql` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
 `data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
-(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qd/data-explorer/admin/sources` is the same API (permission
 `data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 The one source the older settings of this plugin described (SQL Server) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code

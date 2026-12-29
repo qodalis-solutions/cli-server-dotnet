@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Plugin.Admin.Controllers;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Plugin.Admin.Controllers;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary><c>updates_list</c>: the update checker's last result (<c>check: true</c> checks first); <c>updates:read</c> or <c>plugins:install</c> on a protected server.</summary>
 internal sealed class UpdatesMcpToolProvider(IServiceProvider services) : IMcpToolProvider
@@ -27,7 +27,7 @@ internal sealed class UpdatesMcpToolProvider(IServiceProvider services) : IMcpTo
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, ctx, _) =>
                 {
-                    var options = ctx.Services.GetService<Qodalis.Cli.Security.CliServerOptions>();
+                    var options = ctx.Services.GetService<Qodalis.Server.Security.QdServerOptions>();
                     if (options?.RequireAuthentication == true && !UpdatesController.CanRead(ctx.Principal))
                         return McpToolResult.Error("forbidden: missing permission updates:read");
                     var result = McpSchema.GetBoolean(args, "check") == true ? await checker.CheckAsync() : await checker.CurrentAsync();

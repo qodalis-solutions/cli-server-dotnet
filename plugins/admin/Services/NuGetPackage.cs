@@ -5,17 +5,17 @@ using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>A dependency of a NuGet package (<c>&lt;dependency id version /&gt;</c> of its nuspec).</summary>
 public sealed record NuGetDependency(string Id, string? Range);
 
 /// <summary>What a server plugin's main assembly declares (read without loading it).</summary>
-public sealed record CliPluginAssemblyInfo(bool HasEntry, bool AutoInstall, string? AutoInstallReason);
+public sealed record QdPluginAssemblyInfo(bool HasEntry, bool AutoInstall, string? AutoInstallReason);
 
 /// <summary>
 /// Reading NuGet packages without NuGet: the nuspec (id, version, dependency groups), the <c>lib/&lt;tfm&gt;</c> folder
-/// this server can load, NuGet version ranges, and a plugin assembly's <c>[assembly: CliPlugin]</c>.
+/// this server can load, NuGet version ranges, and a plugin assembly's <c>[assembly: QdPlugin]</c>.
 /// </summary>
 public static partial class NuGetPackage
 {
@@ -228,11 +228,11 @@ public static partial class NuGetPackage
     }
 
     /// <summary>
-    /// Reads the plugin's assembly attributes without loading it: <c>[assembly: CliPlugin(...)]</c>, and
+    /// Reads the plugin's assembly attributes without loading it: <c>[assembly: QdPlugin(...)]</c>, and
     /// <c>[assembly: AssemblyMetadata("QodalisCliAutoInstall", "false")]</c> with <c>QodalisCliAutoInstallReason</c>.
     /// Throws <see cref="BadImageFormatException"/> when it is not an assembly.
     /// </summary>
-    public static CliPluginAssemblyInfo ReadPluginAssembly(Stream assembly)
+    public static QdPluginAssemblyInfo ReadPluginAssembly(Stream assembly)
     {
         using var pe = new PEReader(assembly, PEStreamOptions.LeaveOpen | PEStreamOptions.PrefetchEntireImage);
         if (!pe.HasMetadata) throw new BadImageFormatException("not a .NET assembly");
@@ -244,7 +244,7 @@ public static partial class NuGetPackage
         {
             var attribute = md.GetCustomAttribute(handle);
             var (ns, name) = AttributeType(md, attribute);
-            if (ns == "Qodalis.Cli.Plugins" && name == "CliPluginAttribute")
+            if (ns == "Qodalis.Server.Plugins" && name == "QdPluginAttribute")
             {
                 hasEntry = true;
             }
@@ -258,7 +258,7 @@ public static partial class NuGetPackage
                 else if (key == "QodalisCliAutoInstallReason") reason = value;
             }
         }
-        return new CliPluginAssemblyInfo(hasEntry, autoInstall ?? true, autoInstall == false ? reason : null);
+        return new QdPluginAssemblyInfo(hasEntry, autoInstall ?? true, autoInstall == false ? reason : null);
     }
 
     private static (string? Namespace, string? Name) AttributeType(MetadataReader md, CustomAttribute attribute)

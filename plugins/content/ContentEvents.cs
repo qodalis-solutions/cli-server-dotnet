@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Events;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Events;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The events the plugin publishes (its event catalog entries).</summary>
 internal static class ContentEvents
@@ -13,9 +13,9 @@ internal static class ContentEvents
     /// <summary>Published after every change, so every copy of the server drops its cached public answers.</summary>
     public const string Changed = "content:changed";
 
-    public static void Declare(CliEventCatalogBuilder e) => e
-        .Add(Changed, "Content changed (an article, category or comment): cached public answers are dropped", "Content", audience: CliEventAudienceSpec.Internal, triggers: false,
-            schema: CliEventPolicy.Fields("kind", "action", "slug"),
+    public static void Declare(QdEventCatalogBuilder e) => e
+        .Add(Changed, "Content changed (an article, category or comment): cached public answers are dropped", "Content", audience: QdEventAudienceSpec.Internal, triggers: false,
+            schema: QdEventPolicy.Fields("kind", "action", "slug"),
             sample: JsonNode.Parse("""{"kind":"article","action":"publish","slug":"hello"}""")!.AsObject());
 }
 

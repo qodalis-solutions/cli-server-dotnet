@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Qodalis.Cli.Appearance;
+using Qodalis.Server.Appearance;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Color scheme mode of the Qodalis Console.
@@ -99,7 +99,7 @@ public class AdminThemeColors
 }
 
 /// <summary>
-/// Color scheme of the Qodalis Console, served at <c>/qcli/admin/theme.json</c>
+/// Color scheme of the Qodalis Console, served at <c>/qd/admin/theme.json</c>
 /// and applied before the Console's first render. Tokens left unset keep the
 /// Console defaults.
 /// </summary>
@@ -112,8 +112,8 @@ public class AdminTheme
     /// <summary>Overrides for the light scheme.</summary>
     public AdminThemeColors Light { get; set; } = new();
 
-    /// <summary>True when <paramref name="value"/> is a color the Console accepts (<see cref="CliColor"/>).</summary>
-    public static bool IsColor(string? value) => CliColor.IsValid(value);
+    /// <summary>True when <paramref name="value"/> is a color the Console accepts (<see cref="QdColor"/>).</summary>
+    public static bool IsColor(string? value) => QdColor.IsValid(value);
 
     /// <summary>
     /// Validates the theme and returns the <c>theme.json</c> document:
@@ -133,7 +133,7 @@ public class AdminTheme
         };
     }
 
-    /// <summary>The validated theme as the JSON served at <c>/qcli/admin/theme.json</c>.</summary>
+    /// <summary>The validated theme as the JSON served at <c>/qd/admin/theme.json</c>.</summary>
     public string ToJson() => JsonSerializer.Serialize(ToDocument());
 
     private static Dictionary<string, string> Validate(AdminThemeColors? colors, string scheme)

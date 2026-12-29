@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Server.Plugin.Flows.Yaml;
 
 /// <summary>A flow as the writer takes it: the stored shape (the definition in canonical form).</summary>
 public sealed record FlowYamlInput(string Name, string Title, string? Description, bool? Enabled, JsonObject Definition);

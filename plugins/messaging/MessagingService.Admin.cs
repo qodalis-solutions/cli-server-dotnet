@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 public sealed partial class MessagingService
 {

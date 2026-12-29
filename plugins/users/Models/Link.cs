@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>Response body of <c>POST /link</c>.</summary>
 public class LinkCreated
@@ -37,7 +37,7 @@ public class LinkPoll
 /// <summary>An approved request, handed out once: <c>{ status: "approved", token, userName, expiresAt }</c>.</summary>
 public class LinkPollApproved : LinkPoll
 {
-    /// <summary>The API token (<c>qcli_pat_…</c>).</summary>
+    /// <summary>The API token (<c>qd_pat_…</c>).</summary>
     [JsonPropertyName("token")]
     public string Token { get; set; } = string.Empty;
 

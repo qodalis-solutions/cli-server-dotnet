@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
 /// EF Core entity representing a single job execution record stored in the database.

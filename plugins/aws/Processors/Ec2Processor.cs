@@ -1,12 +1,12 @@
 using Amazon.EC2;
 using Amazon.EC2.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "ec2 list" command to list all EC2 instances with key details.
@@ -118,7 +118,7 @@ internal class Ec2DescribeProcessor : CliCommandProcessor, ICliOutputCommandProc
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var instanceId = CliValueHelpers.GetPositionalText(command);
+        var instanceId = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(instanceId))
             return AwsOutput.Error(output, "Instance ID is required. Usage: ec2 describe <instance-id>");
@@ -139,31 +139,31 @@ internal class Ec2DescribeProcessor : CliCommandProcessor, ICliOutputCommandProc
                 ? string.Join(", ", inst.SecurityGroups.Select(sg => $"{sg.GroupId} ({sg.GroupName})"))
                 : "(none)";
 
-            output.Heading(name ?? inst.InstanceId ?? instanceId, icon: CliIcons.Server);
+            output.Heading(name ?? inst.InstanceId ?? instanceId, icon: QdIcons.Server);
             output.KeyValue(
             [
                 new KeyValuePair<string, object?>("Instance ID", inst.InstanceId ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Name", name ?? "(none)"),
-                new KeyValuePair<string, object?>("State", CliTyped.Status(state, AwsOutput.Ec2StateTones)),
+                new KeyValuePair<string, object?>("State", QdTyped.Status(state, AwsOutput.Ec2StateTones)),
                 new KeyValuePair<string, object?>("Type", inst.InstanceType?.Value ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Availability Zone", inst.Placement?.AvailabilityZone ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Public IP", inst.PublicIpAddress ?? "(none)"),
                 new KeyValuePair<string, object?>("Private IP", inst.PrivateIpAddress ?? "(none)"),
-                new KeyValuePair<string, object?>("Launch Time", CliTyped.DateTime(AwsOutput.Date(inst.LaunchTime))),
+                new KeyValuePair<string, object?>("Launch Time", QdTyped.DateTime(AwsOutput.Date(inst.LaunchTime))),
                 new KeyValuePair<string, object?>("Security Groups", sgList),
             ]);
 
             var id = inst.InstanceId ?? instanceId;
             if (state == "stopped")
             {
-                output.Actions([new CliAction { Label = "Start", Command = $"aws ec2 start {id}" }]);
+                output.Actions([new QdAction { Label = "Start", Command = $"aws ec2 start {id}" }]);
             }
             else if (state == "running")
             {
                 output.Actions(
                 [
-                    new CliAction { Label = "Stop", Command = $"aws ec2 stop {id}", Tone = CliTones.Error },
-                    new CliAction { Label = "Reboot", Command = $"aws ec2 reboot {id}" },
+                    new QdAction { Label = "Stop", Command = $"aws ec2 stop {id}", Tone = QdTones.Error },
+                    new QdAction { Label = "Reboot", Command = $"aws ec2 reboot {id}" },
                 ]);
             }
             return 0;
@@ -211,7 +211,7 @@ internal class Ec2StartProcessor : CliCommandProcessor, ICliOutputCommandProcess
     /// <summary>Output v2: a progress, then a success text. Not destructive: no confirm.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var instanceId = CliValueHelpers.GetPositionalText(command);
+        var instanceId = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(instanceId))
             return AwsOutput.Error(output, "Instance ID is required. Usage: ec2 start <instance-id>");
@@ -275,7 +275,7 @@ internal class Ec2StopProcessor : CliCommandProcessor, ICliOutputCommandProcesso
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var instanceId = CliValueHelpers.GetPositionalText(command);
+        var instanceId = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(instanceId))
             return AwsOutput.Error(output, "Instance ID is required. Usage: ec2 stop <instance-id>");
@@ -347,7 +347,7 @@ internal class Ec2RebootProcessor : CliCommandProcessor, ICliOutputCommandProces
     /// <summary>Output v2: <c>--dry-run</c> a warning; otherwise a progress and a success text. Not destructive: no confirm.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var instanceId = CliValueHelpers.GetPositionalText(command);
+        var instanceId = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(instanceId))
             return AwsOutput.Error(output, "Instance ID is required. Usage: ec2 reboot <instance-id>");

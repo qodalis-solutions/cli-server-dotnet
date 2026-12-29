@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>
 /// The tools for jobs defined at runtime: <c>jobs_definitions_list</c>, <c>_get</c>, <c>_schema</c>, <c>_check_yaml</c> (<c>jobs:read</c>), <c>_save</c> and <c>_delete</c>
@@ -20,7 +20,7 @@ public sealed class JobDefinitionsMcpToolProvider(IServiceProvider services) : I
     private static McpToolResult Result(JsonObject value, string? text = null) =>
         McpToolResult.Ok(text ?? value.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), value);
 
-    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, CliPrincipal, CancellationToken, Task<McpToolResult>> fn) =>
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, QdPrincipal, CancellationToken, Task<McpToolResult>> fn) =>
         async (args, context, ct) =>
         {
             try

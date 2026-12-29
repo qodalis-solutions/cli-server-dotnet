@@ -1,10 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>
 /// Starts the plugin's work: waits for the store, adds the reports other plugins ship, registers the schedule jobs, cleans up old runs
@@ -29,7 +29,7 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
         }
         catch (Exception ex)
         {
-            logger.LogError("reports: the store is not ready: {Message}: {Failure}", ex.Message, CliLogSafe.Failure(ex));
+            logger.LogError("reports: the store is not ready: {Message}: {Failure}", ex.Message, QdLogSafe.Failure(ex));
             return;
         }
         service.ResolveLinkSecret();
@@ -51,7 +51,7 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
             if (service.IsWorker && options.WorkPollMilliseconds > 0) _workLoop = Task.Run(() => WorkLoopAsync(_stop.Token));
         }
         if (!options.Background) return;
-        if (services.GetService<ICliEventBus>() is { } bus) _subscription = service.SubscribeSchedules(bus);
+        if (services.GetService<IQdEventBus>() is { } bus) _subscription = service.SubscribeSchedules(bus);
         _loop = Task.Run(() => LoopAsync(_stop.Token));
     }
 

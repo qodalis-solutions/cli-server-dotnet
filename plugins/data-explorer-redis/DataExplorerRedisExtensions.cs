@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
+namespace Qodalis.Server.Plugin.DataExplorer.Redis;
 
 /// <summary>
 /// Extension methods for registering the Redis data explorer provider with the CLI builder.
@@ -15,7 +15,7 @@ public static class DataExplorerRedisExtensions
     /// <param name="connectionString">The Redis connection string.</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerRedis(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerRedis(this QdBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new RedisDataExplorerProvider(connectionString), configure);
     }

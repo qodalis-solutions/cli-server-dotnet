@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The input of <see cref="ReportsChartData.Compute"/>: the columns (key, label, type), the rows, whether the dataset was cut.</summary>
 public sealed class ChartDataset

@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 
 
@@ -12,7 +12,7 @@ public sealed class AdminModule : CliModule
 {
     public override string Name => CliAdminCommandProcessor.ModuleName;
 
-    public override string Version { get; } = Qodalis.Cli.Models.CliInstalledPlugin.FromAssembly(typeof(AdminModule).Assembly).Version ?? "1.0.0";
+    public override string Version { get; } = Qodalis.Server.Models.QdInstalledPlugin.FromAssembly(typeof(AdminModule).Assembly).Version ?? "1.0.0";
 
     public override string Description => "Server administration from the terminal: status, command modules, WebSocket clients, logs";
 

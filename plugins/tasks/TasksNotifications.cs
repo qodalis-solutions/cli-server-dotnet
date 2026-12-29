@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Server.Abstractions.Notifications;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// What the plugin tells people (spec section 10), through the server's notifications service (the Console's bell). The rules are plain functions of what
@@ -97,7 +97,7 @@ public static class TasksNotifications
     /// The notification of one kind for one person. The key names the situation (kind, task, person and what happened: the version of the task, the comment,
     /// the due day), so telling the same thing twice changes nothing and each new event is a new notification. Texts are English.
     /// </summary>
-    public static CliNotificationInput Input(string kind, string userId, NotifyContent c, string token)
+    public static QdNotificationInput Input(string kind, string userId, NotifyContent c, string token)
     {
         var who = string.IsNullOrEmpty(c.ActorName) ? "Someone" : c.ActorName;
         var day = c.DueAt is { Length: >= 10 } ? c.DueAt[..10] : "";
@@ -110,7 +110,7 @@ public static class TasksNotifications
             "due" => ($"{c.Ref} is due tomorrow", c.TaskTitle),
             _ => ($"{c.Ref} is overdue", day.Length > 0 ? $"{c.TaskTitle} (was due {day})" : c.TaskTitle),
         };
-        return new CliNotificationInput
+        return new QdNotificationInput
         {
             Key = $"tasks.{kind}:{c.TaskId}:{userId}:{token}", Kind = $"tasks.{kind}", Severity = kind == "overdue" ? "warning" : "info",
             Title = Clip(title, 200), Message = Clip(message, 2000), Link = TaskLink(c.Ref), AudienceUsers = [userId],
@@ -130,7 +130,7 @@ public static class TasksNotifications
     }
 
     /// <summary>One notification for a person about several tasks of one request (a bulk change): "ann assigned you 12 tasks", with the first refs. The key names the request.</summary>
-    public static CliNotificationInput BulkInput(string kind, string userId, IReadOnlyList<NotifyTaskRef> tasks, string who, string requestId, string? statusName = null)
+    public static QdNotificationInput BulkInput(string kind, string userId, IReadOnlyList<NotifyTaskRef> tasks, string who, string requestId, string? statusName = null)
     {
         var n = tasks.Count;
         var title = kind switch
@@ -142,7 +142,7 @@ public static class TasksNotifications
             "due" => $"{Plural(n, "task is", "tasks are")} due tomorrow",
             _ => $"{Plural(n, "task is", "tasks are")} overdue",
         };
-        return new CliNotificationInput
+        return new QdNotificationInput
         {
             Key = $"tasks.{kind}:bulk:{userId}:{requestId}", Kind = $"tasks.{kind}", Severity = "info", Title = Clip(title, 200), Message = Clip(RefsText(tasks), 2000), Link = "/x/tasks",
             AudienceUsers = [userId],
@@ -156,7 +156,7 @@ public static class TasksNotifications
     public static string ReminderKey(string userId, string day) => $"{RemindersKeyPrefix}{userId}:{day}";
 
     /// <summary>The daily digest of one person: "2 tasks are due tomorrow, 1 is overdue", linking to My work.</summary>
-    public static CliNotificationInput ReminderDigestInput(string userId, string day, IReadOnlyList<NotifyTaskRef> due, IReadOnlyList<NotifyTaskRef> overdue)
+    public static QdNotificationInput ReminderDigestInput(string userId, string day, IReadOnlyList<NotifyTaskRef> due, IReadOnlyList<NotifyTaskRef> overdue)
     {
         var parts = new List<string>();
         if (due.Count > 0) parts.Add($"{Plural(due.Count, "task is", "tasks are")} due tomorrow");
@@ -164,7 +164,7 @@ public static class TasksNotifications
         var lines = new List<string>();
         if (overdue.Count > 0) lines.Add($"Overdue: {RefsText(overdue)}");
         if (due.Count > 0) lines.Add($"Due tomorrow: {RefsText(due)}");
-        return new CliNotificationInput
+        return new QdNotificationInput
         {
             Key = ReminderKey(userId, day), Kind = "tasks.reminders", Severity = overdue.Count > 0 ? "warning" : "info", Title = Clip(string.Join(", ", parts), 200),
             Message = Clip(string.Join(". ", lines), 2000), Link = "/x/tasks", AudienceUsers = [userId],
@@ -178,7 +178,7 @@ public static class TasksNotifications
 }
 
 /// <summary>Plans what <see cref="TasksNotifications.Plan"/> says for the people who can see the project when it is sent, and sends it, each notification in its own guard.</summary>
-public sealed class TasksNotifier(Func<ICliNotifications?> notifications, Func<Task<IReadOnlyList<DirectoryUser>>> users, Func<IReadOnlyDictionary<string, bool>> settings, ILogger? logger = null)
+public sealed class TasksNotifier(Func<IQdNotifications?> notifications, Func<Task<IReadOnlyList<DirectoryUser>>> users, Func<IReadOnlyDictionary<string, bool>> settings, ILogger? logger = null)
 {
     public bool Available => notifications() != null;
 
@@ -213,7 +213,7 @@ public sealed class TasksNotifier(Func<ICliNotifications?> notifications, Func<T
     }
 
     /// <summary>Sends one notification; a failure is logged and never stops the others. True when it was sent.</summary>
-    public bool Send(CliNotificationInput input)
+    public bool Send(QdNotificationInput input)
     {
         try
         {

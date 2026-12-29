@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary><c>ArticleSummary</c>: what a list of the admin API carries.</summary>
 public class ArticleSummaryDto

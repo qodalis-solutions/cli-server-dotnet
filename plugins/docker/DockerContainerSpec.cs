@@ -5,9 +5,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// Creating and editing containers (contract section 13), as cli-server-node's containers.ts: the ContainerSpec a person
+// Creating and editing containers (contract section 13), as server-node's containers.ts: the ContainerSpec a person
 // writes, its validation, the rules of the bindMounts and allowPrivileged settings, the mapping to the Engine API's
 // create body, the spec of an existing container (image defaults left out, secrets masked) and the comparison that tells
 // an edit the engine can do in place from one that recreates the container. Pure functions: the service does the engine calls.

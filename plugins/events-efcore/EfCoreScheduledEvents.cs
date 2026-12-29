@@ -1,10 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Plugin.Databases;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Plugin.Databases;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Events.EfCore;
+namespace Qodalis.Server.Plugin.Events.EfCore;
 
 /// <summary>
 /// The model of the delayed events alone: the table of <see cref="ScheduledEventEntity"/> and nothing else, for a database that only holds delayed events (the databases plugin's
@@ -33,15 +33,15 @@ public static class EfCoreScheduledEvents
     /// The scheduled events store in the database called <paramref name="name"/> of the databases plugin (null: its default SQL connection); null when the plugin or the database is missing (<paramref name="problem"/> says which).
     /// The table is created on first use.
     /// </summary>
-    public static ICliScheduledEventStore? ForDatabase(IServiceProvider services, string? name, out string? problem)
+    public static IQdScheduledEventStore? ForDatabase(IServiceProvider services, string? name, out string? problem)
     {
         problem = null;
-        if (services.GetService<CliDatabases>() is not { } databases) { problem = "the databases plugin is not installed"; return null; }
+        if (services.GetService<QdDatabases>() is not { } databases) { problem = "the databases plugin is not installed"; return null; }
         if (databases.Database(name) is not { } runner) { problem = name == null ? "there is no default SQL connection" : $"the databases plugin has no database named {name}"; return null; }
-        var tables = QcliEfTables.Resolve(new EfCoreEventTransportOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(new EfCoreEventTransportOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
         var builder = new DbContextOptionsBuilder<EventsDbContext>();
-        CliEfDialects.Use(builder, runner.Dialect, runner.ConnectionString);
-        builder.UseQcliTables(tables);
+        QdEfDialects.Use(builder, runner.Dialect, runner.ConnectionString);
+        builder.UseQdTables(tables);
         var gate = new SemaphoreSlim(1, 1);
         var ready = false;
         async Task EnsureAsync(EventsDbContext db, CancellationToken ct)
@@ -51,7 +51,7 @@ public static class EfCoreScheduledEvents
             try
             {
                 if (ready) return;
-                await QcliEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
+                await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
                 ready = true;
             }
             finally

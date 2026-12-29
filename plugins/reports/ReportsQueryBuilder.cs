@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>A compiled builder query: SQL text and named parameters (<c>p0</c>, <c>p1</c>, ..., without the <c>@</c>) in the order they were bound.</summary>
 public sealed class CompiledQuery

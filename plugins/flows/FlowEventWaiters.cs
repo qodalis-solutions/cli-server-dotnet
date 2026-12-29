@@ -1,12 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// <c>control.waitForEvent</c> (contract sections 7d and 8): a wait is a row of the flows store (<c>FlowEventWaits</c>), written when the step parks, so any copy of the server
@@ -21,19 +21,19 @@ public sealed class FlowEventWaiters : IAsyncDisposable
 
     private readonly Func<FlowsService> _service;
     private readonly IFlowsStore _store;
-    private readonly ICliEventBus _bus;
+    private readonly IQdEventBus _bus;
     private readonly TimeProvider _time;
     private readonly ILogger? _logger;
-    private readonly Func<ICliEventCatalog?>? _catalog;
-    private readonly Action<string, CliEventSubscriberOutcome>? _count;
+    private readonly Func<IQdEventCatalog?>? _catalog;
+    private readonly Action<string, QdEventSubscriberOutcome>? _count;
     private readonly Func<FlowStepRegistry?>? _registry;
     private readonly CancellationTokenSource _cts = new();
     private IDisposable? _subscription;
     private int _running;
     private bool _disposed;
 
-    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<ICliEventCatalog?>? catalog = null,
-        Action<string, CliEventSubscriberOutcome>? count = null, Func<FlowStepRegistry?>? registry = null)
+    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, IQdEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<IQdEventCatalog?>? catalog = null,
+        Action<string, QdEventSubscriberOutcome>? count = null, Func<FlowStepRegistry?>? registry = null)
     {
         _registry = registry;
         _service = service;
@@ -46,7 +46,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     }
 
     /// <summary>Tells the subscribers service what an event did to the flow of a run (one store read, only when something listens); counting never fails a delivery.</summary>
-    private async Task CountRunAsync(string runId, CliEventSubscriberOutcome outcome)
+    private async Task CountRunAsync(string runId, QdEventSubscriberOutcome outcome)
     {
         if (_count == null) return;
         try
@@ -161,11 +161,11 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     public Task StartAsync(CancellationToken ct = default)
     {
         if (_disposed) return Task.CompletedTask;
-        _subscription = _bus.ForSource("flows").SubscribeBatch("*", OnEventsAsync, CliEventGroupDeclarations.Apply(Group, new CliEventSubscribeOptions { Group = Group, MaxBatch = 200 }));
+        _subscription = _bus.ForSource("flows").SubscribeBatch("*", OnEventsAsync, QdEventGroupDeclarations.Apply(Group, new QdEventSubscribeOptions { Group = Group, MaxBatch = 200 }));
         return Task.CompletedTask;
     }
 
-    private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
+    private async Task OnEventsAsync(IReadOnlyList<QdEvent> events, CancellationToken ct)
     {
         // A handler that is stopping throws, so the group delivers the batch again; returning would acknowledge events nobody acted on
         if (_disposed) throw new OperationCanceledException("the flow waits are stopping");
@@ -195,7 +195,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                 foreach (var e in events.Where(e => e.Type == wait.Type))
                 {
                     // What the run may read is checked now, from what it held when it parked
-                    if (CliEventPolicy.CheckTrigger(catalog?.Find(e.Type), p => CliPermissionMatcher.HasPermission(permissions, p)) != null) continue;
+                    if (QdEventPolicy.CheckTrigger(catalog?.Find(e.Type), p => QdPermissionMatcher.HasPermission(permissions, p)) != null) continue;
                     var json = Describe(e);
                     if (!Matches(info, json, e, _service().Expressions)) continue;
                     var result = new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() });
@@ -227,7 +227,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                             // The row stays and the delivery fails, so the event comes again
                             _logger?.LogWarning("flows: judging {Type} for run {Run}: {Message}", e.Type, wait.RunId, ex.Message);
                             failure ??= ex;
-                            await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Failed);
+                            await CountRunAsync(wait.RunId, QdEventSubscriberOutcome.Failed);
                             continue;
                         }
                         if (judged == null) continue;
@@ -244,7 +244,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                                 if (other.RunId == wait.RunId && other.StepId == wait.StepId && other.TokenId == wait.TokenId) done.Add(other.Id);
                             left[$"{wait.RunId}:{wait.StepId}:{wait.TokenId}"] = wait;
                         }
-                        await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Resumed);
+                        await CountRunAsync(wait.RunId, QdEventSubscriberOutcome.Resumed);
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                     {
@@ -262,7 +262,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                         // The group delivers the batch again: the waits already answered are gone, so a repeat signals nobody twice
                         _logger?.LogWarning("flows: delivering {Type} to run {Run}: {Message}", e.Type, wait.RunId, ex.Message);
                         failure ??= ex;
-                        await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Failed);
+                        await CountRunAsync(wait.RunId, QdEventSubscriberOutcome.Failed);
                     }
                     break;
                 }
@@ -277,7 +277,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         }
     }
 
-    private static bool Matches(JsonObject? info, JsonObject json, CliEvent e, FlowExpressionCache cache)
+    private static bool Matches(JsonObject? info, JsonObject json, QdEvent e, FlowExpressionCache cache)
     {
         if (info?["match"] is JsonObject match && match.Count > 0 && !MatchEntries(match).All(m => SameValue(ValueAt(json, m.Path), m.Value, Exists(json, m.Path)))) return false;
         if (info != null && FlowExpression.IsString(info["filter"], out var filter) && filter.Trim().Length > 0)
@@ -296,7 +296,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     }
 
     /// <summary><c>{ type, id, data, timestamp, source }</c>.</summary>
-    private static JsonObject Describe(CliEvent e)
+    private static JsonObject Describe(QdEvent e)
     {
         var data = JsonSerializer.SerializeToNode(e.Data, new JsonSerializerOptions(JsonSerializerDefaults.Web)) as JsonObject ?? new JsonObject();
         return new JsonObject { ["type"] = e.Type, ["id"] = e.Id, ["data"] = data, ["timestamp"] = FlowTriggers.EventTime(e.Timestamp), ["source"] = e.Source };

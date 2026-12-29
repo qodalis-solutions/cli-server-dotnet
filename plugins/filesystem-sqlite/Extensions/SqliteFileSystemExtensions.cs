@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem.Sqlite;
+namespace Qodalis.Server.Plugin.FileSystem.Sqlite;
 
 /// <summary>
 /// Extension methods for configuring the SQLite file storage provider on <see cref="FileSystemOptions"/>.

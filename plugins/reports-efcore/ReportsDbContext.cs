@@ -1,42 +1,42 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Reports.EfCore;
+namespace Qodalis.Server.Plugin.Reports.EfCore;
 
 /// <summary>The reports plugin's own EF Core context (<c>AddReportsEfCore(o =&gt; o.UseNpgsql(...))</c>).</summary>
 public class ReportsDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public ReportsDbContext(DbContextOptions<ReportsDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQcliReports(_tables.Table, _tables.Schema);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQdReports(_tables.Table, _tables.Schema);
 }
 
 /// <summary>The reports tables as part of another model: a host such as RateBell maps them into its own <c>DbContext</c> and creates them in its own EF migrations.</summary>
 public static class ReportsModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, … with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdReports</c>, <c>QdReportRuns</c>, … with the default prefix).</summary>
     public const string Reports = "Reports", Runs = "ReportRuns", Schedules = "ReportSchedules", Favorites = "ReportFavorites", Workers = "ReportWorkers", Settings = "ReportSettings";
 
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [Reports, Runs, Schedules, Favorites, Workers, Settings];
 
     /// <summary>
-    /// Adds the reports tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, <c>QcliReportSchedules</c>, <c>QcliReportFavorites</c>, <c>QcliReportWorkers</c> unless
+    /// Adds the reports tables (<c>QdReports</c>, <c>QdReportRuns</c>, <c>QdReportSchedules</c>, <c>QdReportFavorites</c>, <c>QdReportWorkers</c> unless
     /// <paramref name="table"/> names them) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the
     /// store the same names (<c>AddReportsEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
-    /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
+    /// <param name="table">Base name → table name (default <c>Qd</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
-    public static ModelBuilder ApplyQcliReports(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
+    public static ModelBuilder ApplyQdReports(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
 
         modelBuilder.Entity<ReportEntity>(e =>
         {

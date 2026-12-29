@@ -1,28 +1,28 @@
-using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Audit;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Plugin.Users.Extensions;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
-/// <see cref="ICliAuthBridge"/> backed by the users plugin, so other plugins (e.g. the admin
+/// <see cref="IQdAuthBridge"/> backed by the users plugin, so other plugins (e.g. the admin
 /// Console) authenticate through users, sessions, lockout and audit.
 /// </summary>
 public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IExternalAuthAdapter? adapter = null,
-    IServiceProvider? services = null) : ICliAuthBridge
+    IServiceProvider? services = null) : IQdAuthBridge
 {
-    public async Task<CliAuthLogin> LoginAsync(HttpContext context, string username, string password)
+    public async Task<QdAuthLogin> LoginAsync(HttpContext context, string username, string password)
     {
         if (adapter != null)
-            throw new CliAuthException(501, "Authentication is managed by the host application");
+            throw new QdAuthException(501, "Authentication is managed by the host application");
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
-            throw new CliAuthException(400, "username and password are required");
+            throw new QdAuthException(400, "username and password are required");
         if (username.Length > UsersValidation.MaxEmailLength || password.Length > auth.Options.MaxPasswordLength)
-            throw new CliAuthException(400, "username or password is too long");
+            throw new QdAuthException(400, "username or password is too long");
 
         try
         {
@@ -33,29 +33,29 @@ public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IEx
                 UserAgent = UsersValidation.Sanitize(context.Request.Headers.UserAgent.FirstOrDefault(), 512),
             };
             var result = await auth.LoginAsync(username, password, metadata);
-            var principal = new CliPrincipal(result.Session.User.Id, result.Session.User.Name,
+            var principal = new QdPrincipal(result.Session.User.Id, result.Session.User.Name,
                 result.Session.Permissions, result.Session.Id);
-            return new CliAuthLogin(result.Token, principal, auth.SessionTimeoutMs / 1000);
+            return new QdAuthLogin(result.Token, principal, auth.SessionTimeoutMs / 1000);
         }
         catch (UsersApiException ex)
         {
-            throw new CliAuthException(ex.StatusCode, ex.Message);
+            throw new QdAuthException(ex.StatusCode, ex.Message);
         }
     }
 
     // Only a protected server applies the rule
     public string? ServerAccessPermission => auth.Options.ProtectServer && auth.Options.ServerAccessPermission is { Length: > 0 } p ? p : null;
 
-    public async Task<CliPrincipal?> AuthenticateAsync(HttpContext context)
+    public async Task<QdPrincipal?> AuthenticateAsync(HttpContext context)
     {
         var existing = context.GetUsersAuth();
         if (existing != null)
         {
             if (existing.IsHostToken)
-                throw new CliAuthException(403, AuthService.HostTokensCannotUseCliRoutesMessage);
+                throw new QdAuthException(403, AuthService.HostTokensCannotUseQdRoutesMessage);
             if (existing.User.MustChangePassword)
-                throw new CliAuthException(403, AuthService.PasswordChangeRequiredMessage);
-            return existing.ToCliPrincipal();
+                throw new QdAuthException(403, AuthService.PasswordChangeRequiredMessage);
+            return existing.ToQdPrincipal();
         }
 
         try
@@ -63,10 +63,10 @@ public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IEx
             var ctx = await auth.AuthenticateRequestAsync(context, adapter);
             if (ctx == null) return null;
             if (ctx.IsHostToken)
-                throw new CliAuthException(403, AuthService.HostTokensCannotUseCliRoutesMessage);
+                throw new QdAuthException(403, AuthService.HostTokensCannotUseQdRoutesMessage);
             if (ctx.User.MustChangePassword)
-                throw new CliAuthException(403, AuthService.PasswordChangeRequiredMessage);
-            return ctx.ToCliPrincipal();
+                throw new QdAuthException(403, AuthService.PasswordChangeRequiredMessage);
+            return ctx.ToQdPrincipal();
         }
         catch (UsersApiException)
         {
@@ -83,12 +83,12 @@ public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IEx
     /// accepted (the shell upgrade, or the ticket request): no user, another user or an exception
     /// ends the session. Adapter principals without a recorded request cannot be re-validated (null).
     /// </summary>
-    public async Task<CliPrincipal?> RevalidateAsync(CliPrincipal principal, bool touch)
+    public async Task<QdPrincipal?> RevalidateAsync(QdPrincipal principal, bool touch)
     {
         if (principal.TokenId != null)
         {
             var token = await auth.RevalidateApiTokenAsync(principal.TokenId, principal.UserId);
-            return token == null || token.IsHostToken || token.User.MustChangePassword ? null : token.ToCliPrincipal();
+            return token == null || token.IsHostToken || token.User.MustChangePassword ? null : token.ToQdPrincipal();
         }
         if (principal.SessionId == null) return null;
         if (principal.SessionId.StartsWith("external-", StringComparison.Ordinal))
@@ -98,18 +98,18 @@ public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IEx
             var stopping = services?.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default;
             var external = await auth.RevalidateExternalAsync(principal, adapter, scope?.ServiceProvider, stopping);
             if (external?.ExternalRequest == null) return null;
-            var current = external.ToCliPrincipal();
+            var current = external.ToQdPrincipal();
             auth.BindExternalRequest(current, external.ExternalRequest);
             return current;
         }
         var ctx = await auth.RevalidateSessionAsync(principal.SessionId, touch);
-        return ctx?.ToCliPrincipal();
+        return ctx?.ToQdPrincipal();
     }
 
     /// <summary>Records <c>shell_opened</c> / <c>shell_closed</c> (never the command text or stdin).</summary>
-    public Task AuditShellAsync(CliShellAuditEvent e) =>
+    public Task AuditShellAsync(QdShellAuditEvent e) =>
         auth.AuditAsync(e.Event, e.Principal.UserName,
-            e.Event == CliShellAuditEvent.Opened ? "shell opened" : "shell closed",
+            e.Event == QdShellAuditEvent.Opened ? "shell opened" : "shell closed",
             actor: e.Principal.UserName,
             metadata: new AuditMetadata
             {

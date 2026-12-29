@@ -1,6 +1,6 @@
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Stores;
+namespace Qodalis.Server.Plugin.Users.Stores;
 
 /// <summary>
 /// Storage interface for user records. Validation (duplicates, protections,

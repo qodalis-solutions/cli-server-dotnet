@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Mcp;
+using Qodalis.Server.Mcp;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
 /// The messaging MCP tools: <c>messaging_send</c> (<c>messaging:send</c>; it changes data, so no read-only hint) and the read-only

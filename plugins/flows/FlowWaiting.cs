@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>Why a queued or waiting run stands still (contract 23.1).</summary>
 public sealed record FlowWaitingFor

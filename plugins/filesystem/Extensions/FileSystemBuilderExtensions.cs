@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// Extension methods for configuring built-in file storage providers on <see cref="FileSystemOptions"/>.

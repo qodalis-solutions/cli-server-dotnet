@@ -2,17 +2,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Messaging.EfCore;
+namespace Qodalis.Server.Plugin.Messaging.EfCore;
 
 /// <summary>Options of the EF Core messaging store (<c>AddMessagingEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreMessagingStoreOptions : QcliTableNameOptions
+public sealed class EfCoreMessagingStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the messaging tables on first use when they do not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddMessagingEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQcliMessaging()</c>).
+    /// (<c>AddMessagingEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQdMessaging()</c>).
     /// </summary>
     public bool? EnsureCreated { get; set; }
 }
@@ -20,7 +20,7 @@ public sealed class EfCoreMessagingStoreOptions : QcliTableNameOptions
 /// <summary>
 /// <see cref="IMessagingStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the plugin's
 /// <see cref="MessagingDbContext"/>, or a host's <c>DbContext</c> whose model has the messaging entities
-/// (<see cref="MessagingModelBuilderExtensions.ApplyQcliMessaging"/>). Rows are read without tracking; a claim is one
+/// (<see cref="MessagingModelBuilderExtensions.ApplyQdMessaging"/>). Rows are read without tracking; a claim is one
 /// <c>UPDATE … WHERE Status = 'queued'</c>.
 /// </summary>
 public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TContext : DbContext
@@ -66,7 +66,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
                     // tables of an earlier release lack the attachments column (new tables have it)
                     await EnsureAttachmentColumnsAsync(lease.Db, ct);
                     _initialized = true;
@@ -89,7 +89,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
     internal static async Task EnsureAttachmentColumnsAsync(DbContext db, CancellationToken ct)
     {
         foreach (var entity in new[] { typeof(MessageEntity), typeof(MessageCaptureEntity) })
-            if (db.Model.FindEntityType(entity)?.GetTableName() is { } table) await QcliEfStoreSchema.EnsureColumnsAsync(db, table, ["Attachments"], ct);
+            if (db.Model.FindEntityType(entity)?.GetTableName() is { } table) await QdEfStoreSchema.EnsureColumnsAsync(db, table, ["Attachments"], ct);
     }
 
     private static DateTime? Db(DateTimeOffset? value) => value?.UtcDateTime;
@@ -169,7 +169,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
             await l.Db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
-        catch (DbUpdateException ex) when (messages.Any(m => m.Message.IdempotencyKey != null) && QcliEfStoreSchema.IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (messages.Any(m => m.Message.IdempotencyKey != null) && QdEfStoreSchema.IsUniqueViolation(ex))
         {
             throw new DuplicateIdempotencyKeyException(messages.First(m => m.Message.IdempotencyKey != null).Message.IdempotencyKey!);
         }

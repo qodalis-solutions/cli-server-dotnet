@@ -1,11 +1,11 @@
 using Amazon.SimpleNotificationService;
 using Amazon.SimpleNotificationService.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "sns topics" command to list all SNS topics.
@@ -106,7 +106,7 @@ internal class SnsPublishProcessor : CliCommandProcessor, ICliOutputCommandProce
     /// <summary>Output v2: a progress, then a success text with the MessageId. Not destructive: no confirm.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var topicArn = CliValueHelpers.GetPositionalText(command);
+        var topicArn = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(topicArn))
             return AwsOutput.Error(output, "Topic ARN is required. Usage: sns publish <topic-arn> --message <message>");
@@ -163,7 +163,7 @@ internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliOutputComman
     /// <summary>Output v2: a progress, then a table Subscription ARN (code), Protocol, Endpoint, Topic ARN (code).</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var topicArn = CliValueHelpers.GetPositionalText(command);
+        var topicArn = QdValueHelpers.GetPositionalText(command);
 
         try
         {

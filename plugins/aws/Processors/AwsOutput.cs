@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Insights;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Insights;
+using Qodalis.Server.Models;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Shared helpers of the aws commands on output v2 (<see cref="ICliOutputCommandProcessor.HandleOutputAsync"/>),
@@ -155,7 +155,7 @@ internal static class AwsOutput
     /// joined with tabs (or a list), otherwise the typed table (row commands by row index).
     /// </summary>
     public static int WriteList(ICliOutput output, CliProcessCommand command, object raw, IReadOnlyList<object?[]> rows,
-        IReadOnlyList<CliColumn> columns, IReadOnlyList<string?>? rowCommands = null,
+        IReadOnlyList<QdColumn> columns, IReadOnlyList<string?>? rowCommands = null,
         IEnumerable<string[]>? textRows = null, IEnumerable<string>? textItems = null)
     {
         var format = Format(command);
@@ -173,12 +173,12 @@ internal static class AwsOutput
         }
         else
         {
-            CliTableOptions? options = null;
+            QdTableOptions? options = null;
             if (rowCommands != null)
             {
                 var byRow = new Dictionary<object, string?>(ReferenceEqualityComparer.Instance);
                 for (var i = 0; i < rows.Count; i++) byRow[rows[i]] = i < rowCommands.Count ? rowCommands[i] : null;
-                options = new CliTableOptions { RowCommand = row => byRow.TryGetValue(row, out var c) ? c : null };
+                options = new QdTableOptions { RowCommand = row => byRow.TryGetValue(row, out var c) ? c : null };
             }
             output.Table(rows, columns, options);
         }
@@ -192,7 +192,7 @@ internal static class AwsOutput
     public static Task<int> WriteSubCommands(ICliOutput output, string path, string description, IEnumerable<ICliCommandProcessor>? processors)
     {
         var list = (processors ?? []).ToList();
-        output.Heading(description, icon: CliIcons.Server);
+        output.Heading(description, icon: QdIcons.Server);
         var rows = list.Select(p => new object?[] { p.Command, p.Description ?? string.Empty }).ToList();
         var commands = list.Select(p => p.ValueRequired == true ? null : $"{path} {p.Command}").ToList();
         WriteList(output, new CliProcessCommand(), list, rows, [Col.Code("Command"), Col.Text("Description")], commands);
@@ -222,62 +222,62 @@ internal static class AwsOutput
     /// <summary>EC2 instance states: running success; pending, stopping, shutting-down warning; stopped muted; terminated error.</summary>
     public static readonly Dictionary<string, string> Ec2StateTones = new()
     {
-        ["running"] = CliTones.Success,
-        ["pending"] = CliTones.Warning,
-        ["stopping"] = CliTones.Warning,
-        ["shutting-down"] = CliTones.Warning,
-        ["stopped"] = CliTones.Muted,
-        ["terminated"] = CliTones.Error,
+        ["running"] = QdTones.Success,
+        ["pending"] = QdTones.Warning,
+        ["stopping"] = QdTones.Warning,
+        ["shutting-down"] = QdTones.Warning,
+        ["stopped"] = QdTones.Muted,
+        ["terminated"] = QdTones.Error,
     };
 
     /// <summary>ECS cluster statuses: ACTIVE success; PROVISIONING, DEPROVISIONING warning; FAILED error; INACTIVE muted.</summary>
     public static readonly Dictionary<string, string> EcsClusterTones = new()
     {
-        ["ACTIVE"] = CliTones.Success,
-        ["PROVISIONING"] = CliTones.Warning,
-        ["DEPROVISIONING"] = CliTones.Warning,
-        ["FAILED"] = CliTones.Error,
-        ["INACTIVE"] = CliTones.Muted,
+        ["ACTIVE"] = QdTones.Success,
+        ["PROVISIONING"] = QdTones.Warning,
+        ["DEPROVISIONING"] = QdTones.Warning,
+        ["FAILED"] = QdTones.Error,
+        ["INACTIVE"] = QdTones.Muted,
     };
 
     /// <summary>ECS service statuses: ACTIVE success; DRAINING warning; INACTIVE muted.</summary>
     public static readonly Dictionary<string, string> EcsServiceTones = new()
     {
-        ["ACTIVE"] = CliTones.Success,
-        ["DRAINING"] = CliTones.Warning,
-        ["INACTIVE"] = CliTones.Muted,
+        ["ACTIVE"] = QdTones.Success,
+        ["DRAINING"] = QdTones.Warning,
+        ["INACTIVE"] = QdTones.Muted,
     };
 
     /// <summary>ECS task statuses: RUNNING success; the transitions warning; STOPPED muted.</summary>
     public static readonly Dictionary<string, string> EcsTaskTones = new()
     {
-        ["RUNNING"] = CliTones.Success,
-        ["PROVISIONING"] = CliTones.Warning,
-        ["PENDING"] = CliTones.Warning,
-        ["ACTIVATING"] = CliTones.Warning,
-        ["DEACTIVATING"] = CliTones.Warning,
-        ["STOPPING"] = CliTones.Warning,
-        ["DEPROVISIONING"] = CliTones.Warning,
-        ["STOPPED"] = CliTones.Muted,
+        ["RUNNING"] = QdTones.Success,
+        ["PROVISIONING"] = QdTones.Warning,
+        ["PENDING"] = QdTones.Warning,
+        ["ACTIVATING"] = QdTones.Warning,
+        ["DEACTIVATING"] = QdTones.Warning,
+        ["STOPPING"] = QdTones.Warning,
+        ["DEPROVISIONING"] = QdTones.Warning,
+        ["STOPPED"] = QdTones.Muted,
     };
 
     /// <summary>CloudWatch alarm states: OK success; ALARM error; INSUFFICIENT_DATA muted.</summary>
     public static readonly Dictionary<string, string> AlarmStateTones = new()
     {
-        ["OK"] = CliTones.Success,
-        ["ALARM"] = CliTones.Error,
-        ["INSUFFICIENT_DATA"] = CliTones.Muted,
+        ["OK"] = QdTones.Success,
+        ["ALARM"] = QdTones.Error,
+        ["INSUFFICIENT_DATA"] = QdTones.Muted,
     };
 
     /// <summary>DynamoDB table statuses: ACTIVE success; CREATING, UPDATING, DELETING, ARCHIVING warning; INACCESSIBLE_ENCRYPTION_CREDENTIALS error; ARCHIVED muted.</summary>
     public static readonly Dictionary<string, string> DynamoDbTableTones = new()
     {
-        ["ACTIVE"] = CliTones.Success,
-        ["CREATING"] = CliTones.Warning,
-        ["UPDATING"] = CliTones.Warning,
-        ["DELETING"] = CliTones.Warning,
-        ["ARCHIVING"] = CliTones.Warning,
-        ["INACCESSIBLE_ENCRYPTION_CREDENTIALS"] = CliTones.Error,
-        ["ARCHIVED"] = CliTones.Muted,
+        ["ACTIVE"] = QdTones.Success,
+        ["CREATING"] = QdTones.Warning,
+        ["UPDATING"] = QdTones.Warning,
+        ["DELETING"] = QdTones.Warning,
+        ["ARCHIVING"] = QdTones.Warning,
+        ["INACCESSIBLE_ENCRYPTION_CREDENTIALS"] = QdTones.Error,
+        ["ARCHIVED"] = QdTones.Muted,
     };
 }

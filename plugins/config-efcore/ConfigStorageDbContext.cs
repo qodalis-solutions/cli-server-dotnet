@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Config.EfCore;
+namespace Qodalis.Server.Plugin.Config.EfCore;
 
 /// <summary>A row of the config table: one provider section, its values as JSON and its version.</summary>
 public class ConfigSectionEntity
@@ -18,14 +18,14 @@ public class ConfigSectionEntity
     public DateTime UpdatedAt { get; set; }
 }
 
-/// <summary>Entity Framework Core context of <see cref="EfCoreConfigStore"/> (table <c>QcliConfig</c>).</summary>
+/// <summary>Entity Framework Core context of <see cref="EfCoreConfigStore"/> (table <c>QdConfig</c>).</summary>
 public class ConfigStorageDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public ConfigStorageDbContext(DbContextOptions<ConfigStorageDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     internal DbSet<ConfigSectionEntity> Sections { get; set; } = null!;
@@ -39,11 +39,11 @@ public class ConfigStorageDbContext : DbContext
 /// <summary>The config table's model, for a host whose own migrations create it.</summary>
 public static class ConfigStorageModelBuilderExtensions
 {
-    /// <summary>The table's base name: <c>QcliConfig</c> with the default prefix.</summary>
+    /// <summary>The table's base name: <c>QdConfig</c> with the default prefix.</summary>
     public const string TableBaseName = "Config";
 
-    /// <summary>Adds the config table (<c>QcliConfig</c>: <c>Provider</c>, <c>Section</c>, <c>Version</c>, <c>Data</c>, <c>UpdatedAt</c>).</summary>
-    public static ModelBuilder ApplyConfigStorageModel(this ModelBuilder modelBuilder, string table = "Qcli" + TableBaseName, string? schema = null)
+    /// <summary>Adds the config table (<c>QdConfig</c>: <c>Provider</c>, <c>Section</c>, <c>Version</c>, <c>Data</c>, <c>UpdatedAt</c>).</summary>
+    public static ModelBuilder ApplyConfigStorageModel(this ModelBuilder modelBuilder, string table = "Qd" + TableBaseName, string? schema = null)
     {
         modelBuilder.Entity<ConfigSectionEntity>(entity =>
         {

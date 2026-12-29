@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Users.EfCore;
+namespace Qodalis.Server.Plugin.Users.EfCore;
 
-/// <summary>A row of the <c>QcliIdentities</c> table: a user's account at a sign-in provider (identity plugin).</summary>
+/// <summary>A row of the <c>QdIdentities</c> table: a user's account at a sign-in provider (identity plugin).</summary>
 public class IdentityEntity
 {
     /// <summary>The link's id.</summary>

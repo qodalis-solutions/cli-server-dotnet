@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The guards other plugins register (<see cref="IFlowGuards"/> in the container). Guards ask questions flows cannot answer: may this caller read what the runs of a flow hold, may
@@ -14,10 +14,10 @@ public sealed class FlowGuardSet(Func<IEnumerable<IFlowGuards>> source, ILogger?
     /// <summary>What a hidden answer holds in place of data.</summary>
     public const string Hidden = "[hidden]";
 
-    private static bool IsSystem(CliPrincipal caller) => string.IsNullOrEmpty(caller.UserId) || caller.UserId == "system";
+    private static bool IsSystem(QdPrincipal caller) => string.IsNullOrEmpty(caller.UserId) || caller.UserId == "system";
 
     /// <summary>True when some guard says the caller may not read the data of the flow's runs. A guard that throws says no.</summary>
-    public async Task<bool> HiddenAsync(CliPrincipal caller, FlowIdentity flow, CancellationToken ct = default)
+    public async Task<bool> HiddenAsync(QdPrincipal caller, FlowIdentity flow, CancellationToken ct = default)
     {
         if (IsSystem(caller)) return false;
         foreach (var guard in source())
@@ -53,7 +53,7 @@ public sealed class FlowGuardSet(Func<IEnumerable<IFlowGuards>> source, ILogger?
     }
 
     /// <summary>The first refusal of a guard for putting a definition granting <paramref name="permissions"/> live as <paramref name="caller"/>; a guard that throws refuses.</summary>
-    public async Task<FlowGuardRefusal?> PublishRefusalAsync(CliPrincipal caller, FlowIdentity flow, IReadOnlyList<string> permissions, CancellationToken ct = default)
+    public async Task<FlowGuardRefusal?> PublishRefusalAsync(QdPrincipal caller, FlowIdentity flow, IReadOnlyList<string> permissions, CancellationToken ct = default)
     {
         if (IsSystem(caller)) return null;
         foreach (var guard in source())

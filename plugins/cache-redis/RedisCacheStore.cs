@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Cache;
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.Cache.Redis;
+namespace Qodalis.Server.Plugin.Cache.Redis;
 
 /// <summary>Options of <see cref="RedisCacheStore"/>: a <see cref="Url"/>, ready <see cref="Configuration"/> (or one built when first needed) or a shared <see cref="Connection"/>.</summary>
 public sealed class RedisCacheStoreOptions
@@ -24,7 +24,7 @@ public sealed class RedisCacheStoreOptions
     /// <summary>A connection of the app, shared; the store never disposes it.</summary>
     public IConnectionMultiplexer? Connection { get; set; }
 
-    /// <summary>Prepended to every key (default <c>qcli:cache:</c>).</summary>
+    /// <summary>Prepended to every key (default <c>qd:cache:</c>).</summary>
     public string KeyPrefix { get; set; } = RedisCacheStore.DefaultKeyPrefix;
 
     public TimeProvider? Time { get; set; }
@@ -36,9 +36,9 @@ public sealed class RedisCacheStoreOptions
 /// the members whose time passed; a delete by tag removes members in batches of 500 and never runs one script over a whole set. The scripts keep entry and sets in step. Everything the
 /// store keeps itself (sets, locks) starts with <c>~</c> after the prefix, which no cache key may. Standalone Redis only: the scripts touch keys beyond their arguments (no Redis Cluster).
 /// </summary>
-public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
+public class RedisCacheStore : IQdCacheStore, IAsyncDisposable
 {
-    public const string DefaultKeyPrefix = "qcli:cache:";
+    public const string DefaultKeyPrefix = "qd:cache:";
     private const int TagBatch = 500;
 
     private const string SetScript = """
@@ -125,7 +125,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     public virtual string Name => "redis";
     public bool Shared => true;
     public bool Lists => true;
-    public CliCacheLimits? Limits => null;
+    public QdCacheLimits? Limits => null;
     public Action<string>? EvictionListener { get; set; }
     public bool CanLock => true;
 
@@ -210,19 +210,19 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
         return options;
     }
 
-    public virtual async Task<CliCacheStored?> GetAsync(string key, CancellationToken ct = default)
+    public virtual async Task<QdCacheStored?> GetAsync(string key, CancellationToken ct = default)
     {
         if (Internal(key)) return null;
         var text = await _gate.RunAsync(async () => await (await DbAsync()).StringGetAsync(EntryKey(key)));
         if (text.IsNull) return null;
-        var stored = JsonSerializer.Deserialize<CliCacheStored>((string)text!, Json);
+        var stored = JsonSerializer.Deserialize<QdCacheStored>((string)text!, Json);
         return stored == null || Now >= stored.StaleUntil ? null : stored;
     }
 
-    public async Task SetAsync(string key, CliCacheStored entry, CancellationToken ct = default) => await WriteAsync(key, entry);
+    public async Task SetAsync(string key, QdCacheStored entry, CancellationToken ct = default) => await WriteAsync(key, entry);
 
     /// <summary>Writes the entry; answers whether it replaced one (the two-level mode announces only those).</summary>
-    public virtual async Task<bool> WriteAsync(string key, CliCacheStored entry)
+    public virtual async Task<bool> WriteAsync(string key, QdCacheStored entry)
     {
         if (Internal(key)) throw new ArgumentException("a cache key cannot start with ~ in the Redis store");
         var now = Now;
@@ -306,10 +306,10 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     }
 
     /// <summary>Every entry under <paramref name="prefix"/> with its stored data (one GET each, in batches).</summary>
-    private async Task<List<(string Key, CliCacheStored Stored)>> EntriesAsync(string prefix)
+    private async Task<List<(string Key, QdCacheStored Stored)>> EntriesAsync(string prefix)
     {
         var db = await _gate.RunAsync(DbAsync);
-        var output = new List<(string, CliCacheStored)>();
+        var output = new List<(string, QdCacheStored)>();
         var now = Now;
         await foreach (var keys in ScanKeysAsync(prefix))
         {
@@ -322,25 +322,25 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
                 try { text = await tasks[i]; }
                 catch (RedisException ex) { _gate.Note(ex); continue; }
                 if (text.IsNull) continue;
-                var stored = JsonSerializer.Deserialize<CliCacheStored>((string)text!, Json);
+                var stored = JsonSerializer.Deserialize<QdCacheStored>((string)text!, Json);
                 if (stored != null && now < stored.StaleUntil) output.Add((keys[i], stored));
             }
         }
         return output;
     }
 
-    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string prefix, string q, int page, int size, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<QdCacheKeyInfo> Items, int Total)> KeysAsync(string prefix, string q, int page, int size, CancellationToken ct = default)
     {
         if (Internal(prefix)) return ([], 0);
         var matching = (await EntriesAsync(prefix)).Where(e => q.Length == 0 || e.Key.Contains(q, StringComparison.OrdinalIgnoreCase)).OrderBy(e => e.Key, StringComparer.Ordinal).ToList();
         var from = Math.Max(0, (page - 1) * size);
         var items = matching.Skip(from).Take(size)
-            .Select(e => new CliCacheKeyInfo(e.Key, System.Text.Encoding.UTF8.GetByteCount(e.Stored.Value), DateTimeOffset.FromUnixTimeMilliseconds(e.Stored.ExpiresAt).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), [.. e.Stored.Tags]))
+            .Select(e => new QdCacheKeyInfo(e.Key, System.Text.Encoding.UTF8.GetByteCount(e.Stored.Value), DateTimeOffset.FromUnixTimeMilliseconds(e.Stored.ExpiresAt).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), [.. e.Stored.Tags]))
             .ToList();
         return (items, matching.Count);
     }
 
-    public async Task<CliCacheStoreStats> StatsAsync(CancellationToken ct = default)
+    public async Task<QdCacheStoreStats> StatsAsync(CancellationToken ct = default)
     {
         var byNamespace = new SortedDictionary<string, (int Entries, long Bytes)>(StringComparer.Ordinal);
         var entries = 0;
@@ -350,11 +350,11 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             var size = System.Text.Encoding.UTF8.GetByteCount(stored.Value);
             entries++;
             bytes += size;
-            var ns = CliCacheLimitsAndNames.NamespaceOf(key);
+            var ns = QdCacheLimitsAndNames.NamespaceOf(key);
             var row = byNamespace.GetValueOrDefault(ns);
             byNamespace[ns] = (row.Entries + 1, row.Bytes + size);
         }
-        return new CliCacheStoreStats(entries, bytes, byNamespace.Select(p => new CliCacheStoreNamespace(p.Key, p.Value.Entries, p.Value.Bytes)).ToList());
+        return new QdCacheStoreStats(entries, bytes, byNamespace.Select(p => new QdCacheStoreNamespace(p.Key, p.Value.Entries, p.Value.Bytes)).ToList());
     }
 
     /// <summary><c>SET NX PX</c>, released by compare-and-delete; null when another holder has it.</summary>
@@ -368,7 +368,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
         return async () => await _gate.RunAsync(async () => await db.ScriptEvaluateAsync(UnlockScript, [lockKey], [token]));
     }
 
-    public virtual Task StartAsync(CliCacheStoreHost host, CancellationToken ct = default) => Task.CompletedTask;
+    public virtual Task StartAsync(QdCacheStoreHost host, CancellationToken ct = default) => Task.CompletedTask;
 
     /// <summary>Contacts Redis (connecting when it connects lazily); throws when it does not answer (contract 38).</summary>
     public virtual async Task PingAsync(CancellationToken ct = default)

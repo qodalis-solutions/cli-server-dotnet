@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// Configuration options for the OS filesystem storage provider.

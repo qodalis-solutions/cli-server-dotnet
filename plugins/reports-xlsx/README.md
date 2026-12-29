@@ -1,14 +1,14 @@
-# Qodalis.Cli.Plugin.Reports.Xlsx
+# Qodalis.Server.Plugin.Reports.Xlsx
 
 Excel (`xlsx`) export for the [reports plugin](../reports/README.md) of the Qodalis CLI server, built with [ClosedXML](https://github.com/ClosedXML/ClosedXML).
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Reports
-dotnet add package Qodalis.Cli.Plugin.Reports.Xlsx
+dotnet add package Qodalis.Server.Plugin.Reports
+dotnet add package Qodalis.Server.Plugin.Reports.Xlsx
 ```
 
 ```csharp
-cli.AddReportsXlsx();   // or cli.AddPlugin<ReportsXlsxPluginEntry>(); registers after reports (order 71)
+qd.AddReportsXlsx();   // or qd.AddPlugin<ReportsXlsxPluginEntry>(); registers after reports (order 71)
 ```
 
 The reports plugin picks up every `IReportExporter` in the services, so the format shows up in `reports export --format xlsx`

@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Reports.Pdf;
+namespace Qodalis.Server.Plugin.Reports.Pdf;
 
 /// <summary>The settings of the PDF and PNG exporters.</summary>
 public sealed class ReportsPdfOptions

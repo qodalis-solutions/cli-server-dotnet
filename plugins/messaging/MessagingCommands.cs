@@ -2,12 +2,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
 /// The <c>messaging</c> terminal commands (output v2): <c>send</c>, <c>log</c>, <c>show</c>, <c>retry</c>, <c>providers list|test</c>,
@@ -38,7 +38,7 @@ public sealed class MessagingCommands : MessagingProcessor
         var list = processors.ToList();
         output.Heading(title, icon: "mail");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(), [Col.Code("Command"), Col.Text("Description")],
-            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -48,9 +48,9 @@ public abstract class MessagingProcessor : CliCommandProcessor, ICliOutputComman
 {
     protected static readonly Dictionary<string, string> StatusTones = new()
     {
-        [MessageStatuses.Queued] = CliTones.Info, [MessageStatuses.Sending] = CliTones.Info, [MessageStatuses.Sent] = CliTones.Success, [MessageStatuses.Delivered] = CliTones.Success,
-        [MessageStatuses.Bounced] = CliTones.Error, [MessageStatuses.Complained] = CliTones.Error, [MessageStatuses.Failed] = CliTones.Error,
-        [MessageStatuses.Suppressed] = CliTones.Warning, [MessageStatuses.RateLimited] = CliTones.Warning, [MessageStatuses.Cancelled] = CliTones.Muted,
+        [MessageStatuses.Queued] = QdTones.Info, [MessageStatuses.Sending] = QdTones.Info, [MessageStatuses.Sent] = QdTones.Success, [MessageStatuses.Delivered] = QdTones.Success,
+        [MessageStatuses.Bounced] = QdTones.Error, [MessageStatuses.Complained] = QdTones.Error, [MessageStatuses.Failed] = QdTones.Error,
+        [MessageStatuses.Suppressed] = QdTones.Warning, [MessageStatuses.RateLimited] = QdTones.Warning, [MessageStatuses.Cancelled] = QdTones.Muted,
     };
 
     private readonly IServiceProvider _services;
@@ -74,7 +74,7 @@ public abstract class MessagingProcessor : CliCommandProcessor, ICliOutputComman
     {
         try
         {
-            var principal = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
+            var principal = _services.GetService<IHttpContextAccessor>().GetQdPrincipal();
             return await RunAsync(command, output, MessagingCaller.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is MessagingException or ArgumentException or InvalidOperationException or JsonException)
@@ -90,7 +90,7 @@ public abstract class MessagingProcessor : CliCommandProcessor, ICliOutputComman
     protected static string? Text(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var v) ? v switch { string s when s.Length > 0 => s, JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(), _ => null } : null;
 
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
 
     protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String, bool required = false) =>
         new() { Name = name, Description = description, Type = type, Required = required };
@@ -154,13 +154,13 @@ internal sealed class LogProcessor : MessagingProcessor
         Parameters =
         [
             Param("status", "queued, sent, delivered, failed, bounced, ..."), Param("channel", "email, sms, push or chat"), Param("to", "An address"), Param("template", "A template key"),
-            Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters(),
+            Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters(),
         ];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var query = Service.ParseQuery(name => Text(command, name));
         query.Skip = page.Skip;
         query.Take = Math.Min(page.Take, 100);
@@ -173,7 +173,7 @@ internal sealed class LogProcessor : MessagingProcessor
         }
         output.Table(result.Items.Select(m => new object?[] { m.Id, m.Channel, string.Join(", ", m.To), m.Template ?? "", m.Status, m.Provider ?? "", m.CreatedAt }).ToList(),
             [Col.Code("Id"), Col.Text("Channel"), Col.Text("To"), Col.Text("Template"), Col.Status("Status", StatusTones), Col.Text("Provider"), Col.DateTime("Created")],
-            new CliTableOptions { Total = result.Total, Page = page, RowCommand = row => $"messaging show {((object?[])row)[0]}" });
+            new QdTableOptions { Total = result.Total, Page = page, RowCommand = row => $"messaging show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -235,17 +235,17 @@ internal sealed class ListProviders : MessagingProcessor
 {
     public ListProviders(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the providers in failover order (secrets masked)")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var list = await Service.ListProvidersAsync(caller, page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, list);
         output.Table(list.Items.Select(p => new object?[] { p.Id, p.Type ?? "", string.Join(", ", p.Channels ?? []), p.Priority, p.Enabled ? "enabled" : "disabled", p.ReadOnly ? "code" : "stored", (p.CertificateVerified == false ? "(certificate not verified) " : "") + (p.Error ?? "") }).ToList(),
-            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Source"), Col.Text("Error")],
-            new CliTableOptions { Total = list.Total, Page = page });
+            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Text("Source"), Col.Text("Error")],
+            new QdTableOptions { Total = list.Total, Page = page });
         return 0;
     }
 }
@@ -288,18 +288,18 @@ internal sealed class ListTemplates : MessagingProcessor
 {
     public ListTemplates(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the templates (defaults and overrides)")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var result = await Service.ListTemplatesAsync(caller, page.Skip, Math.Min(page.Take, 100), ct);
         var items = result.Items;
         if (Flag(command, "json")) return Json(output, result);
         output.Table(items.Select(t => new object?[] { t.Key, t.Channel, t.Language, t.Version, t.IsDefault ? "default" : "override" }).ToList(),
-            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = CliTones.Muted, ["override"] = CliTones.Info })],
-            new CliTableOptions { Total = result.Total, Page = page });
+            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = QdTones.Muted, ["override"] = QdTones.Info })],
+            new QdTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }
@@ -342,16 +342,16 @@ internal sealed class ListSuppressions : MessagingProcessor
 {
     public ListSuppressions(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the suppressed addresses")
     {
-        Parameters = [Param("channel", "email, sms, push or chat"), Param("q", "Search the address"), Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("channel", "email, sms, push or chat"), Param("q", "Search the address"), Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var result = await Service.ListSuppressionsAsync(caller, Text(command, "channel"), Text(command, "q"), page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, result);
         output.Table(result.Items.Select(s => new object?[] { s.Channel, s.Address, s.Reason, s.CreatedAt, s.Detail ?? "" }).ToList(),
-            [Col.Text("Channel"), Col.Code("Address"), Col.Text("Reason"), Col.DateTime("Since"), Col.Text("Detail")], new CliTableOptions { Total = result.Total, Page = page });
+            [Col.Text("Channel"), Col.Code("Address"), Col.Text("Reason"), Col.DateTime("Since"), Col.Text("Detail")], new QdTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }

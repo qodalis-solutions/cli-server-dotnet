@@ -1,14 +1,14 @@
 using System.Globalization;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
 /// CLI command processor that provides weather information for a given location.
 /// Supports sub-commands for current conditions and multi-day forecasts.
 /// </summary>
-public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCommandProcessor
+public class CliWeatherCommandProcessor : Server.CliCommandProcessor, ICliOutputCommandProcessor
 {
     internal static readonly HttpClient SharedHttpClient = new();
 
@@ -83,7 +83,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         if (command.Args.TryGetValue("location", out var loc))
             return loc.ToString()!;
 
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (!string.IsNullOrWhiteSpace(text))
             return text;
 
@@ -109,13 +109,13 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
             var entries = new List<KeyValuePair<string, object?>>
             {
                 new("Condition", weather.Condition),
-                new("Temperature (°C)", CliTyped.Number(weather.TemperatureC)),
-                new("Feels like (°C)", CliTyped.Number(weather.FeelsLikeC)),
-                new("Humidity (%)", CliTyped.Number(weather.Humidity)),
-                new("Wind (km/h)", CliTyped.Number(weather.WindKmh)),
+                new("Temperature (°C)", QdTyped.Number(weather.TemperatureC)),
+                new("Feels like (°C)", QdTyped.Number(weather.FeelsLikeC)),
+                new("Humidity (%)", QdTyped.Number(weather.Humidity)),
+                new("Wind (km/h)", QdTyped.Number(weather.WindKmh)),
                 new("Wind direction", weather.WindDirection),
-                new("Visibility (km)", CliTyped.Number(weather.VisibilityKm)),
-                new("Pressure (hPa)", CliTyped.Number(weather.PressureHpa)),
+                new("Visibility (km)", QdTyped.Number(weather.VisibilityKm)),
+                new("Pressure (hPa)", QdTyped.Number(weather.PressureHpa)),
             };
             progress.Done();
             output.Heading($"Weather for {weather.Location}", level: 2);
@@ -204,7 +204,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
 /// <summary>
 /// Sub-command processor that displays current weather conditions for a location.
 /// </summary>
-internal class WeatherCurrentProcessor(Func<string?>? defaultLocation, HttpClient http) : Cli.CliCommandProcessor, ICliOutputCommandProcessor
+internal class WeatherCurrentProcessor(Func<string?>? defaultLocation, HttpClient http) : Server.CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "current";
     public override bool? AcceptsRawInput { get; set; } = true;
@@ -242,7 +242,7 @@ internal class WeatherCurrentProcessor(Func<string?>? defaultLocation, HttpClien
 /// <summary>
 /// Sub-command processor that displays a 3-day weather forecast for a location.
 /// </summary>
-internal class WeatherForecastProcessor(Func<string?>? defaultLocation, HttpClient http) : Cli.CliCommandProcessor, ICliOutputCommandProcessor
+internal class WeatherForecastProcessor(Func<string?>? defaultLocation, HttpClient http) : Server.CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "forecast";
     public override bool? AcceptsRawInput { get; set; } = true;

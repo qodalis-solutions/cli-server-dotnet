@@ -2,9 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Server.Abstractions.Events;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>The config of the node <c>trigger.task</c>.</summary>
 /// <param name="On">Some of <c>created</c>, <c>moved</c>, <c>commented</c>, without repeats, in that order.</param>
@@ -27,7 +27,7 @@ public sealed record FlowConfigIssue(string Field, string Message);
 public sealed record TaskEventLike(string Type, int Hops = 0, string? ProjectKey = null, string? ToStatusId = null, string? ToCategory = null, string? CommentAction = null, string? ActorFlowId = null)
 {
     /// <summary>The event of the bus (its data may hold plain values, or JSON read from another copy).</summary>
-    public static TaskEventLike Of(CliEvent e)
+    public static TaskEventLike Of(QdEvent e)
     {
         var data = JsonSerializer.SerializeToNode(e.Data, new JsonSerializerOptions(JsonSerializerDefaults.Web)) as JsonObject ?? new JsonObject();
         return Of(e.Type, e.Hops, data);
@@ -112,7 +112,7 @@ public static class FlowRules
     /// judged first), or is not a member of the project its own config names (<c>not_member</c>; <c>tasks:admin</c> is no membership). The message names only the key from the flow's
     /// config, never data of the event. Null: no refusal.
     /// </summary>
-    public static Qodalis.Cli.Abstractions.Flows.FlowTriggerRefusal? TaskTriggerRefusal(bool grantsUse, bool member, string project) =>
+    public static Qodalis.Server.Abstractions.Flows.FlowTriggerRefusal? TaskTriggerRefusal(bool grantsUse, bool member, string project) =>
         !grantsUse ? new("forbidden", "the flow is not granted tasks:use")
         : !member ? new("not_member", $"the flow is not a member of the project {project}")
         : null;

@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Reports;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Reports;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users;
+namespace Qodalis.Server.Plugin.Users;
 
 /// <summary>The report the users plugin ships ("Sign-ups per week"); the reports plugin adds it when it is mounted.</summary>
-internal sealed class UsersReports(IUserStore users) : ICliReportContributor
+internal sealed class UsersReports(IUserStore users) : IQdReportContributor
 {
-    public void AddReports(ICliReportsRegistrar reports)
+    public void AddReports(IQdReportsRegistrar reports)
     {
         reports.AddDataSource("users.signups", async (p, ct) =>
         {
@@ -20,7 +20,7 @@ internal sealed class UsersReports(IUserStore users) : ICliReportContributor
             var rows = (await users.GetUsersAsync()).Where(u => u.CreatedAt >= from && u.CreatedAt < to)
                 .GroupBy(u => DateTimeOffset.FromUnixTimeMilliseconds(u.CreatedAt).UtcDateTime.ToString("yyyy-MM-dd")).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new object?[] { g.Key, g.Count() }).ToList();
-            return new CliReportRows(["day", "signups"], rows);
+            return new QdReportRows(["day", "signups"], rows);
         });
         reports.AddReport(JsonNode.Parse("""
         {

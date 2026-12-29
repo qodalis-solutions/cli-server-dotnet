@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 // The options of `docker run`, `docker create` and `docker update` (section 13), read from the raw command line as the
-// Docker CLI spells them (cli-server-node's run-options.ts). Pure: it turns words into a (not yet validated) spec as JSON;
+// Docker CLI spells them (server-node's run-options.ts). Pure: it turns words into a (not yet validated) spec as JSON;
 // the service validates it.
 
 /// <summary>What the words after the sub-command say.</summary>

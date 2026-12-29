@@ -1,0 +1,360 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Audit.EfCore;
+using Qodalis.Server.Plugin.FileSystem.Sqlite;
+using Qodalis.Server.Plugin.Flows.EfCore;
+using Qodalis.Server.Plugin.Jobs.EfCore;
+using Qodalis.Server.Plugin.Databases;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Tests.Helpers;
+
+namespace Qodalis.Server.Tests;
+
+public class MigrationNote
+{
+    public int Id { get; set; }
+}
+
+/// <summary>A host's context with two EF Core migrations (below), as <c>dotnet ef migrations add</c> writes them.</summary>
+public class MigrationNotesDbContext(DbContextOptions<MigrationNotesDbContext> options) : DbContext(options)
+{
+    public DbSet<MigrationNote> Notes => Set<MigrationNote>();
+}
+
+[DbContext(typeof(MigrationNotesDbContext))]
+[Migration("20260101000000_CreateNotes")]
+public class CreateNotesMigration : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) =>
+        migrationBuilder.CreateTable("Notes", t => new { Id = t.Column<int>(nullable: false) }, constraints: t => t.PrimaryKey("PK_Notes", x => x.Id));
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.DropTable("Notes");
+}
+
+[DbContext(typeof(MigrationNotesDbContext))]
+[Migration("20260102000000_CreateTags")]
+public class CreateTagsMigration : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) =>
+        migrationBuilder.CreateTable("Tags", t => new { Id = t.Column<int>(nullable: false) }, constraints: t => t.PrimaryKey("PK_Tags", x => x.Id));
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.DropTable("Tags");
+}
+
+/// <summary>A store-like context with two tables, for a database that has only one of them.</summary>
+public class TwoTablesDbContext(DbContextOptions<TwoTablesDbContext> options) : DbContext(options)
+{
+    public DbSet<MigrationNote> Notes => Set<MigrationNote>();
+    public DbSet<MigrationTag> Tags => Set<MigrationTag>();
+}
+
+public class MigrationTag
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+}
+
+/// <summary>
+/// <c>Qodalis.Server.Plugin.Databases.EfCore</c>: a DbContext's EF Core migrations in the plugin, the EF Core stores'
+/// schemas as sources (renaming the previous release's tables), and filesystem-sqlite's versioned schema.
+/// </summary>
+public sealed class DatabasesEfCoreTests : IAsyncLifetime
+{
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"qd-migrations-ef-{Guid.NewGuid():N}.db");
+    private UsersTestHost? _h;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        if (_h != null) await _h.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_file);
+    }
+
+    private string ConnectionString => $"Data Source={_file}";
+
+    private void Sql(string sql)
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private object? Scalar(string sql)
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    private async Task<QdDatabases> StartAsync(Action<QdDatabasesBuilder> configure, Action<Qodalis.Server.Extensions.QdBuilder>? qd = null)
+    {
+        _h = await UsersTestHost.StartAsync(
+            configureServices: services => services.AddDbContextFactory<MigrationNotesDbContext>(o => o
+                .UseSqlite(ConnectionString)
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))),
+            configureQd: c =>
+            {
+                qd?.Invoke(c);
+                c.AddDatabases(configure);
+            });
+        return _h.Host.Services.GetRequiredService<QdDatabases>();
+    }
+
+    [Fact]
+    public async Task AStoresSchema_CreatesOnlyTheMissingTables_KeepingTheExistingOnes()
+    {
+        Sql("CREATE TABLE \"Notes\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_Notes\" PRIMARY KEY AUTOINCREMENT); INSERT INTO \"Notes\" (\"Id\") VALUES (7);");
+        await using var db = new TwoTablesDbContext(new DbContextOptionsBuilder<TwoTablesDbContext>().UseSqlite(ConnectionString).Options);
+
+        await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>());
+
+        Assert.Equal(7L, Scalar("SELECT \"Id\" FROM \"Notes\""));
+        db.Tags.Add(new MigrationTag { Name = "a" });
+        await db.SaveChangesAsync();
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM \"Tags\""));
+    }
+
+    [Fact]
+    public async Task ShowsAppliesAndRollsBackADbContextsMigrations_KeepingEfsHistory()
+    {
+        var migrations = await StartAsync(m => m.AddEfCore<MigrationNotesDbContext>("app"));
+        var db = migrations.Require("app");
+
+        var states = await db.StatusAsync();
+        Assert.Equal(["ef:20260101000000_CreateNotes CreateNotes pending", "ef:20260102000000_CreateTags CreateTags pending"],
+            states.Select(s => $"{s.Source}:{s.Id} {s.Name} {s.Status}"));
+        Assert.All(states, s => Assert.True(s.HasDown));
+
+        var script = await db.ScriptAsync("up", null);
+        Assert.Contains("CREATE TABLE \"Notes\"", script);
+        Assert.Contains("CREATE TABLE \"Tags\"", script);
+
+        var first = await migrations.RunAsync("app", "up", new QdMigrationRunOptions { To = "20260101000000_CreateNotes" });
+        Assert.Equal("succeeded", first.Status);
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM \"__EFMigrationsHistory\""));
+        Assert.Equal(["applied", "pending"], (await db.StatusAsync()).Select(s => s.Status));
+
+        Assert.Equal(["20260102000000_CreateTags"], (await migrations.RunAsync("app", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'Tags'"));
+        // EF keeps its history; the plugin keeps only its runs
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM \"QdMigrations\""));
+        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM \"QdMigrationRuns\""));
+
+        Assert.Contains("DROP TABLE \"Notes\"", await db.ScriptAsync("down", "base"));
+        var down = await migrations.RunAsync("app", "down", new QdMigrationRunOptions { To = "base" });
+        Assert.Equal("succeeded", down.Status);
+        Assert.Equal(["20260102000000_CreateTags", "20260101000000_CreateNotes"], down.Applied.Select(a => a.Id));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM \"__EFMigrationsHistory\""));
+    }
+
+    [Fact]
+    public async Task AppliesTheDbContextsMigrationsOnStartup_InsteadOfMigrateAsync()
+    {
+        var migrations = await StartAsync(m => m.AddEfCore<MigrationNotesDbContext>("app", db => db.ApplyMigrationsOnStartup()));
+        Assert.All(await migrations.Require("app").StatusAsync(), s => Assert.Equal("applied", s.Status));
+        Assert.Equal("startup", (await migrations.Require("app").RunsAsync()).Items[0].Trigger);
+    }
+
+    [Fact]
+    public async Task AStoresSchemaSource_RenamesThePreviousReleasesTable_WithItsEntries()
+    {
+        // The audit table as 1.0.0-beta.29 created it, with one entry
+        Sql("""
+            CREATE TABLE audit_entries (Id INTEGER NOT NULL CONSTRAINT PK_audit_entries PRIMARY KEY AUTOINCREMENT, EntryId TEXT NOT NULL,
+                Timestamp INTEGER NOT NULL, Event TEXT NOT NULL, Username TEXT NOT NULL, UserId TEXT NULL, Details TEXT NULL, Actor TEXT NULL,
+                ActorId TEXT NULL, Target TEXT NULL, Properties TEXT NULL, Metadata TEXT NULL);
+            CREATE UNIQUE INDEX IX_audit_entries_EntryId ON audit_entries (EntryId);
+            INSERT INTO audit_entries (EntryId, Timestamp, Event, Username) VALUES ('e1', 1000, 'auth.login', 'alice');
+            """);
+
+        var migrations = await StartAsync(
+            m => m.AddAuditStoreSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddEfCoreAuditStore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qd-audit:1 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'audit_entries'"));
+        var entries = await _h!.Host.Services.GetRequiredService<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Username = "alice" });
+        Assert.Equal("e1", Assert.Single(entries).Id);
+    }
+
+    [Fact]
+    public async Task TheJobStoresSchemaSource_AddsTheStartedAtIndexes_ToTablesOfAnEarlierVersion()
+    {
+        // The job tables as 1.0.0-beta.30 created them: indexes on ExecutionId, JobId and Status only
+        Sql("""
+            CREATE TABLE QdJobExecutions (Id INTEGER NOT NULL CONSTRAINT PK_QdJobExecutions PRIMARY KEY AUTOINCREMENT,
+                ExecutionId TEXT NOT NULL, JobId TEXT NOT NULL, JobName TEXT NOT NULL, Status TEXT NOT NULL, StartedAt TEXT NOT NULL,
+                CompletedAt TEXT NULL, Duration INTEGER NULL, Error TEXT NULL, RetryAttempt INTEGER NOT NULL, Properties TEXT NULL);
+            CREATE UNIQUE INDEX IX_QdJobExecutions_ExecutionId ON QdJobExecutions (ExecutionId);
+            CREATE INDEX IX_QdJobExecutions_JobId ON QdJobExecutions (JobId);
+            CREATE INDEX IX_QdJobExecutions_Status ON QdJobExecutions (Status);
+            CREATE TABLE QdJobLogEntries (Id INTEGER NOT NULL CONSTRAINT PK_QdJobLogEntries PRIMARY KEY AUTOINCREMENT,
+                ExecutionId TEXT NOT NULL, Timestamp TEXT NOT NULL, Level TEXT NOT NULL, Message TEXT NOT NULL);
+            CREATE INDEX IX_QdJobLogEntries_ExecutionId ON QdJobLogEntries (ExecutionId);
+            CREATE TABLE QdJobStates (Id INTEGER NOT NULL CONSTRAINT PK_QdJobStates PRIMARY KEY AUTOINCREMENT,
+                JobId TEXT NOT NULL, Status TEXT NOT NULL, LastRunAt TEXT NULL, UpdatedAt TEXT NOT NULL);
+            CREATE UNIQUE INDEX IX_QdJobStates_JobId ON QdJobStates (JobId);
+            """);
+
+        var migrations = await StartAsync(
+            m => m.AddJobStorageSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddEfCoreJobStorage(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qd-jobs:1 applied", "qd-jobs:2 applied", "qd-jobs:3 applied"],
+            (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal("IX_QdJobExecutions_JobId_StartedAt,IX_QdJobExecutions_StartedAt,IX_QdJobExecutions_Status_StartedAt",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%StartedAt%' ORDER BY name)"));
+        // The tables of the runtime job definitions, which an earlier release did not have
+        Assert.Equal("QdJobDefinitionVersions,QdJobDefinitions",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'QdJobDefinition%' ORDER BY name)"));
+    }
+
+    [Fact]
+    public async Task TheFlowsSchemaSource_AddsTheStatusIndexes_ToARunsTableOfTheFirstRelease()
+    {
+        // The runs table as the first release created it: no (Status, CreatedAt) and (Status, FlowId) index
+        Sql("""
+            CREATE TABLE QdFlowRuns (Id TEXT NOT NULL CONSTRAINT PK_QdFlowRuns PRIMARY KEY, FlowId TEXT NOT NULL, FlowName TEXT NOT NULL, FlowVersion INTEGER NOT NULL,
+                Status TEXT NOT NULL, TriggerJson TEXT NOT NULL, InputJson TEXT NOT NULL, StateJson TEXT NOT NULL, OutputJson TEXT NULL, ErrorJson TEXT NULL,
+                DraftDefinitionJson TEXT NULL, CorrelationId TEXT NOT NULL, Hops INTEGER NOT NULL, DedupKey TEXT NULL, CancelRequested INTEGER NOT NULL, StartedBy TEXT NULL,
+                CreatedAt TEXT NOT NULL, StartedAt TEXT NULL, CompletedAt TEXT NULL, WakeAt TEXT NULL, ClaimToken TEXT NULL, LeaseUntil TEXT NULL);
+            CREATE UNIQUE INDEX IX_QdFlowRuns_DedupKey ON QdFlowRuns (DedupKey);
+            CREATE INDEX IX_QdFlowRuns_Status_WakeAt ON QdFlowRuns (Status, WakeAt);
+            CREATE INDEX IX_QdFlowRuns_FlowId_CreatedAt ON QdFlowRuns (FlowId, CreatedAt);
+            CREATE INDEX IX_QdFlowRuns_CompletedAt ON QdFlowRuns (CompletedAt);
+            CREATE INDEX IX_QdFlowRuns_CreatedAt ON QdFlowRuns (CreatedAt);
+            """);
+
+        var migrations = await StartAsync(
+            m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied"],
+            (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal("IX_QdFlowRuns_Status_CreatedAt,IX_QdFlowRuns_Status_FlowId",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QdFlowRuns_Status_CreatedAt', 'IX_QdFlowRuns_Status_FlowId') ORDER BY name)"));
+    }
+
+    [Fact]
+    public async Task TheFlowsSchemaSource_RunsMigrationsOneToEleven_OnADatabaseOfTheFirstRelease_KeepingItsRows()
+    {
+        // A database of the first release: written by the store, then cut back to the tables, indexes and columns of that release
+        string flowId;
+        var seeding = ConnectionString;
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddControllers().AddQd(qd => qd.AddFlowsEfCore(o => o.UseSqlite(seeding)));
+            await using var sp = services.BuildServiceProvider();
+            var seed = sp.GetRequiredService<Qodalis.Server.Plugin.Flows.IFlowsStore>();
+            await seed.ReadyAsync();
+            flowId = await FlowsStoreSeed.WriteAsync(seed, withRunners: false);
+        }
+        SqliteConnection.ClearAllPools();
+        Sql("DROP TABLE QdFlowTaskActors; DROP TABLE QdFlowTasks; DROP TABLE QdFlowHooks; DROP TABLE QdFlowActions; DROP TABLE QdFlowEventWaits; " +
+            "DROP INDEX IX_QdFlowRuns_Status_CreatedAt; DROP INDEX IX_QdFlowRuns_Status_FlowId; ALTER TABLE QdFlows DROP COLUMN RunnersJson; ALTER TABLE QdFlows DROP COLUMN LastTriggerErrorJson; ALTER TABLE QdFlowRuns DROP COLUMN PendingJson; ALTER TABLE QdFlowRuns DROP COLUMN Debug; ALTER TABLE QdFlowRuns DROP COLUMN WaitKind; ALTER TABLE QdFlowRuns DROP COLUMN WaitNodeId; ALTER TABLE QdFlowRuns DROP COLUMN WaitSince; ALTER TABLE QdFlowRuns DROP COLUMN WaitRef; ALTER TABLE QdFlowRuns DROP COLUMN WaitDetail; ALTER TABLE QdFlowRuns DROP COLUMN WaitDataJson; ALTER TABLE QdFlowRunSteps DROP COLUMN TraceJson");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QdFlowTasks', 'QdFlowHooks', 'QdFlowActions', 'QdFlowTaskActors', 'QdFlowEventWaits')"));
+
+        var migrations = await StartAsync(
+            m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied"],
+            (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        // what each migration added, checked on the file before the store touched it
+        Assert.Equal("QdFlowActions,QdFlowEventWaits,QdFlowHooks,QdFlowRunSteps,QdFlowRuns,QdFlowTaskActors,QdFlowTasks,QdFlowVersions,QdFlows",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'QdFlow%' ORDER BY name)"));
+        Assert.Equal("IX_QdFlowRuns_Status_CreatedAt,IX_QdFlowRuns_Status_FlowId",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QdFlowRuns_Status_CreatedAt', 'IX_QdFlowRuns_Status_FlowId') ORDER BY name)"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'RunnersJson'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'LastTriggerErrorJson'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlowRuns') WHERE name = 'PendingJson'"));
+        Assert.Equal(7L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlowRuns') WHERE name IN ('Debug', 'WaitKind', 'WaitNodeId', 'WaitSince', 'WaitRef', 'WaitDetail', 'WaitDataJson')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlowRunSteps') WHERE name = 'TraceJson'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QdFlowTaskActors_Kind_Value'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QdFlowHooks_FlowId'"));
+        // the first release's rows survived; the later tables start empty
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdFlows WHERE Name = 'persisted'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdFlowVersions"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdFlowRuns WHERE Id = 'run-persisted'"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM QdFlowTasks"));
+        var store = _h!.Host.Services.GetRequiredService<Qodalis.Server.Plugin.Flows.IFlowsStore>();
+        Assert.Equal(flowId, (await store.GetFlowAsync("persisted"))!.Id);
+        // the new column is usable on the old rows
+        Assert.True(await store.RecordTriggerErrorAsync(flowId, new Qodalis.Server.Plugin.Flows.FlowTriggerError("later", "2026-12-28T10:00:00.000Z", "forbidden"), TimeSpan.FromMinutes(1)));
+        Assert.Equal("later", (await store.GetFlowAsync("persisted"))!.LastTriggerError!.Message);
+        Assert.True(await store.InsertTaskAsync(new Qodalis.Server.Plugin.Flows.FlowTaskRecord { Id = "t", RunId = "run-persisted", FlowId = flowId, FlowName = "persisted", NodeId = "ask", Visit = 1, Title = "T", Actors = new Qodalis.Server.Abstractions.Flows.FlowActors { Users = ["ann"] }, CreatedAt = FlowsStoreContract.At(1) }));
+    }
+
+    [Fact]
+    public async Task FilesystemSqlite_RenamesTheFilesTable_AndRecordsItsMigrations()
+    {
+        Sql("""
+            CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                type TEXT NOT NULL CHECK(type IN ('file', 'directory')), content BLOB, size INTEGER NOT NULL DEFAULT 0,
+                permissions TEXT DEFAULT '644', created_at TEXT NOT NULL, modified_at TEXT NOT NULL, parent_path TEXT);
+            CREATE INDEX idx_files_parent ON files(parent_path);
+            INSERT INTO files (path, name, type, content, size, created_at, modified_at, parent_path)
+                VALUES ('/notes', 'notes', 'directory', NULL, 0, '2026-01-01', '2026-01-01', '/'),
+                       ('/notes/a.txt', 'a.txt', 'file', X'68656C6C6F', 5, '2026-01-01', '2026-01-01', '/notes');
+            """);
+
+        var provider = new SqliteFileStorageProvider(new SqliteProviderOptions { DbPath = _file });
+
+        Assert.Equal("hello", await provider.ReadFileAsync("/notes/a.txt"));
+        Assert.Equal(["a.txt"], (await provider.ListAsync("/notes")).Select(f => f.Name));
+        await provider.WriteFileAsync("/notes/b.txt", "new");
+        Assert.Equal(2, (await provider.ListAsync("/notes")).Count);
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('files', 'idx_files_parent')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'IX_QdFiles_ParentPath'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFiles') WHERE name = 'ParentPath'"));
+        Assert.Equal("1,2", Scalar("SELECT group_concat(\"Id\") FROM (SELECT \"Id\" FROM \"QdMigrations\" WHERE \"Source\" = 'qd-filesystem' ORDER BY \"Id\")"));
+
+        // Restarting applies nothing new
+        var again = new SqliteFileStorageProvider(new SqliteProviderOptions { DbPath = _file });
+        Assert.Equal("new", await again.ReadFileAsync("/notes/b.txt"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM \"QdMigrationRuns\" WHERE \"Applied\" LIKE '%qd-filesystem%'"));
+    }
+
+    [Fact]
+    public async Task FilesystemSqlite_KeepsTheOldTable_WithLegacyTableNames()
+    {
+        Sql("""
+            CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                type TEXT NOT NULL, content BLOB, size INTEGER NOT NULL DEFAULT 0, permissions TEXT DEFAULT '644',
+                created_at TEXT NOT NULL, modified_at TEXT NOT NULL, parent_path TEXT);
+            INSERT INTO files (path, name, type, content, size, created_at, modified_at, parent_path)
+                VALUES ('/a.txt', 'a.txt', 'file', X'6F6C64', 3, '2026-01-01', '2026-01-01', '/');
+            """);
+
+        var provider = new SqliteFileStorageProvider(new SqliteProviderOptions { DbPath = _file, LegacyTableNames = true });
+
+        Assert.Equal("old", await provider.ReadFileAsync("/a.txt"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'QdFiles'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'parent_path'"));
+    }
+
+    [Fact]
+    public void ResolvesTableNames()
+    {
+        Assert.Equal("QdFiles", Abstractions.Helpers.QdTableNames.Resolve("Files"));
+        Assert.Equal("AppFiles", Abstractions.Helpers.QdTableNames.Resolve("Files", new() { TablePrefix = "App" }));
+        Assert.Equal("Files", Abstractions.Helpers.QdTableNames.Resolve("Files", new() { TablePrefix = "" }));
+        Assert.Equal("MyFiles", Abstractions.Helpers.QdTableNames.Resolve("Files", new() { Tables = { ["files"] = "MyFiles" } }));
+        Assert.Equal("files", Abstractions.Helpers.QdTableNames.Resolve("Files", new() { LegacyTableNames = true }, "files"));
+        Assert.Equal("invalid table name: My Files (Parameter 'baseName')",
+            Assert.Throws<ArgumentException>(() => Abstractions.Helpers.QdTableNames.Resolve("Files", new() { Tables = { ["Files"] = "My Files" } })).Message);
+    }
+}

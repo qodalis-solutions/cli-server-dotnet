@@ -1,11 +1,11 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The step types other plugins share as <see cref="IFlowStepProvider"/>s: collected when flows starts and again on <c>server:plugins-changed</c>. A plugin that is
@@ -102,7 +102,7 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
 }
 
 /// <summary>Collects the plugin steps when the host starts (a wrong name stops it, naming the plugin) and again on <c>server:plugins-changed</c>.</summary>
-internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus bus, ILogger? logger = null, Action? collected = null) : IHostedService
+internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, IQdEventBus bus, ILogger? logger = null, Action? collected = null) : IHostedService
 {
     private IDisposable? _subscription;
 
@@ -119,10 +119,10 @@ internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus
             }
             catch (Exception ex)
             {
-                logger?.LogWarning("flows: collecting the plugin steps failed: {Failure}", CliLogSafe.Failure(ex));
+                logger?.LogWarning("flows: collecting the plugin steps failed: {Failure}", QdLogSafe.Failure(ex));
             }
             return Task.CompletedTask;
-        }, new CliEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
+        }, new QdEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
         return Task.CompletedTask;
     }
 

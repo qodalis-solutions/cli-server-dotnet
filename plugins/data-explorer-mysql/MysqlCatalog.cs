@@ -1,7 +1,7 @@
 using System.Globalization;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mysql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mysql;
 
 /// <summary>A row of a catalog query by column name.</summary>
 internal sealed class CatalogRow : Dictionary<string, object?>

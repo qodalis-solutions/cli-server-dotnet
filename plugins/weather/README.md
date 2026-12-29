@@ -1,23 +1,23 @@
-# Qodalis.Cli.Plugin.Weather
+# Qodalis.Server.Plugin.Weather
 
-Weather plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): commands for the
+Weather plugin for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet): commands for the
 current weather and a 3-day forecast, a REST API for the same data and the Qodalis Console's Weather page, all from the
 [Open-Meteo](https://open-meteo.com) API (no key needed).
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Weather
+dotnet add package Qodalis.Server.Plugin.Weather
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.Weather;
+using Qodalis.Server.Plugin.Weather;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddWeather(o => o.DefaultLocation = () => "Paris");   // commands, API and Console page
+    qd.AddWeather(o => o.DefaultLocation = () => "Paris");   // commands, API and Console page
 });
 ```
 
@@ -69,10 +69,10 @@ the `HttpClient` that calls Open-Meteo (tests pass one with a fake handler).
 
 ## REST API
 
-Mounted under the server's API base, `/api/v1/qcli/weather`. JSON is camelCase; a value Open-Meteo sent no usable number
+Mounted under the server's API base, `/api/v1/qd/weather`. JSON is camelCase; a value Open-Meteo sent no usable number
 for is `null` (temperatures, humidity, wind and pressure are whole numbers, visibility has one decimal).
 
-`GET /api/v1/qcli/weather/current?location=<place>`: `location` is optional (missing or blank: the `defaultLocation`
+`GET /api/v1/qd/weather/current?location=<place>`: `location` is optional (missing or blank: the `defaultLocation`
 setting, default London).
 
 ```json
@@ -88,7 +88,7 @@ seconds; null when it cannot be parsed. A place can be a name (`Paris`), a name 
 (`Paris, France`: the first result matching it is used) or coordinates (`51.5,-0.12`). The place is geocoded first, then
 its forecast fetched.
 
-`GET /api/v1/qcli/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (missing: 3; a blank or repeated `days` is 400).
+`GET /api/v1/qd/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (missing: 3; a blank or repeated `days` is 400).
 
 ```json
 { "query": "paris", "location": "Paris, France",
@@ -110,7 +110,7 @@ and shared by both routes: one Open-Meteo lookup serves both. The commands keep 
 
 ## Console page
 
-The package embeds the Console module `@qodalis/console-module-weather` and serves it at `/qcli/modules/weather`:
+The package embeds the Console module `@qodalis/console-module-weather` and serves it at `/qd/modules/weather`:
 Weather in the Console's sidebar (group `system`, no permission), with the current conditions, the 3-day forecast,
 recent places and a card on the Overview. The build copies the module from the sibling Console repo
 (`qodalis-console/modules/weather/dist`), else the npm package installed at the repository root
@@ -124,7 +124,7 @@ plugin store (the admin plugin's server plugins, loaded at the next start) or ad
 way it brings the commands, the API and the Console page:
 
 ```csharp
-cli.AddPlugin<WeatherPluginEntry>(new { defaultLocation = "Paris" });
+qd.AddPlugin<WeatherPluginEntry>(new { defaultLocation = "Paris" });
 ```
 
 Its settings (config provider `weather` unless noted; code options are their defaults, saved settings override them):

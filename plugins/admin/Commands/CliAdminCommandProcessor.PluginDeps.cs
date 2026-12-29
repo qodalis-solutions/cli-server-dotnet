@@ -1,9 +1,9 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 // admin plugins deps [id]: the plugins' dependencies (as the Node server)
 public sealed partial class CliAdminCommandProcessor
@@ -45,7 +45,7 @@ public sealed partial class CliAdminCommandProcessor
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var g = graph();
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count > 1)
             {
                 output.Error("Error: name one plugin: admin plugins deps [id]");
@@ -84,10 +84,10 @@ public sealed partial class CliAdminCommandProcessor
                 }.ToJsonString(Json));
                 return true;
             }
-            output.Heading($"{node.Id}{(node.Version != null ? $" {node.Version}" : "")}", icon: CliIcons.Plug);
+            output.Heading($"{node.Id}{(node.Version != null ? $" {node.Version}" : "")}", icon: QdIcons.Plug);
             output.KeyValue(
             [
-                Entry("Status", CliTyped.Status(node.Status, PluginStatusTones)),
+                Entry("Status", QdTyped.Status(node.Status, PluginStatusTones)),
                 Entry("Source", SourceText(node.Source)),
                 Entry("Required by", dependents.Count > 0 ? string.Join(", ", dependents) : "none"),
             ]);
@@ -136,7 +136,7 @@ public sealed partial class CliAdminCommandProcessor
             }).ToList();
             output.Table(rows,
                 [Col.Text("Plugin"), Col.Text("Version"), Col.Status("Status", PluginStatusTones), Col.Text("Requires"), Col.Text("Required by")],
-                new CliTableOptions { RowCommand = row => $"admin plugins deps {((object?[])row)[0]}" });
+                new QdTableOptions { RowCommand = row => $"admin plugins deps {((object?[])row)[0]}" });
             var problems = involved.Where(n => n.Status == "needs-dependencies").ToList();
             if (problems.Count == 0)
             {
@@ -154,24 +154,24 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of a plugin's status (<c>loaded</c>, <c>needs-dependencies</c>, ...).</summary>
     internal static readonly Dictionary<string, string> PluginStatusTones = new()
     {
-        ["loaded"] = CliTones.Success,
-        ["pending"] = CliTones.Warning,
-        ["needs-configuration"] = CliTones.Warning,
-        ["needs-dependencies"] = CliTones.Warning,
-        ["failed"] = CliTones.Error,
-        ["skipped"] = CliTones.Muted,
-        ["removed"] = CliTones.Muted,
-        ["disabled"] = CliTones.Muted,
+        ["loaded"] = QdTones.Success,
+        ["pending"] = QdTones.Warning,
+        ["needs-configuration"] = QdTones.Warning,
+        ["needs-dependencies"] = QdTones.Warning,
+        ["failed"] = QdTones.Error,
+        ["skipped"] = QdTones.Muted,
+        ["removed"] = QdTones.Muted,
+        ["disabled"] = QdTones.Muted,
     };
 
     /// <summary>Tones of a dependency's status.</summary>
     internal static readonly Dictionary<string, string> DependencyStatusTones = new()
     {
-        ["ok"] = CliTones.Success,
-        ["missing"] = CliTones.Error,
-        ["incompatible"] = CliTones.Error,
-        ["not-loaded"] = CliTones.Warning,
-        ["cycle"] = CliTones.Error,
-        ["invalid"] = CliTones.Error,
+        ["ok"] = QdTones.Success,
+        ["missing"] = QdTones.Error,
+        ["incompatible"] = QdTones.Error,
+        ["not-loaded"] = QdTones.Warning,
+        ["cycle"] = QdTones.Error,
+        ["invalid"] = QdTones.Error,
     };
 }

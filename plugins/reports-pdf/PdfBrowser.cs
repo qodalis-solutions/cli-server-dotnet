@@ -1,6 +1,6 @@
 using Microsoft.Playwright;
 
-namespace Qodalis.Cli.Plugin.Reports.Pdf;
+namespace Qodalis.Server.Plugin.Reports.Pdf;
 
 /// <summary>
 /// One headless Chromium per process (launched lazily, reused, launched again when it died, closed on shutdown) and a

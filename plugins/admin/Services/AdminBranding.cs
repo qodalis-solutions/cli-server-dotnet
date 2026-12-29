@@ -1,11 +1,11 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// The name and icon an application ships the Qodalis Console under: its title and icon (browser tab, sidebar,
 /// sign-in page) and the name of its terminal (the CLI's welcome banner). Served with the color scheme at
-/// <c>/qcli/admin/theme.json</c>; anything left null keeps the Qodalis default (Qodalis Cli Admin, the Qodalis
+/// <c>/qd/admin/theme.json</c>; anything left null keeps the Qodalis default (Qodalis Cli Admin, the Qodalis
 /// Solutions logo, Web CLI).
 /// </summary>
 public class AdminBranding
@@ -27,7 +27,7 @@ public class AdminBranding
     public string? IconUrl { get; set; }
 
     /// <summary>The terminal's name in its welcome banner, e.g. <c>RateBell CLI</c> (default <c>Web CLI</c>).</summary>
-    public string? CliName { get; set; }
+    public string? QdName { get; set; }
 
     /// <summary>
     /// Validates the branding and returns its part of <c>theme.json</c>:
@@ -40,7 +40,7 @@ public class AdminBranding
         var document = new Dictionary<string, object>();
         if (Text(Name, nameof(Name)) is { } name) document["name"] = name;
         if (Icon(IconUrl) is { } icon) document["icon"] = icon;
-        if (Text(CliName, nameof(CliName)) is { } cliName) document["cli"] = new Dictionary<string, object> { ["name"] = cliName };
+        if (Text(QdName, nameof(QdName)) is { } qdName) document["cli"] = new Dictionary<string, object> { ["name"] = qdName };
         return document.Count > 0 ? document : null;
     }
 

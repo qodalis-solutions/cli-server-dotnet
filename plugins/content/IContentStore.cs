@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>
 /// Where the content plugin keeps its data: an in-memory store (<see cref="InMemoryContentStore"/>, tests and the demo)
-/// or a database (<c>Qodalis.Cli.Plugin.Content.EfCore</c>). Implementations are singletons and thread-safe. The rules
+/// or a database (<c>Qodalis.Server.Plugin.Content.EfCore</c>). Implementations are singletons and thread-safe. The rules
 /// (slugs, statuses, revisions, comment moderation) live in <see cref="ContentService"/>; a store only keeps and finds.
 /// </summary>
 /// <summary>The effect of a stored report: the comment's report count, and whether it went back to pending.</summary>

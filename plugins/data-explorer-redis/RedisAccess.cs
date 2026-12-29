@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
+namespace Qodalis.Server.Plugin.DataExplorer.Redis;
 
 /// <summary>What <c>ACL GETUSER</c> says about the account: its flags, key patterns, channels and command rules.</summary>
 /// <param name="Flags">The flags (<c>on</c>, <c>off</c>, <c>allkeys</c>, <c>allcommands</c>, ...).</param>

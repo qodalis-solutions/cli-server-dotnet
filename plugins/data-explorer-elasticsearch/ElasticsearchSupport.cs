@@ -3,9 +3,9 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Elasticsearch;
+namespace Qodalis.Server.Plugin.DataExplorer.Elasticsearch;
 
 /// <summary>A request line and its optional JSON body, read.</summary>
 /// <param name="Method">The HTTP method, upper case.</param>

@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// Sample data for the reports plugin: <c>customers</c> and <c>orders</c> in the demo SQLite database (<c>demo.db</c>, the data

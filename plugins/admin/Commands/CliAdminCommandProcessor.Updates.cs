@@ -1,54 +1,54 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Controllers;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Controllers;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 // admin updates [check]: the available updates, as the Console's Updates tab (GET /updates, POST /updates/check)
 public sealed partial class CliAdminCommandProcessor
 {
     /// <summary><c>dashboard</c> -> <c>Console plugin</c>, <c>server</c> -> <c>server plugin</c>, <c>core</c> -> <c>server</c>.</summary>
-    private static string KindText(CliUpdateItem item) =>
+    private static string KindText(QdUpdateItem item) =>
         item.Kind == "core" ? "server" : item.Kind == "server" ? "server plugin" : "Console plugin";
 
     /// <summary>The command that updates it here, or null (updated in code).</summary>
-    private static string? UpdateCommand(CliUpdateItem item)
+    private static string? UpdateCommand(QdUpdateItem item)
     {
-        if (!item.CanUpdate || item.Source != CliUpdateSources.Marketplace) return null;
+        if (!item.CanUpdate || item.Source != QdUpdateSources.Marketplace) return null;
         return item.Kind == "server" ? $"admin plugins update {item.Name}" : $"admin console update {item.Name}";
     }
 
     /// <summary>How to update it: the command, else this platform's install command, else why it cannot be updated here.</summary>
-    private static string HowText(CliUpdateItem item) =>
+    private static string HowText(QdUpdateItem item) =>
         UpdateCommand(item) ?? item.Install?.GetValueOrDefault(ServerPluginMarketplace.Platform) ?? item.Reason ?? "update in code";
 
     /// <summary>The <c>updates:read</c> (or <c>plugins:install</c>) check of <c>GET /updates</c>; an error text when refused.</summary>
     private static string? UpdatesRefused(IServiceProvider services) =>
-        UpdatesController.CanRead(services.GetService<IHttpContextAccessor>().GetCliPrincipal())
+        UpdatesController.CanRead(services.GetService<IHttpContextAccessor>().GetQdPrincipal())
             ? null
-            : $"Error: forbidden: missing permission {CliRoutePolicy.UpdatesRead}";
+            : $"Error: forbidden: missing permission {QdRoutePolicy.UpdatesRead}";
 
     /// <summary>
     /// The result: a key-value Last checked (datetime), Updates (number); the last check's error as a callout; a table
     /// Kind, Name, Package, Current, Latest, Update with (each row that can be updated here opens its update command), or
     /// a success line; action Check now.
     /// </summary>
-    private static void WriteUpdates(CliUpdatesResult result, ICliOutput output)
+    private static void WriteUpdates(QdUpdatesResult result, ICliOutput output)
     {
         var items = result.ServerPlugins.Concat(result.ConsolePlugins).Concat(result.CodePlugins)
             .Concat(result.Server?.UpdateAvailable == true ? [result.Server] : []).ToList();
         var entries = new List<KeyValuePair<string, object?>>
         {
-            Entry("Last checked", result.CheckedAt != null ? new CliTyped(IsoTime(result.CheckedAt), CliColumnTypes.DateTime) : "never"),
-            Entry("Updates", CliTyped.Number(result.Count)),
+            Entry("Last checked", result.CheckedAt != null ? new QdTyped(IsoTime(result.CheckedAt), QdColumnTypes.DateTime) : "never"),
+            Entry("Updates", QdTyped.Number(result.Count)),
         };
-        if (result.Checking) entries.Add(Entry("Checking", CliTyped.Bool(true)));
+        if (result.Checking) entries.Add(Entry("Checking", QdTyped.Bool(true)));
         output.KeyValue(entries);
         if (!string.IsNullOrEmpty(result.Error)) output.Callout("warning", result.Error, title: "The last check failed");
         if (items.Count > 0)
@@ -56,17 +56,17 @@ public sealed partial class CliAdminCommandProcessor
             var rows = items.Select(i => new object?[] { KindText(i), i.Name, i.Package, i.Current, i.Latest, HowText(i) }).ToList();
             output.Table(rows,
                 [Col.Text("Kind"), Col.Text("Name"), Col.Text("Package"), Col.Text("Current"), Col.Text("Latest"), Col.Code("Update with")],
-                new CliTableOptions { RowCommand = row => UpdateCommand(items[rows.IndexOf((object?[])row)]) });
+                new QdTableOptions { RowCommand = row => UpdateCommand(items[rows.IndexOf((object?[])row)]) });
         }
         else if (result.CheckedAt != null) output.Success("Everything is up to date.");
         else output.Info("Not checked yet: admin updates check asks the plugin store now.");
-        output.Actions([new CliAction { Label = "Check now", Command = "admin updates check" }]);
+        output.Actions([new QdAction { Label = "Check now", Command = "admin updates check" }]);
     }
 
     /// <summary>
     /// <c>admin updates [check]</c>: the available updates of server and Console plugins (plugin store installs, plugins
     /// added in code) and the server package; <c>updates:read</c> or <c>plugins:install</c> on a protected server, like
-    /// <c>GET /api/v1/qcli/updates</c>.
+    /// <c>GET /api/v1/qd/updates</c>.
     /// </summary>
     private sealed class UpdatesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
@@ -123,7 +123,7 @@ public sealed partial class CliAdminCommandProcessor
             }
             var quiet = Flag(command, "json");
             var progress = quiet ? null : output.Progress("Checking for updates ...");
-            CliUpdatesResult result;
+            QdUpdatesResult result;
             try
             {
                 result = await checker.CheckAsync();

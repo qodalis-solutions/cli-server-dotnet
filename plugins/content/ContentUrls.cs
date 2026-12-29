@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>One article per address: the canonical form of a <c>sourceUrl</c> (spec web-cli <c>2026-12-17-content-url-identity-design.md</c>).</summary>
 public static partial class ContentUrls

@@ -1,21 +1,21 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Insights;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Insights;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Controllers;
+namespace Qodalis.Server.Plugin.Admin.Controllers;
 
 /// <summary>
 /// Admin controller that reports server status including uptime, memory usage, and enabled features.
 /// </summary>
 [ApiController]
-[Route("api/v1/qcli/status")]
+[Route("api/v1/qd/status")]
 public class StatusController : ControllerBase
 {
     private readonly ServerStatus _status;
@@ -24,7 +24,7 @@ public class StatusController : ControllerBase
     /// <summary>
     /// Initializes a new instance of the <see cref="StatusController"/> class.
     /// </summary>
-    public StatusController(ICliEventSocketManager eventSocketManager, ICliCommandRegistry commandRegistry, IServiceProvider serviceProvider)
+    public StatusController(IQdEventSocketManager eventSocketManager, ICliCommandRegistry commandRegistry, IServiceProvider serviceProvider)
     {
         _status = serviceProvider.GetService<ServerStatus>() ?? new ServerStatus(eventSocketManager, commandRegistry, serviceProvider);
         _serviceProvider = serviceProvider;
@@ -39,13 +39,13 @@ public class StatusController : ControllerBase
         Ok(await _status.SnapshotAsync(cancellationToken));
 
     /// <summary>
-    /// The outside services the host reports on (<c>ICliServiceHealth</c>), failing first, then by name:
+    /// The outside services the host reports on (<c>IQdServiceHealth</c>), failing first, then by name:
     /// <c>{ items: [{ id, name, description, state, since, lastOkAt, lastFailureAt, lastError, failuresInRow, checks24h, failures24h }] }</c>.
     /// </summary>
     [HttpGet("services")]
     public IActionResult GetServices()
     {
-        var items = _serviceProvider.GetService<ICliServiceHealth>()?.GetAll() ?? [];
+        var items = _serviceProvider.GetService<IQdServiceHealth>()?.GetAll() ?? [];
         return Ok(new
         {
             items = items.Select(s => new

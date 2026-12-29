@@ -4,12 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Definitions;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Definitions;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>The built-in sources of job files (<c>*.job.yaml</c>, <c>*.job.yml</c>, <c>*.job.json</c>). A job file is always read-only: there is no definition mode.</summary>
 public static class JobDefinitionSources
@@ -77,8 +77,8 @@ public sealed record JobSourceRow(string Id, string Title, string Kind, int Jobs
 public sealed class JobFileSourcesOptions
 {
     public required JobDefinitionsService Service { get; init; }
-    public Func<ICliNotifications?>? Notifications { get; init; }
-    public ICliEventBus? EventBus { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
+    public IQdEventBus? EventBus { get; init; }
     public ILogger? Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
     public TimeSpan? WatchDebounce { get; init; }
@@ -97,7 +97,7 @@ public sealed class JobFileSources : IDisposable, IAsyncDisposable
 
     private readonly JobFileSourcesOptions _options;
     private readonly JobDefinitionsService _service;
-    private readonly ICliEventBus? _bus;
+    private readonly IQdEventBus? _bus;
     private readonly DefinitionSourceSync<FileItem, JsonObject> _sync;
     private readonly ConcurrentDictionary<Task, byte> _background = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -264,10 +264,10 @@ public sealed class JobFileSources : IDisposable, IAsyncDisposable
     }
 
     /// <summary>"Needs attention": the sources that failed their last load.</summary>
-    public IReadOnlyList<CliAttentionItem> Attention() =>
-        [.. _sync.Errors().Select(e => new CliAttentionItem
+    public IReadOnlyList<QdAttentionItem> Attention() =>
+        [.. _sync.Errors().Select(e => new QdAttentionItem
         {
-            Id = $"{AttentionKind}:{e.Source}", Level = CliAttentionLevels.Error, Title = $"Job source \"{e.Title}\" failed to load", Detail = e.Message, Time = e.At, Source = AttentionKind,
+            Id = $"{AttentionKind}:{e.Source}", Level = QdAttentionLevels.Error, Title = $"Job source \"{e.Title}\" failed to load", Detail = e.Message, Time = e.At, Source = AttentionKind,
         })];
 
     // ------------------------------------------------------------ errors
@@ -291,9 +291,9 @@ public sealed class JobFileSources : IDisposable, IAsyncDisposable
         var title = _sync.GetState(source)?.Title ?? source;
         try
         {
-            _options.Notifications?.Invoke()?.Notify(new CliNotificationInput
+            _options.Notifications?.Invoke()?.Notify(new QdNotificationInput
             {
-                Key = $"{NotificationPrefix}{source}", Kind = AttentionKind, Severity = CliNotificationSeverities.Error, Title = Cut($"Job source \"{title}\" failed to load", 200),
+                Key = $"{NotificationPrefix}{source}", Kind = AttentionKind, Severity = QdNotificationSeverities.Error, Title = Cut($"Job source \"{title}\" failed to load", 200),
                 Message = Cut(message, 2000), RequiredPermission = JobsPermissions.Manage, Data = new JsonObject { ["source"] = source },
             });
         }
@@ -307,7 +307,7 @@ public sealed class JobFileSources : IDisposable, IAsyncDisposable
             try
             {
                 await _bus.PublishAsync(SourceErrorEvent, new Dictionary<string, object?> { ["source"] = source, ["message"] = message, ["startup"] = startup },
-                    CliEventAudience.WithPermission(JobsPermissions.Manage));
+                    QdEventAudience.WithPermission(JobsPermissions.Manage));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

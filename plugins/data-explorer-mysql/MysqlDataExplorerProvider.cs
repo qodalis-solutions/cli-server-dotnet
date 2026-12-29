@@ -2,9 +2,9 @@ using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using MySqlConnector;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mysql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mysql;
 
 /// <summary>
 /// Data explorer provider for MySQL databases using MySqlConnector: queries, scripts, the object tree (describe, browse, count),

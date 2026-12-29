@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// Thrown when a file or directory is not found at the specified path.

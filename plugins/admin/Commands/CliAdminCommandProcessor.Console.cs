@@ -3,20 +3,20 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 // admin console list|search|info|config|install|update|remove: Console plugins from the plugin store
 public sealed partial class CliAdminCommandProcessor
 {
     /// <summary>Who runs the command: the signed-in caller, else <c>anonymous</c> (a server without sign-in).</summary>
     private static ConsoleMarketplaceActor TerminalActor(IServiceProvider services) =>
-        services.GetService<IHttpContextAccessor>().GetCliPrincipal() is { } principal
+        services.GetService<IHttpContextAccessor>().GetQdPrincipal() is { } principal
             ? new ConsoleMarketplaceActor(principal.UserId, principal.UserName)
             : ConsoleMarketplaceActor.Anonymous;
 
@@ -143,9 +143,8 @@ public sealed partial class CliAdminCommandProcessor
 
         public override string Command { get; set; } = "console";
         // The command's old name
-        public override IEnumerable<string>? Aliases { get; set; } = ["dashboard"];
         public override string Description { get; set; } =
-            "Console plugins from the plugin store: list the installed ones, search, info, config, install, update, remove (alias: admin dashboard)";
+            "Console plugins from the plugin store: list the installed ones, search, info, config, install, update, remove";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -183,9 +182,9 @@ public sealed partial class CliAdminCommandProcessor
             {
                 p.Id, p.Name, p.Version, p.UpdateAvailable == true, IsoTime(p.InstalledAt), string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy,
             }), [Col.Text("ID"), Col.Text("Package"), Col.Text("Version"), Col.Bool("Update"), Col.DateTime("Installed"), Col.Text("By")],
-                new CliTableOptions { RowCommand = row => $"admin console info {((object?[])row)[1]}" });
+                new QdTableOptions { RowCommand = row => $"admin console info {((object?[])row)[1]}" });
             WriteActions(output, plugins.Where(p => p.UpdateAvailable == true)
-                .Select(p => new CliAction { Label = $"Update {p.Name}", Command = $"admin console update {p.Name}" }).ToList());
+                .Select(p => new QdAction { Label = $"Update {p.Name}", Command = $"admin console update {p.Name}" }).ToList());
             return 0;
         });
     }
@@ -205,7 +204,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var query = string.Join(' ', CliValueHelpers.GetPositionals(command));
+            var query = string.Join(' ', QdValueHelpers.GetPositionals(command));
             var result = await marketplace.SearchAsync(query, pageSize: 50, cancellationToken: cancellationToken);
             if (Flag(command, "json"))
             {
@@ -226,7 +225,7 @@ public sealed partial class CliAdminCommandProcessor
                     Text(p["name"]), Text(p["version"]) ?? Text(p["latest"]), Text(p["publisher"]?["name"]), BoolOf(p["publisher"]?["verified"]), status, detail,
                 };
             }), [Col.Text("Package"), Col.Text("Version"), Col.Text("Publisher"), Col.Bool("Verified"), Col.Status("Status", StoreStatusTones), Col.Text("Detail")],
-                new CliTableOptions { RowCommand = row => $"admin console info {((object?[])row)[0]} --store" });
+                new QdTableOptions { RowCommand = row => $"admin console info {((object?[])row)[0]} --store" });
             var total = result["total"] is JsonValue t && t.TryGetValue<double>(out var n) ? n : items.Count;
             if (total > items.Count) output.Info($"{items.Count} of {total.ToString(CultureInfo.InvariantCulture)} shown");
             return 0;
@@ -239,7 +238,7 @@ public sealed partial class CliAdminCommandProcessor
         public override string Description { get; set; } = "Installs a Console plugin from the plugin store (the newest version this Console runs, or name@version)";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.ConsoleInstall];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
         [
             new("admin console install @qodalis/console-module-jobs", "The newest version"),
@@ -256,7 +255,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one package: admin console install <name>[@version]");
@@ -277,9 +276,9 @@ public sealed partial class CliAdminCommandProcessor
                 return 0;
             }
             WriteWarnings(output, plugin!.Warnings);
-            var actions = new List<CliAction>();
-            if (plugin.HasConfig) actions.Add(new CliAction { Label = "Settings", Command = $"admin console config {plugin.Name}" });
-            actions.Add(new CliAction { Label = "Info", Command = $"admin console info {plugin.Name}" });
+            var actions = new List<QdAction>();
+            if (plugin.HasConfig) actions.Add(new QdAction { Label = "Settings", Command = $"admin console config {plugin.Name}" });
+            actions.Add(new QdAction { Label = "Info", Command = $"admin console info {plugin.Name}" });
             WriteActions(output, actions);
             return 0;
         });
@@ -292,7 +291,7 @@ public sealed partial class CliAdminCommandProcessor
             "Updates an installed Console plugin to the newest version this Console runs (settings the new version still accepts are kept)";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.ConsoleInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ConfigParam, JsonParam];
 
         /// <summary>
@@ -302,7 +301,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one package: admin console update <name>");
@@ -332,7 +331,7 @@ public sealed partial class CliAdminCommandProcessor
             if (result.ConfigDropped.Count > 0)
                 output.Callout("warning", $"Settings dropped (the new version no longer accepts them): {string.Join(", ", result.ConfigDropped)}");
             WriteWarnings(output, result.Plugin.Warnings);
-            if (result.Plugin.HasConfig) output.Actions([new CliAction { Label = "Settings", Command = $"admin console config {result.Plugin.Name}" }]);
+            if (result.Plugin.HasConfig) output.Actions([new QdAction { Label = "Settings", Command = $"admin console config {result.Plugin.Name}" }]);
             return 0;
         });
     }
@@ -344,7 +343,7 @@ public sealed partial class CliAdminCommandProcessor
         public override string Description { get; set; } = "Removes an installed Console plugin after a confirm (--yes skips it): its page, its files and its settings";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.ConsoleInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [YesParam("Remove"), JsonParam];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
         [
@@ -358,7 +357,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one package: admin console remove <name>");
@@ -410,7 +409,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one package: admin console info <name>");
@@ -424,13 +423,13 @@ public sealed partial class CliAdminCommandProcessor
                 return 0;
             }
             var p = info.Plugin;
-            output.Heading($"{p.Name}@{p.Version}", icon: CliIcons.Plug);
+            output.Heading($"{p.Name}@{p.Version}", icon: QdIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Page", $"{p.Title} (/x/{p.Id})"),
-                Entry("Installed", new CliTyped(IsoTime(p.InstalledAt), CliColumnTypes.DateTime)),
+                Entry("Installed", new QdTyped(IsoTime(p.InstalledAt), QdColumnTypes.DateTime)),
                 Entry("By", string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy),
-                Entry("Files", CliTyped.Tags(info.Files.Select(f => $"{f.File} ({f.Size} bytes)"))),
+                Entry("Files", QdTyped.Tags(info.Files.Select(f => $"{f.File} ({f.Size} bytes)"))),
             };
             if (info.Settings.Count == 0) entries.Add(Entry("Settings", "none"));
             output.KeyValue(entries);
@@ -440,10 +439,10 @@ public sealed partial class CliAdminCommandProcessor
                 WriteSettings(output, info);
                 output.Info($"Change one: config set {ConsolePluginConfigs.ProviderId}.{p.Id}.<key> <value>");
             }
-            var actions = new List<CliAction>();
-            if (info.Settings.Count > 0) actions.Add(new CliAction { Label = "Settings", Command = $"admin console config {p.Name}" });
-            actions.Add(new CliAction { Label = "Update", Command = $"admin console update {p.Name}" });
-            actions.Add(new CliAction { Label = "Remove", Command = $"admin console remove {p.Name}", Tone = CliTones.Error });
+            var actions = new List<QdAction>();
+            if (info.Settings.Count > 0) actions.Add(new QdAction { Label = "Settings", Command = $"admin console config {p.Name}" });
+            actions.Add(new QdAction { Label = "Update", Command = $"admin console update {p.Name}" });
+            actions.Add(new QdAction { Label = "Remove", Command = $"admin console remove {p.Name}", Tone = QdTones.Error });
             output.Actions(actions);
             return 0;
         });
@@ -463,17 +462,17 @@ public sealed partial class CliAdminCommandProcessor
             }
             var (status, detail) = ConsoleStoreStatus(p);
             var package = Text(p["name"]) ?? name;
-            output.Heading(Text(p["title"]) ?? package, icon: CliIcons.Plug);
+            output.Heading(Text(p["title"]) ?? package, icon: QdIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Package", package),
                 Entry("Latest", Text(p["latest"]) ?? "-"),
                 Entry("Installed", InstalledText(p["installed"] as JsonObject)),
-                Entry("Status", CliTyped.Status(status, StoreStatusTones)),
+                Entry("Status", QdTyped.Status(status, StoreStatusTones)),
             };
             if (detail.Length > 0) entries.Add(Entry("Detail", detail));
             entries.Add(Entry("Publisher", Text(p["publisher"]?["name"]) ?? "-"));
-            entries.Add(Entry("Verified", CliTyped.Bool(BoolOf(p["publisher"]?["verified"]))));
+            entries.Add(Entry("Verified", QdTyped.Bool(BoolOf(p["publisher"]?["verified"]))));
             output.KeyValue(entries);
             var versions = (p["versions"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             if (versions.Count > 0)
@@ -488,7 +487,7 @@ public sealed partial class CliAdminCommandProcessor
                 }), [Col.Text("Version"), Col.DateTime("Published"), Col.Bool("Allowed"), Col.Text("Reason")]);
             }
             if (p["installed"] is not JsonObject && BoolOf(p["allowed"]))
-                output.Actions([new CliAction { Label = "Install", Command = $"admin console install {package}" }]);
+                output.Actions([new QdAction { Label = "Install", Command = $"admin console install {package}" }]);
             return 0;
         }
     }
@@ -511,7 +510,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one package: admin console config <name>");
@@ -531,15 +530,15 @@ public sealed partial class CliAdminCommandProcessor
             }
             var provider = ConsolePluginConfigs.ProviderId;
             var section = $"{provider}.{p.Id}";
-            output.Heading($"{p.Name} settings", icon: CliIcons.Key);
+            output.Heading($"{p.Name} settings", icon: QdIcons.Key);
             WriteSettings(output, info);
             output.Callout("info",
                 $"They live in the config provider {provider}, section {p.Id} (version {info.ConfigVersion}): config set {section}.<key> <value> changes one, config reset {section}.<key> restores its default.",
                 title: "Changing them");
             output.Actions(
             [
-                new CliAction { Label = "Show in config", Command = $"config get {section}" },
-                new CliAction { Label = "Change", Command = $"config set {section}.{info.Settings[0].Key} <value>" },
+                new QdAction { Label = "Show in config", Command = $"config get {section}" },
+                new QdAction { Label = "Change", Command = $"config set {section}.{info.Settings[0].Key} <value>" },
             ]);
             return 0;
         });

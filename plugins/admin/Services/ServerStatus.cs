@@ -2,13 +2,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Health;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Health;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>The host application (<c>app</c> of the status): <see cref="StartedAt"/> is the process start, as the status's own <c>startedAt</c>.</summary>
 public sealed class AppSnapshot
@@ -23,7 +23,7 @@ public sealed class AppSnapshot
     public required string StartedAt { get; init; }
 }
 
-/// <summary>The server status (<c>GET /api/v1/qcli/status</c> and <c>admin status</c>).</summary>
+/// <summary>The server status (<c>GET /api/v1/qd/status</c> and <c>admin status</c>).</summary>
 public sealed class StatusSnapshot
 {
     [JsonPropertyName("uptimeSeconds")]
@@ -45,7 +45,7 @@ public sealed class StatusSnapshot
     public bool? MemoryLimited { get; init; }
     [JsonPropertyName("startedAt")]
     public required string StartedAt { get; init; }
-    /// <summary>The host application: name, version and build time (<c>SetAppInfo</c>, <c>QCLI_APP_VERSION</c>, <c>QCLI_APP_BUILT_AT</c>), null when unset, and the process start.</summary>
+    /// <summary>The host application: name, version and build time (<c>SetAppInfo</c>, <c>QD_APP_VERSION</c>, <c>QD_APP_BUILT_AT</c>), null when unset, and the process start.</summary>
     [JsonPropertyName("app")]
     public AppSnapshot App { get; init; } = new() { StartedAt = "" };
     [JsonPropertyName("platform")]
@@ -82,10 +82,10 @@ public sealed class StatusSnapshot
 /// Reads the server status now: process metrics, the machine's (or container's) memory, the latest CPU sample and the
 /// server's counts.
 /// </summary>
-public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICliCommandRegistry commandRegistry, IServiceProvider services)
+public sealed class ServerStatus(IQdEventSocketManager eventSocketManager, ICliCommandRegistry commandRegistry, IServiceProvider services)
 {
     /// <summary>The audit plugin's package id (the admin plugin does not reference it).</summary>
-    private const string AuditPluginId = "Qodalis.Cli.Plugin.Audit";
+    private const string AuditPluginId = "Qodalis.Server.Plugin.Audit";
 
     /// <summary>The status now.</summary>
     public async Task<StatusSnapshot> SnapshotAsync(CancellationToken cancellationToken = default)
@@ -96,7 +96,7 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
         bool hasJobs;
         await using (var scope = services.CreateAsyncScope())
         {
-            var jobs = scope.ServiceProvider.GetService<ICliJobManager>();
+            var jobs = scope.ServiceProvider.GetService<IQdJobManager>();
             hasJobs = jobs != null;
             registeredJobs = jobs == null ? 0 : (await jobs.GetJobsAsync(cancellationToken)).Count;
         }
@@ -104,7 +104,7 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
         using var process = Process.GetCurrentProcess();
         var started = process.StartTime.ToUniversalTime();
         var system = SystemMemory.Read(services.GetService<SystemMemoryReaders>());
-        var app = services.GetService<CliAppInfo>() ?? CliAppInfo.FromEnvironment();
+        var app = services.GetService<QdAppInfo>() ?? QdAppInfo.FromEnvironment();
         return new StatusSnapshot
         {
             App = new AppSnapshot { Name = app.Name, Version = app.Version, BuiltAt = app.BuiltAt, StartedAt = started.ToString("o") },
@@ -118,11 +118,11 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
             PlatformVersion = RuntimeInformation.FrameworkDescription,
             Os = RuntimeInformation.OSDescription,
             ActiveWsConnections = eventSocketManager.GetClients().Count,
-            ActiveShellSessions = services.GetService<ICliShellSessions>()?.Count ?? 0,
+            ActiveShellSessions = services.GetService<IQdShellSessions>()?.Count ?? 0,
             RegisteredCommands = commandRegistry.Processors.Count,
             RegisteredJobs = registeredJobs,
             EnabledFeatures = EnabledFeatures(hasJobs),
-            InstanceId = services.GetService<Qodalis.Cli.Events.CliServerInstance>()?.InstanceId,
+            InstanceId = services.GetService<Qodalis.Server.Events.QdServerInstance>()?.InstanceId,
             CpuUsagePercent = services.GetService<StatusHistory>()?.Latest?.CpuPercent,
             CpuCores = Math.Max(1, Environment.ProcessorCount),
         };
@@ -139,8 +139,8 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
         if (hasJobs)
             features.Add("jobs");
 
-        // The audit plugin serves the audit log (GET /api/v1/qcli/audit); the users plugin adds it.
-        if (services.GetService<CliInstalledPlugins>()?.All.Any(p => p.Id == AuditPluginId) == true)
+        // The audit plugin serves the audit log (GET /api/v1/qd/audit); the users plugin adds it.
+        if (services.GetService<QdInstalledPlugins>()?.All.Any(p => p.Id == AuditPluginId) == true)
             features.Add("audit");
 
         return features;

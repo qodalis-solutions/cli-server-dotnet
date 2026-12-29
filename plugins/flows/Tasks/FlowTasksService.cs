@@ -1,16 +1,16 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Parameters;
-using Qodalis.Cli.Security;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Parameters;
+using Qodalis.Server.Security;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What <see cref="FlowTasksService"/> needs.</summary>
 public sealed class FlowTasksServiceOptions
@@ -20,9 +20,9 @@ public sealed class FlowTasksServiceOptions
     /// <summary>Resumes the run that waits for the task (<see cref="FlowsService.SignalAsync"/>).</summary>
     public required Func<string, string, int, FlowSignalResult, CancellationToken, Task<bool>> Signal { get; init; }
 
-    public required ICliEventBus EventBus { get; init; }
+    public required IQdEventBus EventBus { get; init; }
     public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
-    public Func<ICliNotifications?>? Notifications { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
 
     /// <summary>The accounts' groups and people (the users plugin's <see cref="IFlowTaskDirectory"/>); null: only a permission actor matches.</summary>
     public Func<IFlowTaskDirectory?>? Directory { get; init; }
@@ -43,7 +43,7 @@ public sealed class FlowTasksService : IAsyncDisposable
 
     private readonly FlowTasksServiceOptions _options;
     private readonly IFlowsStore _store;
-    private readonly ICliEventBus _bus;
+    private readonly IQdEventBus _bus;
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<Task, byte> _background = new();
     private ITimer? _timer;
@@ -103,12 +103,12 @@ public sealed class FlowTasksService : IAsyncDisposable
 
     private string Now() => FlowTime.Iso(_time.GetUtcNow());
 
-    private static void Require(CliPrincipal caller, string permission)
+    private static void Require(QdPrincipal caller, string permission)
     {
         if (!caller.Can(permission)) throw FlowsException.Forbidden(permission);
     }
 
-    private static FlowTaskPerson Who(CliPrincipal caller)
+    private static FlowTaskPerson Who(QdPrincipal caller)
     {
         var id = string.IsNullOrEmpty(caller.UserId) ? "system" : caller.UserId;
         return new FlowTaskPerson(id, string.IsNullOrEmpty(caller.UserName) ? id : caller.UserName);
@@ -116,7 +116,7 @@ public sealed class FlowTasksService : IAsyncDisposable
 
     private IFlowTaskDirectory? Directory => _options.Directory?.Invoke();
 
-    private async Task<IReadOnlyList<string>> GroupsOfAsync(CliPrincipal caller, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> GroupsOfAsync(QdPrincipal caller, CancellationToken ct)
     {
         var directory = Directory;
         if (directory == null || string.IsNullOrEmpty(caller.UserId) || caller.UserId == "system") return [];
@@ -132,34 +132,34 @@ public sealed class FlowTasksService : IAsyncDisposable
     }
 
     /// <summary>What the caller is as an actor: id, name, groups and permissions (the system holds every permission).</summary>
-    private async Task<FlowActorCandidate> CandidateAsync(CliPrincipal caller, CancellationToken ct)
+    private async Task<FlowActorCandidate> CandidateAsync(QdPrincipal caller, CancellationToken ct)
     {
         var who = Who(caller);
         return new FlowActorCandidate(who.Id, who.Name, await GroupsOfAsync(caller, ct), caller.Permissions);
     }
 
-    private async Task<FlowTaskMine> MineOfAsync(CliPrincipal caller, CancellationToken ct)
+    private async Task<FlowTaskMine> MineOfAsync(QdPrincipal caller, CancellationToken ct)
     {
         var c = await CandidateAsync(caller, ct);
         var keys = new List<FlowActorKey> { new("user", c.UserId!.ToLowerInvariant()) };
         if (!string.Equals(c.UserName, c.UserId, StringComparison.OrdinalIgnoreCase)) keys.Add(new("user", c.UserName!.ToLowerInvariant()));
         keys.AddRange(c.Groups!.Select(g => new FlowActorKey("group", g.ToLowerInvariant())));
         foreach (var p in await _store.OpenTaskPermissionsAsync(ct))
-            if (CliPermissionMatcher.HasPermission(c.Permissions, p)) keys.Add(new("permission", p));
+            if (QdPermissionMatcher.HasPermission(c.Permissions, p)) keys.Add(new("permission", p));
         return new FlowTaskMine(c.UserId!, keys);
     }
 
     /// <summary>Whether the caller is one of the actors (also used for who may start a flow).</summary>
-    public async Task<bool> MatchesAsync(CliPrincipal caller, FlowActors actors, CancellationToken ct = default) =>
+    public async Task<bool> MatchesAsync(QdPrincipal caller, FlowActors actors, CancellationToken ct = default) =>
         FlowActorRules.Match(actors, await CandidateAsync(caller, ct));
 
-    private async Task<bool> CanActAsync(CliPrincipal caller, FlowTaskRecord task, CancellationToken ct)
+    private async Task<bool> CanActAsync(QdPrincipal caller, FlowTaskRecord task, CancellationToken ct)
     {
         if (task.ClaimedBy?.Id == Who(caller).Id) return true;
         return FlowActorRules.Match(task.Actors, await CandidateAsync(caller, ct));
     }
 
-    private async Task AuditAsync(string evt, CliPrincipal caller, FlowTaskRecord task, string details, Dictionary<string, object?>? properties, CancellationToken ct)
+    private async Task AuditAsync(string evt, QdPrincipal caller, FlowTaskRecord task, string details, Dictionary<string, object?>? properties, CancellationToken ct)
     {
         if (_options.Audit == null) return;
         try
@@ -186,7 +186,7 @@ public sealed class FlowTasksService : IAsyncDisposable
             ["taskId"] = task.Id, ["runId"] = task.RunId, ["flowId"] = task.FlowId, ["flowName"] = task.FlowName, ["nodeId"] = task.NodeId, ["title"] = task.Title,
         };
         if (extra != null) foreach (var (k, v) in extra) data[k] = v;
-        return _bus.PublishAsync(type, data, CliEventAudience.WithPermission(Permission), ct);
+        return _bus.PublishAsync(type, data, QdEventAudience.WithPermission(Permission), ct);
     }
 
     private static string NotificationKey(string id) => $"flows:task:{id}";
@@ -205,9 +205,9 @@ public sealed class FlowTasksService : IAsyncDisposable
         if (notifications == null) return;
         try
         {
-            CliNotificationInput Base(string key, string permission, IReadOnlyList<string>? audience = null) => new()
+            QdNotificationInput Base(string key, string permission, IReadOnlyList<string>? audience = null) => new()
             {
-                Key = key, Kind = "flows.task", Severity = reminder ? CliNotificationSeverities.Warning : CliNotificationSeverities.Info,
+                Key = key, Kind = "flows.task", Severity = reminder ? QdNotificationSeverities.Warning : QdNotificationSeverities.Info,
                 Title = Cut($"{(reminder ? "Reminder: " : "")}{task.Title}", 200), Message = Cut(task.Description ?? $"A task of the flow {task.FlowName} waits for you.", 2000),
                 Link = $"/x/{FlowsConsolePage.Module.Id}/tasks/{task.Id}", RequiredPermission = permission, AudienceUsers = audience,
                 Data = new JsonObject { ["taskId"] = task.Id, ["runId"] = task.RunId, ["flow"] = task.FlowName },
@@ -324,7 +324,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         return statuses;
     }
 
-    public async Task<FlowPage<FlowTaskRecord>> ListAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowTaskRecord>> ListAsync(QdPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, Permission);
         query ??= new FlowQuery();
@@ -339,14 +339,14 @@ public sealed class FlowTasksService : IAsyncDisposable
         }, ct);
     }
 
-    public async Task<FlowTaskCounts> CountAsync(CliPrincipal caller, CancellationToken ct = default)
+    public async Task<FlowTaskCounts> CountAsync(QdPrincipal caller, CancellationToken ct = default)
     {
         Require(caller, Permission);
         return await _store.CountTasksAsync(await MineOfAsync(caller, ct), Now(), ct);
     }
 
     /// <summary>The open tasks the caller may act on: those nobody else claimed (what My work counts).</summary>
-    public async Task<int> CountActableAsync(CliPrincipal caller, CancellationToken ct = default)
+    public async Task<int> CountActableAsync(QdPrincipal caller, CancellationToken ct = default)
     {
         Require(caller, Permission);
         var counted = await _store.CountTasksAsync(await MineOfAsync(caller, ct), Now(), ct);
@@ -356,7 +356,7 @@ public sealed class FlowTasksService : IAsyncDisposable
     private async Task<FlowTaskRecord> LoadAsync(string id, CancellationToken ct) =>
         await _store.GetTaskAsync(id, ct) ?? throw FlowsException.NotFound("task");
 
-    public async Task<FlowTaskRecord> GetAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> GetAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
@@ -376,7 +376,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         }
     }
 
-    private async Task<FlowTaskRecord> ActableAsync(CliPrincipal caller, string id, CancellationToken ct)
+    private async Task<FlowTaskRecord> ActableAsync(QdPrincipal caller, string id, CancellationToken ct)
     {
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
@@ -385,7 +385,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         return task;
     }
 
-    public async Task<FlowTaskRecord> ClaimAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> ClaimAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         var task = await ActableAsync(caller, id, ct);
         var who = Who(caller);
@@ -400,7 +400,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         return claimed;
     }
 
-    public async Task<FlowTaskRecord> ReleaseAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> ReleaseAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
@@ -413,7 +413,7 @@ public sealed class FlowTasksService : IAsyncDisposable
     }
 
     /// <summary>Completes a task with one of its outcomes: <c>{ outcome, values?, comment? }</c> as the API's body (a node, so a wrong type is <c>invalid_input</c>).</summary>
-    public async Task<FlowTaskRecord> CompleteAsync(CliPrincipal caller, string id, JsonObject body, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> CompleteAsync(QdPrincipal caller, string id, JsonObject body, CancellationToken ct = default)
     {
         var task = await ActableAsync(caller, id, ct);
         var who = Who(caller);
@@ -455,7 +455,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         return done;
     }
 
-    public async Task<FlowTaskRecord> ReassignAsync(CliPrincipal caller, string id, JsonObject body, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> ReassignAsync(QdPrincipal caller, string id, JsonObject body, CancellationToken ct = default)
     {
         Require(caller, Permission);
         Require(caller, Admin);
@@ -473,7 +473,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         return updated;
     }
 
-    public async Task<FlowTaskRecord> CancelAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowTaskRecord> CancelAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, Permission);
         Require(caller, Admin);

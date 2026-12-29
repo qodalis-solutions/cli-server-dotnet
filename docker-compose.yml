@@ -1,9 +1,9 @@
 services:
-  cli-server-dotnet:
+  server-dotnet:
     build:
       context: .
       dockerfile: demo/Dockerfile
-    container_name: cli-server-dotnet
+    container_name: server-dotnet
     ports:
       - "8046:8046"
     environment:

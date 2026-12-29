@@ -1,14 +1,14 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
 /// EF Core database context for job storage tables (executions, log entries, job states, and the definitions of runtime jobs with their versions).
 /// </summary>
 public class JobStorageDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     internal DbSet<JobExecutionEntity> Executions { get; set; } = null!;
     internal DbSet<JobLogEntryEntity> LogEntries { get; set; } = null!;
@@ -22,7 +22,7 @@ public class JobStorageDbContext : DbContext
     /// <param name="options">The context options configured via <see cref="EfCoreJobStorageExtensions.AddEfCoreJobStorage"/>.</param>
     public JobStorageDbContext(DbContextOptions<JobStorageDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
@@ -44,10 +44,10 @@ public class JobStorageDbContext : DbContext
 /// </summary>
 public static class JobStorageModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliJobExecutions</c>, ... with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdJobExecutions</c>, ... with the default prefix).</summary>
     public const string ExecutionsTable = "JobExecutions", LogEntriesTable = "JobLogEntries", StatesTable = "JobStates";
 
-    /// <summary>Base names of the tables of runtime job definitions (<c>QcliJobDefinitions</c>, <c>QcliJobDefinitionVersions</c>).</summary>
+    /// <summary>Base names of the tables of runtime job definitions (<c>QdJobDefinitions</c>, <c>QdJobDefinitionVersions</c>).</summary>
     public const string DefinitionsTable = "JobDefinitions", DefinitionVersionsTable = "JobDefinitionVersions";
 
     /// <summary>The base names of every table the model maps.</summary>
@@ -60,14 +60,14 @@ public static class JobStorageModelBuilderExtensions
     };
 
     /// <summary>
-    /// Adds the job storage tables (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c>,
-    /// <c>QcliJobDefinitions</c> and <c>QcliJobDefinitionVersions</c> unless named) to <paramref name="modelBuilder"/>; call
+    /// Adds the job storage tables (<c>QdJobExecutions</c>, <c>QdJobLogEntries</c>, <c>QdJobStates</c>,
+    /// <c>QdJobDefinitions</c> and <c>QdJobDefinitionVersions</c> unless named) to <paramref name="modelBuilder"/>; call
     /// it from the host's <c>OnModelCreating</c>.
     /// </summary>
     public static ModelBuilder ApplyJobStorageModel(this ModelBuilder modelBuilder,
-        string executionsTable = "Qcli" + ExecutionsTable, string logEntriesTable = "Qcli" + LogEntriesTable,
-        string statesTable = "Qcli" + StatesTable, string? schema = null,
-        string definitionsTable = "Qcli" + DefinitionsTable, string definitionVersionsTable = "Qcli" + DefinitionVersionsTable)
+        string executionsTable = "Qd" + ExecutionsTable, string logEntriesTable = "Qd" + LogEntriesTable,
+        string statesTable = "Qd" + StatesTable, string? schema = null,
+        string definitionsTable = "Qd" + DefinitionsTable, string definitionVersionsTable = "Qd" + DefinitionVersionsTable)
     {
         modelBuilder.Entity<JobExecutionEntity>(entity =>
         {
@@ -76,7 +76,7 @@ public static class JobStorageModelBuilderExtensions
             entity.HasIndex(e => e.ExecutionId).IsUnique();
             entity.HasIndex(e => e.JobId);
             entity.HasIndex(e => e.Status);
-            // Lists and summaries filter on the start time and sort by it (cli-server-dotnet#96)
+            // Lists and summaries filter on the start time and sort by it (server-dotnet#96)
             entity.HasIndex(e => e.StartedAt);
             entity.HasIndex(e => new { e.JobId, e.StartedAt });
             entity.HasIndex(e => new { e.Status, e.StartedAt });

@@ -1,4 +1,4 @@
-# Qodalis.Cli.Plugin.PublicApi.EfCore
+# Qodalis.Server.Plugin.PublicApi.EfCore
 
 Entity Framework Core store for the [public-api plugin](../public-api/README.md)'s usage counters. Keeps the request
 counters (per token and UTC day or minute) in a database, so the quotas hold across every process that serves the API
@@ -7,34 +7,34 @@ and the usage shown on token views survives restarts.
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.PublicApi.EfCore
+dotnet add package Qodalis.Server.Plugin.PublicApi.EfCore
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.PublicApi;
-using Qodalis.Cli.Plugin.PublicApi.EfCore;
+using Qodalis.Server.Plugin.PublicApi;
+using Qodalis.Server.Plugin.PublicApi.EfCore;
 
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
-        cli.AddUsers();
-        cli.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
+        qd.AddUsers();
+        qd.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
 
         // Any EF Core provider works
-        cli.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
+        qd.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
     });
 ```
 
-The `QcliApiUsage` table is created on first use, also inside a database that already has other tables.
+The `QdApiUsage` table is created on first use, also inside a database that already has other tables.
 
 ## Table names (1.0.0-beta.30)
 
-The table is `QcliApiUsage` (cli-server-dotnet#99: `Qcli` + PascalCase, the same on the three servers). On the first start
+The table is `QdApiUsage` (server-dotnet#99: `Qd` + PascalCase, the same on the three servers). On the first start
 after an upgrade the store renames the `qcli_api_usage` of 1.0.0-beta.29 to the new name, with its keys and indexes, keeping the rows.
-The store's options (`AddEfCorePublicApiUsageStore(..., o => ...)`) set the names: `TablePrefix` (default `Qcli`), `Tables["…"]` for one table, `Schema`, and
+The store's options (`AddEfCorePublicApiUsageStore(..., o => ...)`) set the names: `TablePrefix` (default `Qd`), `Tables["…"]` for one table, `Schema`, and
 `LegacyTableNames = true` to keep the old names.
 
 A host that maps the table in its own model (`modelBuilder.ApplyPublicApiUsageModel()`) gets the new name there too: its next
@@ -43,7 +43,7 @@ A host that maps the table in its own model (`modelBuilder.ApplyPublicApiUsageMo
 With the [databases plugin](../databases-efcore), the schema is a source of a database, so the Console shows it and startup applies it.
 
 ```csharp
-cli.AddDatabases(d => d.AddPublicApiUsageSchema("cli", db => db.ApplyMigrationsOnStartup()));
+qd.AddDatabases(d => d.AddPublicApiUsageSchema("cli", db => db.ApplyMigrationsOnStartup()));
 ```
 
 ## Host migrations
@@ -57,13 +57,13 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
     modelBuilder.ApplyPublicApiUsageModel();
 }
 
-cli.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString), o => o.EnsureCreated = false);
+qd.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString), o => o.EnsureCreated = false);
 ```
 
 | Column | Type | |
 |---|---|---|
 | `TokenId` | string, 64 | primary key (with `Window`) |
-| `UserId` | string, 128 | index (with `Window`); the same limit as `QcliApiTokens.UserId`: user ids (e.g. from an external adapter) must fit |
+| `UserId` | string, 128 | index (with `Window`); the same limit as `QdApiTokens.UserId`: user ids (e.g. from an external adapter) must fit |
 | `Window` | string, 16 | `yyyy-MM-dd` (UTC day) or `yyyy-MM-ddTHH:mm` (UTC minute) |
 | `Count` | bigint | requests counted in the window |
 
@@ -90,8 +90,8 @@ The package declares an entry point (`PublicApiEfCorePluginEntry`, plugin id `pu
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddConnection("public-api", "sqlite", settings: new JsonObject { ["file"] = "public-api.db" });
-cli.AddPlugin<PublicApiEfCorePluginEntry>(new { connection = "public-api" });
+qd.AddConnection("public-api", "sqlite", settings: new JsonObject { ["file"] = "public-api.db" });
+qd.AddPlugin<PublicApiEfCorePluginEntry>(new { connection = "public-api" });
 ```
 
 Its settings (config provider `public-api-efcore` unless noted; code options are their defaults, saved settings override them):

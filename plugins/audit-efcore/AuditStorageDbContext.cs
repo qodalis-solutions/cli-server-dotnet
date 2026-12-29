@@ -1,14 +1,14 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Audit.EfCore;
+namespace Qodalis.Server.Plugin.Audit.EfCore;
 
 /// <summary>
 /// EF Core database context for the audit log table.
 /// </summary>
 public class AuditStorageDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     internal DbSet<AuditEntryEntity> Entries { get; set; } = null!;
 
@@ -18,7 +18,7 @@ public class AuditStorageDbContext : DbContext
     /// <param name="options">The context options configured via <see cref="EfCoreAuditStoreExtensions.AddEfCoreAuditStore"/>.</param>
     public AuditStorageDbContext(DbContextOptions<AuditStorageDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
@@ -34,20 +34,20 @@ public class AuditStorageDbContext : DbContext
 /// </summary>
 public static class AuditStorageModelBuilderExtensions
 {
-    /// <summary>The table's base name: <c>QcliAuditEntries</c> with the default prefix.</summary>
+    /// <summary>The table's base name: <c>QdAuditEntries</c> with the default prefix.</summary>
     public const string TableBaseName = "AuditEntries";
 
     /// <summary>The table of 1.0.0-beta.29 and older, renamed on upgrade.</summary>
     public const string LegacyTableName = "audit_entries";
 
     /// <summary>
-    /// Adds the audit log table (<c>QcliAuditEntries</c> unless named) to <paramref name="modelBuilder"/>; call it
+    /// Adds the audit log table (<c>QdAuditEntries</c> unless named) to <paramref name="modelBuilder"/>; call it
     /// from the host's <c>OnModelCreating</c>.
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
     /// <param name="table">The table name (the store's <c>TablePrefix</c>/<c>Tables</c> must give the same name).</param>
     /// <param name="schema">The table's schema.</param>
-    public static ModelBuilder ApplyAuditStorageModel(this ModelBuilder modelBuilder, string table = "Qcli" + TableBaseName, string? schema = null)
+    public static ModelBuilder ApplyAuditStorageModel(this ModelBuilder modelBuilder, string table = "Qd" + TableBaseName, string? schema = null)
     {
         modelBuilder.Entity<AuditEntryEntity>(entity =>
         {

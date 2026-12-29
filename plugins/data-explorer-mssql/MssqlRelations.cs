@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mssql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mssql;
 
 /// <summary>
 /// The relations and access reads of the SQL Server provider: one catalog query per kind of thing (tables and columns, keys,

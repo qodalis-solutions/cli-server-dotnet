@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 public partial class AuthService
 {
@@ -45,7 +45,7 @@ public partial class AuthService
         {
             fresh = await resolve();
             return CachedPrincipal.Of(fresh);
-        }, new CliCacheOptions
+        }, new QdCacheOptions
         {
             Ttl = seconds,
             TagsFrom = v => v is CachedPrincipal p

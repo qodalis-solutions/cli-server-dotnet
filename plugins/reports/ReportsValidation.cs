@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>
 /// Validation of report definitions (<see cref="Validate(JsonNode?)"/>) and of the parameter values of a run (<see cref="ResolveParams"/>).

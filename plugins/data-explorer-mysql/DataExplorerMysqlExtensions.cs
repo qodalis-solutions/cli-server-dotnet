@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mysql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mysql;
 
 /// <summary>
 /// Extension methods for registering the MySQL data explorer provider with the CLI builder.
@@ -15,7 +15,7 @@ public static class DataExplorerMysqlExtensions
     /// <param name="connectionString">The MySQL connection string.</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerMysql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerMysql(this QdBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new MysqlDataExplorerProvider(connectionString), o =>
         {

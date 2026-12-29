@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Content.EfCore;
+namespace Qodalis.Server.Plugin.Content.EfCore;
 
-/// <summary>A row of <c>QcliContentArticles</c>.</summary>
+/// <summary>A row of <c>QdContentArticles</c>.</summary>
 public class ContentArticleEntity
 {
     public string Id { get; set; } = "";
@@ -33,14 +33,14 @@ public class ContentArticleEntity
     public int Revision { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentSlugs</c>: an old slug of an article, for redirects.</summary>
+/// <summary>A row of <c>QdContentSlugs</c>: an old slug of an article, for redirects.</summary>
 public class ContentSlugEntity
 {
     public string Slug { get; set; } = "";
     public string ArticleId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliContentCategories</c>.</summary>
+/// <summary>A row of <c>QdContentCategories</c>.</summary>
 public class ContentCategoryEntity
 {
     public string Id { get; set; } = "";
@@ -50,21 +50,21 @@ public class ContentCategoryEntity
     public int Position { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentArticleCategories</c>.</summary>
+/// <summary>A row of <c>QdContentArticleCategories</c>.</summary>
 public class ContentArticleCategoryEntity
 {
     public string ArticleId { get; set; } = "";
     public string CategoryId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliContentTags</c> (lowercased, trimmed).</summary>
+/// <summary>A row of <c>QdContentTags</c> (lowercased, trimmed).</summary>
 public class ContentTagEntity
 {
     public string ArticleId { get; set; } = "";
     public string Tag { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliContentTerms</c>: a value of a custom taxonomy.</summary>
+/// <summary>A row of <c>QdContentTerms</c>: a value of a custom taxonomy.</summary>
 public class ContentTermEntity
 {
     public string ArticleId { get; set; } = "";
@@ -72,7 +72,7 @@ public class ContentTermEntity
     public string Value { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliContentRevisions</c>.</summary>
+/// <summary>A row of <c>QdContentRevisions</c>.</summary>
 public class ContentRevisionEntity
 {
     public string ArticleId { get; set; } = "";
@@ -85,7 +85,7 @@ public class ContentRevisionEntity
     public string? CreatedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentSources</c>.</summary>
+/// <summary>A row of <c>QdContentSources</c>.</summary>
 public class ContentSourceEntity
 {
     public string Id { get; set; } = "";
@@ -119,7 +119,7 @@ public class ContentSourceEntity
     public string? Group { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentComments</c>.</summary>
+/// <summary>A row of <c>QdContentComments</c>.</summary>
 public class ContentCommentEntity
 {
     public string Id { get; set; } = "";
@@ -139,7 +139,7 @@ public class ContentCommentEntity
     public int ReportCount { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentReports</c>.</summary>
+/// <summary>A row of <c>QdContentReports</c>.</summary>
 public class ContentReportEntity
 {
     public string Id { get; set; } = "";
@@ -150,7 +150,7 @@ public class ContentReportEntity
     public DateTime CreatedAt { get; set; }
 }
 
-/// <summary>A row of <c>QcliContentSettings</c>: a moderation setting as a JSON value.</summary>
+/// <summary>A row of <c>QdContentSettings</c>: a moderation setting as a JSON value.</summary>
 public class ContentSettingEntity
 {
     public string Key { get; set; } = "";

@@ -1,9 +1,9 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Plugin.Reports;
+using Qodalis.Server.Plugin.Reports;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 // The "writing your own provider" sample of the reports docs (Data providers page), as the demo registers it
 

@@ -1,20 +1,20 @@
-# Qodalis.Cli.Plugin.Docs
+# Qodalis.Server.Plugin.Docs
 
-Docs plugin for the Qodalis CLI Server: markdown guides from folders or code, with front matter and variables, served
+Docs plugin for the Qodalis Server: markdown guides from folders or code, with front matter and variables, served
 as JSON. The portal plugin shows them as the portal site's guides; any other client can read them too.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Docs
+dotnet add package Qodalis.Server.Plugin.Docs
 ```
 
 ## Quick start
 
 ```csharp
-using Qodalis.Cli.Plugin.Docs;
+using Qodalis.Server.Plugin.Docs;
 
-builder.Services.AddControllers().AddCli(cli => cli.AddDocs(o =>
+builder.Services.AddControllers().AddQd(cli => qd.AddDocs(o =>
 {
     o.Name = "RateBell API";
     o.BaseUrl = "https://api.ratebell.app";
@@ -33,7 +33,7 @@ app.MapControllers();
 
 | Option | Default | Description |
 |---|---|---|
-| `BasePath` | `/qcli/docs` | Where the pages are served; starts with `/`, no trailing `/`, not `/` (else `invalid docs base path: <path>`) |
+| `BasePath` | `/qd/docs` | Where the pages are served; starts with `/`, no trailing `/`, not `/` (else `invalid docs base path: <path>`) |
 | `Title` | `Guides` | The guides section's label on the portal |
 | `Name` | `Documentation` | The built-in variable `{{ name }}` |
 | `BaseUrl` | the request's `scheme://host[pathBase]` | The built-in variable `{{ baseUrl }}` (no trailing slash). **Set it in production**: otherwise the request's `Host` header ends up in the pages |
@@ -115,7 +115,7 @@ The package declares an entry point (`DocsPluginEntry`, plugin id `docs`), so it
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<DocsPluginEntry>(new { folder = "guides", basePath = "/help" });
+qd.AddPlugin<DocsPluginEntry>(new { folder = "guides", basePath = "/help" });
 ```
 
 Its settings (config provider `docs` unless noted; code options are their defaults, saved settings override them):

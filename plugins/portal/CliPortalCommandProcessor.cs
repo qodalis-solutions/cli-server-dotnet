@@ -1,11 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Portal;
+namespace Qodalis.Server.Plugin.Portal;
 
 /// <summary>
 /// <c>portal</c> (= <c>portal status</c>) <c>[--json]</c>: the portal's path, site, sections and branding. Needs
@@ -35,7 +35,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
     public override string Description { get; set; } = $"Documentation portal: path, site, sections and branding. {BrandingHint}";
     public override string? Module { get; set; } = ModuleName;
     public override string? Icon { get; set; } = "🌐";
-    public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliConfigPermissions.Read];
+    public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdConfigPermissions.Read];
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
     public override IEnumerable<CliCommandExample>? Examples { get; set; } =
@@ -68,7 +68,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
         }
         else
         {
-            lines.Add("Site: not found, the portal is not served (install @qodalis/cli-server-portal or set SitePath)");
+            lines.Add("Site: not found, the portal is not served (install @qodalis/server-portal or set SitePath)");
         }
 
         var docs = status["docs"] as JsonObject;
@@ -140,8 +140,8 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
             new() { Key = "Portal", Value = (string?)site["path"] },
             new()
             {
-                Key = "Site", Value = found ? "found" : "not found", Type = CliColumnTypes.Status,
-                Tones = new() { ["found"] = CliTones.Success, ["not found"] = CliTones.Error },
+                Key = "Site", Value = found ? "found" : "not found", Type = QdColumnTypes.Status,
+                Tones = new() { ["found"] = QdTones.Success, ["not found"] = QdTones.Error },
             },
         };
         if (found)
@@ -151,7 +151,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
             if ((string?)site["dir"] is { } dir) entries.Add(new() { Key = "Directory", Value = dir });
         }
         output.KeyValue(entries);
-        if (!found) output.Callout("warning", "The portal is not served: install @qodalis/cli-server-portal or set SitePath.");
+        if (!found) output.Callout("warning", "The portal is not served: install @qodalis/server-portal or set SitePath.");
 
         output.Heading("Sections", level: 2);
         var docs = status["docs"] as JsonObject;
@@ -177,7 +177,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
             new() { Key = "footerLinks", Value = DescribeLinks(status["footerLinks"]!.AsArray()) },
         });
         output.Callout("info", BrandingHint);
-        output.Actions([new CliAction { Label = "Branding", Command = "config get portal.branding" }]);
+        output.Actions([new QdAction { Label = "Branding", Command = "config get portal.branding" }]);
     }
 
     /// <summary><c>portal</c> alone: the status.</summary>
@@ -224,7 +224,7 @@ public sealed class PortalModule : CliModule
 {
     public override string Name => CliPortalCommandProcessor.ModuleName;
 
-    public override string Version { get; } = Qodalis.Cli.Models.CliInstalledPlugin.FromAssembly(typeof(PortalModule).Assembly).Version ?? "1.0.0";
+    public override string Version { get; } = Qodalis.Server.Models.QdInstalledPlugin.FromAssembly(typeof(PortalModule).Assembly).Version ?? "1.0.0";
 
     public override string Description => "The documentation portal in the terminal: path, site, sections and branding";
 

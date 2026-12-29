@@ -2,12 +2,12 @@ using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Extensions;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// The check behind <c>.RequirePublicApi(...)</c> and <c>[RequirePublicApi]</c>, in order (the first failure answers and
@@ -50,9 +50,9 @@ internal sealed class PublicApiGuard
     public async Task<(int Status, string Error)?> CheckAsync(HttpContext http, string? permission)
     {
         var refusal = await CheckCoreAsync(http, permission);
-        // A users guard that ran first (a route group's RequireQcliAuthorization) admitted the caller; a refused
+        // A users guard that ran first (a route group's RequireQdAuthorization) admitted the caller; a refused
         // request never carries one.
-        if (refusal != null) QcliAuthorization.Revoke(http);
+        if (refusal != null) QdAuthorization.Revoke(http);
         return refusal;
     }
 
@@ -62,14 +62,14 @@ internal sealed class PublicApiGuard
         // counted the request; the others check only their own permission and never count again.
         // A marker without the admitted caller (something else wrote the key) runs the full check.
         if (http.Items.TryGetValue(AdmittedKey, out var marker) && marker is UsersAuthContext admitted &&
-            ReferenceEquals(admitted, http.GetUsersAuth()) && http.GetQcliCaller() != null)
+            ReferenceEquals(admitted, http.GetUsersAuth()) && http.GetQdCaller() != null)
             return permission != null && !admitted.Can(permission) ? MissingPermission(permission) : null;
 
         // Rows 1-2: authentication and the host-token check (the users guard's texts). The caller is admitted
-        // (GetQcliCaller, HttpContext.User) only once every check below passed.
-        if (await QcliAuthorization.CheckAsync(http, null, hostTokenOnly: true) is { } failure) return failure;
+        // (GetQdCaller, HttpContext.User) only once every check below passed.
+        if (await QdAuthorization.CheckAsync(http, null, hostTokenOnly: true) is { } failure) return failure;
         var auth = http.GetUsersAuth()!;
-        var caller = auth.ToQcliCaller();
+        var caller = auth.ToQdCaller();
 
         // Row 3: this guard's permission, then those of the other public-api guards and of the users guards on the
         // endpoint, so a request a later guard refuses is not counted.
@@ -90,7 +90,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogError("The public API quota resolver failed for user {UserId}: {Failure}", caller.UserId, CliLogSafe.Failure(ex));
+            _logger.LogError("The public API quota resolver failed for user {UserId}: {Failure}", caller.UserId, QdLogSafe.Failure(ex));
             return (500, InternalErrorMessage);
         }
 
@@ -141,7 +141,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogError("The public API usage store failed for user {UserId}: {Failure}", caller.UserId, CliLogSafe.Failure(ex));
+            _logger.LogError("The public API usage store failed for user {UserId}: {Failure}", caller.UserId, QdLogSafe.Failure(ex));
             await UncountAsync(tokenId, counted, caller.UserId);
             return (500, InternalErrorMessage);
         }
@@ -163,7 +163,7 @@ internal sealed class PublicApiGuard
             return (429, refusal);
         }
 
-        QcliAuthorization.Admit(http);
+        QdAuthorization.Admit(http);
         http.Items[AdmittedKey] = auth;
         await PruneIfDueAsync(now);
         return null;
@@ -173,7 +173,7 @@ internal sealed class PublicApiGuard
 
     /// <summary>
     /// <paramref name="own"/>, then the permissions of every public-api guard (<see cref="PublicApiEndpointMetadata"/>,
-    /// <see cref="RequirePublicApiAttribute"/>) and users guard (<see cref="IQcliAuthorizeMetadata"/>) on the endpoint,
+    /// <see cref="RequirePublicApiAttribute"/>) and users guard (<see cref="IQdAuthorizeMetadata"/>) on the endpoint,
     /// in metadata order, once each.
     /// </summary>
     private static IEnumerable<string> RequiredPermissions(HttpContext http, string? own)
@@ -184,8 +184,8 @@ internal sealed class PublicApiGuard
         if (metadata == null) yield break;
         foreach (var item in metadata)
         {
-            // Every guard of both plugins leaves IQcliAuthorizeMetadata on the endpoint.
-            var required = (item as IQcliAuthorizeMetadata)?.Permission;
+            // Every guard of both plugins leaves IQdAuthorizeMetadata on the endpoint.
+            var required = (item as IQdAuthorizeMetadata)?.Permission;
             if (required != null && seen.Add(required)) yield return required;
         }
     }
@@ -201,7 +201,7 @@ internal sealed class PublicApiGuard
             }
             catch (Exception ex)
             {
-                _logger.LogWarning("Taking back a public API count failed for user {UserId}: {Failure}", userId, CliLogSafe.Failure(ex));
+                _logger.LogWarning("Taking back a public API count failed for user {UserId}: {Failure}", userId, QdLogSafe.Failure(ex));
             }
         }
         windows.Clear();
@@ -234,7 +234,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Pruning the public API usage counters failed: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogWarning("Pruning the public API usage counters failed: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 }

@@ -9,18 +9,18 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
-/// <c>trigger.webhook</c> (contract section 7d): <c>POST /api/qcli/flows/hooks/&lt;token&gt;</c> starts the flow that owns the token. The token (32 random bytes as hex) is
+/// <c>trigger.webhook</c> (contract section 7d): <c>POST /api/qd/flows/hooks/&lt;token&gt;</c> starts the flow that owns the token. The token (32 random bytes as hex) is
 /// the only credential; a <c>secret</c> in the trigger asks for <c>X-Signature: sha256=&lt;hmac of the body&gt;</c> as well.
 /// </summary>
 public sealed partial class FlowWebhooks
 {
-    /// <summary>Public, so outside the versioned API (the server does not let a plugin open a public prefix under <c>/api/v1/qcli</c>, as the messaging and reports files do).</summary>
-    public const string Prefix = "/api/qcli/flows/hooks";
+    /// <summary>Public, so outside the versioned API (the server does not let a plugin open a public prefix under <c>/api/v1/qd</c>, as the messaging and reports files do).</summary>
+    public const string Prefix = "/api/qd/flows/hooks";
 
     public const int MaxBodyBytes = 256 * 1024;
     public const int CallsPerMinute = 60;
@@ -199,7 +199,7 @@ internal sealed class RawBodyAttribute : Attribute, IResourceFilter
     }
 }
 
-/// <summary><c>POST /api/qcli/flows/hooks/{token}</c>: public (the token is the credential, a <c>secret</c> adds a signature of the body).</summary>
+/// <summary><c>POST /api/qd/flows/hooks/{token}</c>: public (the token is the credential, a <c>secret</c> adds a signature of the body).</summary>
 [ApiController]
 [Route(FlowWebhooks.Prefix)]
 [FlowsJson]

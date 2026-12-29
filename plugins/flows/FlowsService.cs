@@ -1,18 +1,18 @@
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Parameters;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Parameters;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Plugin.Flows.Yaml;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Plugin.Flows.Yaml;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The permissions of the flows API.</summary>
 public static class FlowsPermissions
@@ -20,7 +20,7 @@ public static class FlowsPermissions
     public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin", Tasks = "flows:tasks", Cache = "flows:cache";
 }
 
-/// <summary>The settings the plugin entry (or <see cref="CliFlowsBuilder.SetSettings"/>) reads live: what a change in the Console applies without a restart.</summary>
+/// <summary>The settings the plugin entry (or <see cref="QdFlowsBuilder.SetSettings"/>) reads live: what a change in the Console applies without a restart.</summary>
 public sealed record FlowsRuntimeSettings
 {
     public int MaxRunSeconds { get; init; } = FlowsServiceSettings.DefaultMaxRunSeconds;
@@ -40,7 +40,7 @@ public sealed class FlowsServiceSettings
 {
     private int? _maxRunSeconds, _maxRunDays, _maxRunSteps, _runRetentionDays, _workerIntervalMs, _maxParallelRuns;
 
-    /// <summary>When set (<see cref="CliFlowsBuilder.SetSettings"/>) the four numbers are read from it at every use.</summary>
+    /// <summary>When set (<see cref="QdFlowsBuilder.SetSettings"/>) the four numbers are read from it at every use.</summary>
     internal Func<FlowsRuntimeSettings>? Live { get; set; }
 
     /// <summary>
@@ -91,8 +91,8 @@ public sealed class FlowsServiceSettings
     }
 
     /// <summary>
-    /// <c>secrets.&lt;NAME&gt;</c> for the flows, asked first (then the environment variable <c>QCLI_FLOW_SECRET_&lt;NAME&gt;</c>, then an
-    /// <see cref="Qodalis.Cli.Abstractions.Flows.IFlowSecretService"/> another plugin registers). A missing secret is null.
+    /// <c>secrets.&lt;NAME&gt;</c> for the flows, asked first (then the environment variable <c>QD_FLOW_SECRET_&lt;NAME&gt;</c>, then an
+    /// <see cref="Qodalis.Server.Abstractions.Flows.IFlowSecretService"/> another plugin registers). A missing secret is null.
     /// </summary>
     public Func<string, string?>? HostSecrets { get; set; }
 
@@ -109,7 +109,7 @@ public sealed class FlowsServiceSettings
     }
 
     /// <summary>What <c>action.http</c> sends through (default: the SSRF-guarded client); tests reach a local server with it.</summary>
-    public Qodalis.Cli.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
+    public Qodalis.Server.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
 }
 
 /// <summary>What the service needs of its host.</summary>
@@ -121,10 +121,10 @@ public sealed class FlowsServiceOptions
     /// Whether the caller may use the named secret (the rules of the vault, in the caller's own view): saving a definition that newly reads a secret the caller may not use is refused,
     /// so a flow cannot be used to read what its author could not. Existing references keep working. Without it nothing is checked.
     /// </summary>
-    public Func<CliPrincipal, string, bool>? SecretUse { get; init; }
+    public Func<QdPrincipal, string, bool>? SecretUse { get; init; }
 
     public required FlowStepRegistry Registry { get; init; }
-    public required ICliEventBus EventBus { get; init; }
+    public required IQdEventBus EventBus { get; init; }
 
     /// <summary>True when the permission catalog has the permission (the validator warns about unknown ones).</summary>
     public required Func<string, bool> HasPermission { get; init; }
@@ -157,7 +157,7 @@ public sealed class FlowsServiceOptions
     public Func<string, string?>? OriginTitle { get; init; }
 
     /// <summary>The server's cache, the namespace <c>flows</c>: <c>GET /flows/stats</c> is kept in it (contract 35.5). Null: nothing is kept.</summary>
-    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? Cache { get; init; }
+    public Func<Qodalis.Server.Abstractions.Cache.IQdCache?>? Cache { get; init; }
 
     /// <summary>What other plugins guard about flows: who reads run data, who puts a version live (spec 19.1).</summary>
     public FlowGuardSet? Guards { get; init; }
@@ -166,7 +166,7 @@ public sealed class FlowsServiceOptions
 
 
     /// <summary>The view of the cache namespace <c>flows.steps</c>: where the results kept by the <c>cache</c> option of steps live; their entries of a flow go when it is published, disabled or deleted (contract 35.6).</summary>
-    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
+    public Func<Qodalis.Server.Abstractions.Cache.IQdCache?>? StepCache { get; init; }
 }
 
 /// <summary>
@@ -360,14 +360,14 @@ public sealed record FlowStepRunOptions
 public sealed partial class FlowsService
 {
     /// <summary>Who may do everything: sources, jobs and code.</summary>
-    public static readonly CliPrincipal SystemCaller = new("system", "system", ["*"]);
+    public static readonly QdPrincipal SystemCaller = new("system", "system", ["*"]);
 
     private static readonly HashSet<string> ReservedNames = new(FlowModel.ReservedFlowNames, StringComparer.Ordinal);
 
     private readonly FlowsServiceOptions _options;
     private readonly IFlowsStore _store;
     private readonly FlowStepRegistry _registry;
-    private readonly ICliEventBus _bus;
+    private readonly IQdEventBus _bus;
     private readonly TimeProvider _time;
 
     public FlowsService(FlowsServiceOptions options)
@@ -432,7 +432,7 @@ public sealed partial class FlowsService
     public int WaitEndingPageSize { get; set; } = 100;
 
     /// <summary>The guards of other plugins may refuse to let the caller put this definition of the flow live (403 <c>forbidden</c>).</summary>
-    private async Task CheckGuardsAsync(CliPrincipal caller, FlowListRow flow, JsonObject definition, CancellationToken ct)
+    private async Task CheckGuardsAsync(QdPrincipal caller, FlowListRow flow, JsonObject definition, CancellationToken ct)
     {
         if (_options.Guards == null) return;
         var permissions = (definition["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().ToList() ?? [];
@@ -440,7 +440,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Whether a guard hides the data of this flow's runs from the caller (cached for one answer by <paramref name="memo"/>).</summary>
-    private async Task<bool> DataHiddenAsync(CliPrincipal caller, string flowId, string flowName, Dictionary<string, bool>? memo, CancellationToken ct)
+    private async Task<bool> DataHiddenAsync(QdPrincipal caller, string flowId, string flowName, Dictionary<string, bool>? memo, CancellationToken ct)
     {
         if (_options.Guards == null) return false;
         if (memo != null && memo.TryGetValue(flowId, out var known)) return known;
@@ -455,7 +455,7 @@ public sealed partial class FlowsService
 
     public void RegisterStep(FlowStepType step, string pluginId) => _registry.Register(step, pluginId);
 
-    public IReadOnlyList<FlowStepCatalogEntry> StepCatalog(CliPrincipal caller)
+    public IReadOnlyList<FlowStepCatalogEntry> StepCatalog(QdPrincipal caller)
     {
         Require(caller, FlowsPermissions.Read);
         return _registry.Catalog();
@@ -467,14 +467,14 @@ public sealed partial class FlowsService
 
     private string Now() => FlowTime.Iso(UtcNow);
 
-    private static void Require(CliPrincipal caller, string permission)
+    private static void Require(QdPrincipal caller, string permission)
     {
         if (!caller.Can(permission)) throw FlowsException.Forbidden(permission);
     }
 
-    private static string Actor(CliPrincipal caller) => caller.UserName;
+    private static string Actor(QdPrincipal caller) => caller.UserName;
 
-    private async Task AuditAsync(string evt, CliPrincipal caller, string target, string details, Dictionary<string, object?>? properties, CancellationToken ct)
+    private async Task AuditAsync(string evt, QdPrincipal caller, string target, string details, Dictionary<string, object?>? properties, CancellationToken ct)
     {
         if (_options.Audit == null) return;
         try
@@ -509,7 +509,7 @@ public sealed partial class FlowsService
             }
         }
         // As Node's emit(): awaited by every caller and not caught, so a bus that fails fails the change that was already saved
-        await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
+        await _bus.PublishAsync(type, data, QdEventAudience.WithPermission(FlowsPermissions.Read), ct);
     }
 
     internal static FlowPageRequest Paging(FlowQuery query)
@@ -539,11 +539,11 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Matches a caller against actors (users, groups, a permission): the plugin sets one that knows the users' groups; the default knows only the permission.</summary>
-    public Func<CliPrincipal, FlowActors, CancellationToken, Task<bool>> ActorMatcher { get; set; } =
+    public Func<QdPrincipal, FlowActors, CancellationToken, Task<bool>> ActorMatcher { get; set; } =
         (caller, actors, _) => Task.FromResult(!string.IsNullOrEmpty(actors.Permission) && caller.Can(actors.Permission));
 
     /// <summary>Whether the caller may start a flow by hand: <c>flows:run</c>, and when the flow names runners, one of them (or <c>flows:admin</c>).</summary>
-    public async Task<bool> CanRunAsync(CliPrincipal caller, FlowActors? runners, CancellationToken ct = default)
+    public async Task<bool> CanRunAsync(QdPrincipal caller, FlowActors? runners, CancellationToken ct = default)
     {
         if (!caller.Can(FlowsPermissions.Run)) return false;
         if (runners == null || runners.IsEmpty || caller.Can(FlowsPermissions.Admin)) return true;
@@ -551,14 +551,14 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Whether the caller may start the flow by hand; null when there is no such flow. Jobs, custom actions and subflow steps are checked with this when they are saved.</summary>
-    public async Task<bool?> MayRunAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    public async Task<bool?> MayRunAsync(QdPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         var flow = await _store.GetFlowAsync(idOrName, ct);
         return flow == null ? null : await CanRunAsync(caller, flow.Runners, ct);
     }
 
     /// <summary>Saving a definition that starts other flows with <c>run_flow</c>: the saver may start each of them (a name written out; a template is only known at run time).</summary>
-    private async Task CheckSubflowRunnersAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct)
+    private async Task CheckSubflowRunnersAsync(QdPrincipal caller, JsonObject definition, CancellationToken ct)
     {
         foreach (var node in (definition["nodes"] as JsonArray)?.OfType<JsonObject>() ?? [])
         {
@@ -684,7 +684,7 @@ public sealed partial class FlowsService
                 break;
             default:
                 // numbers as JavaScript prints them, so 1 and 1.0 are one value
-                sb.Append(FlowExpression.IsNumber(value, out var d) ? Qodalis.Cli.Abstractions.Helpers.CliJavaScript.NumberToString(d) : value.ToJsonString());
+                sb.Append(FlowExpression.IsNumber(value, out var d) ? Qodalis.Server.Abstractions.Helpers.QdJavaScript.NumberToString(d) : value.ToJsonString());
                 break;
         }
     }
@@ -714,7 +714,7 @@ public sealed partial class FlowsService
 
     // ------------------------------------------------------------------ flows
 
-    public async Task<FlowPage<FlowListItem>> ListAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowListItem>> ListAsync(QdPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         query ??= new FlowQuery();
@@ -733,7 +733,7 @@ public sealed partial class FlowsService
 
     private static string? Blank(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
-    public async Task<FlowView> GetAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    public async Task<FlowView> GetAsync(QdPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
@@ -764,7 +764,7 @@ public sealed partial class FlowsService
     /// type) with every input of it unchanged. A read in a new step, a step edited in any way, a moved or copied one is judged like a new read. Judged by the rules whether or not the
     /// secret exists; one message for every refusal.
     /// </summary>
-    private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before = null)
+    private void CheckSecretUse(QdPrincipal caller, JsonObject definition, JsonObject? before = null)
     {
         var may = _options.SecretUse;
         if (may == null || ReferenceEquals(caller, SystemCaller)) return;
@@ -777,12 +777,12 @@ public sealed partial class FlowsService
             if (refused.Count == 0) continue;
             if (node["id"] is JsonValue idv && idv.TryGetValue<string>(out var id) && prior.TryGetValue(id, out var old)
                 && old["type"]?.ToJsonString() == node["type"]?.ToJsonString() && InputsOf(old) == InputsOf(node)) continue;
-            throw FlowsException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {refused[0]}");
+            throw FlowsException.InvalidField("definition", $"{Qodalis.Server.Abstractions.Secrets.QdSecretReferences.Refusal}: {refused[0]}");
         }
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
-    public async Task<FlowView> CreateAsync(CliPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
+    public async Task<FlowView> CreateAsync(QdPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var name = CheckName(body.Name);
@@ -815,7 +815,7 @@ public sealed partial class FlowsService
         }
     }
 
-    public async Task<FlowView> SaveDraftAsync(CliPrincipal caller, string idOrName, FlowSaveRequest body, bool audit = true, CancellationToken ct = default)
+    public async Task<FlowView> SaveDraftAsync(QdPrincipal caller, string idOrName, FlowSaveRequest body, bool audit = true, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         if (!(FlowExpression.IsNumber(body.ExpectedRevision, out var revisionValue) && revisionValue == Math.Floor(revisionValue) && revisionValue >= 1 && revisionValue <= int.MaxValue))
@@ -851,7 +851,7 @@ public sealed partial class FlowsService
         return await ViewOfAsync(next with { DraftRevision = expected + 1 }, ct);
     }
 
-    public async Task RemoveAsync(CliPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
+    public async Task RemoveAsync(QdPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var flow = await LoadAsync(idOrName, ct);
@@ -877,7 +877,7 @@ public sealed partial class FlowsService
         await EmitAsync("flow:deleted", flow, ct);
     }
 
-    public async Task<FlowView> DuplicateAsync(CliPrincipal caller, string idOrName, FlowDuplicateRequest body, CancellationToken ct = default)
+    public async Task<FlowView> DuplicateAsync(QdPrincipal caller, string idOrName, FlowDuplicateRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var name = CheckName(body.Name);
@@ -899,7 +899,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Checks the draft, or <paramref name="definition"/> when given. Writes nothing.</summary>
-    public async Task<FlowValidation> ValidateAsync(CliPrincipal caller, string idOrName, JsonNode? definition = null, CancellationToken ct = default)
+    public async Task<FlowValidation> ValidateAsync(QdPrincipal caller, string idOrName, JsonNode? definition = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
@@ -911,10 +911,10 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ versions and publishing
 
     /// <returns>The new version.</returns>
-    public async Task<int> PublishAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default) => (await PublishWithIssuesAsync(caller, idOrName, note, ct)).Version;
+    public async Task<int> PublishAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default) => (await PublishWithIssuesAsync(caller, idOrName, note, ct)).Version;
 
     /// <summary>Publishes the draft and answers the version with the warnings of the published draft.</summary>
-    public async Task<FlowPublished> PublishWithIssuesAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
+    public async Task<FlowPublished> PublishWithIssuesAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Publish);
         var text = CheckText(note, "note", 500);
@@ -944,7 +944,7 @@ public sealed partial class FlowsService
         return new FlowPublished(version, MergeIssues(issues, await GuardIssuesAsync(flow, flow.Draft, ct)));
     }
 
-    public async Task<FlowListRow> SetEnabledAsync(CliPrincipal caller, string idOrName, bool enabled, CancellationToken ct = default)
+    public async Task<FlowListRow> SetEnabledAsync(QdPrincipal caller, string idOrName, bool enabled, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Publish);
         var flow = await LoadAsync(idOrName, ct);
@@ -958,21 +958,21 @@ public sealed partial class FlowsService
         return flow.ToListRow() with { Enabled = enabled, UpdatedAt = now, UpdatedBy = Actor(caller) };
     }
 
-    public async Task<FlowPage<FlowVersionListRow>> VersionsAsync(CliPrincipal caller, string idOrName, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowVersionListRow>> VersionsAsync(QdPrincipal caller, string idOrName, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
         return await _store.ListVersionsAsync(flow.Id, Paging(query ?? new FlowQuery()), ct);
     }
 
-    public async Task<FlowVersionRecord> VersionAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    public async Task<FlowVersionRecord> VersionAsync(QdPrincipal caller, string idOrName, int version, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
         return await _store.GetVersionAsync(flow.Id, version, ct) ?? throw FlowsException.NotFound("version");
     }
 
-    public async Task<FlowView> RestoreAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    public async Task<FlowView> RestoreAsync(QdPrincipal caller, string idOrName, int version, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var flow = await LoadAsync(idOrName, ct);
@@ -1000,7 +1000,7 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ runs
 
     /// <summary>Queues a run of a flow (a manual one by default; <paramref name="originKind"/> names the trigger kind). Answers the run's id.</summary>
-    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, FlowSubflowOrigin? subflow = null, CancellationToken ct = default, bool openRunnersOnly = false)
+    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, QdPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, FlowSubflowOrigin? subflow = null, CancellationToken ct = default, bool openRunnersOnly = false)
     {
         caller ??= SystemCaller;
         // A subflow step was checked when its flow was saved (MayRun), not here
@@ -1129,7 +1129,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Checks the debug options of a start (23.3) and builds the state of a debug run; null for an ordinary run.</summary>
-    private FlowDebugState? DebugOptions(CliPrincipal caller, FlowRunRequest request, JsonObject definition)
+    private FlowDebugState? DebugOptions(QdPrincipal caller, FlowRunRequest request, JsonObject definition)
     {
         var wants = request.Pause != null || request.Breakpoints != null || request.Mocks != null;
         if (!request.Debug)
@@ -1180,7 +1180,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>The debugger's answer to a paused run (23.3): <c>step</c>, <c>continue</c> or <c>stop</c>, with the breakpoints and mocks that replace the run's.</summary>
-    public async Task<JsonObject> DebugActionAsync(CliPrincipal caller, string id, JsonObject? body, CancellationToken ct = default)
+    public async Task<JsonObject> DebugActionAsync(QdPrincipal caller, string id, JsonObject? body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Run);
         Require(caller, FlowsPermissions.Edit);
@@ -1209,7 +1209,7 @@ public sealed partial class FlowsService
         return new JsonObject { ["runId"] = id, ["action"] = action };
     }
 
-    public async Task<FlowPage<FlowRunItem>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowRunItem>> RunsAsync(QdPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         query ??= new FlowQuery();
@@ -1261,7 +1261,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary><c>GET /flows/stats</c> (contract 25.1), computed from the stored runs when asked. <paramref name="range"/> are the values of the <c>range</c> parameter: none, an empty one or <c>24h</c> is the default, a repeated one is refused.</summary>
-    public async Task<FlowStatsAnswer> StatsAsync(CliPrincipal caller, IReadOnlyList<string>? range = null, CancellationToken ct = default)
+    public async Task<FlowStatsAnswer> StatsAsync(QdPrincipal caller, IReadOnlyList<string>? range = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var raw = range is null or { Count: 0 } ? FlowStatsRanges.Default : range.Count == 1 ? (range[0].Length == 0 ? FlowStatsRanges.Default : range[0]) : null;
@@ -1270,11 +1270,11 @@ public sealed partial class FlowsService
         // The answer does not depend on the caller (only flows:read, checked above): one computation per range for 10 seconds, whichever copy and viewer asks; its `to` and
         // buckets are those of the computation that is kept. Nothing invalidates it: the time is the bound (contract 35.5).
         return await HideStatsAsync(caller, await cache.GetOrCreateAsync($"stats:{raw}", () => FlowStats.ComputeAsync(_store, raw, UtcNow, CancellationToken.None),
-            new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = StatsCacheSeconds, Tags = ["stats"] }, ct), ct);
+            new Qodalis.Server.Abstractions.Cache.QdCacheOptions { Ttl = StatsCacheSeconds, Tags = ["stats"] }, ct), ct);
     }
 
     /// <summary>The text of the last error of a flow may hold what its run read: left out for a caller a guard keeps from that data.</summary>
-    private async Task<FlowStatsAnswer> HideStatsAsync(CliPrincipal caller, FlowStatsAnswer stats, CancellationToken ct)
+    private async Task<FlowStatsAnswer> HideStatsAsync(QdPrincipal caller, FlowStatsAnswer stats, CancellationToken ct)
     {
         if (_options.Guards == null) return stats;
         var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -1289,7 +1289,7 @@ public sealed partial class FlowsService
     private async Task<FlowRunRecord> LoadRunAsync(string id, CancellationToken ct) =>
         await _store.GetRunAsync(id, ct) ?? throw FlowsException.NotFound("run");
 
-    public async Task<FlowRunView> RunAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowRunView> RunAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var run = await LoadRunAsync(id, ct);
@@ -1310,7 +1310,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Why a run failed or where it is stuck (23.4): its status, what it waits for, the failing step with its error and input, and the trace of every step of a debug run.</summary>
-    public async Task<JsonObject> ExplainRunAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<JsonObject> ExplainRunAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         var run = await RunAsync(caller, id, ct);
         var rows = new List<FlowRunStepRecord>();
@@ -1347,7 +1347,7 @@ public sealed partial class FlowsService
         return explained;
     }
 
-    public async Task<FlowPage<FlowRunStepRecord>> StepsAsync(CliPrincipal caller, string id, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowRunStepRecord>> StepsAsync(QdPrincipal caller, string id, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         var run = await LoadRunAsync(id, ct);
@@ -1356,7 +1356,7 @@ public sealed partial class FlowsService
         return new FlowPage<FlowRunStepRecord>([.. page.Items.Select(FlowGuardSet.HideStep)], page.Total) { DataHidden = true };
     }
 
-    public async Task CancelAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task CancelAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Run);
         var run = await LoadRunAsync(id, ct);
@@ -1378,7 +1378,7 @@ public sealed partial class FlowsService
         return outcome != FlowSignalOutcome.NotWaiting;
     }
 
-    public async Task RetryAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task RetryAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Run);
         var run = await LoadRunAsync(id, ct);
@@ -1401,7 +1401,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>Deletes finished runs older than <paramref name="olderThan"/> (<c>flows runs prune</c>); returns how many.</summary>
-    public async Task<int> PruneRunsAsync(CliPrincipal caller, TimeSpan olderThan, CancellationToken ct = default)
+    public async Task<int> PruneRunsAsync(QdPrincipal caller, TimeSpan olderThan, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Admin);
         if (olderThan < TimeSpan.FromMinutes(1)) throw FlowsException.InvalidField("older", "older must be a duration of at least 1m");
@@ -1415,7 +1415,7 @@ public sealed partial class FlowsService
     /// Waits until a run is finished (completed, failed, cancelled or timed_out), polling the store; answers the run as <see cref="RunAsync"/> shows it.
     /// Gives up with the run as it is after the timeout (default the setting <c>MaxRunSeconds</c>) or when <paramref name="ct"/> is cancelled.
     /// </summary>
-    public async Task<FlowRunView> WaitForRunAsync(CliPrincipal caller, string id, FlowWaitOptions? options = null, CancellationToken ct = default)
+    public async Task<FlowRunView> WaitForRunAsync(QdPrincipal caller, string id, FlowWaitOptions? options = null, CancellationToken ct = default)
     {
         var timeout = options?.Timeout ?? TimeSpan.FromSeconds(_options.Settings?.MaxRunSeconds ?? 86_400);
         var poll = options?.Poll ?? TimeSpan.FromMilliseconds(200);
@@ -1444,7 +1444,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>The JSON Schema of a flow as YAML for the step types available now, with the registry signature it was built for (<c>GET /schema</c>).</summary>
-    public (JsonObject Schema, string Signature) YamlSchema(CliPrincipal caller)
+    public (JsonObject Schema, string Signature) YamlSchema(QdPrincipal caller)
     {
         Require(caller, FlowsPermissions.Read);
         return FlowYamlSchema.Get(_registry);
@@ -1452,7 +1452,7 @@ public sealed partial class FlowsService
 
     /// <summary>The reader's result for a text: the flows it gives and the problems with line and column. Writes nothing.</summary>
     /// <param name="defaults">An object <c>{ name?, title? }</c>: what a missing <c>name</c> and <c>title</c> keep (anything else is ignored).</param>
-    public async Task<FlowYamlResult> YamlCheckAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? defaults = null, CancellationToken ct = default)
+    public async Task<FlowYamlResult> YamlCheckAsync(QdPrincipal caller, JsonNode? yaml, JsonNode? defaults = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         FlowYamlDefaults? read = null;
@@ -1467,7 +1467,7 @@ public sealed partial class FlowsService
     }
 
     /// <summary>YAML text of the given flows (<c>Ids</c>: stored flows, by id or name) or of one definition given in the request.</summary>
-    public async Task<FlowYamlText> ToYamlAsync(CliPrincipal caller, FlowYamlExportRequest body, CancellationToken ct = default)
+    public async Task<FlowYamlText> ToYamlAsync(QdPrincipal caller, FlowYamlExportRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         if (body.Ids != null)
@@ -1495,7 +1495,7 @@ public sealed partial class FlowsService
     /// store, then the flows are written as drafts (disabled; <c>enabled: true</c> publishes and enables them, with the publisher's permission check).
     /// <c>overwrite</c> replaces the draft of an existing flow of the Console; a flow of a file or of code is never overwritten.
     /// </summary>
-    public async Task<FlowImportResult> ImportYamlAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? overwriteValue = null, CancellationToken ct = default)
+    public async Task<FlowImportResult> ImportYamlAsync(QdPrincipal caller, JsonNode? yaml, JsonNode? overwriteValue = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var overwrite = overwriteValue is JsonValue ov && ov.TryGetValue<bool>(out var flag) && flag;
@@ -1596,13 +1596,13 @@ public sealed partial class FlowsService
     /// <c>out</c> only, the caller must hold its permissions, the settings are checked. Answers the step's output; a failing step throws its
     /// <see cref="FlowStepException"/>.
     /// </summary>
-    public async Task<JsonNode?> RunStepAsync(string type, JsonObject config, CliPrincipal caller, FlowStepRunOptions? options = null, CancellationToken ct = default)
+    public async Task<JsonNode?> RunStepAsync(string type, JsonObject config, QdPrincipal caller, FlowStepRunOptions? options = null, CancellationToken ct = default)
     {
         var step = _registry.Get(type);
         if (step == null || !_registry.IsAvailable(type)) throw new FlowStepException("step_unavailable", $"the step type {type} is not available");
         var ports = step.PortsOf != null ? step.PortsOf(config) : step.Ports;
         if (step.Execute == null || ports.Count != 1 || ports[0] != "out") throw new FlowStepException("config_error", $"{type} cannot run as a job (it needs the single port out)");
-        var missing = CliPermissionMatcher.Missing(caller.Permissions, step.RequiredPermissions);
+        var missing = QdPermissionMatcher.Missing(caller.Permissions, step.RequiredPermissions);
         if (missing.Count > 0) throw new FlowStepException("permission_denied", $"missing permission: {string.Join(", ", missing)}");
         var problems = CheckStepConfig(type, config);
         if (problems.Count > 0) throw new FlowStepException("config_error", problems[0].Message);
@@ -1614,7 +1614,7 @@ public sealed partial class FlowsService
             Config = config,
             Context = new FlowContext { Trigger = new JsonObject { ["kind"] = "job" }, Run = new FlowRunRef(runId, runId), Flow = new FlowRef(name, name, 0) },
             IdempotencyKey = options?.IdempotencyKey ?? $"{name}:{Guid.NewGuid()}",
-            Caller = new CliPrincipal(string.IsNullOrEmpty(caller.UserId) ? name : caller.UserId, name, caller.Permissions),
+            Caller = new QdPrincipal(string.IsNullOrEmpty(caller.UserId) ? name : caller.UserId, name, caller.Permissions),
             Logger = new StepLogger(_options.Logger),
             Now = () => UtcNow,
             Flow = new FlowRef(name, name, 0),

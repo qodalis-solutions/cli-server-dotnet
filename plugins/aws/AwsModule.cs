@@ -1,12 +1,12 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Plugin.Aws.Processors;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Plugin.Aws.Processors;
 
-namespace Qodalis.Cli.Plugin.Aws;
+namespace Qodalis.Server.Plugin.Aws;
 
 /// <summary>
 /// CLI module that registers all AWS command processors for cloud resource management.
 /// </summary>
-public class AwsModule : Cli.CliModule
+public class AwsModule : Server.CliModule
 {
     /// <inheritdoc />
     public override string Name => "aws";

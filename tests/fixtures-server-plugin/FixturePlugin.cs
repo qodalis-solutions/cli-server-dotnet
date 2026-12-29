@@ -1,12 +1,12 @@
 using System.Runtime.Loader;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.TestFixture.FixturePluginEntry), Id = "fixture", Order = CliPluginOrder.Source)]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.TestFixture.FixturePluginEntry), Id = "fixture", Order = QdPluginOrder.Source)]
 
-namespace Qodalis.Cli.Plugin.TestFixture;
+namespace Qodalis.Server.Plugin.TestFixture;
 
 /// <summary>Seen by the tests in the server's services (a type of the plugin's own assembly).</summary>
 public sealed class FixtureMarker(string source, string dataDir)
@@ -20,17 +20,17 @@ public sealed class FixtureMarker(string source, string dataDir)
 /// A file <c>fail</c> in its data directory makes it throw after adding a service (the loader must take it back); a
 /// file <c>share</c> makes it share its folder's assemblies, as a database driver does.
 /// </summary>
-public sealed class FixturePluginEntry : ICliPluginEntry
+public sealed class FixturePluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
-        var settings = context.Settings(new CliPluginSettingsOptions
+        var settings = context.Settings(new QdPluginSettingsOptions
         {
             Title = "Fixture",
             Settings =
             [
-                new CliConfigSettingDefinition { Key = "greeting", Type = CliConfigEntryTypes.String, Default = "Hello" },
-                new CliConfigSettingDefinition { Key = "apiKey", Type = CliConfigEntryTypes.Secret, Required = true },
+                new QdConfigSettingDefinition { Key = "greeting", Type = QdConfigEntryTypes.String, Default = "Hello" },
+                new QdConfigSettingDefinition { Key = "apiKey", Type = QdConfigEntryTypes.Secret, Required = true },
             ],
         });
         if (File.Exists(Path.Combine(context.DataDir, "share"))) context.ShareAssemblies();

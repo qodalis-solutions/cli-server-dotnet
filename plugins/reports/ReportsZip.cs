@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>A minimal store-only (no compression) zip writer, enough for the CSV export of every dataset, and the reader that tests use.</summary>
 public static class ReportsZip

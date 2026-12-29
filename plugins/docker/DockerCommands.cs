@@ -1,21 +1,21 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using static Qodalis.Cli.Plugin.Docker.DockerCommandSupport;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using static Qodalis.Server.Plugin.Docker.DockerCommandSupport;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
 /// The <c>docker</c> terminal commands, output v2 (typed tables with status tones, key-value panels, progress; errors
-/// are one <c>Error: &lt;text&gt;</c> line, exit 1), as cli-server-node's <c>commands.ts</c>. They call the same service as
+/// are one <c>Error: &lt;text&gt;</c> line, exit 1), as server-node's <c>commands.ts</c>. They call the same service as
 /// the routes, so hide, protect, read-only and the sign-in rule hold for them too. This is the root: the hosts, the
 /// default host's engine and the sub-commands.
 /// </summary>
 public sealed class DockerCommands : DockerProcessor
 {
     /// <summary>The WebSocket of interactive exec sessions (the <c>session</c> block of <c>docker exec</c>).</summary>
-    public const string ExecSocketPath = "/ws/v1/qcli/docker/exec";
+    public const string ExecSocketPath = "/ws/v1/qd/docker/exec";
 
     public DockerCommands(DockerService service) : base(service, "docker", "Docker containers, images, stacks, volumes and networks")
     {
@@ -77,7 +77,7 @@ public sealed class DockerCommands : DockerProcessor
                 {
                     new("Engine", info.Version),
                     new("Containers", $"{info.Containers.Running} running of {info.Containers.Total}"),
-                    new("Images", CliTyped.Number(info.Images)),
+                    new("Images", QdTyped.Number(info.Images)),
                     new("Mode", hosts.ReadOnly ? "read only" : "read-write"),
                 });
             }
@@ -93,7 +93,7 @@ public sealed class DockerCommands : DockerProcessor
         output.Heading(description, icon: "server");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(),
             [Col.Code("Command"), Col.Text("Description")],
-            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
     }
 }
 
@@ -136,7 +136,7 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
         {
             return await body();
         }
-        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
+        catch (Exception ex) when (ex is QdPromptUnavailableException or QdSessionUnavailableException)
         {
             throw;
         }
@@ -153,9 +153,9 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
         return await output.ConfirmAsync(question, flag: "yes");
     }
 
-    protected static string? First(CliProcessCommand command) => CliValueHelpers.GetPositionals(command).FirstOrDefault();
+    protected static string? First(CliProcessCommand command) => QdValueHelpers.GetPositionals(command).FirstOrDefault();
 
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
 
     /// <summary>Takes a positional value (required: the command cannot run without one).</summary>
     protected void TakesValue()
@@ -211,10 +211,10 @@ internal sealed class SystemInfoProcessor(DockerService service) : DockerProcess
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("Host", i.Host), new("Engine", i.Version), new("API version", i.ApiVersion), new("OS", i.Os), new("Kernel", i.Kernel),
-            new("Architecture", i.Arch), new("CPUs", CliTyped.Number(i.Cpus)), new("Memory", new CliTyped(i.MemoryBytes, CliColumnTypes.Bytes)),
+            new("Architecture", i.Arch), new("CPUs", QdTyped.Number(i.Cpus)), new("Memory", new QdTyped(i.MemoryBytes, QdColumnTypes.Bytes)),
             new("Name", i.Name), new("Storage driver", i.StorageDriver), new("Root directory", i.RootDir),
             new("Containers", $"{i.Containers.Running} running, {i.Containers.Paused} paused, {i.Containers.Stopped} stopped"),
-            new("Images", CliTyped.Number(i.Images)),
+            new("Images", QdTyped.Number(i.Images)),
         });
         return 0;
     }
@@ -247,7 +247,7 @@ internal sealed class SystemEventsProcessor : DockerProcessor
         ];
     }
 
-    private static readonly CliColumn[] Columns = [Col.DateTime("Time"), Col.Text("Type"), Col.Text("Action"), Col.Text("Name")];
+    private static readonly QdColumn[] Columns = [Col.DateTime("Time"), Col.Text("Type"), Col.Text("Action"), Col.Text("Name")];
 
     private static List<object?[]> Rows(IEnumerable<DockerEvent> events) =>
         events.Select(e => new object?[] { e.Time, e.Type, e.Action, e.Name.Length > 0 ? e.Name : e.Id[..Math.Min(12, e.Id.Length)] }).ToList();

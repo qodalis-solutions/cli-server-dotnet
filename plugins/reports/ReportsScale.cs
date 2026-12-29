@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Axis scales: <see cref="NiceScale"/> is a port of the Console kit's chartUtils, so ticks match.</summary>
 public static class ReportsScale

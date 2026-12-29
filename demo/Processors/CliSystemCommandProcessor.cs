@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliSystemCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -55,11 +55,11 @@ public class CliSystemCommandProcessor : CliCommandProcessor, ICliOutputCommandP
             new("Hostname", Environment.MachineName),
             new("OS", RuntimeInformation.OSDescription),
             new("Architecture", RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()),
-            new("CPU cores", CliTyped.Number(Environment.ProcessorCount)),
-            new("Memory free", CliTyped.Bytes(free)),
-            new("Memory total", CliTyped.Bytes(total)),
+            new("CPU cores", QdTyped.Number(Environment.ProcessorCount)),
+            new("Memory free", QdTyped.Bytes(free)),
+            new("Memory total", QdTyped.Bytes(total)),
             new(".NET", RuntimeInformation.FrameworkDescription),
-            new("Server uptime", CliTyped.Duration(Math.Floor((DateTime.UtcNow - StartTime).TotalMilliseconds))),
+            new("Server uptime", QdTyped.Duration(Math.Floor((DateTime.UtcNow - StartTime).TotalMilliseconds))),
         });
         return Task.FromResult(0);
     }

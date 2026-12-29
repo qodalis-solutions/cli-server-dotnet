@@ -1,18 +1,18 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// MCP tools of the jobs plugin: <c>jobs_list</c>, <c>jobs_get</c>, <c>jobs_history</c> (<c>jobs:read</c>) and
 /// <c>jobs_trigger</c>, <c>jobs_pause</c>, <c>jobs_resume</c>, <c>jobs_stop</c>, <c>jobs_cancel</c>, <c>jobs_delete_runs</c>
 /// (<c>jobs:manage</c>).
-/// They use the same <see cref="ICliJobManager"/> as <c>/api/v1/qcli/jobs</c>.
+/// They use the same <see cref="IQdJobManager"/> as <c>/api/v1/qd/jobs</c>.
 /// </summary>
 public sealed class JobsMcpToolProvider : IMcpToolProvider
 {
@@ -44,7 +44,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                 {
                     ["tags"] = McpSchema.Property("array", "Only jobs that have every one of these tags (ignoring case)"),
                 }),
-                RequiredPermissions = [CliRoutePolicy.JobsRead],
+                RequiredPermissions = [QdRoutePolicy.JobsRead],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Scoped((jobs, args, ct) => ListAsync(jobs, args, ct)),
             },
@@ -53,7 +53,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                 Name = "jobs_get",
                 Description = "Show a job's configuration and status",
                 InputSchema = McpSchema.Object((JsonObject)id.DeepClone(), "id"),
-                RequiredPermissions = [CliRoutePolicy.JobsRead],
+                RequiredPermissions = [QdRoutePolicy.JobsRead],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Scoped((jobs, args, ct) => GetAsync(jobs, McpSchema.GetString(args, "id")!, ct)),
             },
@@ -66,7 +66,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                     ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)"),
                     ["limit"] = McpSchema.Property("integer", "Maximum number of executions (at most 100)", 20),
                 }, "id"),
-                RequiredPermissions = [CliRoutePolicy.JobsRead],
+                RequiredPermissions = [QdRoutePolicy.JobsRead],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Scoped(HistoryAsync),
             },
@@ -79,7 +79,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                     ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)"),
                     ["params"] = McpSchema.Property("object", "The values of the job's parameters (defaults fill the rest)"),
                 }, "id"),
-                RequiredPermissions = [CliRoutePolicy.JobsManage],
+                RequiredPermissions = [QdRoutePolicy.JobsManage],
                 CallAsync = Scoped(TriggerAsync),
             },
             Action("jobs_pause", "Pause a job's schedule", "Job paused", (jobs, jid, ct) => jobs.PauseAsync(jid, ct)),
@@ -98,7 +98,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                     ["executionId"] = McpSchema.Property("string", "Delete only this run (see jobs_history)"),
                     ["status"] = McpSchema.Property("string", "Delete only the runs with this status: completed, failed, cancelled or timed_out"),
                 }, "id"),
-                RequiredPermissions = [CliRoutePolicy.JobsManage],
+                RequiredPermissions = [QdRoutePolicy.JobsManage],
                 Annotations = McpToolAnnotations.Destructive,
                 CallAsync = Scoped(DeleteRunsAsync),
             },
@@ -107,7 +107,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
     }
 
     private McpToolDefinition Action(string name, string description, string done,
-        Func<ICliJobManager, string, CancellationToken, Task> run, McpToolAnnotations? annotations = null,
+        Func<IQdJobManager, string, CancellationToken, Task> run, McpToolAnnotations? annotations = null,
         Func<JobEvents, string, Task>? published = null) =>
         Action(name, description, async (jobs, jid, ct) =>
         {
@@ -117,13 +117,13 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
 
     /// <summary>A job action whose answer (<c>"{answer}: {jobId}"</c>) comes from the action.</summary>
     private McpToolDefinition Action(string name, string description,
-        Func<ICliJobManager, string, CancellationToken, Task<string>> run, McpToolAnnotations? annotations = null,
+        Func<IQdJobManager, string, CancellationToken, Task<string>> run, McpToolAnnotations? annotations = null,
         Func<JobEvents, string, Task>? published = null) => new()
     {
         Name = name,
         Description = description,
         InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)") }, "id"),
-        RequiredPermissions = [CliRoutePolicy.JobsManage],
+        RequiredPermissions = [QdRoutePolicy.JobsManage],
         Annotations = annotations,
         CallAsync = Scoped(async (jobs, events, args, ct) =>
         {
@@ -146,7 +146,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         }),
     };
 
-    private static async Task<McpToolResult> TriggerAsync(ICliJobManager jobs, JobEvents events, JsonObject args, CancellationToken ct)
+    private static async Task<McpToolResult> TriggerAsync(IQdJobManager jobs, JobEvents events, JsonObject args, CancellationToken ct)
     {
         var (jobId, error) = await ResolveAsync(jobs, McpSchema.GetString(args, "id")!, ct);
         if (error != null) return error;
@@ -155,13 +155,13 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         {
             var outcome = await jobs.TriggerWithOutcomeAsync(jobId!, args["params"] as JsonObject, ct);
             await events.TriggeredAsync(jobId!);
-            return McpToolResult.Ok($"{(outcome == CliJobTriggerOutcome.Queued ? "Job queued" : "Job triggered")}: {jobId}");
+            return McpToolResult.Ok($"{(outcome == QdJobTriggerOutcome.Queued ? "Job queued" : "Job triggered")}: {jobId}");
         }
         catch (KeyNotFoundException)
         {
             return McpToolResult.Error($"Job not found: {jobId}");
         }
-        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        catch (Qodalis.Server.Parameters.ParameterValuesException ex)
         {
             return McpToolResult.Error(ex.Message);
         }
@@ -171,7 +171,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         }
     }
 
-    private static async Task<McpToolResult> DeleteRunsAsync(ICliJobManager jobs, JobEvents events, JsonObject args,
+    private static async Task<McpToolResult> DeleteRunsAsync(IQdJobManager jobs, JobEvents events, JsonObject args,
         CancellationToken ct)
     {
         var (jobId, error) = await ResolveAsync(jobs, McpSchema.GetString(args, "id")!, ct);
@@ -204,27 +204,27 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
 
     /// <summary>Runs a tool call with the job manager of a new scope (the manager may be scoped).</summary>
     private Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Scoped(
-        Func<ICliJobManager, JsonObject, CancellationToken, Task<McpToolResult>> call) =>
+        Func<IQdJobManager, JsonObject, CancellationToken, Task<McpToolResult>> call) =>
         Scoped((jobs, _, args, ct) => call(jobs, args, ct));
 
     /// <summary>Runs a tool call with the job manager of a new scope and the job events of the caller.</summary>
     private Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Scoped(
-        Func<ICliJobManager, JobEvents, JsonObject, CancellationToken, Task<McpToolResult>> call) => async (args, context, ct) =>
+        Func<IQdJobManager, JobEvents, JsonObject, CancellationToken, Task<McpToolResult>> call) => async (args, context, ct) =>
     {
         await using var scope = _scopes.CreateAsyncScope();
-        var events = new JobEvents(scope.ServiceProvider.GetService<ICliEventBus>(), context.Principal?.UserName);
-        return await call(scope.ServiceProvider.GetRequiredService<ICliJobManager>(), events, args, ct);
+        var events = new JobEvents(scope.ServiceProvider.GetService<IQdEventBus>(), context.Principal?.UserName);
+        return await call(scope.ServiceProvider.GetRequiredService<IQdJobManager>(), events, args, ct);
     };
 
-    private static async Task<McpToolResult> ListAsync(ICliJobManager jobManager, JsonObject args, CancellationToken ct)
+    private static async Task<McpToolResult> ListAsync(IQdJobManager jobManager, JsonObject args, CancellationToken ct)
     {
         var tags = (args["tags"] as JsonArray ?? [])
             .Select(t => t?.GetValue<string>().Trim())
             .Where(t => !string.IsNullOrEmpty(t))
             .Select(t => t!)
             .ToList();
-        var jobs = (await jobManager.GetJobsAsync(ct)).Where(j => CliJobTags.HasAll(j.Tags, tags)).ToList();
-        var node = JsonSerializer.SerializeToNode(jobs.Select(CliJobsController.MapJobDto).ToList(), Json)!;
+        var jobs = (await jobManager.GetJobsAsync(ct)).Where(j => QdJobTags.HasAll(j.Tags, tags)).ToList();
+        var node = JsonSerializer.SerializeToNode(jobs.Select(QdJobsController.MapJobDto).ToList(), Json)!;
         var text = jobs.Count == 0
             ? "(no jobs)"
             : string.Join('\n', jobs.Select(j =>
@@ -234,7 +234,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
     }
 
     /// <summary>Resolves a job id, or a job name matching exactly one job (case-insensitive).</summary>
-    private static async Task<(string? Id, McpToolResult? Error)> ResolveAsync(ICliJobManager jobManager, string idOrName,
+    private static async Task<(string? Id, McpToolResult? Error)> ResolveAsync(IQdJobManager jobManager, string idOrName,
         CancellationToken ct)
     {
         var jobs = await jobManager.GetJobsAsync(ct);
@@ -250,17 +250,17 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         };
     }
 
-    private static async Task<McpToolResult> GetAsync(ICliJobManager jobs, string idOrName, CancellationToken ct)
+    private static async Task<McpToolResult> GetAsync(IQdJobManager jobs, string idOrName, CancellationToken ct)
     {
         var (id, error) = await ResolveAsync(jobs, idOrName, ct);
         if (error != null) return error;
         var job = await jobs.GetJobAsync(id!, ct);
         if (job == null) return McpToolResult.Error($"Job not found: {id}");
-        var node = (JsonObject)JsonSerializer.SerializeToNode(CliJobsController.MapJobDto(job), Json)!;
+        var node = (JsonObject)JsonSerializer.SerializeToNode(QdJobsController.MapJobDto(job), Json)!;
         return McpToolResult.Ok(node.ToJsonString(Json), node);
     }
 
-    private static async Task<McpToolResult> HistoryAsync(ICliJobManager jobs, JsonObject args, CancellationToken ct)
+    private static async Task<McpToolResult> HistoryAsync(IQdJobManager jobs, JsonObject args, CancellationToken ct)
     {
         var (id, error) = await ResolveAsync(jobs, McpSchema.GetString(args, "id")!, ct);
         if (error != null) return error;

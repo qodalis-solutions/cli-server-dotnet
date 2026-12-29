@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.Tasks.EfCore;
+namespace Qodalis.Server.Plugin.Tasks.EfCore;
 
 // Dates are ISO 8601 UTC text (2026-12-26T10:00:00.000Z) on every provider, so text order is time order and the conditional updates compare text.
 
-/// <summary>A row of <c>QcliTasksProjects</c>.</summary>
+/// <summary>A row of <c>QdTasksProjects</c>.</summary>
 public class TasksProjectEntity
 {
     public string Id { get; set; } = "";
@@ -17,7 +17,7 @@ public class TasksProjectEntity
     public string UpdatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksMembers</c>.</summary>
+/// <summary>A row of <c>QdTasksMembers</c>.</summary>
 public class TasksMemberEntity
 {
     public string ProjectId { get; set; } = "";
@@ -26,7 +26,7 @@ public class TasksMemberEntity
     public string Role { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksStatuses</c>.</summary>
+/// <summary>A row of <c>QdTasksStatuses</c>.</summary>
 public class TasksStatusEntity
 {
     public string Id { get; set; } = "";
@@ -37,7 +37,7 @@ public class TasksStatusEntity
     public string? Color { get; set; }
 }
 
-/// <summary>A row of <c>QcliTasksLabels</c>.</summary>
+/// <summary>A row of <c>QdTasksLabels</c>.</summary>
 public class TasksLabelEntity
 {
     public string Id { get; set; } = "";
@@ -46,7 +46,7 @@ public class TasksLabelEntity
     public string? Color { get; set; }
 }
 
-/// <summary>A row of <c>QcliTasksTasks</c>; <see cref="Rank"/> is compared by code unit (a binary collation on every provider that has collations).</summary>
+/// <summary>A row of <c>QdTasksTasks</c>; <see cref="Rank"/> is compared by code unit (a binary collation on every provider that has collations).</summary>
 public class TasksTaskEntity
 {
     public string Id { get; set; } = "";
@@ -70,21 +70,21 @@ public class TasksTaskEntity
     public string UpdatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksAssignees</c>.</summary>
+/// <summary>A row of <c>QdTasksAssignees</c>.</summary>
 public class TasksAssigneeEntity
 {
     public string TaskId { get; set; } = "";
     public string UserId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksTaskLabels</c>.</summary>
+/// <summary>A row of <c>QdTasksTaskLabels</c>.</summary>
 public class TasksTaskLabelEntity
 {
     public string TaskId { get; set; } = "";
     public string LabelId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksComments</c>.</summary>
+/// <summary>A row of <c>QdTasksComments</c>.</summary>
 public class TasksCommentEntity
 {
     public string Id { get; set; } = "";
@@ -100,7 +100,7 @@ public class TasksCommentEntity
     public string? SourceRef { get; set; }
 }
 
-/// <summary>A row of <c>QcliTasksActivity</c> (the columns <c>From</c> and <c>To</c> hold JSON text).</summary>
+/// <summary>A row of <c>QdTasksActivity</c> (the columns <c>From</c> and <c>To</c> hold JSON text).</summary>
 public class TasksActivityEntity
 {
     public string Id { get; set; } = "";
@@ -113,14 +113,14 @@ public class TasksActivityEntity
     public string? ToJson { get; set; }
 }
 
-/// <summary>A row of <c>QcliTasksWatchers</c>.</summary>
+/// <summary>A row of <c>QdTasksWatchers</c>.</summary>
 public class TasksWatcherEntity
 {
     public string TaskId { get; set; } = "";
     public string UserId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliTasksMentions</c>.</summary>
+/// <summary>A row of <c>QdTasksMentions</c>.</summary>
 public class TasksMentionEntity
 {
     public string Id { get; set; } = "";
@@ -132,7 +132,7 @@ public class TasksMentionEntity
     public string? ReadAt { get; set; }
 }
 
-/// <summary>A row of <c>QcliTasksReminderRuns</c>: one per day the daily reminders ran; the copy of the server whose insert succeeds sends them.</summary>
+/// <summary>A row of <c>QdTasksReminderRuns</c>: one per day the daily reminders ran; the copy of the server whose insert succeeds sends them.</summary>
 public class TasksReminderRunEntity
 {
     public string Day { get; set; } = "";

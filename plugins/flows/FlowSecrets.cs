@@ -1,14 +1,14 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>Resolves a secret by name; a missing secret is null.</summary>
 public delegate string? FlowSecretResolver(string name, FlowSecretReader? flow = null);
 
 /// <summary>
-/// Where a flow's <c>secrets.&lt;NAME&gt;</c> come from: the host (a function), the environment (<c>QCLI_FLOW_SECRET_&lt;NAME upper&gt;</c>) and the
+/// Where a flow's <c>secrets.&lt;NAME&gt;</c> come from: the host (a function), the environment (<c>QD_FLOW_SECRET_&lt;NAME upper&gt;</c>) and the
 /// <see cref="IFlowSecretService"/> another plugin provides. The first that has the name wins.
 /// </summary>
 public sealed class FlowSecretSources
@@ -28,7 +28,7 @@ public static class FlowSecrets
     /// <summary>Secret values of at least this many characters are masked.</summary>
     public const int MinMaskedLength = 4;
 
-    public const string EnvironmentPrefix = "QCLI_FLOW_SECRET_";
+    public const string EnvironmentPrefix = "QD_FLOW_SECRET_";
 
     /// <summary>The first of host, environment and service that has the name; a missing secret is null.</summary>
     public static FlowSecretResolver CreateResolver(FlowSecretSources? sources = null)

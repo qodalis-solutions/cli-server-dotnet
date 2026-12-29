@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// File storage provider that stores all files and directories in memory using a tree structure.

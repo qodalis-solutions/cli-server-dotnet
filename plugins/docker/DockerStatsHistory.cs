@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 // The history buffer of container stats and the counter of container events behind the Docker Overview
 // (GET /stats/history, GET /events/summary). Pure: no engine, no timer, no clock; the service feeds it and the vectors in

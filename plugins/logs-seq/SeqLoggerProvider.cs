@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Logs.Seq;
+namespace Qodalis.Server.Plugin.Logs.Seq;
 
 /// <summary>
 /// Writes every log entry to Seq as a CLEF event: the rendered message and its template, the level, the exception,

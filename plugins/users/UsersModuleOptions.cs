@@ -1,11 +1,11 @@
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Config;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users;
+namespace Qodalis.Server.Plugin.Users;
 
 /// <summary>
 /// Configuration options for the users plugin.
@@ -14,9 +14,9 @@ public class UsersModuleOptions
 {
     /// <summary>
     /// Keeps the <c>users</c> config provider's changes in this store (its own) instead of the server's default one;
-    /// the host's store for the provider's id (<c>cli.SetConfigStore(store, "users")</c>) still wins.
+    /// the host's store for the provider's id (<c>qd.SetConfigStore(store, "users")</c>) still wins.
     /// </summary>
-    public ICliConfigStore? ConfigStore { get; set; }
+    public IQdConfigStore? ConfigStore { get; set; }
 
     /// <summary>Default idle session timeout (30 minutes).</summary>
     public const long DefaultSessionTimeoutMs = 30 * 60 * 1000;
@@ -53,7 +53,7 @@ public class UsersModuleOptions
     public bool AllowNonExpiringTokens { get; set; }
 
     /// <summary>
-    /// With an external auth adapter, also accept the plugin's API tokens (<c>qcli_pat_…</c> bearer tokens, checked
+    /// With an external auth adapter, also accept the plugin's API tokens (<c>qd_pat_…</c> bearer tokens, checked
     /// before the adapter), so users can create tokens (<c>POST /tokens</c>) and approve terminal links (<c>server add</c>).
     /// Off by default: the host owns sign-in. The token's user is read from the user store by id on every request
     /// and socket re-check, so the store must find the adapter's users and report <see cref="Models.User.Disabled"/>;
@@ -65,7 +65,7 @@ public class UsersModuleOptions
     /// <summary>
     /// The page where users approve a terminal's link request (<c>server add</c> in the web CLI): an http(s) URL
     /// or a root-relative path; <c>{code}</c> in it is replaced by the code, otherwise <c>?code=</c> is appended.
-    /// <c>null</c> = the Qodalis Console's <c>/qcli/admin/link</c>. Throws <see cref="ArgumentException"/> for
+    /// <c>null</c> = the Qodalis Console's <c>/qd/admin/link</c>. Throws <see cref="ArgumentException"/> for
     /// anything else (e.g. <c>javascript:</c> or <c>//host</c>).
     /// </summary>
     public string? LinkApprovalUrl
@@ -110,7 +110,7 @@ public class UsersModuleOptions
     /// (through their groups; <c>*</c> holds everything) is refused with 403
     /// <c>{ "error": "forbidden: this account cannot use this server", "code": "server_access" }</c> on every route and socket the
     /// gate protects, except the self-service routes (<c>auth/me</c>, sign-out, own password, own API tokens, the identity
-    /// plugin's own-account routes and <c>CliBuilder.AddSelfServiceRoute</c>). <c>null</c> or empty (the default): off.
+    /// plugin's own-account routes and <c>QdBuilder.AddSelfServiceRoute</c>). <c>null</c> or empty (the default): off.
     /// Changeable at run time through the <c>users</c> setting <c>serverAccessPermission</c>.
     /// </summary>
     public string? ServerAccessPermission { get; set; }
@@ -124,7 +124,7 @@ public class UsersModuleOptions
 
     /// <summary>
     /// When the plugin authenticates a CLI request itself (session, API token, WebSocket ticket), also set
-    /// <c>HttpContext.User</c> to the caller (<see cref="Authorization.CliHostUser"/>), so the host's services that read
+    /// <c>HttpContext.User</c> to the caller (<see cref="Authorization.QdHostUser"/>), so the host's services that read
     /// the signed-in user the usual way see them, e.g. a host command run from a terminal linked with an API token.
     /// A user the host's own authentication already set is kept. Only CLI routes are affected: an API token never
     /// signs in to the host's own endpoints. Defaults to <c>true</c>.
@@ -197,11 +197,11 @@ public class UsersModuleOptions
     /// Guard-only mode, for a second service that only validates tokens over the stores of the service that owns the
     /// users: no users routes (sign-in, users, groups, sessions, tokens, permissions, link, audit), no seeding (no
     /// <c>root</c>, no built-in groups), no server protection (<see cref="ProtectServer"/> is ignored). The host's guards
-    /// (<c>[QcliAuthorize]</c>, <c>.RequireQcliAuthorization(...)</c>, the public-api guard) authenticate
-    /// <c>qcli_pat_</c> tokens against the shared stores. <see cref="Services.IApiTokenManager"/> stays available, but
+    /// (<c>[QdAuthorize]</c>, <c>.RequireQdAuthorization(...)</c>, the public-api guard) authenticate
+    /// <c>qd_pat_</c> tokens against the shared stores. <see cref="Services.IApiTokenManager"/> stays available, but
     /// tokens should be created and revoked from one service only (the name and 20-token checks run in-process).
-    /// Requires <c>cli.WithoutCliRoutes()</c>: startup fails with <see cref="InvalidOperationException"/>
-    /// (<c>guard-only needs WithoutCliRoutes()</c>) otherwise, so CLI routes are never served unprotected.
+    /// Requires <c>qd.WithoutQdRoutes()</c>: startup fails with <see cref="InvalidOperationException"/>
+    /// (<c>guard-only needs WithoutQdRoutes()</c>) otherwise, so CLI routes are never served unprotected.
     /// Defaults to <c>false</c>.
     /// </summary>
     public bool GuardOnly { get; set; }

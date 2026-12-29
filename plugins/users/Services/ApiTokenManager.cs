@@ -1,12 +1,12 @@
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Qodalis.Cli.Plugin.Users.Controllers;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Plugin.Users.Controllers;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>What <see cref="IApiTokenManager.CreateAsync"/> creates.</summary>
 public sealed class ApiTokenCreateOptions
@@ -46,7 +46,7 @@ public sealed class CreatedApiToken
 /// <summary>
 /// API tokens the host application creates, lists and revokes for its users, with the validation, limits, audit
 /// entries and events of the <c>/tokens</c> routes. Only the host creates <c>host</c> tokens: they carry permissions
-/// the host declared with <c>cli.AddPermissions(...)</c> and are accepted only by its <c>[QcliAuthorize]</c> guards.
+/// the host declared with <c>qd.AddPermissions(...)</c> and are accepted only by its <c>[QdAuthorize]</c> guards.
 /// Errors are <see cref="UsersApiException"/>s with the status and text the HTTP route would answer; a null or empty
 /// user id throws <see cref="ArgumentException"/>. The <c>CancellationToken</c> parameters are not observed yet: the
 /// users plugin's stores take none.
@@ -69,7 +69,7 @@ public interface IApiTokenManager
     /// The catalog entries the user may put on a token of <paramref name="audience"/>: for <c>host</c> the
     /// <c>host</c> entries the user holds, for <c>cli</c> every entry the user holds.
     /// </summary>
-    Task<IReadOnlyList<CliPermission>> GetGrantablePermissionsAsync(string userId, string audience = ApiTokenAudience.Cli,
+    Task<IReadOnlyList<QdPermission>> GetGrantablePermissionsAsync(string userId, string audience = ApiTokenAudience.Cli,
         CancellationToken ct = default);
 }
 
@@ -78,12 +78,12 @@ internal sealed class ApiTokenManager : IApiTokenManager
 {
     private readonly AuthService _auth;
     private readonly IUserStore _users;
-    private readonly ICliPermissionCatalog _catalog;
+    private readonly IQdPermissionCatalog _catalog;
     private readonly UsersModuleOptions _options;
     private readonly IApiTokenUsageProvider? _usage;
     private readonly ILogger<ApiTokenManager> _logger;
 
-    public ApiTokenManager(AuthService auth, IUserStore users, ICliPermissionCatalog catalog, UsersModuleOptions options,
+    public ApiTokenManager(AuthService auth, IUserStore users, IQdPermissionCatalog catalog, UsersModuleOptions options,
         IApiTokenUsageProvider? usage = null, ILogger<ApiTokenManager>? logger = null)
     {
         _auth = auth;
@@ -137,7 +137,7 @@ internal sealed class ApiTokenManager : IApiTokenManager
         return true;
     }
 
-    public async Task<IReadOnlyList<CliPermission>> GetGrantablePermissionsAsync(string userId,
+    public async Task<IReadOnlyList<QdPermission>> GetGrantablePermissionsAsync(string userId,
         string audience = ApiTokenAudience.Cli, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(userId);
@@ -149,7 +149,7 @@ internal sealed class ApiTokenManager : IApiTokenManager
 
         var held = await _auth.GetEffectivePermissionsAsync(user);
         return _catalog.All
-            .Where(p => audience != ApiTokenAudience.Host || p.Surface == CliPermissionSurface.Host)
+            .Where(p => audience != ApiTokenAudience.Host || p.Surface == QdPermissionSurface.Host)
             .Where(p => PermissionMatcher.HasPermission(held, p.Name))
             .ToList();
     }

@@ -1,18 +1,18 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Seeds the built-in groups (<c>admin</c> = <c>*</c>, <c>users</c> = <c>commands:execute</c>) and —
 /// unless external auth is configured — the <c>root</c> user (random password with
 /// <c>mustChangePassword</c> when none is configured, printed to standard error and never logged), and periodically sweeps idle sessions and expired link requests.
 /// With an external auth adapter it instead re-checks the events and logs sockets opened through the adapter every
-/// <see cref="Qodalis.Cli.Security.CliShellOptions.SessionCheckInterval"/> (see <see cref="AuthService.RecheckExternalSocketsAsync"/>).
+/// <see cref="Qodalis.Server.Security.QdShellOptions.SessionCheckInterval"/> (see <see cref="AuthService.RecheckExternalSocketsAsync"/>).
 /// Seeding is idempotent and also awaited by the auth middleware, so requests that arrive
 /// before the hosted service has started still see the seeded state.
 /// </summary>
@@ -95,7 +95,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
         if (string.IsNullOrEmpty(configured))
         {
             await _userStore.UpdateUserAsync(adminUser.Id, new UpdateUserDto { MustChangePassword = true });
-            // The password goes to stderr only: ILogger output is broadcast on /ws/v1/qcli/logs and kept
+            // The password goes to stderr only: ILogger output is broadcast on /ws/v1/qd/logs and kept
             // in the admin plugin's log buffer, where any log reader could pick it up.
             var output = _options.SecretOutput ?? Console.Error;
             output.WriteLine(
@@ -162,7 +162,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
         _serverAccessTimer = new Timer(async _ =>
         {
             try { await _authService.CloseSocketsWithoutServerAccessAsync(); }
-            catch (Exception ex) { _logger.LogError("Error during the server-access socket check: {Failure}", CliLogSafe.Failure(ex)); }
+            catch (Exception ex) { _logger.LogError("Error during the server-access socket check: {Failure}", QdLogSafe.Failure(ex)); }
         }, null, accessInterval, accessInterval);
 
         // Sessions are the plugin's own only without an external adapter; link requests exist in both modes.
@@ -178,7 +178,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError("Error during session cleanup: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("Error during session cleanup: {Failure}", QdLogSafe.Failure(ex));
             }
         }, null, interval, interval);
     }
@@ -191,9 +191,9 @@ public class UsersBootstrapService : IHostedService, IDisposable
     {
         get
         {
-            var configured = _services?.GetService<Qodalis.Cli.Security.CliServerOptions>()?.Shell.SessionCheckInterval
+            var configured = _services?.GetService<Qodalis.Server.Security.QdServerOptions>()?.Shell.SessionCheckInterval
                 ?? TimeSpan.FromSeconds(30);
-            var max = Qodalis.Cli.Security.CliShellOptions.MaxSessionCheckInterval;
+            var max = Qodalis.Server.Security.QdShellOptions.MaxSessionCheckInterval;
             return configured <= TimeSpan.Zero || configured > max ? max : configured;
         }
     }
@@ -212,7 +212,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError("Error during the external-auth socket check: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("Error during the external-auth socket check: {Failure}", QdLogSafe.Failure(ex));
             }
             finally
             {

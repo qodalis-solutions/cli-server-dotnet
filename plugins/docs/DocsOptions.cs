@@ -1,15 +1,15 @@
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
-/// <summary>Options of the docs plugin (<c>cli.AddDocs(o => ...)</c>).</summary>
+/// <summary>Options of the docs plugin (<c>qd.AddDocs(o => ...)</c>).</summary>
 public sealed class DocsOptions
 {
     private readonly List<DocsSource> _sources = [];
 
     /// <summary>
     /// Where the pages are served (<c>&lt;base&gt;/pages</c>, <c>&lt;base&gt;/pages/&lt;slug&gt;</c>). Starts with
-    /// <c>/</c>, no trailing <c>/</c>, not <c>/</c> itself. Default <c>/qcli/docs</c>.
+    /// <c>/</c>, no trailing <c>/</c>, not <c>/</c> itself. Default <c>/qd/docs</c>.
     /// </summary>
-    public string BasePath { get; set; } = "/qcli/docs";
+    public string BasePath { get; set; } = "/qd/docs";
 
     /// <summary>The guides section's label on the portal. Default <c>Guides</c>.</summary>
     public string Title { get; set; } = "Guides";

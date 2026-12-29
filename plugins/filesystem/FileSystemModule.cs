@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// CLI module that registers the pluggable file storage subsystem.

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>The codes of the failures a person sees (<c>?identityError=&lt;code&gt;</c>); the Console and hosts translate them.</summary>
 public static class IdentityErrorCodes
@@ -63,7 +63,7 @@ public sealed class IdentityProviderException(string code, string message) : Exc
 }
 
 /// <summary>What a provider needs to build the authorize URL of one attempt.</summary>
-/// <param name="RedirectUri">Where the provider sends the person back (<c>&lt;origin&gt;/api/v1/qcli/identity/{provider}/callback</c>).</param>
+/// <param name="RedirectUri">Where the provider sends the person back (<c>&lt;origin&gt;/api/v1/qd/identity/{provider}/callback</c>).</param>
 /// <param name="State">The attempt's <c>state</c>.</param>
 /// <param name="CodeChallenge">The PKCE challenge, S256.</param>
 public sealed record IdentityAuthorizeContext(string RedirectUri, string State, string CodeChallenge);
@@ -75,7 +75,7 @@ public sealed record IdentityAuthorizeContext(string RedirectUri, string State, 
 public sealed record IdentityProfileContext(string RedirectUri, IReadOnlyDictionary<string, string> Query, string CodeVerifier);
 
 /// <summary>An external sign-in provider. A provider is always its own plugin: the identity plugin ships none.</summary>
-public interface ICliIdentityProvider
+public interface IQdIdentityProvider
 {
     /// <summary><c>^[a-z][a-z0-9-]{1,31}$</c>, unique per server.</summary>
     string Id { get; }
@@ -117,8 +117,8 @@ public sealed class IdentityLink
 /// <summary><c>AddAsync</c> refused: the (provider, subject) is linked already, or the user has a link for the provider.</summary>
 public sealed class IdentityLinkConflictException(string message = "identity link already exists") : Exception(message);
 
-/// <summary>Where the links are kept: in memory by default, in a database with <c>Qodalis.Cli.Plugin.Users.EfCore</c>.</summary>
-public interface ICliIdentityStore
+/// <summary>Where the links are kept: in memory by default, in a database with <c>Qodalis.Server.Plugin.Users.EfCore</c>.</summary>
+public interface IQdIdentityStore
 {
     Task<IdentityLink?> FindAsync(string provider, string subject);
 
@@ -153,7 +153,7 @@ public interface ICliIdentityStore
     }
 }
 
-/// <summary>The outcome of <see cref="ICliIdentityStore.UnlinkAsync"/>.</summary>
+/// <summary>The outcome of <see cref="IQdIdentityStore.UnlinkAsync"/>.</summary>
 public enum IdentityUnlinkResult
 {
     Removed,

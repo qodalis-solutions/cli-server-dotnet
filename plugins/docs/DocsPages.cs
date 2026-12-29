@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Hosting;
 
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
 /// <summary>A page in the list (<c>GET &lt;BasePath&gt;/pages</c>, <c>docs list</c>): its title with the variables replaced.</summary>
 public sealed record DocsPageSummary(string Slug, string Title, string Group, int Order);

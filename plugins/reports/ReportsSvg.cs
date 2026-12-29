@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 public sealed class ChartSvgOptions
 {

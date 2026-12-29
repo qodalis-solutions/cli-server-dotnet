@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
-/// <summary>The machine's (or container's) memory, as <c>GET /api/v1/qcli/status</c> reports it. Every value is <c>null</c> when unknown.</summary>
+/// <summary>The machine's (or container's) memory, as <c>GET /api/v1/qd/status</c> reports it. Every value is <c>null</c> when unknown.</summary>
 /// <param name="TotalMb">The RAM the server can use in MB: the container limit when one is set below the installed RAM, else the installed RAM.</param>
 /// <param name="UsedMb">The memory in use in MB: the container's usage when limited, else the machine's (total minus available).</param>
 /// <param name="Limited"><c>true</c> when <paramref name="TotalMb"/> is a container (cgroup) limit.</param>

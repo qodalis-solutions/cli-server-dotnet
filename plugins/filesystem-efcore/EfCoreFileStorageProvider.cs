@@ -1,8 +1,8 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.FileSystem.EfCore;
+namespace Qodalis.Server.Plugin.FileSystem.EfCore;
 
 /// <summary>
 /// File storage provider backed by Entity Framework Core, supporting any EF-compatible database.
@@ -23,7 +23,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     public EfCoreFileStorageProvider(FileStorageDbContext db, IReadOnlyDictionary<string, string>? renames = null)
     {
         _db = db;
-        QcliEfStoreSchema.EnsureAsync(_db, renames ?? new Dictionary<string, string>()).GetAwaiter().GetResult();
+        QdEfStoreSchema.EnsureAsync(_db, renames ?? new Dictionary<string, string>()).GetAwaiter().GetResult();
     }
 
     /// <summary>

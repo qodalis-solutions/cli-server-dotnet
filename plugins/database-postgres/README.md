@@ -1,6 +1,6 @@
-# Qodalis.Cli.Plugin.Database.Postgres
+# Qodalis.Server.Plugin.Database.Postgres
 
-The PostgreSQL driver of [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): `Npgsql` (ADO.NET, for the databases plugin) and `Npgsql.EntityFrameworkCore.PostgreSQL` (EF Core, for the EF Core stores), in one package, so the
+The PostgreSQL driver of [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet): `Npgsql` (ADO.NET, for the databases plugin) and `Npgsql.EntityFrameworkCore.PostgreSQL` (EF Core, for the EF Core stores), in one package, so the
 [databases plugin](../databases/README.md) and the EF Core stores (audit-efcore, config-efcore, filesystem-efcore,
 jobs-efcore, public-api-efcore, users-efcore) installed from the plugin store can keep their data in PostgreSQL.
 
@@ -35,22 +35,22 @@ fails at start with `the postgres provider is not installed (...: install the da
 A host that references this package has the driver already; the entry only adds the shared connection:
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Database.Postgres
+dotnet add package Qodalis.Server.Plugin.Database.Postgres
 ```
 
 ```csharp
-using Qodalis.Cli.Plugin.Database.Postgres;
+using Qodalis.Server.Plugin.Database.Postgres;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddConnection("db", "postgres", settings: new JsonObject { ["host"] = "localhost", ["database"] = "app", ["username"] = "app", ["password"] = "..." });
-    cli.AddPlugin<PostgresDatabasePluginEntry>(new { connection = "db" });
-    cli.AddPlugin<Qodalis.Cli.Plugin.Audit.EfCore.AuditEfCorePluginEntry>(new { connection = "db" });
+    qd.AddConnection("db", "postgres", settings: new JsonObject { ["host"] = "localhost", ["database"] = "app", ["username"] = "app", ["password"] = "..." });
+    qd.AddPlugin<PostgresDatabasePluginEntry>(new { connection = "db" });
+    qd.AddPlugin<Qodalis.Server.Plugin.Audit.EfCore.AuditEfCorePluginEntry>(new { connection = "db" });
 });
 ```
 
-The entry (plugin id `database-postgres`, order Driver (1), before every other plugin) is `CliDatabaseDriverPluginEntry` of
-`Qodalis.Cli`: the drivers it registers are on `CliBuilder.DatabaseDrivers`. See
+The entry (plugin id `database-postgres`, order Driver (1), before every other plugin) is `QdDatabaseDriverPluginEntry` of
+`Qodalis.Server`: the drivers it registers are on `QdBuilder.DatabaseDrivers`. See
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## Dependencies

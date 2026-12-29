@@ -1,8 +1,8 @@
 using System.Globalization;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Output;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Output;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliMathCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {

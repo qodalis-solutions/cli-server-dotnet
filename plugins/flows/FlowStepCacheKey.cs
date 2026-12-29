@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Events;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The key the step cache's entry keys are keyed with (contract 39): 32 random bytes, kept as base64 in the entry <c>key</c> of the private namespace
@@ -26,7 +26,7 @@ public sealed class FlowStepCacheKey : IDisposable
 
     private const string FullKey = $"{Namespace}:{Entry}";
 
-    private readonly Func<ICliCache?> _view;
+    private readonly Func<IQdCache?> _view;
     private readonly object _lock = new();
     private byte[]? _kept;
     private Task<byte[]>? _loading;
@@ -35,12 +35,12 @@ public sealed class FlowStepCacheKey : IDisposable
     private IDisposable? _subscription;
 
     /// <param name="view">The private namespace <see cref="Namespace"/> of the cache; null without a cache service.</param>
-    public FlowStepCacheKey(Func<ICliCache?> view) => _view = view;
+    public FlowStepCacheKey(Func<IQdCache?> view) => _view = view;
 
     /// <summary>Whether a <c>cache:invalidated</c> event removes the entry of the key: it names the key, a prefix of it, the namespace as <c>all</c>, or everything.</summary>
     public static bool InvalidationCovers(IReadOnlyDictionary<string, object?> data)
     {
-        var targets = CliCacheInvalidation.Targets(data);
+        var targets = QdCacheInvalidation.Targets(data);
         return targets.Keys.Contains(FullKey) || targets.Prefixes.Any(prefix => FullKey.StartsWith(prefix, StringComparison.Ordinal));
     }
 
@@ -76,7 +76,7 @@ public sealed class FlowStepCacheKey : IDisposable
         }
     }
 
-    private async Task<byte[]> LoadAsync(ICliCache view, int epoch)
+    private async Task<byte[]> LoadAsync(IQdCache view, int epoch)
     {
         var key = await ReadOrMakeAsync(view);
         lock (_lock)
@@ -86,9 +86,9 @@ public sealed class FlowStepCacheKey : IDisposable
         return key;
     }
 
-    private static async Task<byte[]> ReadOrMakeAsync(ICliCache view)
+    private static async Task<byte[]> ReadOrMakeAsync(IQdCache view)
     {
-        Task<string> Make() => view.GetOrCreateAsync<string>(Entry, () => Task.FromResult(Convert.ToBase64String(RandomNumberGenerator.GetBytes(Bytes))), new CliCacheOptions { Ttl = TtlSeconds });
+        Task<string> Make() => view.GetOrCreateAsync<string>(Entry, () => Task.FromResult(Convert.ToBase64String(RandomNumberGenerator.GetBytes(Bytes))), new QdCacheOptions { Ttl = TtlSeconds });
         var found = Decode(await Make());
         if (found != null) return found;
         // What is stored is not a key (written by something else): it is replaced, never used
@@ -127,14 +127,14 @@ public sealed class FlowStepCacheKey : IDisposable
     }
 
     /// <summary>Drops the kept copy when a <c>cache:invalidated</c> covers the entry (any origin: an own delete that was announced drops it too); disposed with the key.</summary>
-    public FlowStepCacheKey Listen(ICliEventBus bus)
+    public FlowStepCacheKey Listen(IQdEventBus bus)
     {
         _subscription?.Dispose();
         _subscription = bus.Subscribe("cache:invalidated", (e, _) =>
         {
             Invalidated(e.Data);
             return Task.CompletedTask;
-        }, new CliEventSubscribeOptions { Source = FlowsEvents.Source, Title = "Drops the kept key of the flows step cache", System = true });
+        }, new QdEventSubscribeOptions { Source = FlowsEvents.Source, Title = "Drops the kept key of the flows step cache", System = true });
         return this;
     }
 

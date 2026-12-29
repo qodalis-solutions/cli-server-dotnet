@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.Logs;
+using Qodalis.Server.Abstractions.Logs;
 
-namespace Qodalis.Cli.Plugin.Logs.Seq;
+namespace Qodalis.Server.Plugin.Logs.Seq;
 
 /// <summary>
 /// The Console's log history from Seq (<c>/api/events</c>): every service that writes there, across restarts.

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Mcp;
+using Qodalis.Server.Mcp;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
 /// The structured Docker tools (contract section 7), results are the REST shapes as JSON: <c>docker_list_containers</c>,

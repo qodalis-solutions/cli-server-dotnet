@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Elasticsearch;
+namespace Qodalis.Server.Plugin.DataExplorer.Elasticsearch;
 
 /// <summary>
 /// Extension methods for registering the Elasticsearch data explorer provider with the CLI builder.
@@ -15,7 +15,7 @@ public static class DataExplorerElasticsearchExtensions
     /// <param name="node">The Elasticsearch node URL (e.g., <c>http://localhost:9200</c>).</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerElasticsearch(this CliBuilder builder, string node, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerElasticsearch(this QdBuilder builder, string node, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new ElasticsearchDataExplorerProvider(node), configure);
     }

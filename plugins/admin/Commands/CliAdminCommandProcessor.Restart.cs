@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Restart;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Restart;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 public sealed partial class CliAdminCommandProcessor
 {
@@ -14,32 +14,32 @@ public sealed partial class CliAdminCommandProcessor
     /// The pending changes: a table Change, Source, Since (datetime) under a heading with their count, or a text when
     /// there are none.
     /// </summary>
-    private static void WritePending(CliServerRestartStatus status, ICliOutput output)
+    private static void WritePending(QdServerRestartStatus status, ICliOutput output)
     {
         if (status.Pending.Count == 0)
         {
             output.Text("No changes are waiting for a restart.");
             return;
         }
-        output.Heading($"{status.Pending.Count} change(s) take effect after a restart", level: 2, icon: CliIcons.Refresh);
+        output.Heading($"{status.Pending.Count} change(s) take effect after a restart", level: 2, icon: QdIcons.Refresh);
         output.Table(status.Pending.Select(p => new object?[] { p.Description, p.Source, p.Since }),
             [Col.Text("Change"), Col.Text("Source"), Col.DateTime("Since")]);
     }
 
     /// <summary>How the server restarts.</summary>
-    private static string ModeText(CliServerRestartStatus status)
+    private static string ModeText(QdServerRestartStatus status)
     {
         if (!status.Supported) return $"not supported ({status.Reason ?? "no mode"})";
         var how = status.Mode switch
         {
-            CliServerRestartModes.Exit => $"exits for {status.Supervisor ?? "the supervisor"} to start it again",
-            CliServerRestartModes.Self => "starts itself again",
+            QdServerRestartModes.Exit => $"exits for {status.Supervisor ?? "the supervisor"} to start it again",
+            QdServerRestartModes.Self => "starts itself again",
             _ => "the host's handler",
         };
         return $"{status.Mode} ({how})";
     }
 
-    private sealed class RestartStatusProcessor(ICliServerRestart restart) : CliCommandProcessor, ICliOutputCommandProcessor
+    private sealed class RestartStatusProcessor(IQdServerRestart restart) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "status";
         public override string Description { get; set; } =
@@ -61,13 +61,13 @@ public sealed partial class CliAdminCommandProcessor
             }
             output.KeyValue(
             [
-                Entry("Running since", new CliTyped(status.StartedAt, CliColumnTypes.DateTime)),
+                Entry("Running since", new QdTyped(status.StartedAt, QdColumnTypes.DateTime)),
                 Entry("Mode", ModeText(status)),
-                Entry("Supported", CliTyped.Bool(status.Supported)),
+                Entry("Supported", QdTyped.Bool(status.Supported)),
             ]);
             WritePending(status, output);
             if (status.Supported && status.Pending.Count > 0)
-                output.Actions([new CliAction { Label = "Restart", Command = "admin restart" }]);
+                output.Actions([new QdAction { Label = "Restart", Command = "admin restart" }]);
             return Task.FromResult(0);
         }
     }
@@ -79,10 +79,10 @@ public sealed partial class CliAdminCommandProcessor
     /// </summary>
     private sealed class RestartProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
-        private readonly ICliServerRestart _restart;
+        private readonly IQdServerRestart _restart;
         private readonly IServiceProvider _services;
 
-        public RestartProcessor(ICliServerRestart restart, IServiceProvider services)
+        public RestartProcessor(IQdServerRestart restart, IServiceProvider services)
         {
             _restart = restart;
             _services = services;
@@ -120,11 +120,11 @@ public sealed partial class CliAdminCommandProcessor
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var status = _restart.Status();
-            var caller = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
+            var caller = _services.GetService<IHttpContextAccessor>().GetQdPrincipal();
             // Checked here, not as RequiredPermissions: admin restart status needs only admin:access
-            if (caller != null && !caller.Can(CliRoutePolicy.ServerRestart))
+            if (caller != null && !caller.Can(QdRoutePolicy.ServerRestart))
             {
-                output.Error($"Error: forbidden: missing permission {CliRoutePolicy.ServerRestart}");
+                output.Error($"Error: forbidden: missing permission {QdRoutePolicy.ServerRestart}");
                 return 1;
             }
             if (!status.Supported)
@@ -144,10 +144,10 @@ public sealed partial class CliAdminCommandProcessor
             var reason = command.Args.TryGetValue("reason", out var raw) ? raw?.ToString()?.Trim() : null;
             try
             {
-                var result = await _restart.RestartAsync(new CliServerRestartRequest
+                var result = await _restart.RestartAsync(new QdServerRestartRequest
                 {
                     Reason = string.IsNullOrEmpty(reason) ? null : reason,
-                    Actor = caller != null ? new CliServerRestartActor(caller.UserId, caller.UserName) : null,
+                    Actor = caller != null ? new QdServerRestartActor(caller.UserId, caller.UserName) : null,
                     Via = "command",
                 }, cancellationToken);
                 var applied = result.Pending.Count > 0 ? $" to apply {result.Pending.Count} pending change(s)" : "";
@@ -155,7 +155,7 @@ public sealed partial class CliAdminCommandProcessor
                     title: $"Restarting the server{applied} ({status.Mode} mode)");
                 return 0;
             }
-            catch (CliServerRestartException ex)
+            catch (QdServerRestartException ex)
             {
                 output.Error($"Error: {ex.Message}");
                 return 1;

@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Thrown by plugin services to produce an HTTP error response <c>{ "error": message }</c>

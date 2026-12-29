@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// Parses human-readable interval strings (e.g., "30s", "5m", "1h", "1d") into <see cref="TimeSpan"/> values.

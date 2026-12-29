@@ -1,10 +1,10 @@
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>
-/// The options of <c>cli.AddIdentity(o =&gt; ...)</c>. The sign-up, linking, domain and password-form options are the defaults of the
+/// The options of <c>qd.AddIdentity(o =&gt; ...)</c>. The sign-up, linking, domain and password-form options are the defaults of the
 /// settings (provider <c>identity</c>); an administrator can change those at runtime. <see cref="PublicUrl"/>, <see cref="Secret"/> and
-/// <see cref="AllowedReturnOrigins"/> are code or environment only (<c>QCLI_IDENTITY_PUBLIC_URL</c>, <c>QCLI_IDENTITY_SECRET</c>,
-/// <c>QCLI_IDENTITY_RETURN_ORIGINS</c>, comma separated).
+/// <see cref="AllowedReturnOrigins"/> are code or environment only (<c>QD_IDENTITY_PUBLIC_URL</c>, <c>QD_IDENTITY_SECRET</c>,
+/// <c>QD_IDENTITY_RETURN_ORIGINS</c>, comma separated).
 /// </summary>
 public sealed class IdentityOptions
 {
@@ -81,9 +81,9 @@ public sealed class IdentityOptions
     internal static IdentityOptions FromEnvironment()
     {
         var options = new IdentityOptions();
-        if (Environment.GetEnvironmentVariable("QCLI_IDENTITY_PUBLIC_URL") is { Length: > 0 } url) options.PublicUrl = url;
-        if (Environment.GetEnvironmentVariable("QCLI_IDENTITY_SECRET") is { Length: > 0 } secret) options.Secret = secret;
-        if (Environment.GetEnvironmentVariable("QCLI_IDENTITY_RETURN_ORIGINS") is { Length: > 0 } origins)
+        if (Environment.GetEnvironmentVariable("QD_IDENTITY_PUBLIC_URL") is { Length: > 0 } url) options.PublicUrl = url;
+        if (Environment.GetEnvironmentVariable("QD_IDENTITY_SECRET") is { Length: > 0 } secret) options.Secret = secret;
+        if (Environment.GetEnvironmentVariable("QD_IDENTITY_RETURN_ORIGINS") is { Length: > 0 } origins)
             options.AllowedReturnOrigins.AddRange(origins.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
         return options;
     }

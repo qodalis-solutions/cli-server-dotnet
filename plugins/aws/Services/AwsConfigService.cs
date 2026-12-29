@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Aws.Services;
+namespace Qodalis.Server.Plugin.Aws.Services;
 
 /// <summary>
 /// Manages AWS configuration state including credentials, region, and profile settings.

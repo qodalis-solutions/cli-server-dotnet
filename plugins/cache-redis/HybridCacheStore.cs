@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Cache;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Cache;
 
-namespace Qodalis.Cli.Plugin.Cache.Redis;
+namespace Qodalis.Server.Plugin.Cache.Redis;
 
 /// <summary>
 /// Mode <c>hybrid</c> (contract 11.1 and 20.4): a memory store in front (2,000 entries, each at most 30 seconds there) and Redis behind. Reads try memory, then Redis (filling memory,
@@ -14,12 +14,12 @@ namespace Qodalis.Cli.Plugin.Cache.Redis;
 /// delete is retried with backoff until it succeeds, and the announcement goes out all the same with <c>pending: true</c>: a copy that receives it treats those targets as missing for 60 seconds or until the retrying copy announces them again without <c>pending</c>. With the memory event transport other copies learn nothing and their memory is stale for
 /// 30 seconds at most.
 /// </summary>
-public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, IAsyncDisposable
+public sealed class HybridCacheStore : IQdCacheStore, IQdTwoLevelCacheStore, IAsyncDisposable
 {
     private long _memoryHits, _memoryMisses;
 
     /// <inheritdoc />
-    public ICliCacheStore Memory => _front;
+    public IQdCacheStore Memory => _front;
 
     /// <summary>The Redis store behind the memory.</summary>
     internal RedisCacheStore Redis => _back;
@@ -40,7 +40,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
     public static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
 
     private readonly RedisCacheStore _back;
-    private readonly ICliCacheStore _front;
+    private readonly IQdCacheStore _front;
     private readonly TimeProvider _time;
     private readonly TimeSpan[] _retry;
     private readonly object _pendingLock = new();
@@ -48,14 +48,14 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
 
     /// <summary>What another copy announced as still in Redis (its delete was refused): reads of it miss here too until then (<see cref="FrontSeconds"/> seconds, or the copy's retry).</summary>
     private readonly Dictionary<string, long> _remoteKeys = [], _remoteTags = [], _remotePrefixes = [];
-    private ICliEventBus? _bus;
+    private IQdEventBus? _bus;
     private string _instanceId = "";
     private IDisposable? _subscription;
     private long _drops;
     private ITimer? _retryTimer;
     private int _attempts;
 
-    public HybridCacheStore(RedisCacheStore back, ICliCacheStore front, TimeProvider? time = null, TimeSpan[]? retry = null)
+    public HybridCacheStore(RedisCacheStore back, IQdCacheStore front, TimeProvider? time = null, TimeSpan[]? retry = null)
     {
         _back = back;
         _front = front;
@@ -66,27 +66,27 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
     public string Name => "hybrid";
     public bool Shared => true;
     public bool Lists => true;
-    public CliCacheLimits? Limits => null;
+    public QdCacheLimits? Limits => null;
     public Action<string>? EvictionListener { get; set; }
     public bool CanLock => true;
 
-    public async Task StartAsync(CliCacheStoreHost host, CancellationToken ct = default)
+    public async Task StartAsync(QdCacheStoreHost host, CancellationToken ct = default)
     {
         _bus = host.Bus;
         _instanceId = host.InstanceId;
         await _front.StartAsync(host, ct);
-        _subscription = host.Bus.Subscribe(CliCacheLimitsAndNames.InvalidatedEvent, async (e, _) =>
+        _subscription = host.Bus.Subscribe(QdCacheLimitsAndNames.InvalidatedEvent, async (e, _) =>
         {
             if (e.Data.TryGetValue("origin", out var origin) && origin as string == _instanceId) return;
             Interlocked.Increment(ref _drops);
             // The same reading of the event as the cache service's: keys, tags, and prefixes (`all` is the namespace's prefix)
-            var targets = CliCacheInvalidation.Targets(e.Data);
+            var targets = QdCacheInvalidation.Targets(e.Data);
             foreach (var key in targets.Keys) await _front.DeleteAsync(key);
             foreach (var tag in targets.Tags) await _front.DeleteByTagAsync(tag);
             foreach (var prefix in targets.Prefixes) await _front.DeleteByPrefixAsync(prefix);
             // The origin's Redis delete was refused: the old entry is still behind, so this copy does not read or keep it either, for 60 seconds or until the
             // origin announces the same target again without `pending` (its retry succeeded)
-            var isPending = CliCacheInvalidation.IsPending(e.Data);
+            var isPending = QdCacheInvalidation.IsPending(e.Data);
             var until = _time.GetUtcNow().ToUnixTimeMilliseconds() + RemotePendingSeconds * 1000L;
             lock (_pendingLock)
             {
@@ -95,7 +95,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
                 Note(_remotePrefixes, targets.Prefixes, isPending, until);
             }
             Interlocked.Increment(ref _drops);
-        }, new CliEventSubscribeOptions { Source = "cache-redis", Title = "Drops the entries another copy invalidated", System = true });
+        }, new QdEventSubscribeOptions { Source = "cache-redis", Title = "Drops the entries another copy invalidated", System = true });
     }
 
     /// <summary>Redis is the store that can be down: the memory in front always answers.</summary>
@@ -128,9 +128,9 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         bool pending;
         lock (_pendingLock)
             pending = (keys?.Any(_pendingKeys.Contains) ?? false) || (tags?.Any(_pendingTags.Contains) ?? false) || (prefixes?.Any(_pendingPrefixes.Contains) ?? false);
-        var change = new CliCacheChange { Keys = keys?.ToList(), Tags = tags?.ToList(), Prefixes = prefixes?.ToList(), Pending = pending };
-        foreach (var data in CliCacheInvalidation.Events(_instanceId, change))
-            await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true), new CliEventPublishOptions(Source: "cache-redis"));
+        var change = new QdCacheChange { Keys = keys?.ToList(), Tags = tags?.ToList(), Prefixes = prefixes?.ToList(), Pending = pending };
+        foreach (var data in QdCacheInvalidation.Events(_instanceId, change))
+            await _bus.PublishAsync(QdCacheLimitsAndNames.InvalidatedEvent, data, new QdEventAudience(Internal: true), new QdEventPublishOptions(Source: "cache-redis"));
     }
 
     private async Task AnnounceQuietlyAsync(IEnumerable<string>? keys = null, IEnumerable<string>? tags = null, IEnumerable<string>? prefixes = null)
@@ -219,7 +219,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         }
     }
 
-    public async Task<CliCacheStored?> GetAsync(string key, CancellationToken ct = default)
+    public async Task<QdCacheStored?> GetAsync(string key, CancellationToken ct = default)
     {
         if (IsPending(key)) return null;
         var near = await _front.GetAsync(key, ct);
@@ -238,7 +238,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         return stored;
     }
 
-    public async Task SetAsync(string key, CliCacheStored entry, CancellationToken ct = default)
+    public async Task SetAsync(string key, QdCacheStored entry, CancellationToken ct = default)
     {
         var replaced = await _back.WriteAsync(key, entry);
         Interlocked.Increment(ref _drops);
@@ -287,9 +287,9 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         return n;
     }
 
-    public Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string prefix, string q, int page, int size, CancellationToken ct = default) => _back.KeysAsync(prefix, q, page, size, ct);
+    public Task<(IReadOnlyList<QdCacheKeyInfo> Items, int Total)> KeysAsync(string prefix, string q, int page, int size, CancellationToken ct = default) => _back.KeysAsync(prefix, q, page, size, ct);
 
-    public Task<CliCacheStoreStats> StatsAsync(CancellationToken ct = default) => _back.StatsAsync(ct);
+    public Task<QdCacheStoreStats> StatsAsync(CancellationToken ct = default) => _back.StatsAsync(ct);
 
     public Task<Func<Task>?> LockAsync(string key, int milliseconds, CancellationToken ct = default) => _back.LockAsync(key, milliseconds, ct);
 }

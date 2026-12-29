@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>Article kinds.</summary>
 public static class ContentKinds
@@ -411,6 +411,6 @@ public sealed record ContentActor(string? UserId, string Name, Func<string, bool
     /// <summary>Unprotected server or a job: everything is allowed.</summary>
     public static ContentActor System(string name = "system") => new(null, name, _ => true);
 
-    public static ContentActor Of(Qodalis.Cli.Security.CliPrincipal? principal) =>
+    public static ContentActor Of(Qodalis.Server.Security.QdPrincipal? principal) =>
         principal == null ? new ContentActor(null, "anonymous", _ => true) : new ContentActor(principal.UserId, principal.UserName, principal.Can);
 }

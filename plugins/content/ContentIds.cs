@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>Ids of the content entities: an uppercase ULID (26 Crockford base32 characters, sortable by creation time).</summary>
 internal static class ContentIds

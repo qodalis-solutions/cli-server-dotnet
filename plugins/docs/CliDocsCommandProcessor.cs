@@ -1,10 +1,10 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
 /// <summary>
 /// <c>docs</c> (= <c>docs list</c>), <c>docs list [--group &lt;g&gt;] [--json]</c>, <c>docs read &lt;slug&gt; [--json]</c>
@@ -107,7 +107,7 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor, ICliOutputCom
             }
             output.Table(list.GroupBy(p => p.Group).SelectMany(g => g).Select(p => new object?[] { p.Group, p.Slug, p.Title }),
                 [Col.Text("Group"), Col.Code("Slug"), Col.Text("Title")],
-                new CliTableOptions { RowCommand = row => $"docs read {((object?[])row)[1]}" });
+                new QdTableOptions { RowCommand = row => $"docs read {((object?[])row)[1]}" });
             return Task.FromResult(0);
         }
 
@@ -143,7 +143,7 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor, ICliOutputCom
         /// <summary>The page asked for (variables replaced), or the error.</summary>
         private (string? Error, DocsPageView? View) Load(CliProcessCommand command)
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count == 0) return ("Error: name the page: docs read <slug> (docs list shows them)", null);
             if (words.Count > 1) return ("Error: one page at a time: docs read <slug>", null);
             var docs = pages();

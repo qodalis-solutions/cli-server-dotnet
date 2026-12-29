@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
+namespace Qodalis.Server.Plugin.DataExplorer.Redis;
 
 /// <summary>A reply, whether the command's own answer was cut to fit, and notices for the person.</summary>
 internal sealed record RedisBoundedReply(object? Reply, bool Truncated, List<string> Messages);

@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// What the jobs plugin (and custom actions) use of this plugin, through the seam of the abstractions (<see cref="IRunActionHost"/>): the step registry for the
@@ -22,20 +22,20 @@ internal sealed class FlowsRunActionHost(FlowsService flows, FlowStepRegistry re
 
     public string? CheckExpression(string expression) => flows.CheckExpression(expression);
 
-    public Task<string> StartFlowRunAsync(string flow, JsonObject? input, CliPrincipal caller, CancellationToken cancellationToken, bool openRunnersOnly = false) =>
+    public Task<string> StartFlowRunAsync(string flow, JsonObject? input, QdPrincipal caller, CancellationToken cancellationToken, bool openRunnersOnly = false) =>
         flows.StartRunAsync(flow, new FlowRunRequest { Input = input?.DeepClone() }, caller, checkedAtSave: true, ct: cancellationToken, openRunnersOnly: openRunnersOnly);
 
-    public Task<bool?> MayRunFlowAsync(CliPrincipal caller, string flow, CancellationToken cancellationToken) => flows.MayRunAsync(caller, flow, cancellationToken);
+    public Task<bool?> MayRunFlowAsync(QdPrincipal caller, string flow, CancellationToken cancellationToken) => flows.MayRunAsync(caller, flow, cancellationToken);
 
-    public async Task<RunFlowOutcome> WaitForFlowRunAsync(CliPrincipal caller, string runId, CancellationToken cancellationToken)
+    public async Task<RunFlowOutcome> WaitForFlowRunAsync(QdPrincipal caller, string runId, CancellationToken cancellationToken)
     {
         var run = await flows.WaitForRunAsync(caller, runId, new FlowWaitOptions { Timeout = WaitLimit, Poll = TimeSpan.FromMilliseconds(100) }, cancellationToken);
         return new RunFlowOutcome(run.Status, run.Error?["message"] is JsonValue m && m.TryGetValue<string>(out var text) ? text : null);
     }
 
-    public Task CancelFlowRunAsync(CliPrincipal caller, string runId, CancellationToken cancellationToken) => flows.CancelAsync(caller, runId, cancellationToken);
+    public Task CancelFlowRunAsync(QdPrincipal caller, string runId, CancellationToken cancellationToken) => flows.CancelAsync(caller, runId, cancellationToken);
 
-    public Task<JsonNode?> RunStepAsync(string type, JsonObject config, CliPrincipal caller, string label, string? runId, CancellationToken cancellationToken) =>
+    public Task<JsonNode?> RunStepAsync(string type, JsonObject config, QdPrincipal caller, string label, string? runId, CancellationToken cancellationToken) =>
         flows.RunStepAsync(type, config, caller, new FlowStepRunOptions { Label = label, RunId = runId }, cancellationToken);
 
     public bool Matches(string expression, JsonNode? context) => flows.Matches(expression, context);

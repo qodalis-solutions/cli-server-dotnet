@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Helpers of the exporters.</summary>
 public static class ReportsExport

@@ -4,11 +4,11 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Plugin.Users.Extensions;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>Marks an action as reachable without authentication (login).</summary>
 [AttributeUsage(AttributeTargets.Method)]

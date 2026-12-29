@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliHelloCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -25,7 +25,7 @@ public class CliHelloCommandProcessor : CliCommandProcessor, ICliOutputCommandPr
     /// <summary><c>Hello, &lt;name&gt;!</c>: <c>--name</c>, else the positional text, else <c>World</c>.</summary>
     private static string Greeting(CliProcessCommand command)
     {
-        var name = command.Args.TryGetValue("name", out var n) ? n.ToString() : CliValueHelpers.GetPositionalText(command) is { Length: > 0 } v ? v : "World";
+        var name = command.Args.TryGetValue("name", out var n) ? n.ToString() : QdValueHelpers.GetPositionalText(command) is { Length: > 0 } v ? v : "World";
         return $"Hello, {name}!";
     }
 

@@ -1,16 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The scheduled-publish job (<c>content-publish-scheduled</c>, every minute).</summary>
-internal sealed class ContentPublishScheduledJob(ContentService service) : ICliJob
+internal sealed class ContentPublishScheduledJob(ContentService service) : IQdJob
 {
     public const string JobId = "content-publish-scheduled";
 
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var count = await service.PublishDueAsync(cancellationToken);
         context.Properties["published"] = count;
@@ -19,11 +19,11 @@ internal sealed class ContentPublishScheduledJob(ContentService service) : ICliJ
 }
 
 /// <summary>A source's job (<c>content-import:&lt;sourceId&gt;</c>): returns <c>{ fetched, added, skipped }</c> as the run's properties.</summary>
-internal sealed class ContentImportJob(ContentService service, ContentImporter importer, string sourceId) : ICliJob
+internal sealed class ContentImportJob(ContentService service, ContentImporter importer, string sourceId) : IQdJob
 {
     public static string JobId(string sourceId) => $"content-import:{sourceId}";
 
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var source = await service.Store.GetSourceAsync(sourceId, cancellationToken);
         if (source is not { Enabled: true })
@@ -62,10 +62,10 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         }
         // another process with the same store runs the jobs and the timer
         if (!service.Options.Background) return;
-        var registry = services.GetService<ICliJobRegistry>();
+        var registry = services.GetService<IQdJobRegistry>();
         if (registry != null)
         {
-            Register(registry, new ContentPublishScheduledJob(service), new CliJobOptions
+            Register(registry, new ContentPublishScheduledJob(service), new QdJobOptions
             {
                 Id = ContentPublishScheduledJob.JobId, Name = "Content: publish scheduled articles", Description = "Publishes the scheduled articles that are due",
                 Group = "content", Tags = ["content"], Interval = service.Options.PublishPollInterval, MaxRetries = 0,
@@ -115,7 +115,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         importer.Dispose();
     }
 
-    private void Register(ICliJobRegistry registry, ICliJob job, CliJobOptions options)
+    private void Register(IQdJobRegistry registry, IQdJob job, QdJobOptions options)
     {
         try
         {
@@ -127,14 +127,14 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         }
     }
 
-    private void RegisterSource(ICliJobRegistry registry, ContentSource source) =>
-        Register(registry, new ContentImportJob(service, importer, source.Id), new CliJobOptions
+    private void RegisterSource(IQdJobRegistry registry, ContentSource source) =>
+        Register(registry, new ContentImportJob(service, importer, source.Id), new QdJobOptions
         {
             Id = ContentImportJob.JobId(source.Id), Name = $"Content: import {source.Name}", Description = $"Fetches {source.FeedUrl}", Group = "content",
             Tags = ["content", "import"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0, RunOnStart = service.Options.ImportOnStart,
         });
 
-    private async Task SourceChangedAsync(ICliJobRegistry registry, ContentSource source)
+    private async Task SourceChangedAsync(IQdJobRegistry registry, ContentSource source)
     {
         try
         {
@@ -142,7 +142,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
             var registered = registry.IsRegistered(id);
             if (!registered) RegisterSource(registry, source);
             using var scope = services.CreateScope();
-            if (scope.ServiceProvider.GetService<ICliJobManager>() is not { } manager) return;
+            if (scope.ServiceProvider.GetService<IQdJobManager>() is not { } manager) return;
             if (registered)
                 await manager.UpdateAsync(id, o =>
                 {
@@ -166,7 +166,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
     {
         try
         {
-            services.GetService<ICliJobRegistry>()?.Unregister(ContentImportJob.JobId(sourceId));
+            services.GetService<IQdJobRegistry>()?.Unregister(ContentImportJob.JobId(sourceId));
             await Task.CompletedTask;
         }
         catch (Exception ex)

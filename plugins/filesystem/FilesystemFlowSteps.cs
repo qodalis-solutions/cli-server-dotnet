@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// The flow steps <c>filesystem.read</c> and <c>filesystem.write</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (this plugin does not reference flows):

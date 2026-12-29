@@ -1,16 +1,16 @@
-using Qodalis.Cli.Models;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
 /// The Qodalis Console's Weather page (<c>@qodalis/console-module-weather</c>), embedded in the package and served at
-/// <c>/qcli/modules/weather</c> by <c>CliBuilder.AddConsoleModule</c>, with a card on the Overview. No permission: any
+/// <c>/qd/modules/weather</c> by <c>QdBuilder.AddConsoleModule</c>, with a card on the Overview. No permission: any
 /// signed-in user, like the commands and the API.
 /// </summary>
 public static class WeatherConsolePage
 {
     /// <summary>The module info.</summary>
-    public static readonly CliConsoleModule Module = new()
+    public static readonly QdConsoleModule Module = new()
     {
         Id = "weather",
         Title = "Weather",

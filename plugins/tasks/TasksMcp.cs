@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// The tasks tools: the same service as the routes and the <c>todo</c> commands, with the same permissions and project roles (the service decides, so a tool never

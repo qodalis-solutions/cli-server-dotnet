@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliBase64CommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -54,7 +54,7 @@ public class CliBase64EncodeProcessor : CliCommandProcessor, ICliOutputCommandPr
 
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
             return Task.FromResult("Usage: base64 encode <text>");
 
@@ -64,7 +64,7 @@ public class CliBase64EncodeProcessor : CliCommandProcessor, ICliOutputCommandPr
     /// <summary>Output v2: one text, the Base64 of the UTF-8 text; without text the usage as an error (exit 1).</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
         {
             output.Error("Error: usage: base64 encode <text>");
@@ -90,7 +90,7 @@ public class CliBase64DecodeProcessor : CliCommandProcessor, ICliOutputCommandPr
 
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
             return Task.FromResult("Usage: base64 decode <base64string>");
 
@@ -110,7 +110,7 @@ public class CliBase64DecodeProcessor : CliCommandProcessor, ICliOutputCommandPr
     /// </summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
         {
             output.Error("Error: usage: base64 decode <base64string>");

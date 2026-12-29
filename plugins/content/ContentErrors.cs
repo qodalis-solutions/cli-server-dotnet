@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>Answers a <see cref="ContentException"/> with its status and <c>{ "error": message, "code": code, "field"?: field }</c>.</summary>
 internal sealed class ContentErrorsAttribute : ExceptionFilterAttribute

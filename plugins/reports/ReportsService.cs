@@ -3,18 +3,18 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Abstractions.Reports;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.Reports;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>
 /// The reports service: code and UI report definitions, data providers, runs (stored per contract section 6), exports and signed
-/// links (section 8), schedules and their delivery (section 10), favorites, and the <see cref="ICliReports"/> face other plugins use.
+/// links (section 8), schedules and their delivery (section 10), favorites, and the <see cref="IQdReports"/> face other plugins use.
 /// The admin API, the terminal commands, the MCP tools and the schedule jobs all call it, so they share the permissions and the audit.
 /// </summary>
-public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
+public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
 {
     public static readonly string[] BuiltinFormats = ["csv", "json", "html", "svg"];
 
@@ -27,7 +27,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
     private readonly Dictionary<string, IReportExporter> _exporters = [];
     private readonly CodeReportProvider _code = new();
     private readonly HashSet<string> _warned = [];
-    private ICliReportDelivery? _delivery;
+    private IQdReportDelivery? _delivery;
 
     internal static readonly Regex SafeId = SafeIdPattern();
 
@@ -42,8 +42,8 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         _time = time;
         _logger = logger;
         WorkerId = options.WorkerId ?? Guid.NewGuid().ToString();
-        _delivery = options.DeliveryInstance ?? (options.DeliveryType != null ? (ICliReportDelivery?)Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance(services, options.DeliveryType) : null);
-        AddDataProvider(new DataExplorerReportProvider(() => _services.GetService(typeof(ICliDataExplorerService)) as ICliDataExplorerService));
+        _delivery = options.DeliveryInstance ?? (options.DeliveryType != null ? (IQdReportDelivery?)Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance(services, options.DeliveryType) : null);
+        AddDataProvider(new DataExplorerReportProvider(() => _services.GetService(typeof(IQdDataExplorerService)) as IQdDataExplorerService));
         AddDataProvider(_code);
         foreach (var e in new IReportExporter[] { new CsvReportExporter(), new JsonReportExporter(), new HtmlReportExporter(), new SvgReportExporter() }) _exporters[e.Format] = e;
         foreach (var p in services.GetServices<IReportDataProvider>()) AddDataProvider(p);
@@ -74,7 +74,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         if (_warned.Add(key)) Warn(message);
     }
 
-    // ------------------------------------------------------------ ICliReports
+    // ------------------------------------------------------------ IQdReports
 
     public void Add(ReportDefinition definition)
     {
@@ -112,10 +112,10 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         return await ExecuteAsync(def, parameters, "UTC", ReportsCaller.System(user), new ExecuteOptions("api", true, false), cancellationToken);
     }
 
-    // ICliReportsRegistrar (shipped reports of other plugins)
-    void ICliReportsRegistrar.AddReport(JsonObject definition) => Add(JsonSerializer.Deserialize<ReportDefinition>(definition.ToJsonString(), ReportsJson.Options)!);
+    // IQdReportsRegistrar (shipped reports of other plugins)
+    void IQdReportsRegistrar.AddReport(JsonObject definition) => Add(JsonSerializer.Deserialize<ReportDefinition>(definition.ToJsonString(), ReportsJson.Options)!);
 
-    void ICliReportsRegistrar.AddDataSource(string id, CliReportHandler handler) =>
+    void IQdReportsRegistrar.AddDataSource(string id, QdReportHandler handler) =>
         _code.Add(id, async (parameters, context) =>
         {
             // a dateRange arrives as { from, to } ISO text
@@ -124,7 +124,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
             return new ExecutedDataset { Columns = rows.Columns.Select(c => new ReportColumn { Key = c, Type = "" }).ToList(), Rows = rows.Rows };
         });
 
-    public void UseDelivery(ICliReportDelivery? delivery) => _delivery = delivery;
+    public void UseDelivery(IQdReportDelivery? delivery) => _delivery = delivery;
 
     public IReadOnlyList<IReportExporter> Exporters => _exporters.Values.ToList();
 
@@ -136,7 +136,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         _addOrigin = "plugins";
         try
         {
-            foreach (var contributor in _services.GetServices<ICliReportContributor>())
+            foreach (var contributor in _services.GetServices<IQdReportContributor>())
             {
                 try
                 {

@@ -1,11 +1,11 @@
-using Qodalis.Cli.Abstractions.Insights;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Insights;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
-/// The statistics of <c>GET /api/v1/qcli/jobs/stats</c>: outcomes per time column, totals and per-job figures of every
-/// run started in a range, read through <see cref="ICliJobManager.QueryExecutionsAsync"/> so any job store works.
+/// The statistics of <c>GET /api/v1/qd/jobs/stats</c>: outcomes per time column, totals and per-job figures of every
+/// run started in a range, read through <see cref="IQdJobManager.QueryExecutionsAsync"/> so any job store works.
 /// </summary>
 public static class JobStatistics
 {
@@ -36,7 +36,7 @@ public static class JobStatistics
     /// <paramref name="maxRuns"/> rows were read (the newest; null reads them all).
     /// </summary>
     public static async Task<List<JobExecution>> CollectAsync(
-        ICliJobManager jobs, IReadOnlyCollection<string>? jobIds, TimeBuckets range, CancellationToken cancellationToken,
+        IQdJobManager jobs, IReadOnlyCollection<string>? jobIds, TimeBuckets range, CancellationToken cancellationToken,
         int? maxRuns = null)
     {
         var runs = new List<JobExecution>();

@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Plugin.Aws;
+namespace Qodalis.Server.Plugin.Aws;
 
 /// <summary>The permissions of the <c>aws</c> command (enforced on a protected server, along the command chain).</summary>
 public static class AwsPermissions

@@ -4,19 +4,19 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.EfCore;
+namespace Qodalis.Server.Plugin.Users.EfCore;
 
 /// <summary>Options of <see cref="EfCoreApiTokenStore"/> (<c>AddEfCoreApiTokenStore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreApiTokenStoreOptions : QcliTableNameOptions
+public sealed class EfCoreApiTokenStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Brings an existing table up to date on first use: renames the <c>api_tokens</c> of 1.0.0-beta.29 and older to
-    /// <c>QcliApiTokens</c> (unless <see cref="QcliTableNameOptions.LegacyTableNames"/>) and adds columns newer
+    /// <c>QdApiTokens</c> (unless <see cref="QdTableNameOptions.LegacyTableNames"/>) and adds columns newer
     /// versions need (<c>Audience</c>, 1.0.0-beta.29). On by default; turn it off when the host's own migrations own
     /// the table: the store then refuses to start (<see cref="InvalidOperationException"/>) until the migration that
     /// adds the column has run.
@@ -25,7 +25,7 @@ public sealed class EfCoreApiTokenStoreOptions : QcliTableNameOptions
 }
 
 /// <summary>
-/// <see cref="IApiTokenStore"/> backed by EF Core (table <c>QcliApiTokens</c>): API tokens and the tokens of linked
+/// <see cref="IApiTokenStore"/> backed by EF Core (table <c>QdApiTokens</c>): API tokens and the tokens of linked
 /// terminals survive restarts and are shared by every instance of the server. Expired tokens are deleted as they are
 /// listed (they are refused anyway).
 /// </summary>
@@ -45,7 +45,7 @@ public class EfCoreApiTokenStore : IApiTokenStore
     /// <param name="options">Schema options (defaults when not given).</param>
     /// <param name="renames">The previous release's table to rename on first use (registered by <c>AddEfCoreApiTokenStore</c>).</param>
     public EfCoreApiTokenStore(IDbContextFactory<ApiTokenStorageDbContext> dbFactory, TimeProvider? time = null,
-        EfCoreApiTokenStoreOptions? options = null, QcliEfStoreRenames<ApiTokenStorageDbContext>? renames = null)
+        EfCoreApiTokenStoreOptions? options = null, QdEfStoreRenames<ApiTokenStorageDbContext>? renames = null)
     {
         _dbFactory = dbFactory;
         _time = time ?? TimeProvider.System;
@@ -163,7 +163,7 @@ public class EfCoreApiTokenStore : IApiTokenStore
     private static async Task EnsureTableAsync(ApiTokenStorageDbContext db, bool upgradeSchema,
         IReadOnlyDictionary<string, string> renames, CancellationToken cancellationToken)
     {
-        await QcliEfStoreSchema.EnsureAsync(db, renames, cancellationToken);
+        await QdEfStoreSchema.EnsureAsync(db, renames, cancellationToken);
 
         if (upgradeSchema)
             await EnsureAudienceColumnAsync(db, cancellationToken);

@@ -2,43 +2,43 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugin.Identity;
-using Qodalis.Cli.Plugin.Users;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Identity;
+using Qodalis.Server.Plugin.Users;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(IdentityPluginEntry), Id = "identity", Order = 72)]
+[assembly: QdPlugin(typeof(IdentityPluginEntry), Id = "identity", Order = 72)]
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>
-/// The identity plugin from the Console (or <c>cli.AddPlugin&lt;IdentityPluginEntry&gt;()</c>): sign in with external providers
-/// (<c>Qodalis.Cli.Plugin.Identity.GitHub</c> is the first), sign-up, linked accounts and the password-form switch, on top of the users
+/// The identity plugin from the Console (or <c>qd.AddPlugin&lt;IdentityPluginEntry&gt;()</c>): sign in with external providers
+/// (<c>Qodalis.Server.Plugin.Identity.GitHub</c> is the first), sign-up, linked accounts and the password-form switch, on top of the users
 /// plugin. A provider is always its own plugin; this package holds none. Its setup is the environment
-/// (<c>QCLI_IDENTITY_PUBLIC_URL</c>, <c>QCLI_IDENTITY_SECRET</c>, <c>QCLI_IDENTITY_RETURN_ORIGINS</c>) and its settings (provider <c>identity</c>).
+/// (<c>QD_IDENTITY_PUBLIC_URL</c>, <c>QD_IDENTITY_SECRET</c>, <c>QD_IDENTITY_RETURN_ORIGINS</c>) and its settings (provider <c>identity</c>).
 /// </summary>
-public sealed class IdentityPluginEntry : ICliPluginEntry
+public sealed class IdentityPluginEntry : IQdPluginEntry
 {
     public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["users"] = "*" };
 
     public IReadOnlyList<string>? Provides => ["identity"];
 
-    public void Register(CliPluginContext context) => context.Builder.AddIdentity();
+    public void Register(QdPluginContext context) => context.Builder.AddIdentity();
 }
 
 /// <summary>Marks that the identity plugin is not started (the users plugin is in guard-only or external-auth mode).</summary>
 internal sealed class IdentityInactive;
 
 /// <summary>Registers the identity plugin.</summary>
-public static class CliBuilderIdentityExtensions
+public static class QdBuilderIdentityExtensions
 {
     internal const string Prefix = IdentityService.Prefix;
 
     /// <summary>
-    /// Adds the identity plugin: the routes under <c>/api/v1/qcli/identity</c> (the provider flow, linked accounts), the <c>identity</c> commands, the
+    /// Adds the identity plugin: the routes under <c>/api/v1/qd/identity</c> (the provider flow, linked accounts), the <c>identity</c> commands, the
     /// <c>identity</c> settings, and the sign-in policy that turns the password form off for everyone but the <c>admin</c> group. Needs the users
     /// plugin (<c>AddUsers</c>); with it in guard-only or external-auth mode nothing is started (one warning is logged: the host owns sign-in). Links are
     /// kept in memory unless a store package (<c>AddEfCoreIdentityStore</c>) sets one, in either order. Once per builder. Add providers with
@@ -46,11 +46,11 @@ public static class CliBuilderIdentityExtensions
     /// </summary>
     /// <example>
     /// <code>
-    /// cli.AddUsers();
-    /// cli.AddIdentity(o =&gt; o.AllowSignUp(["publishers"])).AddGitHub(o =&gt; { o.ClientId = "..."; o.ClientSecret = "..."; });
+    /// qd.AddUsers();
+    /// qd.AddIdentity(o =&gt; o.AllowSignUp(["publishers"])).AddGitHub(o =&gt; { o.ClientId = "..."; o.ClientSecret = "..."; });
     /// </code>
     /// </example>
-    public static CliBuilder AddIdentity(this CliBuilder builder, Action<IdentityOptions>? configure = null)
+    public static QdBuilder AddIdentity(this QdBuilder builder, Action<IdentityOptions>? configure = null)
     {
         if (builder.Services.Any(d => d.ServiceType == typeof(IdentityService) || d.ServiceType == typeof(IdentityInactive))) return builder;
         var options = IdentityOptions.FromEnvironment();
@@ -63,7 +63,7 @@ public static class CliBuilderIdentityExtensions
         {
             // The host owns sign-in: no routes, no command, no public routes, no sign-in policy
             builder.Services.AddSingleton<IdentityInactive>();
-            builder.Services.AddSingleton<IHostedService>(sp => new InactiveWarning(sp.GetRequiredService<ILoggerFactory>().CreateLogger("Qodalis.Cli.Plugin.Identity"), users.GuardOnly));
+            builder.Services.AddSingleton<IHostedService>(sp => new InactiveWarning(sp.GetRequiredService<ILoggerFactory>().CreateLogger("Qodalis.Server.Plugin.Identity"), users.GuardOnly));
             return builder;
         }
 
@@ -72,7 +72,7 @@ public static class CliBuilderIdentityExtensions
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(new IdentitySettingsSource(settings));
         builder.Services.TryAddSingleton(TimeProvider.System);
-        builder.Services.TryAddSingleton<ICliIdentityStore, InMemoryIdentityStore>();
+        builder.Services.TryAddSingleton<IQdIdentityStore, InMemoryIdentityStore>();
         builder.Services.AddSingleton<IdentityService>();
         builder.Services.AddSingleton<IHostedService, IdentityHost>();
         builder.AddPublicRoute($"{Prefix}/providers");
@@ -92,10 +92,10 @@ public static class CliBuilderIdentityExtensions
     /// <c>^[a-z][a-z0-9-]{1,31}$</c> and unique.
     /// </summary>
     /// <exception cref="InvalidOperationException">The id is invalid or already registered.</exception>
-    public static CliBuilder AddIdentityProvider(this CliBuilder builder, ICliIdentityProvider provider)
+    public static QdBuilder AddIdentityProvider(this QdBuilder builder, IQdIdentityProvider provider)
     {
         IdentityService.ValidateProvider(provider);
-        if (builder.Services.Any(d => d.ServiceType == typeof(ICliIdentityProvider) && d.ImplementationInstance is ICliIdentityProvider other && other.Id == provider.Id))
+        if (builder.Services.Any(d => d.ServiceType == typeof(IQdIdentityProvider) && d.ImplementationInstance is IQdIdentityProvider other && other.Id == provider.Id))
             throw new InvalidOperationException($"[identity] provider already registered: {provider.Id}");
         // With the plugin not started, the provider has no routes to open
         if (builder.Services.Any(d => d.ServiceType == typeof(IdentityInactive))) return builder;
@@ -106,10 +106,10 @@ public static class CliBuilderIdentityExtensions
     }
 
     /// <summary>Uses <typeparamref name="T"/> (constructed through DI, singleton) as the identity link store, before or after <see cref="AddIdentity"/>.</summary>
-    public static CliBuilder SetIdentityStore<T>(this CliBuilder builder) where T : class, ICliIdentityStore
+    public static QdBuilder SetIdentityStore<T>(this QdBuilder builder) where T : class, IQdIdentityStore
     {
-        builder.Services.RemoveAll<ICliIdentityStore>();
-        builder.Services.AddSingleton<ICliIdentityStore, T>();
+        builder.Services.RemoveAll<IQdIdentityStore>();
+        builder.Services.AddSingleton<IQdIdentityStore, T>();
         return builder;
     }
 
@@ -126,7 +126,7 @@ public static class CliBuilderIdentityExtensions
 }
 
 /// <summary>Installs the sign-in policy when the server starts, and forgets expired intents every minute.</summary>
-internal sealed class IdentityHost(IdentityService service, AuthService auth, IdentitySettingsSource settings, IdentityOptions options, ILogger<IdentityHost> logger, ICliEventBus? bus = null) : BackgroundService
+internal sealed class IdentityHost(IdentityService service, AuthService auth, IdentitySettingsSource settings, IdentityOptions options, ILogger<IdentityHost> logger, IQdEventBus? bus = null) : BackgroundService
 {
     private IDisposable? _subscription;
 
@@ -146,7 +146,7 @@ internal sealed class IdentityHost(IdentityService service, AuthService auth, Id
         _subscription = bus?.ForSource("identity").Subscribe(UsersEvents.UserDeleted, async (e, _) =>
         {
             if (e.Data.TryGetValue("userId", out var id) && id is string userId && userId.Length > 0) await service.OnUserDeletedAsync(userId);
-        }, CliEventGroupDeclarations.Apply("identity.links", new CliEventSubscribeOptions { Group = "identity.links" }));
+        }, QdEventGroupDeclarations.Apply("identity.links", new QdEventSubscribeOptions { Group = "identity.links" }));
         return base.StartAsync(cancellationToken);
     }
 

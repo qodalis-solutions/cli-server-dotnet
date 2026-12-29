@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>A stored runtime job: the definition, its revision (the optimistic-lock counter) and the version it was last saved as. Dates are ISO text (<c>2026-12-24T10:00:00.000Z</c>).</summary>
 public sealed record JobDefinitionRecord(
@@ -36,7 +36,7 @@ public sealed record JobDefinitionPage<T>(IReadOnlyList<T> Items, int Total);
 /// Where the definitions of runtime jobs are kept (memory, a JSON file, or a database with <c>AddEfCoreJobStorage</c>). Run history is the scheduler's, not the store's.
 /// Every method that changes the data is atomic.
 /// </summary>
-public interface ICliJobDefinitionStore
+public interface IQdJobDefinitionStore
 {
     /// <summary><c>memory</c>, <c>json</c> or <c>sql</c>.</summary>
     string Kind { get; }
@@ -68,7 +68,7 @@ public interface ICliJobDefinitionStore
 }
 
 /// <summary>Definitions in memory (the default without a data directory; lost on a restart). Callers never share JSON with the store.</summary>
-public class InMemoryJobDefinitionStore : ICliJobDefinitionStore
+public class InMemoryJobDefinitionStore : IQdJobDefinitionStore
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, JobDefinitionRecord> _records = new(StringComparer.Ordinal);

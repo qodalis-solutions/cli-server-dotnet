@@ -1,20 +1,20 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// Represents a registered job with its runtime state (status, scheduling, and execution tracking). Read-only outside
-/// the scheduler: act on a job through <see cref="ICliJobScheduler"/>.
+/// the scheduler: act on a job through <see cref="IQdJobScheduler"/>.
 /// </summary>
 public class JobRegistration
 {
     /// <summary>Unique identifier assigned at registration time.</summary>
     public required string Id { get; init; }
     /// <summary>The job implementation instance.</summary>
-    public required ICliJob Job { get; init; }
+    public required IQdJob Job { get; init; }
     /// <summary>Configuration options for this job (schedule, retries, timeout, etc.).</summary>
-    public required CliJobOptions Options { get; init; }
+    public required QdJobOptions Options { get; init; }
     /// <summary>Current lifecycle status of the job.</summary>
     public JobStatus Status { get; internal set; } = JobStatus.Active;
 

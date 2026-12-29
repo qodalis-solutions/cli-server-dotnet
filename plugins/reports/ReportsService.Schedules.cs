@@ -2,16 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cronos;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Plugin.Messaging;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The job of a schedule (<c>reports:schedule:&lt;id&gt;</c>): runs it; a failed run (not a partial one) or a failed delivery fails the job.</summary>
-internal sealed class ReportScheduleJob(ReportsService service, string scheduleId) : ICliJob
+internal sealed class ReportScheduleJob(ReportsService service, string scheduleId) : IQdJob
 {
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var run = await service.RunScheduleAsync(scheduleId, service.TakeHandedRun(scheduleId), cancellationToken);
         context.Properties["runId"] = run.Id;
@@ -27,16 +27,16 @@ public sealed partial class ReportsService
 
     private readonly Dictionary<string, string> _jobs = [];
     private readonly object _jobsGate = new();
-    private ICliMessaging? _templatesFor;
+    private IQdMessaging? _templatesFor;
 
     public static string ScheduleJobId(string scheduleId) => $"reports:schedule:{scheduleId}";
 
-    private ICliJobRegistry? Registry => _services.GetService(typeof(ICliJobRegistry)) as ICliJobRegistry;
-    private ICliMessaging? Messaging() => _services.GetService(typeof(ICliMessaging)) as ICliMessaging;
+    private IQdJobRegistry? Registry => _services.GetService(typeof(IQdJobRegistry)) as IQdJobRegistry;
+    private IQdMessaging? Messaging() => _services.GetService(typeof(IQdMessaging)) as IQdMessaging;
 
     public bool HasScheduler => Registry != null;
 
-    private ICliJobRegistry RequireJobs() => Registry ?? throw ReportException.Of("jobs_unavailable", "schedules need the jobs plugin");
+    private IQdJobRegistry RequireJobs() => Registry ?? throw ReportException.Of("jobs_unavailable", "schedules need the jobs plugin");
 
     private static ReportException BadField(string message, string field) => ReportException.Of("invalid_definition", message, ("path", field));
 
@@ -299,7 +299,7 @@ public sealed partial class ReportsService
     }
 
     /// <summary>The default templates of <c>reports.run.delivered</c> (an admin's override wins), added once per messaging service.</summary>
-    private void EnsureTemplates(ICliMessaging messaging)
+    private void EnsureTemplates(IQdMessaging messaging)
     {
         if (ReferenceEquals(_templatesFor, messaging)) return;
         const string list = "{{#each stats}}- {{ this.label }}: {{ this.value }}\n{{/each}}";
@@ -327,7 +327,7 @@ public sealed partial class ReportsService
             if (known == null)
             {
                 if (registry.IsRegistered(id)) registry.Unregister(id);
-                registry.Register(new ReportScheduleJob(this, s.Id), new CliJobOptions
+                registry.Register(new ReportScheduleJob(this, s.Id), new QdJobOptions
                 {
                     Id = id, Name = $"Reports: {s.Name}", Description = $"Runs the report {s.ReportId} ({s.Cron})", Group = "reports", Tags = ["reports", $"report:{s.ReportId}"],
                     Schedule = s.Cron, TimeZone = s.TimeZone, MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = s.Enabled,
@@ -336,7 +336,7 @@ public sealed partial class ReportsService
             else
             {
                 var old = known.Split('|');
-                var manager = _services.GetService(typeof(ICliJobManager)) as ICliJobManager;
+                var manager = _services.GetService(typeof(IQdJobManager)) as IQdJobManager;
                 if (old[0] != s.Cron || old[2] != s.TimeZone)
                 {
                     // the job's options change in place; a manager that cannot is given a new job
@@ -351,7 +351,7 @@ public sealed partial class ReportsService
                     catch (NotSupportedException)
                     {
                         registry.Unregister(id);
-                        registry.Register(new ReportScheduleJob(this, s.Id), new CliJobOptions { Id = id, Name = $"Reports: {s.Name}", Group = "reports", Tags = ["reports", $"report:{s.ReportId}"], Schedule = s.Cron, TimeZone = s.TimeZone, MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = s.Enabled });
+                        registry.Register(new ReportScheduleJob(this, s.Id), new QdJobOptions { Id = id, Name = $"Reports: {s.Name}", Group = "reports", Tags = ["reports", $"report:{s.ReportId}"], Schedule = s.Cron, TimeZone = s.TimeZone, MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = s.Enabled });
                     }
                 }
                 if (old[1] != s.Enabled.ToString() && manager != null)
@@ -396,7 +396,7 @@ public sealed partial class ReportsService
 
     private async Task PublishChangedAsync()
     {
-        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
+        if ((_services.GetService(typeof(IQdEventBus)) as IQdEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
             await bus.PublishAsync(SchedulesChangedEvent, new Dictionary<string, object?>());
@@ -418,7 +418,7 @@ public sealed partial class ReportsService
         return ids.Count;
     }
 
-    internal IDisposable? SubscribeSchedules(ICliEventBus bus) =>
+    internal IDisposable? SubscribeSchedules(IQdEventBus bus) =>
         Registry == null || !_options.Background ? null : bus.ForSource(ReportsEvents.Source)!.Subscribe(SchedulesChangedEvent, async (_, ct) =>
         {
             try
@@ -429,7 +429,7 @@ public sealed partial class ReportsService
             {
                 Warn("reloading schedules failed", ex);
             }
-        }, new CliEventSubscribeOptions { Title = "Reloads the report schedules", System = true });
+        }, new QdEventSubscribeOptions { Title = "Reloads the report schedules", System = true });
 
     internal void LogWarning(string message, Exception? ex) => Warn(message, ex);
 }

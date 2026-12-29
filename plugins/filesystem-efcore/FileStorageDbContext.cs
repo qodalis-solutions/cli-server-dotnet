@@ -1,20 +1,20 @@
-namespace Qodalis.Cli.Plugin.FileSystem.EfCore;
+namespace Qodalis.Server.Plugin.FileSystem.EfCore;
 
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
 /// <summary>
 /// Entity Framework Core database context for the file storage provider.
 /// </summary>
 public class FileStorageDbContext : DbContext
 {
-    /// <summary>The table's base name: <c>QcliFiles</c> with the default prefix.</summary>
+    /// <summary>The table's base name: <c>QdFiles</c> with the default prefix.</summary>
     public const string TableBaseName = "Files";
 
     /// <summary>The table of 1.0.0-beta.29 and older, renamed on upgrade.</summary>
     public const string LegacyTableName = "files";
 
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     /// <summary>
     /// Gets or sets the files table.
@@ -27,7 +27,7 @@ public class FileStorageDbContext : DbContext
     /// <param name="options">The database context options.</param>
     public FileStorageDbContext(DbContextOptions<FileStorageDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />

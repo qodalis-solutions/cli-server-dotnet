@@ -8,7 +8,7 @@ using Microsoft.Extensions.FileSystemGlobbing.Abstractions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>What the kind of a built-in source is (<c>configuration</c>, <c>files</c>, ...; a custom one is <c>custom</c>).</summary>
 internal interface IReportsSourceKind
@@ -33,7 +33,7 @@ internal static class ReportsSourceNames
     /// <summary>A file-name-safe form of a source id.</summary>
     public static string Safe(string id) => new(id.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_').ToArray());
 
-    /// <summary><c>^[a-z0-9][a-z0-9._-]{0,63}$</c> out of any text (<c>Qodalis.Cli.Tests</c> is <c>qodalis.cli.tests</c>).</summary>
+    /// <summary><c>^[a-z0-9][a-z0-9._-]{0,63}$</c> out of any text (<c>Qodalis.Server.Tests</c> is <c>qodalis.server.tests</c>).</summary>
     public static string Sanitize(string text)
     {
         var id = System.Text.RegularExpressions.Regex.Replace(text.ToLowerInvariant(), "[^a-z0-9._-]+", "-").TrimStart('-', '.', '_');

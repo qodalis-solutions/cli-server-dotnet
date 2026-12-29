@@ -1,9 +1,9 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The executors of the <c>control.*</c> steps (their config is rendered and checked by the engine before they run).</summary>
 public static class FlowControlSteps

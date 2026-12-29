@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Sql;
+namespace Qodalis.Server.Plugin.DataExplorer.Sql;
 
 /// <summary>
 /// Extension methods for registering the SQLite data explorer provider with the CLI builder.
@@ -15,7 +15,7 @@ public static class DataExplorerSqlExtensions
     /// <param name="connectionString">The SQLite connection string.</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerSql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerSql(this QdBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new SqlDataExplorerProvider(connectionString), o =>
         {

@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Http;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Http;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>
 /// Keeps the public GET answers in the server's cache (namespace <c>content</c>, for the <c>cacheSeconds</c> setting; tags <c>content:articles</c> and
@@ -19,7 +19,7 @@ internal sealed class ContentResponseCacheAttribute : Attribute, IFilterFactory
     public IFilterMetadata CreateInstance(IServiceProvider services)
     {
         var options = services.GetRequiredService<ContentOptions>();
-        return new CliResponseCacheFilter(services.GetRequiredService<ICliCache>().Namespace("content"), new CliResponseCacheOptions
+        return new QdResponseCacheFilter(services.GetRequiredService<IQdCache>().Namespace("content"), new QdResponseCacheOptions
         {
             TtlFor = () => options.MaxAgeSeconds,
             Tags = [ContentCacheTags.Articles],

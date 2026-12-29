@@ -1,7 +1,7 @@
 using System.Text.Json.Serialization;
-using Qodalis.Cli.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Authorization;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// An account's limits on the public API. <c>null</c> = no limit of that kind; <c>0</c> (or a negative value) = no
@@ -26,5 +26,5 @@ public sealed record PublicApiQuota(
 public interface IPublicApiQuotaResolver
 {
     /// <summary>The quota of <paramref name="caller"/>'s account.</summary>
-    ValueTask<PublicApiQuota> GetQuotaAsync(QcliCaller caller, CancellationToken ct);
+    ValueTask<PublicApiQuota> GetQuotaAsync(QdCaller caller, CancellationToken ct);
 }

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// PBKDF2-HMAC-SHA256 password hashing (100,000 iterations, 16-byte salt, 32-byte key),

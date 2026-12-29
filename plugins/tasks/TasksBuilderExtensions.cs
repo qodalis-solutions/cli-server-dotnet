@@ -3,22 +3,22 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Tasks;
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Plugin.Tasks;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Tasks;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Plugin.Tasks;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Tasks
+namespace Qodalis.Server.Plugin.Tasks
 {
-    /// <summary>The options of the tasks plugin in code (<c>cli.AddTasks(t =&gt; ...)</c>), the twin of the Node <c>CliTasksBuilder</c>.</summary>
-    public sealed class CliTasksBuilder
+    /// <summary>The options of the tasks plugin in code (<c>qd.AddTasks(t =&gt; ...)</c>), the twin of the Node <c>QdTasksBuilder</c>.</summary>
+    public sealed class QdTasksBuilder
     {
         internal ITasksStore? Store { get; private set; }
         internal Type? StoreType { get; private set; }
@@ -33,14 +33,14 @@ namespace Qodalis.Cli.Plugin.Tasks
         internal string? Zone { get; private set; }
 
         /// <summary>Keeps projects and tasks in the given store (the EF Core plugin does this for a database).</summary>
-        public CliTasksBuilder UseStore(ITasksStore store)
+        public QdTasksBuilder UseStore(ITasksStore store)
         {
             Store = store;
             StoreType = null;
             return this;
         }
 
-        internal CliTasksBuilder UseStore(Type type)
+        internal QdTasksBuilder UseStore(Type type)
         {
             StoreType = type;
             Store = null;
@@ -48,20 +48,20 @@ namespace Qodalis.Cli.Plugin.Tasks
         }
 
         /// <summary>The settings, read when they are used (the plugin entry passes the live settings).</summary>
-        public CliTasksBuilder SetSettings(Func<TasksSettings> settings)
+        public QdTasksBuilder SetSettings(Func<TasksSettings> settings)
         {
             SettingsFn = settings;
             return this;
         }
 
         /// <summary>Who the accounts are (the users plugin's directory by default).</summary>
-        public CliTasksBuilder SetDirectory(Func<ITasksDirectory?> directory)
+        public QdTasksBuilder SetDirectory(Func<ITasksDirectory?> directory)
         {
             DirectoryFn = directory;
             return this;
         }
 
-        public CliTasksBuilder SetAudit(Func<AuditEntry, CancellationToken, Task> audit)
+        public QdTasksBuilder SetAudit(Func<AuditEntry, CancellationToken, Task> audit)
         {
             AuditFn = audit;
             return this;
@@ -69,42 +69,42 @@ namespace Qodalis.Cli.Plugin.Tasks
 
         /// <summary>The tasks time zone (IANA): the calendar day for overdue, the due filters, My work and the reminders, whose job is registered with it (default: the server's).</summary>
         /// <exception cref="ArgumentException">A name the platform does not know as a time zone (a mistake in code is not turned into UTC silently).</exception>
-        public CliTasksBuilder SetTimeZone(string? timeZone)
+        public QdTasksBuilder SetTimeZone(string? timeZone)
         {
             if (!string.IsNullOrWhiteSpace(timeZone) && !TasksWhen.IsTimeZone(timeZone)) throw new ArgumentException($"{timeZone} is not a time zone the platform knows", nameof(timeZone));
             Zone = string.IsNullOrWhiteSpace(timeZone) ? null : timeZone.Trim();
             return this;
         }
 
-        public CliTasksBuilder SetClock(Func<DateTimeOffset> clock)
+        public QdTasksBuilder SetClock(Func<DateTimeOffset> clock)
         {
             ClockFn = clock;
             return this;
         }
 
         /// <summary>The timers the service waits with (tests give a fake provider).</summary>
-        public CliTasksBuilder SetTimeProvider(TimeProvider time)
+        public QdTasksBuilder SetTimeProvider(TimeProvider time)
         {
             TimeFn = time;
             return this;
         }
 
         /// <summary><c>false</c>: no job or timer removes deleted tasks or sends reminders (tests call the service).</summary>
-        public CliTasksBuilder Background(bool on)
+        public QdTasksBuilder Background(bool on)
         {
             BackgroundWork = on;
             return this;
         }
 
         /// <summary>How long a My work provider may take before it is left out (default 2000 ms).</summary>
-        public CliTasksBuilder SetMyWorkTimeout(int milliseconds)
+        public QdTasksBuilder SetMyWorkTimeout(int milliseconds)
         {
             MyWorkTimeout = milliseconds;
             return this;
         }
 
         /// <summary><c>false</c> leaves the Console page out.</summary>
-        public CliTasksBuilder SetConsolePage(bool on)
+        public QdTasksBuilder SetConsolePage(bool on)
         {
             ConsolePage = on;
             return this;
@@ -129,7 +129,7 @@ namespace Qodalis.Cli.Plugin.Tasks
     /// <summary>The Console's Tasks page (<c>@qodalis/console-module-tasks</c>), in the Operations group.</summary>
     public static class TasksConsolePage
     {
-        public static readonly Qodalis.Cli.Models.CliConsoleModule Module = new()
+        public static readonly Qodalis.Server.Models.QdConsoleModule Module = new()
         {
             Id = "tasks",
             Title = "Tasks",
@@ -148,18 +148,18 @@ namespace Qodalis.Cli.Plugin.Tasks
     }
 
     /// <summary>Tells the Needs attention list that tasks are lost on a restart (the memory store).</summary>
-    internal sealed class TasksAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+    internal sealed class TasksAttentionProvider(IServiceProvider services) : IQdAttentionProvider
     {
         public string Source => "tasks";
 
-        public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
+        public Task<IReadOnlyList<QdAttentionItem>> GetAsync(CancellationToken cancellationToken)
         {
-            IReadOnlyList<CliAttentionItem> items = (services.GetService(typeof(ITasksStore)) as ITasksStore)?.Kind == "memory"
+            IReadOnlyList<QdAttentionItem> items = (services.GetService(typeof(ITasksStore)) as ITasksStore)?.Kind == "memory"
                 ?
                 [
-                    new CliAttentionItem
+                    new QdAttentionItem
                     {
-                        Id = "tasks.memory", Level = CliAttentionLevels.Warning, Source = "tasks", Title = "Tasks are kept in memory and are lost on restart",
+                        Id = "tasks.memory", Level = QdAttentionLevels.Warning, Source = "tasks", Title = "Tasks are kept in memory and are lost on restart",
                         Detail = "Add the tasks-efcore plugin (or a store) to keep projects and tasks.",
                     },
                 ]
@@ -172,7 +172,7 @@ namespace Qodalis.Cli.Plugin.Tasks
     /// Starts what the plugin does while the host runs: the cached answers go when a task event arrives (on every copy), the cached user directory when the users plugin
     /// says an account or a group changed, the daily jobs are registered, and the notifications of the last writes are sent before the host stops.
     /// </summary>
-    internal sealed class TasksHost(TasksService service, ITasksStore store, ICliEventBus bus, ICliCache? cache, ICliJobRegistry? jobs, bool background, ILogger? logger) : IHostedService
+    internal sealed class TasksHost(TasksService service, ITasksStore store, IQdEventBus bus, IQdCache? cache, IQdJobRegistry? jobs, bool background, ILogger? logger) : IHostedService
     {
         private readonly List<IDisposable> _subscriptions = [];
         private readonly List<string> _jobs = [];
@@ -221,7 +221,7 @@ namespace Qodalis.Cli.Plugin.Tasks
                         ctx.Properties["removed"] = removed;
                         ctx.Properties["prunedFlowMemberships"] = pruned.Memberships;
                     }),
-                    new CliJobOptions { Id = TasksJobs.CleanupId, Name = "Tasks: remove deleted tasks", Description = "Removes for good the tasks deleted more than the retention ago, and the memberships of flows that no longer exist", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.CleanupSchedule });
+                    new QdJobOptions { Id = TasksJobs.CleanupId, Name = "Tasks: remove deleted tasks", Description = "Removes for good the tasks deleted more than the retention ago, and the memberships of flows that no longer exist", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.CleanupSchedule });
                 Register(new TasksJob(async ctx =>
                     {
                         var r = await service.SendDueRemindersAsync();
@@ -231,7 +231,7 @@ namespace Qodalis.Cli.Plugin.Tasks
                         ctx.Properties["notified"] = r.Notified;
                         ctx.Properties["skipped"] = r.Skipped;
                     }),
-                    new CliJobOptions { Id = TasksJobs.RemindersId, Name = "Tasks: due and overdue reminders", Description = "Tells the assignees of the tasks due tomorrow and of those that became overdue", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.RemindersSchedule, TimeZone = TasksWhen.JobZone(service.TimeZone) });
+                    new QdJobOptions { Id = TasksJobs.RemindersId, Name = "Tasks: due and overdue reminders", Description = "Tells the assignees of the tasks due tomorrow and of those that became overdue", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.RemindersSchedule, TimeZone = TasksWhen.JobZone(service.TimeZone) });
             }
             else
             {
@@ -240,7 +240,7 @@ namespace Qodalis.Cli.Plugin.Tasks
             }
         }
 
-        private void Register(ICliJob job, CliJobOptions options)
+        private void Register(IQdJob job, QdJobOptions options)
         {
             try
             {
@@ -314,27 +314,27 @@ namespace Qodalis.Cli.Plugin.Tasks
         }
     }
 
-    internal sealed class TasksJob(Func<ICliJobExecutionContext, Task> run) : ICliJob
+    internal sealed class TasksJob(Func<IQdJobExecutionContext, Task> run) : IQdJob
     {
-        public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => run(context);
+        public Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken) => run(context);
     }
 }
 
-namespace Qodalis.Cli.Extensions
+namespace Qodalis.Server.Extensions
 {
     /// <summary>Registers the tasks plugin.</summary>
     public static class TasksBuilderExtensions
     {
         /// <summary>
         /// Adds the tasks plugin: projects with a board and a list, tasks with a status, people, comments and a history, and one inbox per person (My work). The
-        /// API (<c>/api/v1/qcli/tasks</c>: any signed-in caller reaches it, and the service answers 403 without <c>tasks:use</c> or <c>tasks:admin</c> and checks the project roles), the <c>task:*</c> events, the <c>todo</c> commands, the
+        /// API (<c>/api/v1/qd/tasks</c>: any signed-in caller reaches it, and the service answers 403 without <c>tasks:use</c> or <c>tasks:admin</c> and checks the project roles), the <c>task:*</c> events, the <c>todo</c> commands, the
         /// <c>tasks_*</c> MCP tools, the daily cleanup and reminders jobs (the jobs plugin) and the Console's Tasks page when the package carries its build. Kept in memory
         /// (with a notice in "Needs attention") unless <c>AddTasksEfCore</c> sets a database store, in either order. Once per builder.
         /// </summary>
-        public static CliBuilder AddTasks(this CliBuilder builder, Action<CliTasksBuilder>? configure = null)
+        public static QdBuilder AddTasks(this QdBuilder builder, Action<QdTasksBuilder>? configure = null)
         {
             if (builder.Services.Any(d => d.ServiceType == typeof(TasksService))) return builder;
-            var options = new CliTasksBuilder();
+            var options = new QdTasksBuilder();
             configure?.Invoke(options);
             var assembly = typeof(TasksService).Assembly;
 
@@ -360,7 +360,7 @@ namespace Qodalis.Cli.Extensions
             builder.Services.AddSingleton(sp =>
             {
                 var settings = sp.GetRequiredService<Func<TasksSettings>>();
-                ICliNotifications? notifications() => sp.GetService<ICliNotifications>();
+                IQdNotifications? notifications() => sp.GetService<IQdNotifications>();
                 ITasksDirectory? directory() => options.DirectoryFn != null ? options.DirectoryFn() : sp.GetService<ITasksDirectory>() ?? UsersDirectory(sp);
                 var audit = options.AuditFn ?? ((entry, _) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask);
                 var service = new TasksService(new TasksServiceOptions
@@ -370,7 +370,7 @@ namespace Qodalis.Cli.Extensions
                     Settings = settings,
                     Clock = options.ClockFn,
                     Time = options.TimeFn,
-                    Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Tasks"),
+                    Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Tasks"),
                     Audit = entry => audit(entry, CancellationToken.None),
                     MyWorkTimeoutMs = options.MyWorkTimeout,
                     Notifications = notifications,
@@ -378,9 +378,9 @@ namespace Qodalis.Cli.Extensions
                     // The flows plugin's names of flows, when it is in the container (either order: the container is built after every plugin was added)
                     Flows = () => sp.GetService<IFlowsNames>(),
                 });
-                service.SetEventBus(sp.GetService<ICliEventBus>());
+                service.SetEventBus(sp.GetService<IQdEventBus>());
                 // The cached lists and boards hold titles of private projects: the Cache page shows their keys and sizes, never their values
-                service.Cache = sp.GetService<ICliCache>()?.Namespace("tasks", new CliCacheNamespaceOptions { Private = true });
+                service.Cache = sp.GetService<IQdCache>()?.Namespace("tasks", new QdCacheNamespaceOptions { Private = true });
                 return service;
             });
             builder.Services.AddSingleton(sp => new TasksActions(sp.GetRequiredService<TasksService>(), options.ClockFn));
@@ -388,10 +388,10 @@ namespace Qodalis.Cli.Extensions
             builder.Services.AddSingleton<ITasksMyWork>(sp => sp.GetRequiredService<TasksService>().MyWork);
             builder.Services.AddSingleton<IFlowGuards>(sp => sp.GetRequiredService<TasksService>().FlowGuards);
             builder.Services.AddSingleton<IFlowStepProvider>(sp => new TasksFlowStepProvider(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<TasksActions>()));
-            builder.Services.AddSingleton<ICliAttentionProvider, TasksAttentionProvider>();
-            builder.Services.AddHostedService(sp => new TasksHost(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<ITasksStore>(), sp.GetRequiredService<ICliEventBus>(),
-                sp.GetService<ICliCache>()?.Namespace("tasks", new CliCacheNamespaceOptions { Private = true }), sp.GetService<ICliJobRegistry>(), options.BackgroundWork,
-                sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Tasks")));
+            builder.Services.AddSingleton<IQdAttentionProvider, TasksAttentionProvider>();
+            builder.Services.AddHostedService(sp => new TasksHost(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<ITasksStore>(), sp.GetRequiredService<IQdEventBus>(),
+                sp.GetService<IQdCache>()?.Namespace("tasks", new QdCacheNamespaceOptions { Private = true }), sp.GetService<IQdJobRegistry>(), options.BackgroundWork,
+                sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Tasks")));
             builder.AddProcessor<TasksCommands>();
             builder.Services.AddMcpToolProvider<TasksMcpToolProvider>();
             builder.AddApplicationPart(assembly);

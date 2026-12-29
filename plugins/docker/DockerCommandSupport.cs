@@ -2,38 +2,38 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
-/// The helpers of the <c>docker</c> commands (cli-server-node's <c>commands.ts</c>): the arguments, the status tones, the
+/// The helpers of the <c>docker</c> commands (server-node's <c>commands.ts</c>): the arguments, the status tones, the
 /// byte and duration texts and the error lines.
 /// </summary>
 internal static class DockerCommandSupport
 {
     public static readonly Dictionary<string, string> ContainerStateTones = new()
     {
-        ["running"] = CliTones.Success, ["paused"] = CliTones.Warning, ["restarting"] = CliTones.Warning, ["removing"] = CliTones.Warning,
-        ["created"] = CliTones.Muted, ["exited"] = CliTones.Muted, ["dead"] = CliTones.Error,
+        ["running"] = QdTones.Success, ["paused"] = QdTones.Warning, ["restarting"] = QdTones.Warning, ["removing"] = QdTones.Warning,
+        ["created"] = QdTones.Muted, ["exited"] = QdTones.Muted, ["dead"] = QdTones.Error,
     };
 
     public static readonly Dictionary<string, string> HealthTones = new()
     {
-        ["healthy"] = CliTones.Success, ["unhealthy"] = CliTones.Error, ["starting"] = CliTones.Warning,
+        ["healthy"] = QdTones.Success, ["unhealthy"] = QdTones.Error, ["starting"] = QdTones.Warning,
     };
 
     public static readonly Dictionary<string, string> StackStateTones = new()
     {
-        ["running"] = CliTones.Success, ["partial"] = CliTones.Warning, ["stopped"] = CliTones.Muted, ["down"] = CliTones.Muted,
+        ["running"] = QdTones.Success, ["partial"] = QdTones.Warning, ["stopped"] = QdTones.Muted, ["down"] = QdTones.Muted,
     };
 
     public static readonly Dictionary<string, string> HostStateTones = new()
     {
-        ["reachable"] = CliTones.Success, ["unreachable"] = CliTones.Error,
+        ["reachable"] = QdTones.Success, ["unreachable"] = QdTones.Error,
     };
 
     public static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type, string[]? aliases = null, object? defaultValue = null) =>
@@ -114,7 +114,7 @@ internal static class DockerCommandSupport
     }
 
     public static DockerCaller CallerOf(DockerService service) =>
-        DockerCaller.Of(service.Services.GetService<IHttpContextAccessor>().GetCliPrincipal());
+        DockerCaller.Of(service.Services.GetService<IHttpContextAccessor>().GetQdPrincipal());
 
     // ---- output -------------------------------------------------------------------------------------------------
 

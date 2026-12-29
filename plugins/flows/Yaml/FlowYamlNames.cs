@@ -1,6 +1,6 @@
-using Qodalis.Cli.Definitions;
+using Qodalis.Server.Definitions;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Server.Plugin.Flows.Yaml;
 
 /// <summary>Names of the YAML format (contract section 8): short and full step types, snake_case and camelCase keys, the reserved step keys.</summary>
 public static class FlowYamlNames

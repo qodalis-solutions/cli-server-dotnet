@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliStatusCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -35,8 +35,8 @@ public class CliStatusCommandProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
-            new("Server", CliTyped.Status("Running", new() { ["Running"] = CliTones.Success })),
-            new("Uptime", CliTyped.Duration(ProcessUptimeMs())),
+            new("Server", QdTyped.Status("Running", new() { ["Running"] = QdTones.Success })),
+            new("Uptime", QdTyped.Duration(ProcessUptimeMs())),
             new("OS", Environment.OSVersion.ToString()),
             new(".NET", Environment.Version.ToString()),
         });

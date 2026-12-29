@@ -1,10 +1,10 @@
 using System.Text;
-using Qodalis.Cli.Abstractions.Connections;
-using Qodalis.Cli.Connections;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Connections;
+using Qodalis.Server.Connections;
+using Qodalis.Server.Secrets;
 using RabbitMQ.Client;
 
-namespace Qodalis.Cli.Plugin.Events.RabbitMq;
+namespace Qodalis.Server.Plugin.Events.RabbitMq;
 
 /// <summary>What the events-rabbitmq plugin does with a connection of type <c>rabbitmq</c>: the URI to connect with, and the tester of the Connections page.</summary>
 public static class RabbitMqConnections
@@ -14,7 +14,7 @@ public static class RabbitMqConnections
     /// (<see cref="Uri.EscapeDataString"/>, so <c>@ : / , ? #</c> and <c>%</c> in them survive the trip through the client's URI parsing), or its override string as written.
     /// </summary>
     /// <exception cref="InvalidOperationException">The connection has no host (and no override string), or is a live object without fields.</exception>
-    public static string UriOf(CliResolvedConnection connection)
+    public static string UriOf(QdResolvedConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
         if (connection.Opaque) throw new InvalidOperationException($"the connection {connection.Name} is a live object without fields: it cannot be opened by the events");
@@ -28,7 +28,7 @@ public static class RabbitMqConnections
     /// RabbitMQ.Client is a hard reference of this plugin, so there is no "driver not installed" answer.
     /// </summary>
     /// <param name="connect">How the AMQP connection is opened (default: the client's <see cref="ConnectionFactory"/> with a timeout of 5 seconds, no recovery); a test passes its own.</param>
-    public static CliConnectionTester Tester(Func<Uri, CancellationToken, Task<IConnection>>? connect = null)
+    public static QdConnectionTester Tester(Func<Uri, CancellationToken, Task<IConnection>>? connect = null)
     {
         connect ??= async (uri, ct) => await new ConnectionFactory
         {
@@ -40,7 +40,7 @@ public static class RabbitMqConnections
             var secrets = new List<string>();
             foreach (var value in new[] { resolved.Text("password"), resolved.Text("connectionString"), resolved.ConnectionString ?? "" })
                 if (value.Length > 0) secrets.Add(value);
-            string Scrub(string? text) => CliLogSafe.Scrub(CliConnectionTesting.ScrubMessage(text, secrets));
+            string Scrub(string? text) => QdLogSafe.Scrub(QdConnectionTesting.ScrubMessage(text, secrets));
             Uri uri;
             try
             {
@@ -48,20 +48,20 @@ public static class RabbitMqConnections
             }
             catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
             {
-                return new CliConnectionTestOutcome(false, Scrub(ex is UriFormatException ? "the connection's address is not a valid amqp URI" : ex.Message));
+                return new QdConnectionTestOutcome(false, Scrub(ex is UriFormatException ? "the connection's address is not a valid amqp URI" : ex.Message));
             }
             IConnection? connection = null;
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 connection = await connect(uri, timeout.Token);
-                return new CliConnectionTestOutcome(true, ServerVersion: ServerVersionOf(connection));
+                return new QdConnectionTestOutcome(true, ServerVersion: ServerVersionOf(connection));
             }
             catch (Exception ex)
             {
                 // The client's own error wraps the socket error and can be wordy: when the host does not answer, say that
-                var reason = await CliConnectionTesting.PreflightAsync(resolved) ?? CliConnectionTesting.DescribeConnectionError(ex, CliConnectionTesting.TargetOf(resolved), 10);
-                return new CliConnectionTestOutcome(false, Scrub(reason));
+                var reason = await QdConnectionTesting.PreflightAsync(resolved) ?? QdConnectionTesting.DescribeConnectionError(ex, QdConnectionTesting.TargetOf(resolved), 10);
+                return new QdConnectionTestOutcome(false, Scrub(reason));
             }
             finally
             {

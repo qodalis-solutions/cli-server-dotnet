@@ -1,22 +1,22 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugin.Databases;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugin.Jobs.Definitions;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Databases;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Jobs.Definitions;
 
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
-/// Extension methods for configuring EF Core-based job storage on <see cref="CliBuilder"/>.
+/// Extension methods for configuring EF Core-based job storage on <see cref="QdBuilder"/>.
 /// </summary>
 public static class EfCoreJobStorageExtensions
 {
     /// <summary>
     /// Registers the EF Core job storage provider, replacing the default in-memory provider. The tables
-    /// (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c>, and <c>QcliJobDefinitions</c> and
-    /// <c>QcliJobDefinitionVersions</c> for the jobs defined at runtime) are created on first use (renaming the
+    /// (<c>QdJobExecutions</c>, <c>QdJobLogEntries</c>, <c>QdJobStates</c>, and <c>QdJobDefinitions</c> and
+    /// <c>QdJobDefinitionVersions</c> for the jobs defined at runtime) are created on first use (renaming the
     /// <c>job_*</c> tables of 1.0.0-beta.29 and older), by the databases plugin (<see cref="AddJobStorageSchema"/>),
     /// or by the host's migrations with <c>modelBuilder.ApplyJobStorageModel()</c>.
     /// </summary>
@@ -24,7 +24,7 @@ public static class EfCoreJobStorageExtensions
     /// <param name="configure">Callback to configure the <see cref="DbContextOptionsBuilder"/> (e.g., connection string).</param>
     /// <param name="options">The tables' names (<c>TablePrefix</c>, <c>Tables</c>, <c>Schema</c>, <c>LegacyTableNames</c>).</param>
     /// <returns>The builder for chaining.</returns>
-    public static CliBuilder AddEfCoreJobStorage(this CliBuilder builder, Action<DbContextOptionsBuilder> configure,
+    public static QdBuilder AddEfCoreJobStorage(this QdBuilder builder, Action<DbContextOptionsBuilder> configure,
         Action<EfCoreJobStorageOptions>? options = null)
     {
         var storeOptions = new EfCoreJobStorageOptions();
@@ -35,36 +35,36 @@ public static class EfCoreJobStorageExtensions
             [JobStorageModelBuilderExtensions.DefinitionsTable] = "job_definitions",
             [JobStorageModelBuilderExtensions.DefinitionVersionsTable] = "job_definition_versions",
         };
-        var tables = QcliEfTables.Resolve(storeOptions, names);
+        var tables = QdEfTables.Resolve(storeOptions, names);
         builder.AddInstalledPlugin(typeof(JobStorageDbContext).Assembly);
         builder.Services.AddDbContextFactory<JobStorageDbContext>(o =>
         {
             configure(o);
-            o.UseQcliTables(tables);
+            o.UseQdTables(tables);
         });
-        builder.Services.AddSingleton(QcliEfStoreRenames<JobStorageDbContext>.For(tables, storeOptions, JobStorageModelBuilderExtensions.LegacyTables));
+        builder.Services.AddSingleton(QdEfStoreRenames<JobStorageDbContext>.For(tables, storeOptions, JobStorageModelBuilderExtensions.LegacyTables));
 
-        RemoveService(builder.Services, typeof(ICliJobStorageProvider));
-        builder.Services.AddSingleton<ICliJobStorageProvider, EfCoreJobStorageProvider>();
+        RemoveService(builder.Services, typeof(IQdJobStorageProvider));
+        builder.Services.AddSingleton<IQdJobStorageProvider, EfCoreJobStorageProvider>();
 
         // The definitions of runtime jobs go to the same database
-        RemoveService(builder.Services, typeof(ICliJobDefinitionStore));
-        builder.Services.AddSingleton<ICliJobDefinitionStore, EfCoreJobDefinitionStore>();
+        RemoveService(builder.Services, typeof(IQdJobDefinitionStore));
+        builder.Services.AddSingleton<IQdJobDefinitionStore, EfCoreJobDefinitionStore>();
 
         return builder;
     }
 
     /// <summary>
-    /// The job storage tables as source <c>qcli-jobs</c> of <paramref name="database"/> in the databases plugin
+    /// The job storage tables as source <c>qd-jobs</c> of <paramref name="database"/> in the databases plugin
     /// (registered on the store's connection when the database is not added yet): migration <c>1</c> creates the
     /// tables, <c>2</c> adds the <c>StartedAt</c> indexes to tables of 1.0.0-beta.29 and older. Call
     /// <see cref="AddEfCoreJobStorage"/> too.
     /// </summary>
-    public static CliDatabasesBuilder AddJobStorageSchema(this CliDatabasesBuilder builder, string database,
-        Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<JobStorageDbContext>(database, "qcli-jobs", "job runs, logs and states tables", configure,
-            QcliEfStoreSchema.IndexUpgrade<JobStorageDbContext>("2", "StartedAt indexes on the job runs"),
-            QcliEfStoreSchema.TableUpgrade<JobStorageDbContext>("3", "job definitions and their versions tables"));
+    public static QdDatabasesBuilder AddJobStorageSchema(this QdDatabasesBuilder builder, string database,
+        Action<QdMigrationDatabaseOptions>? configure = null) =>
+        builder.AddEfCoreStore<JobStorageDbContext>(database, "qd-jobs", "job runs, logs and states tables", configure,
+            QdEfStoreSchema.IndexUpgrade<JobStorageDbContext>("2", "StartedAt indexes on the job runs"),
+            QdEfStoreSchema.TableUpgrade<JobStorageDbContext>("3", "job definitions and their versions tables"));
 
     private static void RemoveService(IServiceCollection services, Type serviceType)
     {

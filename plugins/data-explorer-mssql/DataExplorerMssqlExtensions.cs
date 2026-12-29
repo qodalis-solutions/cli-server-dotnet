@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mssql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mssql;
 
 /// <summary>
 /// Extension methods for registering the Microsoft SQL Server data explorer provider with the CLI builder.
@@ -15,7 +15,7 @@ public static class DataExplorerMssqlExtensions
     /// <param name="connectionString">The MSSQL connection string.</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerMssql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerMssql(this QdBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new MssqlDataExplorerProvider(connectionString), o =>
         {

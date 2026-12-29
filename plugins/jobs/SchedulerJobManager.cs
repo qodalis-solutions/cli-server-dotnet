@@ -1,31 +1,31 @@
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
-/// The default <see cref="ICliJobManager"/>: the jobs registered with <c>AddJob</c>, run in this process by
-/// <see cref="CliJobScheduler"/>, with their history in the <see cref="ICliJobStorageProvider"/>.
+/// The default <see cref="IQdJobManager"/>: the jobs registered with <c>AddJob</c>, run in this process by
+/// <see cref="QdJobScheduler"/>, with their history in the <see cref="IQdJobStorageProvider"/>.
 /// </summary>
-public sealed class SchedulerJobManager : ICliJobManager
+public sealed class SchedulerJobManager : IQdJobManager
 {
-    private readonly ICliJobScheduler _scheduler;
-    private readonly ICliJobStorageProvider _storage;
+    private readonly IQdJobScheduler _scheduler;
+    private readonly IQdJobStorageProvider _storage;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SchedulerJobManager"/> class.
     /// </summary>
-    public SchedulerJobManager(ICliJobScheduler scheduler, ICliJobStorageProvider storage)
+    public SchedulerJobManager(IQdJobScheduler scheduler, IQdJobStorageProvider storage)
     {
         _scheduler = scheduler;
         _storage = storage;
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<CliJobInfo>> GetJobsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<CliJobInfo>>(_scheduler.Jobs.Values.Select(r => ToInfo(r, _scheduler.GetHistoryRetention(r))).ToList());
+    public Task<IReadOnlyList<QdJobInfo>> GetJobsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<QdJobInfo>>(_scheduler.Jobs.Values.Select(r => ToInfo(r, _scheduler.GetHistoryRetention(r))).ToList());
 
     /// <inheritdoc />
-    public Task<CliJobInfo?> GetJobAsync(string jobId, CancellationToken cancellationToken) =>
+    public Task<QdJobInfo?> GetJobAsync(string jobId, CancellationToken cancellationToken) =>
         Task.FromResult(_scheduler.Jobs.TryGetValue(jobId, out var reg) ? ToInfo(reg, _scheduler.GetHistoryRetention(reg)) : null);
 
     /// <inheritdoc />
@@ -33,11 +33,11 @@ public sealed class SchedulerJobManager : ICliJobManager
         _scheduler.TriggerAsync(jobId, cancellationToken);
 
     /// <inheritdoc />
-    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, CancellationToken cancellationToken) =>
+    public Task<QdJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, CancellationToken cancellationToken) =>
         _scheduler.TriggerWithOutcomeAsync(jobId, cancellationToken);
 
     /// <inheritdoc />
-    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, System.Text.Json.Nodes.JsonObject? paramValues, CancellationToken cancellationToken) =>
+    public Task<QdJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, System.Text.Json.Nodes.JsonObject? paramValues, CancellationToken cancellationToken) =>
         _scheduler.TriggerWithOutcomeAsync(jobId, paramValues, cancellationToken);
 
     /// <inheritdoc />
@@ -57,7 +57,7 @@ public sealed class SchedulerJobManager : ICliJobManager
         _scheduler.CancelCurrentAsync(jobId, cancellationToken);
 
     /// <inheritdoc />
-    public Task UpdateAsync(string jobId, Action<CliJobOptions> update, CancellationToken cancellationToken) =>
+    public Task UpdateAsync(string jobId, Action<QdJobOptions> update, CancellationToken cancellationToken) =>
         _scheduler.UpdateOptionsAsync(jobId, update, cancellationToken);
 
     /// <inheritdoc />
@@ -98,7 +98,7 @@ public sealed class SchedulerJobManager : ICliJobManager
             throw new NotSupportedException("The job store does not delete runs");
     }
 
-    internal static CliJobInfo ToInfo(JobRegistration r, CliJobHistoryRetentionInfo? historyRetention = null)
+    internal static QdJobInfo ToInfo(JobRegistration r, QdJobHistoryRetentionInfo? historyRetention = null)
     {
         IReadOnlyList<string> running;
         bool queued;

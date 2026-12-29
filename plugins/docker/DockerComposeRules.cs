@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
 /// The compose allow-lists (third review): a list of forbidden compose fields never ends, so a file is checked against the keys
 /// that are allowed; anything else needs <c>allowPrivileged</c>. These checks read the JSON <c>compose config --format json</c>
 /// printed and need no engine; the rules that need the engine (container modes, volumes, names) stay in the service.
-/// Port of cli-server-node's <c>compose-rules.ts</c>.
+/// Port of server-node's <c>compose-rules.ts</c>.
 /// </summary>
 internal static class DockerComposeRules
 {

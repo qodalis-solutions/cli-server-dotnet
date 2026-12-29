@@ -1,8 +1,8 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary><c>reports origins</c>: the definition sources and what they hold; <c>reports origins reload &lt;id&gt;</c> loads one now.</summary>
 internal sealed class OriginsGroup : ReportsProcessor

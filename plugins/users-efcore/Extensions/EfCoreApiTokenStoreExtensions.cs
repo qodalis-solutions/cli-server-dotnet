@@ -1,12 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugin.Databases;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Databases;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.EfCore;
+namespace Qodalis.Server.Plugin.Users.EfCore;
 
 /// <summary>
 /// Extension methods for keeping the users plugin's API tokens in a database.
@@ -16,7 +16,7 @@ public static class EfCoreApiTokenStoreExtensions
     /// <summary>
     /// Keeps the users plugin's API tokens (<c>token create</c>, terminals linked with <c>server add</c>) in a database
     /// through EF Core instead of in memory, so they survive restarts. Call it before or after <c>AddUsers</c>; a store
-    /// set with <c>SetApiTokenStore</c> in <c>AddUsers</c> wins. The table (<c>QcliApiTokens</c>) is created on first use
+    /// set with <c>SetApiTokenStore</c> in <c>AddUsers</c> wins. The table (<c>QdApiTokens</c>) is created on first use
     /// (renaming the <c>api_tokens</c> of 1.0.0-beta.29 and older), by the databases plugin
     /// (<see cref="AddApiTokenStoreSchema"/>), or by the host's migrations with <c>modelBuilder.ApplyApiTokenStorageModel()</c>.
     /// </summary>
@@ -25,18 +25,18 @@ public static class EfCoreApiTokenStoreExtensions
     /// <param name="options">Optional store options: the table's name (<c>TablePrefix</c>, <c>Tables</c>, <c>Schema</c>,
     /// <c>LegacyTableNames</c>), or <c>o =&gt; o.UpgradeSchema = false</c> when the host's migrations own the table.</param>
     /// <returns>The builder for chaining.</returns>
-    public static CliBuilder AddEfCoreApiTokenStore(this CliBuilder builder, Action<DbContextOptionsBuilder> configure,
+    public static QdBuilder AddEfCoreApiTokenStore(this QdBuilder builder, Action<DbContextOptionsBuilder> configure,
         Action<EfCoreApiTokenStoreOptions>? options = null)
     {
         var storeOptions = new EfCoreApiTokenStoreOptions();
         options?.Invoke(storeOptions);
         var legacy = new Dictionary<string, string> { [ApiTokenStorageModelBuilderExtensions.TableBaseName] = ApiTokenStorageModelBuilderExtensions.LegacyTableName };
-        var tables = QcliEfTables.Resolve(storeOptions, legacy);
-        var renames = QcliEfStoreRenames<ApiTokenStorageDbContext>.For(tables, storeOptions, legacy);
+        var tables = QdEfTables.Resolve(storeOptions, legacy);
+        var renames = QdEfStoreRenames<ApiTokenStorageDbContext>.For(tables, storeOptions, legacy);
         builder.Services.AddDbContextFactory<ApiTokenStorageDbContext>(o =>
         {
             configure(o);
-            o.UseQcliTables(tables);
+            o.UseQdTables(tables);
         });
         builder.Services.AddSingleton(renames);
         builder.Services.RemoveAll<IApiTokenStore>();
@@ -46,11 +46,11 @@ public static class EfCoreApiTokenStoreExtensions
     }
 
     /// <summary>
-    /// The API token table as source <c>qcli-api-tokens</c> of <paramref name="database"/> in the databases plugin
+    /// The API token table as source <c>qd-api-tokens</c> of <paramref name="database"/> in the databases plugin
     /// (registered on the store's connection when the database is not added yet). Call
     /// <see cref="AddEfCoreApiTokenStore"/> too.
     /// </summary>
-    public static CliDatabasesBuilder AddApiTokenStoreSchema(this CliDatabasesBuilder builder, string database,
-        Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<ApiTokenStorageDbContext>(database, "qcli-api-tokens", "API token table", configure);
+    public static QdDatabasesBuilder AddApiTokenStoreSchema(this QdDatabasesBuilder builder, string database,
+        Action<QdMigrationDatabaseOptions>? configure = null) =>
+        builder.AddEfCoreStore<ApiTokenStorageDbContext>(database, "qd-api-tokens", "API token table", configure);
 }

@@ -3,21 +3,21 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Auth;
+namespace Qodalis.Server.Plugin.Admin.Auth;
 
 /// <summary>
 /// Authentication controller for admin login with rate limiting and JWT token issuance.
 /// </summary>
 [ApiController]
-[Route("api/v1/qcli/auth")]
+[Route("api/v1/qd/auth")]
 public class AuthController : ControllerBase
 {
     private readonly AdminConfig _config;
     private readonly JwtService _jwtService;
-    private readonly ICliAuthBridge? _bridge;
+    private readonly IQdAuthBridge? _bridge;
     private readonly AdminAuthMode? _authMode;
 
     // Rate limiting: track login attempts per IP
@@ -45,7 +45,7 @@ public class AuthController : ControllerBase
     /// </summary>
     /// <param name="bridge">The users-plugin auth bridge, when installed.</param>
     /// <param name="authMode">Password or external sign-in (registered by <c>AddAdmin</c>).</param>
-    public AuthController(AdminConfig config, JwtService jwtService, ICliAuthBridge? bridge = null,
+    public AuthController(AdminConfig config, JwtService jwtService, IQdAuthBridge? bridge = null,
         AdminAuthMode? authMode = null)
     {
         _bridge = bridge;
@@ -57,7 +57,7 @@ public class AuthController : ControllerBase
     /// <summary>
     /// Which sign-in the Console shows. Public. <c>external</c> when the users plugin uses an
     /// external auth adapter (the host application signs users in and hands its token to the
-    /// Console through <c>/qcli/admin/#token=…</c>), otherwise <c>password</c>.
+    /// Console through <c>/qd/admin/#token=…</c>), otherwise <c>password</c>.
     /// </summary>
     [HttpGet("mode")]
     public IActionResult Mode()
@@ -95,20 +95,20 @@ public class AuthController : ControllerBase
         var bridge = _bridge;
         if (bridge != null)
         {
-            CliAuthLogin login;
+            QdAuthLogin login;
             try
             {
                 login = await bridge.LoginAsync(HttpContext, request.Username, request.Password);
             }
-            catch (CliAuthException ex)
+            catch (QdAuthException ex)
             {
                 return StatusCode(ex.StatusCode, new { error = ex.Message, code = ex.StatusCode == 429 ? "RATE_LIMITED" : "INVALID_CREDENTIALS" });
             }
 
-            if (!login.Principal.Can(CliRoutePolicy.AdminAccess))
+            if (!login.Principal.Can(QdRoutePolicy.AdminAccess))
             {
                 await bridge.LogoutAsync(HttpContext, login.Token);
-                return StatusCode(403, new { error = $"permission denied: {CliRoutePolicy.AdminAccess}", code = "FORBIDDEN" });
+                return StatusCode(403, new { error = $"permission denied: {QdRoutePolicy.AdminAccess}", code = "FORBIDDEN" });
             }
 
             return Ok(new
@@ -162,7 +162,7 @@ public class AuthController : ControllerBase
         var authenticatedAt = principal.FindFirst("authenticated_at")?.Value;
 
         // Present only when the users plugin's ServerAccessPermission is set
-        if (HttpContext.Items.TryGetValue(CliServerAccess.ItemKey, out var access) && access is bool serverAccess)
+        if (HttpContext.Items.TryGetValue(QdServerAccess.ItemKey, out var access) && access is bool serverAccess)
             return Ok(new { username, authenticatedAt, serverAccess });
 
         return Ok(new

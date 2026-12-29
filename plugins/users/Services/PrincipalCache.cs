@@ -1,11 +1,11 @@
 using System.Reflection;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// What the principal cache keeps (contract 20.1): what request handlers have always received, so a cached and an uncached request look the same to host
@@ -107,8 +107,8 @@ internal class PrincipalInvalidatingProxy<T> : DispatchProxy where T : class
 /// <summary>The cached principals of this copy and how a change drops them.</summary>
 internal sealed class PrincipalDrops
 {
-    private readonly ICliCache? _cache;
-    public PrincipalDrops(ICliCache? cache) => _cache = cache;
+    private readonly IQdCache? _cache;
+    public PrincipalDrops(IQdCache? cache) => _cache = cache;
 
     public bool Enabled => _cache != null;
 

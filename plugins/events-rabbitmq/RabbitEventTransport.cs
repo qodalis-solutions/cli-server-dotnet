@@ -1,9 +1,9 @@
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Events;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Events;
 
-namespace Qodalis.Cli.Plugin.Events.RabbitMq;
+namespace Qodalis.Server.Plugin.Events.RabbitMq;
 
 /// <summary>Options of <see cref="RabbitEventTransport"/> (settings <c>url</c>, <c>secret</c>, <c>exchange</c> and <c>prefetch</c>).</summary>
 public sealed class RabbitEventTransportOptions
@@ -14,16 +14,16 @@ public sealed class RabbitEventTransportOptions
     /// <summary>At least 32 characters, the same on every copy (contract 3A.5).</summary>
     public string Secret { get; set; } = "";
 
-    /// <summary>The topic exchange and the prefix of the queues; <c>qcli.events</c> for a transport built by hand; the plugin sets <c>qcli.events.&lt;deployment id&gt;</c>.</summary>
-    public string Exchange { get; set; } = "qcli.events";
+    /// <summary>The topic exchange and the prefix of the queues; <c>qd.events</c> for a transport built by hand; the plugin sets <c>qd.events.&lt;deployment id&gt;</c>.</summary>
+    public string Exchange { get; set; } = "qd.events";
 
     /// <summary>Unacknowledged messages per group consumer when the group sets no <c>Parallel</c>.</summary>
     public int Prefetch { get; set; } = 10;
 
     /// <summary>The four retry delays (5 s, 30 s, 3 min, 18 min); tests shorten them, with an exchange of their own.</summary>
-    public TimeSpan[] RetryDelays { get; set; } = [.. CliEventGroups.RetryDelays];
+    public TimeSpan[] RetryDelays { get; set; } = [.. QdEventGroups.RetryDelays];
 
-    public TimeSpan HandlerTimeout { get; set; } = CliEventGroups.HandlerTimeout;
+    public TimeSpan HandlerTimeout { get; set; } = QdEventGroups.HandlerTimeout;
     public TimeSpan PublishTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan ReconnectMin { get; set; } = TimeSpan.FromSeconds(1);
 
@@ -40,7 +40,7 @@ public sealed class RabbitEventTransportOptions
     public TimeProvider Time { get; set; } = TimeProvider.System;
 
     /// <summary>Where delayed events wait (contract 28.1): a table of a database (for example <c>EfCoreScheduledEventStore</c>). Without one a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
-    public ICliScheduledEventStore? ScheduledEvents { get; set; }
+    public IQdScheduledEventStore? ScheduledEvents { get; set; }
 
     /// <summary>
     /// Gives the broker's URL each time the transport connects (instead of <see cref="Url"/>): a connection that cannot be read while the server registers its plugins (a shared settings
@@ -54,7 +54,7 @@ public sealed class RabbitEventTransportOptions
     /// </summary>
     public bool ScheduleOnDefaultDatabase { get; set; }
 
-    /// <summary>The name of a database of the databases plugin where delayed events wait (<c>QcliScheduledEvents</c>); used when <see cref="ScheduledEvents"/> is not set. Without either a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
+    /// <summary>The name of a database of the databases plugin where delayed events wait (<c>QdScheduledEvents</c>); used when <see cref="ScheduledEvents"/> is not set. Without either a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
     public string? ScheduleDatabase { get; set; }
 
     /// <summary>How often a copy reads the paused groups from the broker again, for the copy that missed <c>events:group-changed</c> (default 60 s).</summary>
@@ -72,20 +72,20 @@ public sealed class RabbitEventTransportOptions
 /// back to the group queue) and a dead queue, an exclusive queue per copy for the broadcast. Messages are CloudEvents 1.0 documents signed with an HMAC; an
 /// unsigned or foreign message is never delivered.
 /// </summary>
-public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IAsyncDisposable
+public sealed class RabbitEventTransport : IQdEventTransport, IQdEventIdle, IAsyncDisposable
 {
     /// <summary>Names of the four retry queues, by the delay they hold a failed delivery.</summary>
     public static readonly string[] RetrySuffixes = ["5s", "30s", "3m", "18m"];
 
     private const int MaxListedDead = 200, MaxErrorChars = 2000;
 
-    private sealed class Runtime(CliEventGroup group)
+    private sealed class Runtime(QdEventGroup group)
     {
-        public CliEventGroup Group { get; } = group;
+        public QdEventGroup Group { get; } = group;
         public IChannel? Channel;
         public string? ConsumerTag;
         public int InFlight;
-        public readonly List<(BasicDeliverEventArgs Message, CliEvent Event)> Buffer = [];
+        public readonly List<(BasicDeliverEventArgs Message, QdEvent Event)> Buffer = [];
         public bool BatchRunning, DrainScheduled;
         public string? LastDeliveredAt;
 
@@ -93,8 +93,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         public volatile bool StateKnown;
 
         /// <summary><c>RatePerSecond</c>: a delivery starts only with a token; what the broker pushed meanwhile waits in <see cref="Rated"/> (at most the prefetch).</summary>
-        public CliEventTokenBucket? Bucket;
-        public readonly List<(BasicDeliverEventArgs Message, CliEvent Event)> Rated = [];
+        public QdEventTokenBucket? Bucket;
+        public readonly List<(BasicDeliverEventArgs Message, QdEvent Event)> Rated = [];
         public ITimer? RateTimer;
     }
 
@@ -118,7 +118,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private ITimer? _stateTimer;
 
     /// <summary>The delayed events' store, when a database was configured for it.</summary>
-    public ICliScheduledEventStore? ScheduledEvents => _o.ScheduledEvents;
+    public IQdScheduledEventStore? ScheduledEvents => _o.ScheduledEvents;
 
     /// <summary>The URL the transport connects with now.</summary>
     internal string CurrentUrl => _o.UrlFactory?.Invoke() ?? _o.Url;
@@ -129,7 +129,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     /// Unacknowledged messages the broker may hold for the consumer: the group's <c>Parallel</c>; under a rate limit no more than the rate needs (<c>ceil(rate)</c>), so messages do not sit
     /// unacknowledged for long at a low rate, where the broker's consumer timeout could close the channel.
     /// </summary>
-    public static int PrefetchOf(CliEventGroup group, int fallback)
+    public static int PrefetchOf(QdEventGroup group, int fallback)
     {
         var baseValue = group.Batch != null ? group.Batch.MaxBatch : group.Parallel > 0 ? group.Parallel : fallback;
         return group.RatePerSecond is > 0 ? Math.Max(1, Math.Min(baseValue, (int)Math.Ceiling(group.RatePerSecond.Value))) : baseValue;
@@ -141,7 +141,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private readonly HashSet<Task> _running = [];
     private readonly SemaphoreSlim _publishGate = new(1, 1);
     private readonly SemaphoreSlim _connectGate = new(1, 1);
-    private ICliEventTransportHost? _host;
+    private IQdEventTransportHost? _host;
     private IConnection? _connection;
     private IChannel? _publisher, _admin, _instanceChannel;
     private CancellationTokenSource? _cts;
@@ -177,16 +177,16 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private string InstanceQueue => $"{Exchange}.instance.{_host!.InstanceId}";
 
     /// <summary>What a log call may say about a failure: the message cut, without credentials (the broker URL, connection strings, keys). The exception itself is never passed to the log.</summary>
-    private string Safe(Exception e) => Qodalis.Cli.Secrets.CliLogSafe.Scrub(Cut(e), [_o.Url]);
+    private string Safe(Exception e) => Qodalis.Server.Secrets.QdLogSafe.Scrub(Cut(e), [_o.Url]);
 
-    private string Safe(string text) => Qodalis.Cli.Secrets.CliLogSafe.Scrub(text, [_o.Url]);
+    private string Safe(string text) => Qodalis.Server.Secrets.QdLogSafe.Scrub(text, [_o.Url]);
 
     private static string Cut(Exception e) => e.Message.Length > MaxErrorChars ? e.Message[..MaxErrorChars] : e.Message;
 
     // ------------------------------------------------------------------ connection
 
     /// <inheritdoc />
-    public async Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default)
+    public async Task StartAsync(IQdEventTransportHost host, CancellationToken ct = default)
     {
         _host = host;
         _stopped = false;
@@ -427,7 +427,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     // ------------------------------------------------------------------ publishing
 
     /// <inheritdoc />
-    public async Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
+    public async Task PublishAsync(IReadOnlyList<QdEvent> events, CancellationToken ct = default)
     {
         var (publisher, _) = Connected();
         foreach (var e in events)
@@ -442,7 +442,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 Timestamp = new AmqpTimestamp(new DateTimeOffset(DateTime.SpecifyKind(e.Timestamp, DateTimeKind.Utc)).ToUnixTimeSeconds()),
                 Headers = new Dictionary<string, object?> { [RabbitEventCodec.SignatureHeader] = RabbitEventCodec.Sign(_o.Secret, body) },
             };
-            await ConfirmAsync(publisher, Exchange, CliEventWire.RoutingKey(e.Type), props, body, ct);
+            await ConfirmAsync(publisher, Exchange, QdEventWire.RoutingKey(e.Type), props, body, ct);
         }
     }
 
@@ -595,10 +595,10 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     // ------------------------------------------------------------------ groups
 
     /// <inheritdoc />
-    public async Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
+    public async Task AddGroupAsync(QdEventGroup group, CancellationToken ct = default)
     {
         Runtime? known;
-        var runtime = new Runtime(group) { Bucket = group.RatePerSecond is > 0 ? new CliEventTokenBucket(group.RatePerSecond.Value, NowMs()) : null };
+        var runtime = new Runtime(group) { Bucket = group.RatePerSecond is > 0 ? new QdEventTokenBucket(group.RatePerSecond.Value, NowMs()) : null };
         lock (_lock)
         {
             _groups.TryGetValue(group.Name, out known);
@@ -659,7 +659,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var (_, admin) = Connected();
         var queue = GroupQueue(group.Name);
         await admin.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false);
-        await admin.QueueBindAsync(queue, Exchange, CliEventWire.BindingKey(group.Pattern));
+        await admin.QueueBindAsync(queue, Exchange, QdEventWire.BindingKey(group.Pattern));
         for (var i = 0; i < RetrySuffixes.Length; i++)
         {
             await admin.QueueDeclareAsync(RetryQueue(group.Name, i), durable: true, exclusive: false, autoDelete: false, arguments: new Dictionary<string, object?>
@@ -762,11 +762,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var e = RabbitEventCodec.Decode(body);
         if (e == null)
         {
-            Track(DeadRawAsync(runtime, channel, ea, CliEventWire.NotACloudEvent));
+            Track(DeadRawAsync(runtime, channel, ea, QdEventWire.NotACloudEvent));
             return;
         }
         // A binding can match more than the pattern: what does not match is acknowledged and dropped
-        if (!CliEventPattern.Matches(e.Type, runtime.Group.Pattern))
+        if (!QdEventPattern.Matches(e.Type, runtime.Group.Pattern))
         {
             Track(AckAsync(channel, ea));
             return;
@@ -792,7 +792,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var bucket = runtime.Bucket!;
         while (true)
         {
-            (BasicDeliverEventArgs Message, CliEvent Event) next;
+            (BasicDeliverEventArgs Message, QdEvent Event) next;
             lock (runtime.Buffer)
             {
                 if (runtime.Rated.Count == 0 || bucket.Take(1, NowMs()) == 0) break;
@@ -842,7 +842,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
 
     private async Task WithTimeoutAsync(Func<Task> call) => await Task.Run(call).WaitAsync(_o.HandlerTimeout, _o.Time);
 
-    private async Task DeliverAsync(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea, CliEvent e)
+    private async Task DeliverAsync(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea, QdEvent e)
     {
         Interlocked.Increment(ref runtime.InFlight);
         try
@@ -862,8 +862,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 return;
             }
             await AckAsync(channel, ea);
-            runtime.LastDeliveredAt = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
-            _host?.Observe(runtime.Group.Name, CliEventDelivery.Delivered, e);
+            runtime.LastDeliveredAt = QdEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
+            _host?.Observe(runtime.Group.Name, QdEventDelivery.Delivered, e);
         }
         finally
         {
@@ -891,7 +891,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private async Task DrainAsync(Runtime runtime, IChannel channel)
     {
         var batch = runtime.Group.Batch!;
-        List<(BasicDeliverEventArgs Message, CliEvent Event)> taken;
+        List<(BasicDeliverEventArgs Message, QdEvent Event)> taken;
         lock (runtime.Buffer)
         {
             if (runtime.BatchRunning || runtime.Buffer.Count == 0) return;
@@ -934,8 +934,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             if (error == null)
             {
                 foreach (var t in taken) await AckAsync(channel, t.Message);
-                runtime.LastDeliveredAt = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
-                foreach (var t in taken) _host?.Observe(runtime.Group.Name, CliEventDelivery.Delivered, t.Event);
+                runtime.LastDeliveredAt = QdEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
+                foreach (var t in taken) _host?.Observe(runtime.Group.Name, QdEventDelivery.Delivered, t.Event);
             }
             else
             {
@@ -957,17 +957,17 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     }
 
     /// <summary>A failed delivery is republished (confirmed) to the retry queue of its attempt, or to the dead queue, then acknowledged.</summary>
-    private async Task FailedAsync(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea, CliEvent e, Exception error)
+    private async Task FailedAsync(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea, QdEvent e, Exception error)
     {
         var attempts = RabbitEventCodec.HeaderInt(ea.BasicProperties.Headers, RabbitEventCodec.AttemptsHeader) + 1;
         var text = Cut(error);
         var headers = new Dictionary<string, object?>
         {
-            [RabbitEventCodec.AttemptsHeader] = attempts, [RabbitEventCodec.ErrorHeader] = text, [RabbitEventCodec.FailedAtHeader] = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime),
+            [RabbitEventCodec.AttemptsHeader] = attempts, [RabbitEventCodec.ErrorHeader] = text, [RabbitEventCodec.FailedAtHeader] = QdEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime),
         };
         var group = runtime.Group;
-        _host?.Observe(group.Name, CliEventDelivery.Failed, e, text);
-        _host?.Observe(group.Name, attempts >= group.MaxAttempts ? CliEventDelivery.Dead : CliEventDelivery.Retried, e);
+        _host?.Observe(group.Name, QdEventDelivery.Failed, e, text);
+        _host?.Observe(group.Name, attempts >= group.MaxAttempts ? QdEventDelivery.Dead : QdEventDelivery.Retried, e);
         try
         {
             if (attempts >= group.MaxAttempts)
@@ -997,7 +997,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var headers = new Dictionary<string, object?>
         {
             [RabbitEventCodec.AttemptsHeader] = RabbitEventCodec.HeaderInt(ea.BasicProperties.Headers, RabbitEventCodec.AttemptsHeader), [RabbitEventCodec.ErrorHeader] = error,
-            [RabbitEventCodec.FailedAtHeader] = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime),
+            [RabbitEventCodec.FailedAtHeader] = QdEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime),
         };
         try
         {
@@ -1014,11 +1014,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     // ------------------------------------------------------------------ stats and dead letters
 
     /// <inheritdoc />
-    public async Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default)
+    public async Task<QdEventTransportStats> StatsAsync(CancellationToken ct = default)
     {
         Runtime[] runtimes;
         lock (_lock) runtimes = [.. _groups.Values.OrderBy(r => r.Group.Name, StringComparer.Ordinal)];
-        var groups = new List<CliEventGroupStats>();
+        var groups = new List<QdEventGroupStats>();
         foreach (var r in runtimes)
         {
             var pending = 0;
@@ -1038,13 +1038,13 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                     _host?.LogWarning($"reading the queues of {r.Group.Name} failed: {Safe(ex)}");
                 }
             }
-            groups.Add(new CliEventGroupStats
+            groups.Add(new QdEventGroupStats
             {
                 Group = r.Group.Name, Pattern = r.Group.Pattern, Source = r.Group.Source, Pending = pending, InFlight = Volatile.Read(ref r.InFlight), Dead = dead, LastDeliveredAt = r.LastDeliveredAt,
                 MaxAttempts = r.Group.MaxAttempts, State = IsPaused(r.Group.Name) ? "paused" : null, PauseDurable = true,
             });
         }
-        return new CliEventTransportStats { Name = Name, Durable = true, Groups = groups };
+        return new QdEventTransportStats { Name = Name, Durable = true, Groups = groups };
     }
 
     private sealed record Held(IChannel Channel, List<BasicGetResult> Messages, int Total);
@@ -1077,7 +1077,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private static string IdOf(BasicGetResult msg) => RabbitEventCodec.Decode(msg.Body.Span)?.Id ?? msg.BasicProperties.MessageId ?? "";
 
     /// <inheritdoc />
-    public async Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<QdEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default)
     {
         var held = await HoldDeadAsync(group, MaxListedDead, ct);
         if (held == null) return ([], 0);
@@ -1086,8 +1086,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             var letters = held.Messages.Select(m =>
             {
                 var headers = m.BasicProperties.Headers;
-                var e = RabbitEventCodec.Decode(m.Body.Span) ?? new CliEvent { Type = "unknown", Source = "unknown", Id = m.BasicProperties.MessageId ?? Guid.NewGuid().ToString(), Timestamp = DateTime.UtcNow };
-                return new CliEventDeadLetter
+                var e = RabbitEventCodec.Decode(m.Body.Span) ?? new QdEvent { Type = "unknown", Source = "unknown", Id = m.BasicProperties.MessageId ?? Guid.NewGuid().ToString(), Timestamp = DateTime.UtcNow };
+                return new QdEventDeadLetter
                 {
                     Id = e.Id, Group = group, Event = e, Attempts = RabbitEventCodec.HeaderInt(headers, RabbitEventCodec.AttemptsHeader),
                     Error = RabbitEventCodec.HeaderText(headers, RabbitEventCodec.ErrorHeader) ?? "", FailedAt = RabbitEventCodec.HeaderText(headers, RabbitEventCodec.FailedAtHeader) ?? "",
@@ -1157,7 +1157,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     }
 
     /// <summary>
-    /// Pauses or resumes a group (contract 28.2 and section 32): the marker queue <c>qcli.events.&lt;deployment&gt;.paused.&lt;group&gt;</c> is declared (paused) or deleted (running) in the broker, which every copy on any host reads
+    /// Pauses or resumes a group (contract 28.2 and section 32): the marker queue <c>qd.events.&lt;deployment&gt;.paused.&lt;group&gt;</c> is declared (paused) or deleted (running) in the broker, which every copy on any host reads
     /// with a passive declare, so a restart of any copy and two pauses at the same moment lose nothing. The other copies follow the announcement, or their next read.
     /// </summary>
     public async Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
@@ -1187,11 +1187,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         // Best effort: a copy that misses it follows within a refresh
         try
         {
-            await PublishAsync([new CliEvent
+            await PublishAsync([new QdEvent
             {
-                Type = GroupChangedEvent, Timestamp = _o.Time.GetUtcNow().UtcDateTime, Source = CliEventPublishOptions.CoreSource,
+                Type = GroupChangedEvent, Timestamp = _o.Time.GetUtcNow().UtcDateTime, Source = QdEventPublishOptions.CoreSource,
                 Data = new Dictionary<string, object?> { ["group"] = group, ["state"] = paused ? "paused" : "running" },
-                Audience = new CliEventAudience(Internal: true),
+                Audience = new QdEventAudience(Internal: true),
             }], ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1202,7 +1202,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     }
 
     /// <summary>An <c>events:group-changed</c> announcement: the broker is the truth, so the states are read again at once.</summary>
-    private async Task ApplyAnnouncementAsync(CliEvent e)
+    private async Task ApplyAnnouncementAsync(QdEvent e)
     {
         try
         {
@@ -1318,7 +1318,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 runtime.RateTimer?.Dispose();
                 runtime.RateTimer = null;
                 // Delivered to this copy but not started: back to the queue, the header with the attempts is untouched
-                List<(BasicDeliverEventArgs Message, CliEvent Event)> held;
+                List<(BasicDeliverEventArgs Message, QdEvent Event)> held;
                 lock (runtime.Buffer)
                 {
                     held = [.. runtime.Buffer, .. runtime.Rated];

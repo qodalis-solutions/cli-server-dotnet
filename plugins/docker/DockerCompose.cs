@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>A compose file found by a rule: the path it is known by and its real path (what the CLI is given).</summary>
 public sealed record FoundComposeFile(string Path, string Real);
@@ -78,7 +78,7 @@ public sealed class ComposeProcesses
 }
 
 /// <summary>
-/// Compose support (contract section 12, cli-server-node's compose.ts): where the compose files are (only under
+/// Compose support (contract section 12, server-node's compose.ts): where the compose files are (only under
 /// <c>composeRoots</c>) and running the <c>docker compose</c> CLI. Every path is checked here (real paths, regular files,
 /// sizes), the CLI is started without a shell from an argument list with a cleared environment, and its output is only
 /// ever shown, never interpreted. The label that names a compose file is written by whoever created the container, so

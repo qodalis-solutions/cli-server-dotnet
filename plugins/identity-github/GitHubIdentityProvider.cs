@@ -1,14 +1,14 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Config;
 
-namespace Qodalis.Cli.Plugin.Identity.GitHub;
+namespace Qodalis.Server.Plugin.Identity.GitHub;
 
 /// <summary>The options of <c>AddGitHub(o =&gt; ...)</c>. Code values are the defaults of the settings (provider <c>identity-github</c>).</summary>
 public sealed class GitHubIdentityOptions
 {
-    /// <summary>Of the GitHub OAuth app (callback: <c>&lt;server&gt;/api/v1/qcli/identity/github/callback</c>).</summary>
+    /// <summary>Of the GitHub OAuth app (callback: <c>&lt;server&gt;/api/v1/qd/identity/github/callback</c>).</summary>
     public string? ClientId { get; set; }
 
     /// <summary>Of the GitHub OAuth app (kept as a secret, never returned).</summary>
@@ -36,15 +36,15 @@ public sealed class GitHubIdentityOptions
     public HttpClient? HttpClient { get; set; }
 
     /// <summary>The live settings (the plugin entry hands the server's); by default a provider of its own is built and registered.</summary>
-    public CliStoredConfigProvider? SettingsProvider { get; set; }
+    public QdStoredConfigProvider? SettingsProvider { get; set; }
 }
 
 /// <summary>The GitHub sign-in provider: OAuth authorization code with PKCE.</summary>
-public sealed class GitHubIdentityProvider : ICliIdentityProvider
+public sealed class GitHubIdentityProvider : IQdIdentityProvider
 {
     public const string ProviderId = "github";
     public const string SettingsId = "identity-github";
-    private const string UserAgent = "qodalis-cli-server";
+    private const string UserAgent = "qodalis-server";
     private static readonly HttpClient Shared = new();
 
     private readonly GitHubIdentityOptions _options;
@@ -63,44 +63,44 @@ public sealed class GitHubIdentityProvider : ICliIdentityProvider
     }
 
     /// <summary>The live settings (<c>clientId</c>, <c>clientSecret</c>, <c>enabled</c>, <c>allowedOrganizations</c>).</summary>
-    public CliStoredConfigProvider Settings { get; }
+    public QdStoredConfigProvider Settings { get; }
 
     /// <summary>The settings provider this provider built (null when the entry handed the server's), to register with the server.</summary>
-    public CliStoredConfigProvider? OwnSettings { get; }
+    public QdStoredConfigProvider? OwnSettings { get; }
 
     public string Id => ProviderId;
     public string Title => "GitHub";
     public string? Icon => "github";
 
     /// <summary>The settings of the provider; options given in code are the defaults.</summary>
-    public static List<CliConfigSettingDefinition> SettingDefinitions(GitHubIdentityOptions options) =>
+    public static List<QdConfigSettingDefinition> SettingDefinitions(GitHubIdentityOptions options) =>
     [
         new()
         {
-            Key = "clientId", Label = "Client ID", Description = "Of the GitHub OAuth app (callback: <server>/api/v1/qcli/identity/github/callback)", Type = CliConfigEntryTypes.String,
+            Key = "clientId", Label = "Client ID", Description = "Of the GitHub OAuth app (callback: <server>/api/v1/qd/identity/github/callback)", Type = QdConfigEntryTypes.String,
             Default = options.ClientId ?? "", Source = string.IsNullOrEmpty(options.ClientId) ? null : "code",
         },
         new()
         {
-            Key = "clientSecret", Label = "Client secret", Description = "Of the GitHub OAuth app (kept as a secret, never returned)", Type = CliConfigEntryTypes.Secret,
+            Key = "clientSecret", Label = "Client secret", Description = "Of the GitHub OAuth app (kept as a secret, never returned)", Type = QdConfigEntryTypes.Secret,
             Default = string.IsNullOrEmpty(options.ClientSecret) ? null : JsonValue.Create(options.ClientSecret), Sensitive = true, Source = string.IsNullOrEmpty(options.ClientSecret) ? null : "code",
         },
-        new() { Key = "enabled", Label = "Enabled", Description = "Offer \"Continue with GitHub\"", Type = CliConfigEntryTypes.Boolean, Default = options.Enabled },
+        new() { Key = "enabled", Label = "Enabled", Description = "Offer \"Continue with GitHub\"", Type = QdConfigEntryTypes.Boolean, Default = options.Enabled },
         new()
         {
-            Key = "allowedOrganizations", Label = "Allowed organizations", Type = CliConfigEntryTypes.StringList, Default = IdentitySettings.ToArray(options.AllowedOrganizations),
+            Key = "allowedOrganizations", Label = "Allowed organizations", Type = QdConfigEntryTypes.StringList, Default = IdentitySettings.ToArray(options.AllowedOrganizations),
             Description = "Only members of these GitHub organizations may sign in; empty: anyone with a GitHub account",
         },
     ];
 
     /// <summary>A settings provider (id <c>identity-github</c>, order 73), for the host that did not get the server's.</summary>
-    public static CliStoredConfigProvider CreateSettingsProvider(GitHubIdentityOptions options) => new(new CliStoredConfigProviderOptions
+    public static QdStoredConfigProvider CreateSettingsProvider(GitHubIdentityOptions options) => new(new QdStoredConfigProviderOptions
     {
         Id = SettingsId,
         Title = "Identity: GitHub",
         Description = "Sign in with GitHub",
         Order = 73,
-        Sections = [new CliConfigSectionDefinition { Id = "settings", Title = "GitHub", Settings = SettingDefinitions(options) }],
+        Sections = [new QdConfigSectionDefinition { Id = "settings", Title = "GitHub", Settings = SettingDefinitions(options) }],
     });
 
     private string Text(string key) => Settings.GetValue("settings", key) is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";

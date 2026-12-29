@@ -2,19 +2,19 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Config.EfCore;
+namespace Qodalis.Server.Plugin.Config.EfCore;
 
 /// <summary>
-/// Keeps the config providers' writable settings in a database through EF Core (table <c>QcliConfig</c>, source
+/// Keeps the config providers' writable settings in a database through EF Core (table <c>QdConfig</c>, source
 /// <c>database</c>): one row per provider section holding its values as JSON and its version. A change is written with
 /// the version as a concurrency token, so two servers sharing the database never lose a change and a stale version is
 /// refused. The table is created on first use, by the databases plugin (<c>AddConfigStoreSchema</c>), or by the host's
 /// migrations with <c>modelBuilder.ApplyConfigStorageModel()</c>.
 /// </summary>
-public class EfCoreConfigStore : ICliConfigStore
+public class EfCoreConfigStore : IQdConfigStore
 {
     private const int MaxAttempts = 5;
 
@@ -25,20 +25,20 @@ public class EfCoreConfigStore : ICliConfigStore
     private volatile bool _initialized;
 
     public EfCoreConfigStore(IDbContextFactory<ConfigStorageDbContext> dbFactory,
-        QcliEfStoreRenames<ConfigStorageDbContext>? renames = null, TimeProvider? time = null)
+        QdEfStoreRenames<ConfigStorageDbContext>? renames = null, TimeProvider? time = null)
     {
         _dbFactory = dbFactory;
         _renames = renames?.Renames ?? new Dictionary<string, string>();
         _time = time ?? TimeProvider.System;
     }
 
-    public string Source => CliConfigSources.Database;
+    public string Source => QdConfigSources.Database;
 
     /// <summary>
-    /// <c>SQL Server database qcli, table QcliConfig</c>: the provider, the database's name when known and the table;
+    /// <c>SQL Server database qd, table QdConfig</c>: the provider, the database's name when known and the table;
     /// never the connection string or credentials (a SQLite database by its file name only).
     /// </summary>
-    public CliConfigStoreDescription? Describe()
+    public QdConfigStoreDescription? Describe()
     {
         string? provider = null, database = null, table = null;
         try
@@ -58,10 +58,10 @@ public class EfCoreConfigStore : ICliConfigStore
         var head = provider ?? "Database";
         if (!string.IsNullOrEmpty(database)) head += $" database {database}";
         parts.Add(head);
-        parts.Add($"table {table ?? "QcliConfig"}");
-        return new CliConfigStoreDescription
+        parts.Add($"table {table ?? "QdConfig"}");
+        return new QdConfigStoreDescription
         {
-            Kind = CliConfigStoreKinds.Database,
+            Kind = QdConfigStoreKinds.Database,
             Title = "Database",
             Detail = string.Join(", ", parts),
             Persistent = true,
@@ -117,7 +117,7 @@ public class EfCoreConfigStore : ICliConfigStore
         {
             if (!_initialized)
             {
-                await QcliEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
+                await QdEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
                 _initialized = true;
             }
         }
@@ -133,9 +133,9 @@ public class EfCoreConfigStore : ICliConfigStore
         return db;
     }
 
-    private static CliConfigStoredSection Parse(ConfigSectionEntity? row)
+    private static QdConfigStoredSection Parse(ConfigSectionEntity? row)
     {
-        if (row == null) return CliConfigStoredSection.Empty;
+        if (row == null) return QdConfigStoredSection.Empty;
         JsonNode? json;
         try
         {
@@ -145,10 +145,10 @@ public class EfCoreConfigStore : ICliConfigStore
         {
             json = null;
         }
-        return new CliConfigStoredSection(CliConfigStoredSection.ValuesFromJson(json), row.Version);
+        return new QdConfigStoredSection(QdConfigStoredSection.ValuesFromJson(json), row.Version);
     }
 
-    public async Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default)
+    public async Task<QdConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default)
     {
         await using var db = await CreateDbContextAsync(cancellationToken);
         var row = await db.Sections.AsNoTracking()
@@ -165,7 +165,7 @@ public class EfCoreConfigStore : ICliConfigStore
         return sections.Select(s => byKey.GetValueOrDefault((s.Provider, s.Section))).ToList();
     }
 
-    public async Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
+    public async Task<QdConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
         long? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         for (var attempt = 1; ; attempt++)
@@ -173,9 +173,9 @@ public class EfCoreConfigStore : ICliConfigStore
             await using var db = await CreateDbContextAsync(cancellationToken);
             var row = await db.Sections.FirstOrDefaultAsync(s => s.Provider == provider && s.Section == section, cancellationToken);
             var current = Parse(row);
-            // Throws CliConfigConflictException on a stale expected version
-            var next = CliConfigStoreHelpers.Next(current, changes, expectedVersion);
-            var data = new CliConfigStoredSection(next.Values, next.Version).ValuesToJson().ToJsonString();
+            // Throws QdConfigConflictException on a stale expected version
+            var next = QdConfigStoreHelpers.Next(current, changes, expectedVersion);
+            var data = new QdConfigStoredSection(next.Values, next.Version).ValuesToJson().ToJsonString();
             var now = _time.GetUtcNow().UtcDateTime;
             if (row == null)
             {
@@ -200,7 +200,7 @@ public class EfCoreConfigStore : ICliConfigStore
             catch (DbUpdateConcurrencyException)
             {
                 var latest = await ReadAsync(provider, section, cancellationToken);
-                throw new CliConfigConflictException(latest.Version.ToString(CultureInfo.InvariantCulture));
+                throw new QdConfigConflictException(latest.Version.ToString(CultureInfo.InvariantCulture));
             }
         }
     }

@@ -4,10 +4,10 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.DataExplorer;
-using static Qodalis.Cli.Plugin.DataExplorer.Elasticsearch.ElasticsearchSupport;
+using Qodalis.Server.Abstractions.DataExplorer;
+using static Qodalis.Server.Plugin.DataExplorer.Elasticsearch.ElasticsearchSupport;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Elasticsearch;
+namespace Qodalis.Server.Plugin.DataExplorer.Elasticsearch;
 
 /// <summary>
 /// Data explorer provider for Elasticsearch clusters over the REST API. Queries are <c>VERB /path</c> followed by an optional JSON

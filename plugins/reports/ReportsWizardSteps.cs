@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The steps of the wizards: parameters, datasets (with the visual builder and a preview) and blocks.</summary>
 internal sealed partial class Wizard
@@ -130,14 +130,14 @@ internal sealed partial class Wizard
             }
             case "enum":
             {
-                var values = (p.StaticOptions ?? []).Select(o => new CliPromptOption(o.Label, o.Value)).ToList();
+                var values = (p.StaticOptions ?? []).Select(o => new QdPromptOption(o.Label, o.Value)).ToList();
                 if (values.Count == 0) return JsonValue.Create(F.Get("default"));
                 var choice = await SelectAsync("default", "Default option", values, current is JsonValue v && v.TryGetValue<string>(out var s) ? s : null, required: false, none: "No default");
                 return string.IsNullOrEmpty(choice) ? choice == null ? current : null : JsonValue.Create(choice);
             }
             case "multiEnum":
             {
-                var values = (p.StaticOptions ?? []).Select(o => new CliPromptOption(o.Label, o.Value)).ToList();
+                var values = (p.StaticOptions ?? []).Select(o => new QdPromptOption(o.Label, o.Value)).ToList();
                 var chosen = F.Has("default") ? F.List("default") : Interactive && values.Count > 0 ? await MultiAsync("default", "Default options", values, required: false) : null;
                 return chosen == null ? current : chosen.Count == 0 ? null : new JsonArray(chosen.Select(c => (JsonNode)JsonValue.Create(c)!).ToArray());
             }
@@ -180,9 +180,9 @@ internal sealed partial class Wizard
     {
         await Service.ProvidersAsync(Caller);
         var providers = Service.Providers;
-        var provider = (await SelectAsync("provider", "Provider", providers.Select(p => new CliPromptOption($"{p.Title} ({p.Id})", p.Id)).ToList(), existing?.Source.Provider ?? (providers.Count == 1 ? providers[0].Id : null)))!;
+        var provider = (await SelectAsync("provider", "Provider", providers.Select(p => new QdPromptOption($"{p.Title} ({p.Id})", p.Id)).ToList(), existing?.Source.Provider ?? (providers.Count == 1 ? providers[0].Id : null)))!;
         var sources = await Service.SourcesAsync(provider, Caller, Ct);
-        var source = (await SelectAsync("source", $"Source of {provider}", sources.Select(s => new CliPromptOption(SourceLabel(s), s.Id)).ToList(), existing?.Source.Source))!;
+        var source = (await SelectAsync("source", $"Source of {provider}", sources.Select(s => new QdPromptOption(SourceLabel(s), s.Id)).ToList(), existing?.Source.Source))!;
         var info = sources.FirstOrDefault(s => s.Id == source);
         var taken = def.Datasets.Where(d => d.Id != existing?.Id).Select(d => d.Id).ToList();
         string id;
@@ -247,7 +247,7 @@ internal sealed partial class Wizard
         if (F.Get("query-file") is { } path) return (await ReadFileAsync(path, "query-file")).TrimEnd();
         if (F.Get("query") is { } q) return q;
         var message = $"Query{(info?.Language is { } lang ? $" ({lang})" : "")}: one line, or several lines ended by an empty line";
-        if (!Interactive) throw new CliPromptUnavailableException("Query", "query");
+        if (!Interactive) throw new QdPromptUnavailableException("Query", "query");
         var lines = new List<string>();
         while (true)
         {
@@ -268,16 +268,16 @@ internal sealed partial class Wizard
     {
         var schema = await Service.SourceSchemaAsync(provider, source, Caller, Ct);
         var existingTable = existing == null ? null : string.IsNullOrEmpty(existing.From.Schema) ? existing.From.Table : $"{existing.From.Schema}.{existing.From.Table}";
-        var tableName = (await SelectAsync("table", "Table", schema.Tables.Select(t => new CliPromptOption(Qualified(t), Qualified(t))).ToList(), existingTable))!;
+        var tableName = (await SelectAsync("table", "Table", schema.Tables.Select(t => new QdPromptOption(Qualified(t), Qualified(t))).ToList(), existingTable))!;
         var table = schema.Tables.FirstOrDefault(t => Qualified(t) == tableName) ?? schema.Tables.FirstOrDefault(t => t.Name == tableName)
             ?? throw new ArgumentException($"the table \"{tableName}\" is not in the source {source}");
         var model = new ReportQueryModel { From = new ReportQueryTable { Table = table.Name, Schema = table.Schema }, Joins = existing?.Joins };
 
         // columns: --column name[:function[:alias]] (function: count, countDistinct, sum, avg, min, max or a bucket: hour, day, week, month, quarter, year)
         var flagged = F.Has("column");
-        var picks = await MultiAsync("column", $"Columns of {table.Name}", table.Columns.Select(c => new CliPromptOption(string.IsNullOrEmpty(c.Type) ? c.Name : $"{c.Name} ({c.Type})", c.Name)).ToList(),
+        var picks = await MultiAsync("column", $"Columns of {table.Name}", table.Columns.Select(c => new QdPromptOption(string.IsNullOrEmpty(c.Type) ? c.Name : $"{c.Name} ({c.Type})", c.Name)).ToList(),
             existing?.Columns.Select(c => c.Column).ToList())
-            ?? throw new CliPromptUnavailableException("Columns", "column");
+            ?? throw new QdPromptUnavailableException("Columns", "column");
         if (picks.Count == 0) throw new ArgumentException("pick at least one column");
         foreach (var pick in picks)
         {
@@ -300,9 +300,9 @@ internal sealed partial class Wizard
                     model.Columns.Add(was ?? new ReportQueryColumn { Column = pick });
                     continue;
                 }
-                var options = new List<CliPromptOption> { new("As it is", NoneValue) };
-                options.AddRange(Aggregates.Select(a => new CliPromptOption($"Aggregate: {a}", a)));
-                options.AddRange(ReportsModel.Buckets.Select(b => new CliPromptOption($"Bucket by {b}", b)));
+                var options = new List<QdPromptOption> { new("As it is", NoneValue) };
+                options.AddRange(Aggregates.Select(a => new QdPromptOption($"Aggregate: {a}", a)));
+                options.AddRange(ReportsModel.Buckets.Select(b => new QdPromptOption($"Bucket by {b}", b)));
                 var fn = (await Out.SelectAsync($"What to do with {pick}?", options, was?.Aggregate ?? was?.Bucket ?? NoneValue)) ?? throw new WizardCancelled();
                 model.Columns.Add(new ReportQueryColumn { Column = pick, Aggregate = Aggregates.Contains(fn) ? fn : null, Bucket = ReportsModel.Buckets.Contains(fn) ? fn : null, As = was?.As });
             }
@@ -333,7 +333,7 @@ internal sealed partial class Wizard
             }
         else if (Interactive)
         {
-            var names = model.Columns.Select(c => c.As ?? c.Column).Distinct().Select(c => new CliPromptOption(c, c)).ToList();
+            var names = model.Columns.Select(c => c.As ?? c.Column).Distinct().Select(c => new QdPromptOption(c, c)).ToList();
             var by = await SelectAsync("order", "Sort by", names, existing?.OrderBy?.FirstOrDefault()?.Column, required: false, none: "No sorting");
             if (!string.IsNullOrEmpty(by))
             {
@@ -372,14 +372,14 @@ internal sealed partial class Wizard
 
     private async Task<ReportQueryCondition> ConditionAsync(ReportDefinition def, SourceTable table)
     {
-        var col = (await Out.SelectAsync("Column", table.Columns.Select(c => new CliPromptOption(c.Name, c.Name)).ToList())) ?? throw new WizardCancelled();
+        var col = (await Out.SelectAsync("Column", table.Columns.Select(c => new QdPromptOption(c.Name, c.Name)).ToList())) ?? throw new WizardCancelled();
         var op = (await Out.SelectAsync("Operator", Options(ReportsModel.QueryOps), "=")) ?? throw new WizardCancelled();
         var cond = new ReportQueryCondition { Column = col, Op = op };
         if (op is "isNull" or "isNotNull") return cond;
         var parameters = def.Parameters.Where(p => op != "inRange" || p.Type == "dateRange").ToList();
-        var options = new List<CliPromptOption>();
-        if (op != "inRange") options.Add(new CliPromptOption("A value I type", NewValue));
-        options.AddRange(parameters.Select(p => new CliPromptOption($"The report parameter {p.Key} ({p.Label})", p.Key)));
+        var options = new List<QdPromptOption>();
+        if (op != "inRange") options.Add(new QdPromptOption("A value I type", NewValue));
+        options.AddRange(parameters.Select(p => new QdPromptOption($"The report parameter {p.Key} ({p.Label})", p.Key)));
         if (options.Count == 0) throw new ArgumentException("inRange needs a dateRange parameter: add one first");
         var source = (await Out.SelectAsync("Value", options, options[0].Value)) ?? throw new WizardCancelled();
         if (source != NewValue) cond.Value = Element(new JsonObject { ["param"] = source });
@@ -504,7 +504,7 @@ internal sealed partial class Wizard
         return kept;
     }
 
-    private static readonly List<CliPromptOption> WidthOptions =
+    private static readonly List<QdPromptOption> WidthOptions =
     [
         new("Full width (12 of 12)", "12"), new("Two thirds (8)", "8"), new("Half (6)", "6"), new("A third (4)", "4"), new("A quarter (3)", "3"),
     ];
@@ -518,7 +518,7 @@ internal sealed partial class Wizard
         block.Type = type;
         if (!onlyLayout)
         {
-            var dataset = type == "text" ? null : await SelectAsync("on", "Dataset", def.Datasets.Select(d => new CliPromptOption(d.Id, d.Id)).ToList(), existing?.Dataset ?? (def.Datasets.Count == 1 ? def.Datasets[0].Id : null));
+            var dataset = type == "text" ? null : await SelectAsync("on", "Dataset", def.Datasets.Select(d => new QdPromptOption(d.Id, d.Id)).ToList(), existing?.Dataset ?? (def.Datasets.Count == 1 ? def.Datasets[0].Id : null));
             block.Dataset = dataset;
             var wanted = Unique(Slug(type + (dataset != null ? "-" + dataset : "")), taken);
             block.Id = existing?.Id ?? (givenId != "" ? givenId : Interactive ? (await With(Flags.Of()).TextAsync("block", "Block id", wanted, required: true))! : wanted);
@@ -530,9 +530,9 @@ internal sealed partial class Wizard
             {
                 case "table":
                     {
-                        var shown = await MultiAsync("columns", "Columns to show (none: all)", columns.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Columns, required: false);
+                        var shown = await MultiAsync("columns", "Columns to show (none: all)", columns.Select(c => new QdPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Columns, required: false);
                         block.Columns = shown is { Count: > 0 } ? shown : null;
-                        var by = await SelectAsync("sort", "Sort by", columns.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Sort?.Column, required: false, none: "As the data comes");
+                        var by = await SelectAsync("sort", "Sort by", columns.Select(c => new QdPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Sort?.Column, required: false, none: "As the data comes");
                         if (!string.IsNullOrEmpty(by))
                         {
                             var parts = by.Split(':');
@@ -549,7 +549,7 @@ internal sealed partial class Wizard
                     }
                 case "stat":
                     {
-                        block.Value = await SelectAsync("value", "Column", numeric.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Value);
+                        block.Value = await SelectAsync("value", "Column", numeric.Select(c => new QdPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Value);
                         block.Aggregate = await SelectAsync("aggregate", "How to combine the rows", Options(StatAggregates), existing?.Aggregate ?? "sum");
                         block.Label = await TextAsync("label", "Label", existing?.Label ?? Titleize(block.Value ?? ""));
                         var format = await SelectAsync("format", "Format", Options(ReportsModel.ColumnFormats), existing?.Format, required: false, none: "As it is");
@@ -561,11 +561,11 @@ internal sealed partial class Wizard
                     {
                         var chart = existing?.Chart ?? new ReportChart();
                         var kind = (await SelectAsync("kind", "Chart kind", Options(ChartKinds), existing?.Chart?.Kind ?? "line"))!;
-                        var all = columns.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList();
+                        var all = columns.Select(c => new QdPromptOption(c.Label ?? c.Key, c.Key)).ToList();
                         var x = (await SelectAsync("x", "X axis (a date or a category)", all, chart.X is { Length: > 0 } cx ? cx : columns.FirstOrDefault(c => c.Type is "date" or "datetime")?.Key))!;
                         var series = new List<ReportChartSeries>();
-                        var picks = await MultiAsync("y", "Series (numbers to plot; col or col:aggregate)", numeric.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Chart?.Series.Select(s => s.Column).ToList())
-                            ?? throw new CliPromptUnavailableException("Series", "y");
+                        var picks = await MultiAsync("y", "Series (numbers to plot; col or col:aggregate)", numeric.Select(c => new QdPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Chart?.Series.Select(s => s.Column).ToList())
+                            ?? throw new QdPromptUnavailableException("Series", "y");
                         if (picks.Count == 0) throw new ArgumentException("pick at least one series");
                         foreach (var pick in picks)
                         {
@@ -609,7 +609,7 @@ internal sealed partial class Wizard
     private async Task<string> MarkdownAsync(string? current)
     {
         if (F.Get("markdown") is { } m) return m;
-        if (!Interactive) throw new CliPromptUnavailableException("Text (markdown)", "markdown");
+        if (!Interactive) throw new QdPromptUnavailableException("Text (markdown)", "markdown");
         var lines = new List<string>();
         while (true)
         {

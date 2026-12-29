@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Commands that create and edit reports: the base reads the flags and wraps the wizard.</summary>
 internal abstract class ReportsAuthoringProcessor : ReportsProcessor
@@ -78,7 +78,7 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
     /// <summary>The positional words after the command (<c>&lt;id&gt; &lt;item&gt;</c>), or a usage error when fewer than <paramref name="count"/>.</summary>
     protected static List<string> Words(CliProcessCommand command, int count, string usage)
     {
-        var words = CliValueHelpers.GetPositionals(command).ToList();
+        var words = QdValueHelpers.GetPositionals(command).ToList();
         if (words.Count < count) throw ReportException.Of("invalid_parameter", usage);
         return words;
     }
@@ -103,7 +103,7 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
     protected static void Saved(ICliOutput output, string verb, ReportDefinition saved)
     {
         output.Success($"{verb} the report {saved.Id} (version {saved.Version}).");
-        output.Actions([new CliAction { Label = "Run it", Command = $"reports run {saved.Id}" }]);
+        output.Actions([new QdAction { Label = "Run it", Command = $"reports run {saved.Id}" }]);
     }
 }
 
@@ -277,7 +277,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
         Documentation = "A menu in the web terminal (every change opens the same steps as reports create); the changes are saved together when you choose Save. It needs a terminal that can answer prompts: in scripts use reports set, params, datasets and blocks.";
     }
 
-    private static readonly List<CliPromptOption> Menu =
+    private static readonly List<QdPromptOption> Menu =
     [
         new("Details: title, category, description, permission", "details"), new("Parameters", "parameters"), new("Datasets", "datasets"), new("Blocks", "blocks"),
         new("Layout: width and order of the blocks", "layout"), new("Save the changes", "save"), new("Discard the changes", "discard"),
@@ -387,7 +387,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
                 if (action == "width") which.Width = int.Parse((await w.Out.SelectAsync("Width on the 12 column grid", [new("Full width (12)", "12"), new("Two thirds (8)", "8"), new("Half (6)", "6"), new("A third (4)", "4"), new("A quarter (3)", "3")], which.Width?.ToString() ?? "12")) ?? throw new WizardCancelled());
                 else if (action == "move")
                 {
-                    var to = int.Parse((await w.Out.SelectAsync("Move it to position", Enumerable.Range(1, def.Blocks.Count).Select(n => new CliPromptOption(n.ToString(), n.ToString())).ToList(), (def.Blocks.IndexOf(which) + 1).ToString())) ?? throw new WizardCancelled());
+                    var to = int.Parse((await w.Out.SelectAsync("Move it to position", Enumerable.Range(1, def.Blocks.Count).Select(n => new QdPromptOption(n.ToString(), n.ToString())).ToList(), (def.Blocks.IndexOf(which) + 1).ToString())) ?? throw new WizardCancelled());
                     def.Blocks.Remove(which);
                     def.Blocks.Insert(to - 1, which);
                 }
@@ -397,11 +397,11 @@ internal sealed class EditReport : ReportsAuthoringProcessor
         return false;
     }
 
-    private static async Task<string?> Pick(Wizard w, string message, List<CliPromptOption> options) =>
+    private static async Task<string?> Pick(Wizard w, string message, List<QdPromptOption> options) =>
         await w.Out.SelectAsync(message, [.. options, new("Back", "back")], "back") is { } a and not "back" ? a : null;
 
     private static async Task<string> PickItem(Wizard w, string message, IEnumerable<string> items) =>
-        await w.Out.SelectAsync(message, items.Select(i => new CliPromptOption(i, i)).ToList()) ?? throw new WizardCancelled();
+        await w.Out.SelectAsync(message, items.Select(i => new QdPromptOption(i, i)).ToList()) ?? throw new WizardCancelled();
 }
 
 internal sealed class SetReport : ReportsAuthoringProcessor

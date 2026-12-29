@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>A job read from YAML: its definition in canonical form, the line of its document and the warnings of its validation (errors make the document unreadable).</summary>
 public sealed record JobYamlDocument(string Name, JsonObject Definition, int Line, IReadOnlyList<JobIssue> Issues);

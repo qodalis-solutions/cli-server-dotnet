@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Formatters;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Answers a <see cref="ReportException"/> as <c>{ error, code, ...extra }</c> with its status.</summary>
 internal sealed class ReportsErrorsAttribute : ExceptionFilterAttribute
@@ -37,7 +37,7 @@ internal sealed class ReportsJsonAttribute : ResultFilterAttribute
 
 internal static class ReportsHttp
 {
-    public static ReportsCaller CallerOf(HttpContext http) => ReportsCaller.Of(http.GetCliPrincipal(), http.Connection.RemoteIpAddress?.ToString());
+    public static ReportsCaller CallerOf(HttpContext http) => ReportsCaller.Of(http.GetQdPrincipal(), http.Connection.RemoteIpAddress?.ToString());
 
     public static FileContentResult Send(ExportedFile file, HttpResponse response)
     {
@@ -74,14 +74,14 @@ internal static class ReportsHttp
     }
 }
 
-/// <summary>The reports admin API (<c>/api/v1/qcli/reports</c>): reports, runs, exports, links, schedules and favorites (contract section 11).</summary>
+/// <summary>The reports admin API (<c>/api/v1/qd/reports</c>): reports, runs, exports, links, schedules and favorites (contract section 11).</summary>
 [ApiController]
 [Route(Prefix)]
 [ReportsErrors]
 [ReportsJson]
 public sealed class ReportsController(ReportsService service) : ControllerBase
 {
-    public const string Prefix = "/api/v1/qcli/reports";
+    public const string Prefix = "/api/v1/qd/reports";
 
     private ReportsCaller Caller => ReportsHttp.CallerOf(HttpContext);
 
@@ -231,7 +231,7 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
     public IActionResult NotFoundFallback() => StatusCode(404, new { error = "not found", code = "not_found" });
 }
 
-/// <summary><c>GET /api/qcli/reports/files/{token}</c>: a stored file by its signed link, without sign-in.</summary>
+/// <summary><c>GET /api/qd/reports/files/{token}</c>: a stored file by its signed link, without sign-in.</summary>
 [ApiController]
 [Route(ReportsService.FilesPrefix)]
 [ReportsErrors]

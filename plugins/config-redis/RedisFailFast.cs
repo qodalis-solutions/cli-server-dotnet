@@ -1,6 +1,6 @@
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.Config.Redis;
+namespace Qodalis.Server.Plugin.Config.Redis;
 
 /// <summary>Thrown at once, without reaching Redis, while the store is inside the window that follows a command that was not answered (contract 40).</summary>
 public sealed class RedisConfigUnavailableException(string message) : Exception(message);

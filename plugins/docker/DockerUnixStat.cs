@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>What the compose checks need from <c>stat(2)</c> and .NET does not expose: the device and inode (is the file I opened the file I checked?), the type and the owner.</summary>
 /// <remarks>

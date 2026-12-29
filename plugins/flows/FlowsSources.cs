@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Definitions;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Definitions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>A source row of <c>GET /sources</c>: the state of one definition source.</summary>
 public sealed record FlowSourceRow(
@@ -108,8 +108,8 @@ public sealed class FlowSourcesOptions
 {
     public required FlowsService Service { get; init; }
     public required IFlowsStore Store { get; init; }
-    public ICliEventBus? EventBus { get; init; }
-    public Func<ICliNotifications?>? Notifications { get; init; }
+    public IQdEventBus? EventBus { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
     public ILogger? Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
 
@@ -140,7 +140,7 @@ public sealed class FlowSources : IFlowSourcesPort, IAsyncDisposable, IDisposabl
 
     private readonly FlowSourcesOptions _options;
     private readonly FlowsService _service;
-    private readonly ICliEventBus? _bus;
+    private readonly IQdEventBus? _bus;
     private readonly DefinitionSourceSync<FlowSourceItem, SourceFlow> _sync;
     private readonly List<FlowSourceItem> _codeItems = [];
     private readonly object _lock = new();
@@ -383,10 +383,10 @@ public sealed class FlowSources : IFlowSourcesPort, IAsyncDisposable, IDisposabl
     public string? TitleOf(string source) => _sync.GetState(source)?.Title;
 
     /// <summary>"Needs attention": the sources that failed their last load.</summary>
-    public IReadOnlyList<CliAttentionItem> Attention() =>
-        [.. _sync.Errors().Select(e => new CliAttentionItem
+    public IReadOnlyList<QdAttentionItem> Attention() =>
+        [.. _sync.Errors().Select(e => new QdAttentionItem
         {
-            Id = $"{AttentionKind}:{e.Source}", Level = CliAttentionLevels.Error, Title = $"Flow source \"{e.Title}\" failed to load", Detail = e.Message, Time = e.At, Source = AttentionKind,
+            Id = $"{AttentionKind}:{e.Source}", Level = QdAttentionLevels.Error, Title = $"Flow source \"{e.Title}\" failed to load", Detail = e.Message, Time = e.At, Source = AttentionKind,
         })];
 
     /// <summary>Reloads a source now: 404 unknown, 409 <c>not_reloadable</c> for code, 422 <c>source_error</c> when the load fails (the previous flows stay).</summary>
@@ -428,9 +428,9 @@ public sealed class FlowSources : IFlowSourcesPort, IAsyncDisposable, IDisposabl
         var title = _sync.GetState(source)?.Title ?? source;
         try
         {
-            _options.Notifications?.Invoke()?.Notify(new CliNotificationInput
+            _options.Notifications?.Invoke()?.Notify(new QdNotificationInput
             {
-                Key = $"{NotificationPrefix}{source}", Kind = AttentionKind, Severity = CliNotificationSeverities.Error, Title = Cut($"Flow source \"{title}\" failed to load", 200),
+                Key = $"{NotificationPrefix}{source}", Kind = AttentionKind, Severity = QdNotificationSeverities.Error, Title = Cut($"Flow source \"{title}\" failed to load", 200),
                 Message = Cut(message, 2000), RequiredPermission = FlowsPermissions.Admin, Data = new JsonObject { ["source"] = source },
             });
         }
@@ -444,7 +444,7 @@ public sealed class FlowSources : IFlowSourcesPort, IAsyncDisposable, IDisposabl
             try
             {
                 await _bus.PublishAsync(SourceErrorEvent, new Dictionary<string, object?> { ["source"] = source, ["message"] = message, ["startup"] = startup },
-                    CliEventAudience.WithPermission(FlowsPermissions.Admin));
+                    QdEventAudience.WithPermission(FlowsPermissions.Admin));
             }
             catch (Exception ex)
             {
@@ -612,7 +612,7 @@ public sealed class FlowSources : IFlowSourcesPort, IAsyncDisposable, IDisposabl
 }
 
 /// <summary>Starts the definition sources when the host starts (a source with <c>FailOnError</c> that fails stops it), follows <c>server:plugins-changed</c> and disposes them on stop.</summary>
-internal sealed class FlowSourcesHost(FlowSources sources, ICliEventBus bus, ILogger? logger = null) : IHostedService
+internal sealed class FlowSourcesHost(FlowSources sources, IQdEventBus bus, ILogger? logger = null) : IHostedService
 {
     private IDisposable? _subscription;
     private readonly ConcurrentDictionary<Task, byte> _collecting = new();
@@ -636,7 +636,7 @@ internal sealed class FlowSourcesHost(FlowSources sources, ICliEventBus bus, ILo
             _collecting[task] = 0;
             task.ContinueWith(t => _collecting.TryRemove(t, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return Task.CompletedTask;
-        }, new CliEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
+        }, new QdEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

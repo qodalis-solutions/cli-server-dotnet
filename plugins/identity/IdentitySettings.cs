@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Config;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>The live settings of the identity plugin (config provider <c>identity</c>, section <c>settings</c>).</summary>
 public sealed class IdentitySettings
@@ -25,35 +25,35 @@ public sealed class IdentitySettings
     public bool PasswordSignIn { get; init; } = true;
 
     /// <summary>The settings definitions; the options given in code are the defaults.</summary>
-    public static List<CliConfigSettingDefinition> Definitions(IdentityOptions defaults) =>
+    public static List<QdConfigSettingDefinition> Definitions(IdentityOptions defaults) =>
     [
-        new() { Key = "signUp", Label = "Sign-up", Description = "A person who signs in with a provider and has no account gets one", Type = CliConfigEntryTypes.Boolean, Default = defaults.SignUp },
-        new() { Key = "signUpGroups", Choices = new CliConfigChoicesDeclaration { Provider = "groups" }, Label = "Sign-up groups", Description = "The groups of an account created by a sign-up (each must exist)", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.SignUpGroups) },
+        new() { Key = "signUp", Label = "Sign-up", Description = "A person who signs in with a provider and has no account gets one", Type = QdConfigEntryTypes.Boolean, Default = defaults.SignUp },
+        new() { Key = "signUpGroups", Choices = new QdConfigChoicesDeclaration { Provider = "groups" }, Label = "Sign-up groups", Description = "The groups of an account created by a sign-up (each must exist)", Type = QdConfigEntryTypes.StringList, Default = ToArray(defaults.SignUpGroups) },
         new()
         {
-            Key = "linkByEmail", Label = "Link by email", Type = CliConfigEntryTypes.Boolean, Default = defaults.LinkByEmail,
+            Key = "linkByEmail", Label = "Link by email", Type = QdConfigEntryTypes.Boolean, Default = defaults.LinkByEmail,
             Description = "Sign in as the one user whose email equals the provider's verified email. Off by default: whoever controls that email at the provider gets the account",
         },
-        new() { Key = "allowedEmailDomains", Placeholder = "example.com", Label = "Allowed email domains", Description = "Sign-up only for these email domains (example.com); empty: any", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.AllowedEmailDomains) },
+        new() { Key = "allowedEmailDomains", Placeholder = "example.com", Label = "Allowed email domains", Description = "Sign-up only for these email domains (example.com); empty: any", Type = QdConfigEntryTypes.StringList, Default = ToArray(defaults.AllowedEmailDomains) },
         new()
         {
-            Key = "passwordSignIn", Label = "Password sign-in", Type = CliConfigEntryTypes.Boolean, Default = defaults.PasswordSignIn,
+            Key = "passwordSignIn", Label = "Password sign-in", Type = QdConfigEntryTypes.Boolean, Default = defaults.PasswordSignIn,
             Description = "The password form works. Off: only members of admin can use it, so a broken provider never locks the operator out",
         },
     ];
 
     /// <summary>The settings provider (id <c>identity</c>, order 72).</summary>
-    public static CliStoredConfigProvider CreateProvider(IdentityOptions defaults) => new(new CliStoredConfigProviderOptions
+    public static QdStoredConfigProvider CreateProvider(IdentityOptions defaults) => new(new QdStoredConfigProviderOptions
     {
         Id = ProviderId,
         Title = "Identity",
         Description = "Sign-in with external providers: sign-up, linking and the password form",
         Order = 72,
-        Sections = [new CliConfigSectionDefinition { Id = "settings", Title = "Sign-in providers", Settings = Definitions(defaults) }],
+        Sections = [new QdConfigSectionDefinition { Id = "settings", Title = "Sign-in providers", Settings = Definitions(defaults) }],
     });
 
     /// <summary>The effective settings of a provider: the stored value, else the default.</summary>
-    public static IdentitySettings Read(CliStoredConfigProvider provider)
+    public static IdentitySettings Read(QdStoredConfigProvider provider)
     {
         bool Flag(string key, bool fallback) => provider.GetValue("settings", key) is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
         return new IdentitySettings

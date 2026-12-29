@@ -2,11 +2,11 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Resolves a host name to its addresses (DI: a host registers its own; the default asks DNS).</summary>
 internal interface IReportsHostResolver
@@ -167,7 +167,7 @@ internal abstract class ScheduleProcessor : ReportsAuthoringProcessor
     /// <summary><c>&lt;schedule-id&gt;</c>, or <c>&lt;report-id&gt; &lt;schedule-id&gt;</c>.</summary>
     protected async Task<(string ReportId, string ScheduleId)> ResolveAsync(CliProcessCommand command, string usage, CancellationToken ct)
     {
-        var words = CliValueHelpers.GetPositionals(command);
+        var words = QdValueHelpers.GetPositionals(command);
         if (words.Count == 0) throw new ArgumentException(usage);
         if (words.Count > 1) return (words[0], words[1]);
         var schedule = await Services.GetRequiredService<IReportsStore>().GetScheduleAsync(words[0], ct) ?? throw ReportException.Of("not_found", $"the schedule \"{words[0]}\" does not exist");
@@ -203,7 +203,7 @@ internal sealed class ScheduleAdd : ScheduleProcessor
             var preset = await w.SelectAsync("cron", "When should it run?", Wizard.CronOptions());
             cron = preset == Wizard.NewValue ? await w.TextAsync("cron", "Cron expression (minute hour day month weekday)", required: true, placeholder: "0 8 * * *") : preset;
         }
-        body["cron"] = cron ?? throw new CliPromptUnavailableException("When should it run? (a cron expression)", "cron");
+        body["cron"] = cron ?? throw new QdPromptUnavailableException("When should it run? (a cron expression)", "cron");
         body["timeZone"] = await w.SelectAsync("tz", "Time zone", Wizard.TimeZoneOptions(), "UTC");
 
         var (parameters, _) = RunArgs(command);
@@ -211,7 +211,7 @@ internal sealed class ScheduleAdd : ScheduleProcessor
         if (parameters.Count == 0 && w.Interactive) await AskParamsAsync(w, def, values);
         if (values.Count > 0) body["params"] = values;
 
-        var exporters = Service.Exporters.Select(e => new CliPromptOption($"{e.Title} ({e.Format})", e.Format)).ToList();
+        var exporters = Service.Exporters.Select(e => new QdPromptOption($"{e.Title} ({e.Format})", e.Format)).ToList();
         var formats = await w.MultiAsync("format", "Formats of the files", exporters, exporters.Any(e => e.Value == "html") ? ["html"] : null, required: false);
         if (formats is { Count: > 0 }) body["formats"] = new JsonArray(formats.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray());
 
@@ -231,7 +231,7 @@ internal sealed class ScheduleAdd : ScheduleProcessor
 
         var s = await Service.CreateScheduleAsync(id, body, caller, ct);
         output.Success($"Scheduled \"{s.Name}\" ({s.Id}): {s.Cron} in {s.TimeZone}, {string.Join(", ", s.Formats)}.");
-        output.Actions([new CliAction { Label = "Run it now", Command = $"reports schedules run {s.Id}" }, new CliAction { Label = "List the schedules", Command = $"reports schedules {id}" }]);
+        output.Actions([new QdAction { Label = "Run it now", Command = $"reports schedules run {s.Id}" }, new QdAction { Label = "List the schedules", Command = $"reports schedules {id}" }]);
         return 0;
     }
 
@@ -257,13 +257,13 @@ internal sealed class ScheduleAdd : ScheduleProcessor
                 }
                 case "enum" when p.StaticOptions is { Count: > 0 } options:
                 {
-                    var v = await w.Out.SelectAsync($"{label}", [new("The report's default", Wizard.NoneValue), .. options.Select(o => new CliPromptOption(o.Label, o.Value))], Wizard.NoneValue) ?? throw new WizardCancelled();
+                    var v = await w.Out.SelectAsync($"{label}", [new("The report's default", Wizard.NoneValue), .. options.Select(o => new QdPromptOption(o.Label, o.Value))], Wizard.NoneValue) ?? throw new WizardCancelled();
                     if (v != Wizard.NoneValue) values[p.Key] = v;
                     break;
                 }
                 case "multiEnum" when p.StaticOptions is { Count: > 0 } options:
                 {
-                    var v = await w.Out.MultiSelectAsync($"{label} (none: the report's default)", options.Select(o => new CliPromptOption(o.Label, o.Value)).ToList()) ?? throw new WizardCancelled();
+                    var v = await w.Out.MultiSelectAsync($"{label} (none: the report's default)", options.Select(o => new QdPromptOption(o.Label, o.Value)).ToList()) ?? throw new WizardCancelled();
                     if (v.Length > 0) values[p.Key] = string.Join(',', v);
                     break;
                 }

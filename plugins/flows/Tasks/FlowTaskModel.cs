@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Parameters;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Parameters;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The statuses of a task.</summary>
 public static class FlowTaskStatuses

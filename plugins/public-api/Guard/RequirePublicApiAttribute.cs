@@ -2,12 +2,12 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Http;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Http;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// Guards a host MVC controller or action as a public API route: a <c>host</c> token, the permission and the caller's
@@ -16,7 +16,7 @@ namespace Qodalis.Cli.Plugin.PublicApi;
 /// On a controller and on its action both apply: every permission is checked and the request is counted once.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
-public sealed class RequirePublicApiAttribute : Attribute, IAsyncAuthorizationFilter, IAsyncResourceFilter, IQcliAuthorizeMetadata
+public sealed class RequirePublicApiAttribute : Attribute, IAsyncAuthorizationFilter, IAsyncResourceFilter, IQdAuthorizeMetadata
 {
     public RequirePublicApiAttribute() { }
 
@@ -36,13 +36,13 @@ public sealed class RequirePublicApiAttribute : Attribute, IAsyncAuthorizationFi
     /// </summary>
     public int CacheSeconds { get; set; }
 
-    /// <summary>Tags of the cached answers, to drop them with <c>ICliCache.Namespace("public-api").DeleteByTagAsync</c> or <c>InvalidateOn</c>.</summary>
+    /// <summary>Tags of the cached answers, to drop them with <c>IQdCache.Namespace("public-api").DeleteByTagAsync</c> or <c>InvalidateOn</c>.</summary>
     public string[] CacheTags { get; set; } = [];
 
     /// <summary>True: every token with this permission shares one entry per URL (an answer that does not depend on the caller). Default false: one entry per token.</summary>
     public bool CacheShared { get; set; }
 
-    private CliResponseCacheFilter? _cache;
+    private QdResponseCacheFilter? _cache;
 
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
@@ -51,13 +51,13 @@ public sealed class RequirePublicApiAttribute : Attribute, IAsyncAuthorizationFi
             await next();
             return;
         }
-        var filter = _cache ??= new CliResponseCacheFilter(context.HttpContext.RequestServices.GetRequiredService<ICliCache>().Namespace("public-api"), new CliResponseCacheOptions
+        var filter = _cache ??= new QdResponseCacheFilter(context.HttpContext.RequestServices.GetRequiredService<IQdCache>().Namespace("public-api"), new QdResponseCacheOptions
         {
             Ttl = CacheSeconds,
             Tags = CacheTags,
             AfterGuard = true,
-            Bypass = http => http.GetQcliCaller()?.TokenId is null,
-            Scope = CacheShared ? null : http => $"token:{http.GetQcliCaller()?.TokenId}",
+            Bypass = http => http.GetQdCaller()?.TokenId is null,
+            Scope = CacheShared ? null : http => $"token:{http.GetQdCaller()?.TokenId}",
         });
         await filter.OnResourceExecutionAsync(context, next);
     }

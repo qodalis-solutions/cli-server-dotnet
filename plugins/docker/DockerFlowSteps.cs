@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
 /// The flow step <c>docker.container</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the docker plugin does not reference flows): starts, stops
@@ -29,9 +29,9 @@ public sealed class DockerFlowSteps(Func<DockerService> service) : IFlowStepProv
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["container"] = new JsonObject { ["type"] = "string", ["title"] = "Container", ["description"] = "Its name or id", ["format"] = "docker-container", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("docker.containers", allowCustom: true, paramsFrom: new Dictionary<string, string> { ["host"] = "host" }) },
+                ["container"] = new JsonObject { ["type"] = "string", ["title"] = "Container", ["description"] = "Its name or id", ["format"] = "docker-container", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("docker.containers", allowCustom: true, paramsFrom: new Dictionary<string, string> { ["host"] = "host" }) },
                 ["action"] = new JsonObject { ["type"] = "string", ["title"] = "Action", ["enum"] = new JsonArray([.. Actions.Select(a => (JsonNode?)JsonValue.Create(a))]), ["default"] = "restart" },
-                ["host"] = new JsonObject { ["type"] = "string", ["title"] = "Docker host", ["description"] = "A host of the plugin (default: the local one)", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("docker.hosts") },
+                ["host"] = new JsonObject { ["type"] = "string", ["title"] = "Docker host", ["description"] = "A host of the plugin (default: the local one)", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("docker.hosts") },
             },
             ["required"] = new JsonArray("container", "action"),
         },

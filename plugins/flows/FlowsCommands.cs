@@ -2,14 +2,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Flows.Yaml;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Flows.Yaml;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The <c>flows</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>validate</c>, <c>publish</c>, <c>enable</c>, <c>disable</c>,
@@ -33,7 +33,7 @@ public sealed class FlowsCommands : FlowsProcessor
         ];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new FlowsList(Services).HandleOutputAsync(command, output, ct);
 }
 
@@ -42,8 +42,8 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
 {
     protected static readonly Dictionary<string, string> RunTones = new()
     {
-        ["queued"] = CliTones.Info, ["running"] = CliTones.Info, ["waiting"] = CliTones.Warning, ["completed"] = CliTones.Success, ["failed"] = CliTones.Error,
-        ["timed_out"] = CliTones.Error, ["cancelled"] = CliTones.Muted, ["skipped"] = CliTones.Muted,
+        ["queued"] = QdTones.Info, ["running"] = QdTones.Info, ["waiting"] = QdTones.Warning, ["completed"] = QdTones.Success, ["failed"] = QdTones.Error,
+        ["timed_out"] = QdTones.Error, ["cancelled"] = QdTones.Muted, ["skipped"] = QdTones.Muted,
     };
 
     protected FlowsProcessor(IServiceProvider services, string command, string description)
@@ -60,14 +60,14 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
     public override string Command { get; set; }
     public override string Description { get; set; }
 
-    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct);
+    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct);
 
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
         try
         {
             // The signed-in user, the ambient caller of a plugin's command run, or (a server without sign-in) the system
-            var caller = Services.GetService<IHttpContextAccessor>().GetCliPrincipal() ?? FlowsService.SystemCaller;
+            var caller = Services.GetService<IHttpContextAccessor>().GetQdPrincipal() ?? FlowsService.SystemCaller;
             return await RunAsync(command, output, caller, cancellationToken);
         }
         catch (Exception ex) when (ex is FlowsException or ArgumentException or InvalidOperationException or JsonException)
@@ -136,7 +136,7 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
         return $"waiting for {(names.TryGetValue(w.Kind, out var n) ? n : w.Kind)}{(w.NodeId != null ? $" at {w.NodeId}" : "")} since {w.Since}{(w.Until != null ? $", until {w.Until}" : "")}{(!string.IsNullOrEmpty(w.Detail) ? $" ({w.Detail})" : "")}";
     }
 
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
 
     protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String, bool required = false) =>
         new() { Name = name, Description = description, Type = type, Required = required };
@@ -162,7 +162,7 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
         Positionals(command).FirstOrDefault() ?? throw new FlowsException(400, "invalid_input", $"name the flow: {usage}");
 
     /// <summary><c>--skip</c>/<c>--take</c> as the <c>page</c>/<c>size</c> of the lists.</summary>
-    protected static (string Page, string Size) PageQuery(CliPageRequest page)
+    protected static (string Page, string Size) PageQuery(QdPageRequest page)
     {
         var size = Math.Min(Math.Max(page.Take, 1), 100);
         return ((page.Skip / size + 1).ToString(), size.ToString());
@@ -196,14 +196,14 @@ internal sealed class FlowsList : FlowsProcessor
         RequiredPermissions = [FlowsPermissions.Read];
         Parameters =
         [
-            Param("q", "Text in the name or title"), Param("enabled", "Only enabled (true) or disabled (false) flows"), JsonParam(), .. CliPaging.Parameters(),
+            Param("q", "Text in the name or title"), Param("enabled", "Only enabled (true) or disabled (false) flows"), JsonParam(), .. QdPaging.Parameters(),
         ];
         Examples = [new CliCommandExample("flows list --enabled true")];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var (p, s) = PageQuery(page);
         var result = await Service.ListAsync(caller, new FlowQuery { Q = Text(command, "q"), Enabled = Text(command, "enabled"), Page = p, Size = s }, ct);
         if (Flag(command, "json")) return Json(output, result);
@@ -218,8 +218,8 @@ internal sealed class FlowsList : FlowsProcessor
                 f.Name, f.Title, f.Enabled ? "enabled" : "disabled", f.PublishedVersion == null ? "" : $"v{f.PublishedVersion}{(f.HasDraftChanges ? "*" : "")}", f.Trigger.Type,
                 f.LastRun?.Status ?? "", f.LastRun?.StartedAt ?? "",
             }).ToList(),
-            [Col.Code("Name"), Col.Text("Title"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Version"), Col.Text("Trigger"), Col.Status("Last run", RunTones), Col.DateTime("Last started")],
-            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows show {((object?[])row)[0]}" });
+            [Col.Code("Name"), Col.Text("Title"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Text("Version"), Col.Text("Trigger"), Col.Status("Last run", RunTones), Col.DateTime("Last started")],
+            new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -233,7 +233,7 @@ internal sealed class FlowsShow : FlowsProcessor
         Parameters = [Param("yaml", "Print the flow as YAML", CommandParameterType.Boolean), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         if (Flag(command, "yaml"))
         {
@@ -278,7 +278,7 @@ internal sealed class FlowsValidate : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var result = await Service.ValidateAsync(caller, NameOf(command, "flows validate <name>"), null, ct);
         if (Flag(command, "json")) Json(output, result);
@@ -287,7 +287,7 @@ internal sealed class FlowsValidate : FlowsProcessor
         {
             output.Table(
                 result.Issues.Select(i => new object?[] { i.Severity, i.Code, i.Field ?? "", i.Message }).ToList(),
-                [Col.Status("Severity", new() { ["error"] = CliTones.Error, ["warning"] = CliTones.Warning }), Col.Code("Code"), Col.Text("Field"), Col.Text("Message")]);
+                [Col.Status("Severity", new() { ["error"] = QdTones.Error, ["warning"] = QdTones.Warning }), Col.Code("Code"), Col.Text("Field"), Col.Text("Message")]);
             if (result.Valid) output.Success("The draft is valid (warnings only).");
         }
         return result.Valid ? 0 : 1;
@@ -303,7 +303,7 @@ internal sealed class FlowsPublish : FlowsProcessor
         Parameters = [Param("note", "A note kept with the version"), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "flows publish <name>");
         var published = await Service.PublishWithIssuesAsync(caller, name, Text(command, "note") is { } note ? JsonValue.Create(note) : null, ct);
@@ -326,7 +326,7 @@ internal sealed class FlowsEnable : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, $"flows {Command} <name>");
         var flow = await Service.SetEnabledAsync(caller, name, _enable, ct);
@@ -345,7 +345,7 @@ internal sealed class FlowsDuplicate : FlowsProcessor
         Parameters = [Param("as", "The new name", required: true), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "flows duplicate <name> --as <new-name>");
         var flow = await Service.DuplicateAsync(caller, name, new FlowDuplicateRequest { Name = Text(command, "as") is { } copy ? JsonValue.Create(copy) : null }, ct);
@@ -364,7 +364,7 @@ internal sealed class FlowsDelete : FlowsProcessor
         Parameters = [YesParam(), Param("force", "Delete even when runs are active (they are cancelled)", CommandParameterType.Boolean)];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "flows delete <name> --yes [--force]");
         if (!Flag(command, "yes")) throw new ArgumentException($"this deletes {name} and its runs: add --yes to confirm");
@@ -391,7 +391,7 @@ internal sealed class FlowsRun : FlowsProcessor
         Examples = [new CliCommandExample("flows run hello --input '{\"name\":\"Ana\"}' --wait")];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "flows run <name> [--input <json>] [--draft] [--wait]");
         JsonNode? input = null;
@@ -440,7 +440,7 @@ internal sealed class FlowsRunShow : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows run show <id>");
         var run = await Service.RunAsync(caller, id, ct);
@@ -463,7 +463,7 @@ internal sealed class FlowsRunTrace : FlowsProcessor
         Parameters = [Param("step", "Only this step"), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows run trace <id> [--step <id>]");
         var only = Text(command, "step");
@@ -494,7 +494,7 @@ internal sealed class FlowsRunDebug : FlowsProcessor
         Parameters = [Param("break", "Replace the breakpoints (repeat or comma separate)"), Param("mock", "Replace the mocks: <step>=<port>[:<json>]"), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var words = Positionals(command);
         if (words.Count < 2) throw new ArgumentException("usage: flows run debug <id> step|continue|stop");
@@ -516,7 +516,7 @@ internal sealed class FlowsSteps : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var catalog = Service.StepCatalog(caller);
         if (Flag(command, "json")) return Task.FromResult(Json(output, catalog));
@@ -537,7 +537,7 @@ internal sealed class FlowsStatsCommand : FlowsProcessor
 
     private static string Ms(long? v) => v is not { } ms ? "-" : ms < 1000 ? $"{ms} ms" : $"{(ms / 1000.0).ToString(ms < 10_000 ? "F2" : "F1", System.Globalization.CultureInfo.InvariantCulture)} s";
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var range = Text(command, "range");
         var stats = await Service.StatsAsync(caller, range == null ? null : [range], ct);
@@ -589,7 +589,7 @@ internal sealed class FlowsCheck : FlowsProcessor
         Examples = [new CliCommandExample("flows check --definition 'name: x\\ntrigger:\\n  type: manual'")];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var yaml = Text(command, "definition");
         var result = await Service.YamlCheckAsync(caller, yaml == null ? null : JsonValue.Create(yaml), null, ct);
@@ -610,7 +610,7 @@ internal sealed class FlowsExport : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var result = await Service.ToYamlAsync(caller, new FlowYamlExportRequest { Ids = new JsonArray(NameOf(command, "flows export <name>")) }, ct);
         if (Flag(command, "json")) return Json(output, result);
@@ -631,7 +631,7 @@ internal sealed class FlowsImport : FlowsProcessor
         ];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         try
         {
@@ -658,7 +658,7 @@ internal sealed class FlowsRuns : FlowsProcessor
         Processors = [new FlowsRunsList(services), new FlowsRunsShow(services), new FlowsRunsAction(services, "cancel"), new FlowsRunsAction(services, "retry"), new FlowsRunsPrune(services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new FlowsRunsList(Services).HandleOutputAsync(command, output, ct);
 }
 
@@ -671,13 +671,13 @@ internal sealed class FlowsRunsList : FlowsProcessor
         [
             Param("flow", "Only runs of this flow"), Param("status", "queued, running, waiting, completed, failed, cancelled, timed_out (a comma separated list)"),
             Param("waiting-for", "Only runs waiting for these kinds: task, event, timer, retry, subflow, debugger, queue, worker"), Param("waiting-over", "Only runs waiting longer than this (30m, 1h, 2d)"),
-            Param("debug", "Only debug runs", CommandParameterType.Boolean), JsonParam(), .. CliPaging.Parameters(),
+            Param("debug", "Only debug runs", CommandParameterType.Boolean), JsonParam(), .. QdPaging.Parameters(),
         ];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var (p, s) = PageQuery(page);
         var result = await Service.RunsAsync(caller, new FlowQuery
         {
@@ -693,7 +693,7 @@ internal sealed class FlowsRunsList : FlowsProcessor
         output.Table(
             result.Items.Select(r => new object?[] { r.Id, r.FlowName + (r.Debug ? " (debug)" : ""), r.Status, r.WaitingFor != null ? WaitingText(r.WaitingFor) : "", r.StartedBy?.UserName ?? "", r.CreatedAt, r.CompletedAt ?? "" }).ToList(),
             [Col.Code("Run"), Col.Text("Flow"), Col.Status("Status", RunTones), Col.Text("Waiting for"), Col.Text("Started by"), Col.DateTime("Created"), Col.DateTime("Completed")],
-            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
+            new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -707,7 +707,7 @@ internal sealed class FlowsRunsShow : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows runs show <id>");
         var run = await Service.RunAsync(caller, id, ct);
@@ -744,7 +744,7 @@ internal sealed class FlowsRunsAction : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException($"name the run: flows runs {Command} <id>");
         if (_cancel) await Service.CancelAsync(caller, id, ct);
@@ -764,7 +764,7 @@ internal sealed class FlowsRunsPrune : FlowsProcessor
         Parameters = [Param("older", "Older than: 30d, 12h, 90m (at least 1m)", required: true), YesParam(), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var older = Text(command, "older");
         var ms = older == null ? null : FlowModel.ParseDuration(older);
@@ -787,14 +787,14 @@ internal sealed class FlowsSourcesCommand : FlowsProcessor
         Processors = [new FlowsSourcesReload(services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var sources = Service.ListSources(caller);
         if (Flag(command, "json")) return Task.FromResult(Json(output, sources));
         output.Table(
             sources.Select(s => new object?[] { s.Id, s.Title, s.Kind, s.Mode, s.Flows, s.LastLoadedAt ?? "", s.Error ?? "" }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Mode"), Col.Number("Flows"), Col.Text("Loaded"), Col.Text("Error")],
-            new CliTableOptions { RowCommand = row => sources.First(s => s.Id == (string)((object?[])row)[0]!) is { Reloadable: true } s ? $"flows sources reload {s.Id}" : "flows sources" });
+            new QdTableOptions { RowCommand = row => sources.First(s => s.Id == (string)((object?[])row)[0]!) is { Reloadable: true } s ? $"flows sources reload {s.Id}" : "flows sources" });
         return Task.FromResult(0);
     }
 }
@@ -808,7 +808,7 @@ internal sealed class FlowsSourcesReload : FlowsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the source: flows sources reload <id>");
         var info = await Service.ReloadSourceAsync(caller, id, ct);

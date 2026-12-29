@@ -7,25 +7,25 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Flows.EfCore;
+namespace Qodalis.Server.Plugin.Flows.EfCore;
 
 /// <summary>Options of the EF Core flows store (<c>AddFlowsEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreFlowsStoreOptions : QcliTableNameOptions
+public sealed class EfCoreFlowsStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the flows tables on first use when they do not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddFlowsEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQcliFlows()</c>). Set it explicitly to change that.
+    /// (<c>AddFlowsEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQdFlows()</c>). Set it explicitly to change that.
     /// </summary>
     public bool? EnsureCreated { get; set; }
 }
 
 /// <summary>
 /// <see cref="IFlowsStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the plugin's <see cref="FlowsDbContext"/>, or a host's
-/// <c>DbContext</c> whose model has the flows entities (<see cref="FlowsModelBuilderExtensions.ApplyQcliFlows"/>). Dates are ISO 8601 UTC text (so a
+/// <c>DbContext</c> whose model has the flows entities (<see cref="FlowsModelBuilderExtensions.ApplyQdFlows"/>). Dates are ISO 8601 UTC text (so a
 /// text comparison is a time comparison and the conditional updates run in the database), documents are JSON text. Reads track nothing; conditional
 /// writes are <c>ExecuteUpdate</c> statements, never read-modify-write on the client.
 /// </summary>
@@ -79,17 +79,17 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
                     // The (Status, CreatedAt) and (Status, FlowId) indexes on tables of an earlier version (creating missing tables leaves existing ones as they are)
-                    await QcliEfStoreSchema.EnsureIndexesAsync(lease.Db, ct);
+                    await QdEfStoreSchema.EnsureIndexesAsync(lease.Db, ct);
                     // The columns a later version added (RunnersJson) to a flows table of an earlier one
                     if (lease.Db.Model.FindEntityType(typeof(FlowEntity))?.GetTableName() is { } flowsTable)
-                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson)], ct);
+                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson)], ct);
                     // PendingJson (signals kept for a step that has not parked yet) on a runs table of an earlier version
                     if (lease.Db.Model.FindEntityType(typeof(FlowRunEntity))?.GetTableName() is { } runsTable)
-                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson), nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail), nameof(FlowRunEntity.WaitDataJson)], ct);
+                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson), nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail), nameof(FlowRunEntity.WaitDataJson)], ct);
                     if (lease.Db.Model.FindEntityType(typeof(FlowRunStepEntity))?.GetTableName() is { } stepsTable)
-                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, stepsTable, [nameof(FlowRunStepEntity.TraceJson)], ct);
+                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, stepsTable, [nameof(FlowRunStepEntity.TraceJson)], ct);
                     _initialized = true;
                 }
             }
@@ -408,7 +408,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             l.Db.Set<FlowEntity>().Add(ToEntity(flow));
             await l.Db.SaveChangesAsync(ct);
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             l.Db.ChangeTracker.Clear();
             if (await l.Db.Set<FlowEntity>().AnyAsync(f => f.Name == flow.Name, ct)) throw new FlowNameTakenException(flow.Name);
@@ -462,7 +462,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 .SetProperty(f => f.UpdatedAt, e.UpdatedAt).SetProperty(f => f.UpdatedBy, e.UpdatedBy)
                 .SetProperty(f => f.DraftRevision, expectedRevision + 1), ct) == 1;
         }
-        catch (Exception ex) when (QcliEfStoreSchema.IsUniqueViolation(ex))
+        catch (Exception ex) when (QdEfStoreSchema.IsUniqueViolation(ex))
         {
             throw new FlowNameTakenException(flow.Name);
         }
@@ -601,7 +601,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             await tx.CommitAsync(ct);
             return true;
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             return false;
         }
@@ -717,7 +717,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             await tx.CommitAsync(ct);
             return true;
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             // One task per run, node and visit: another instance made it first
             l.Db.ChangeTracker.Clear();
@@ -901,7 +901,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             l.Db.Set<FlowActionEntity>().Add(ToEntity(action));
             await l.Db.SaveChangesAsync(ct);
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             l.Db.ChangeTracker.Clear();
             if (await l.Db.Set<FlowActionEntity>().AnyAsync(a => a.Name == action.Name, ct)) throw new FlowNameTakenException(action.Name);
@@ -1022,7 +1022,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             await tx.CommitAsync(ct);
             return true;
         }
-        catch (Exception e) when (run.DedupKey != null && QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (run.DedupKey != null && QdEfStoreSchema.IsUniqueViolation(e))
         {
             // Another instance inserted the same key between the check and the insert
             return false;
@@ -1052,7 +1052,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             await tx.CommitAsync(ct);
             return added.Count;
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             // A race with another instance on a key: one by one, each its own transaction
             var count = 0;
@@ -1412,7 +1412,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return run;
     }
 
-    public async Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    public async Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Server.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
     {
         await using var l = await OpenWriteAsync(ct);
         // Read and guarded in one transaction: a park or another signal that wrote in between fails the guard and the decision is made again on what it wrote
@@ -1439,7 +1439,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             if (FlowSignals.IsWaiting(tok)) return FlowSignalOutcome.NotWaiting;
             // The step made something answerable and has not parked yet: keep the signal for the park (SaveRunAsync hands it over)
             var kept = Read<JsonArray>(previousPending) ?? [];
-            if (kept.Any(k => k is JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Cli.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit)) return FlowSignalOutcome.Recorded;
+            if (kept.Any(k => k is JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Server.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit)) return FlowSignalOutcome.Recorded;
             kept.Add(new JsonObject { ["nodeId"] = nodeId, ["visit"] = visit, ["result"] = FlowSignals.ToJson(result) });
             var pendingText = kept.ToJsonString();
             var recorded = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == status && r.StateJson == previous && r.PendingJson == previousPending)

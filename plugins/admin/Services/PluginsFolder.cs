@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// The marketplace's plugins folders: a file system error on one becomes a message naming the folder, the reason and
@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Admin.Services;
 public static class PluginsFolder
 {
     /// <summary>What to do about an unwritable folder below the server's data directory.</summary>
-    public const string DataDirHint = "Set DataDir (or QCLI_DATA_DIR) to a writable folder";
+    public const string DataDirHint = "Set DataDir (or QD_DATA_DIR) to a writable folder";
 
     /// <summary>What to do about an unwritable Console plugins folder the host named (<c>Marketplace.Dir</c>).</summary>
     public const string MarketplaceDirHint = "Set the plugin store's Dir to a writable folder";
@@ -142,7 +142,7 @@ public static class PluginsFolder
         }
         try
         {
-            var probe = Path.Combine(path, $".qcli-write-test-{Guid.NewGuid():N}");
+            var probe = Path.Combine(path, $".qd-write-test-{Guid.NewGuid():N}");
             using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
             {
             }

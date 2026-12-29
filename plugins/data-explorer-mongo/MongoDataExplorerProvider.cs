@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mongo;
+namespace Qodalis.Server.Plugin.DataExplorer.Mongo;
 
 /// <summary>
 /// Data explorer provider for MongoDB using the official MongoDB .NET driver. Queries use the shell-like grammar
@@ -72,7 +72,7 @@ public class MongoDataExplorerProvider : IDataExplorerProvider
     private async Task<T> ScopedAsync<T>(DataExplorerProviderOptions options, CancellationToken cancellationToken, Func<Scope, Task<T>> work)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var comment = $"qcli-data-explorer-{Guid.NewGuid()}";
+        var comment = $"qd-data-explorer-{Guid.NewGuid()}";
         var timeout = TimeoutOf(options);
         var scope = new Scope(_client.Value.GetDatabase(_database), TimeSpan.FromMilliseconds(timeout), comment, timeout);
         try

@@ -2,7 +2,7 @@ using Amazon;
 using Amazon.Runtime;
 using Amazon.Runtime.CredentialManagement;
 
-namespace Qodalis.Cli.Plugin.Aws.Services;
+namespace Qodalis.Server.Plugin.Aws.Services;
 
 /// <summary>
 /// Manages AWS SDK client creation and caching, resolving credentials from configuration or environment variables.

@@ -2,10 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 public sealed partial class TasksService
 {
@@ -358,7 +358,7 @@ public sealed partial class TasksService
             }
             catch (Exception err) when (err is not OperationCanceledException)
             {
-                _options.Logger?.LogWarning("tasks: bulk change of {Ref}: {Message}: {Failure}", reference, err.Message, CliLogSafe.Failure(err));
+                _options.Logger?.LogWarning("tasks: bulk change of {Ref}: {Message}: {Failure}", reference, err.Message, QdLogSafe.Failure(err));
                 return new JsonObject { ["ref"] = reference, ["ok"] = false, ["error"] = "internal" };
             }
         }
@@ -497,7 +497,7 @@ public sealed partial class TasksService
         var basis = string.Join('\u0001', access.Identity, projectId, q.StatusId, q.StatusName, q.Category, q.AssigneeId, q.ReporterId, q.LabelId, q.LabelName, q.Priority, q.Due, q.ParentId, q.Q,
             q.QRef?.Key, q.QRef?.Number, sort.Field, sort.Desc, paging.Page, paging.Size, q.StartOfToday, q.EndOfToday, q.EndOfWeek);
         var key = $"list:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(basis))).ToLowerInvariant()[..40]}";
-        return await cache.GetOrCreateAsync(key, Run, new CliCacheOptions { Ttl = ListCacheSeconds, Tags = [projectId != null ? $"project:{projectId}" : "lists"] });
+        return await cache.GetOrCreateAsync(key, Run, new QdCacheOptions { Ttl = ListCacheSeconds, Tags = [projectId != null ? $"project:{projectId}" : "lists"] });
     }
 
     private MyWorkQuery MyWorkQueryOf(Access access, int limit) => new()
@@ -548,7 +548,7 @@ public sealed partial class TasksService
     }
 
     private async Task<JsonObject> CachedAsync(string key, string projectId, Func<Task<JsonObject>> run) =>
-        Cache != null ? await Cache.GetOrCreateAsync(key, run, new CliCacheOptions { Ttl = ListCacheSeconds, Tags = [$"project:{projectId}"] }) : await run();
+        Cache != null ? await Cache.GetOrCreateAsync(key, run, new QdCacheOptions { Ttl = ListCacheSeconds, Tags = [$"project:{projectId}"] }) : await run();
 
     // ------------------------------------------------------------------ comments, activity, watching
 

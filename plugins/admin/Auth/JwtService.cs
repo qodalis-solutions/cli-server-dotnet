@@ -3,9 +3,9 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
-using Qodalis.Cli.Plugin.Admin.Services;
+using Qodalis.Server.Plugin.Admin.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Auth;
+namespace Qodalis.Server.Plugin.Admin.Auth;
 
 /// <summary>
 /// Handles JWT token generation and validation using HMAC-SHA256.
@@ -35,9 +35,9 @@ public class JwtService
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = key,
             ValidateIssuer = true,
-            ValidIssuer = "qcli-admin",
+            ValidIssuer = "qd-admin",
             ValidateAudience = true,
-            ValidAudience = "qcli-admin",
+            ValidAudience = "qd-admin",
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1),
         };
@@ -59,8 +59,8 @@ public class JwtService
         };
 
         var token = new JwtSecurityToken(
-            issuer: "qcli-admin",
-            audience: "qcli-admin",
+            issuer: "qd-admin",
+            audience: "qd-admin",
             claims: claims,
             expires: DateTime.UtcNow.Add(_config.JwtExpiry),
             signingCredentials: _signingCredentials);

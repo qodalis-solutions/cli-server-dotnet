@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>JavaScript-like conversions the Node reference relies on (number text, plain values from JSON, numeric cells).</summary>
 internal static class Js

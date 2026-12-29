@@ -1,14 +1,14 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
 /// The flow step <c>messaging.send</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the messaging plugin does not reference flows):
 /// sends a message as the flow (its caller holds the permissions the flow lists, so the flow must grant <c>messaging:send</c>). The step's idempotency key is the
 /// message's, so a retried step sends once.
 /// </summary>
-public sealed class MessagingFlowSteps(ICliMessaging messaging) : IFlowStepProvider
+public sealed class MessagingFlowSteps(IQdMessaging messaging) : IFlowStepProvider
 {
     public string PluginId => "messaging";
 
@@ -36,7 +36,7 @@ public sealed class MessagingFlowSteps(ICliMessaging messaging) : IFlowStepProvi
                 ["to"] = new JsonObject { ["type"] = "string", ["title"] = "To", ["description"] = "The address, device token or chat id (a comma separated list for several)" },
                 ["subject"] = new JsonObject { ["type"] = "string", ["title"] = "Subject" },
                 ["body"] = new JsonObject { ["type"] = "string", ["title"] = "Body", ["description"] = "The text of the message", ["format"] = "multiline" },
-                ["template"] = new JsonObject { ["type"] = "string", ["title"] = "Template", ["description"] = "A template key of the messaging plugin (with data)", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("messaging.templates", allowCustom: true) },
+                ["template"] = new JsonObject { ["type"] = "string", ["title"] = "Template", ["description"] = "A template key of the messaging plugin (with data)", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("messaging.templates", allowCustom: true) },
                 ["data"] = new JsonObject { ["type"] = "object", ["title"] = "Data", ["description"] = "The values of the template" },
             },
             ["required"] = new JsonArray("channel", "to"),

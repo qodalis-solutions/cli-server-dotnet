@@ -1,25 +1,25 @@
-# Qodalis.Cli.Plugin.FileSystem
+# Qodalis.Server.Plugin.FileSystem
 
-Pluggable file storage abstraction for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Defines the `IFileStorageProvider` interface and ships two built-in providers: in-memory and OS filesystem. Additional providers are available as separate packages.
+Pluggable file storage abstraction for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Defines the `IFileStorageProvider` interface and ships two built-in providers: in-memory and OS filesystem. Additional providers are available as separate packages.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.FileSystem
+dotnet add package Qodalis.Server.Plugin.FileSystem
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.FileSystem;
+using Qodalis.Server.Plugin.FileSystem;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
     // In-memory provider (no persistence)
-    cli.AddFileSystem(o => o.UseInMemory());
+    qd.AddFileSystem(o => o.UseInMemory());
 
     // OS filesystem provider with allowed paths
-    cli.AddFileSystem(o => o.UseOsFileSystem(os =>
+    qd.AddFileSystem(o => o.UseOsFileSystem(os =>
     {
         os.AllowedPaths.Add("/tmp");
         os.AllowedPaths.Add("/data");
@@ -35,10 +35,10 @@ Only paths under an allowed root are reachable. The roots themselves cannot be d
 |---|---|---|
 | In-Memory | *(built-in)* | Volatile storage for testing and ephemeral use |
 | OS Filesystem | *(built-in)* | Local disk with configurable path allowlisting |
-| EF Core | `Qodalis.Cli.Plugin.FileSystem.EfCore` | Any EF Core-compatible database |
-| JSON File | `Qodalis.Cli.Plugin.FileSystem.Json` | Single JSON file on disk |
-| SQLite | `Qodalis.Cli.Plugin.FileSystem.Sqlite` | SQLite database file |
-| Amazon S3 | `Qodalis.Cli.Plugin.FileSystem.S3` | S3 or S3-compatible storage |
+| EF Core | `Qodalis.Server.Plugin.FileSystem.EfCore` | Any EF Core-compatible database |
+| JSON File | `Qodalis.Server.Plugin.FileSystem.Json` | Single JSON file on disk |
+| SQLite | `Qodalis.Server.Plugin.FileSystem.Sqlite` | SQLite database file |
+| Amazon S3 | `Qodalis.Server.Plugin.FileSystem.S3` | S3 or S3-compatible storage |
 
 ## IFileStorageProvider Interface
 
@@ -60,7 +60,7 @@ All providers implement the `IFileStorageProvider` interface:
 
 ## Events
 
-`AddCli` wraps the provider in `CliEventFileStorageProvider`, which publishes `fs:changed` on the server's event bus
+`AddQd` wraps the provider in `QdEventFileStorageProvider`, which publishes `fs:changed` on the server's event bus
 after every change: `{ action, path, newPath?, actor? }` with action `upload`, `mkdir`, `delete`, `write`, `move` or
 `copy` (`newPath` for move and copy). The events WebSocket sends it to sockets with `files:read`. The filesystem API, the
 MCP `fs_*` tools and any other caller of the registered `IFileStorageProvider` publish it, whatever the provider.
@@ -70,12 +70,12 @@ MCP `fs_*` tools and any other caller of the registered `IFileStorageProvider` p
 Implement `IFileStorageProvider` and assign it to the options:
 
 ```csharp
-cli.AddFileSystem(o => o.Provider = new MyCustomProvider());
+qd.AddFileSystem(o => o.Provider = new MyCustomProvider());
 ```
 
 ## Terminal commands
 
-No server-side command: the web CLI drives `/api/qcli/fs/*` (`files:read` for reading, `files:write` for changes on a
+No server-side command: the web CLI drives `/api/qd/fs/*` (`files:read` for reading, `files:write` for changes on a
 protected server) through [`@qodalis/cli-scp`](https://www.npmjs.com/package/@qodalis/cli-scp):
 
 | Command | Permission | Does |

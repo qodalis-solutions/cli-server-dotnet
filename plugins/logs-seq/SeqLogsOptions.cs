@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Logs.Seq;
+namespace Qodalis.Server.Plugin.Logs.Seq;
 
-/// <summary>Where and how <c>cli.AddSeqLogs(...)</c> sends and reads the logs.</summary>
+/// <summary>Where and how <c>qd.AddSeqLogs(...)</c> sends and reads the logs.</summary>
 public class SeqLogsOptions
 {
     /// <summary>The Seq server, e.g. <c>http://seq:5341</c>. Required.</summary>

@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.PublicApi.EfCore;
+namespace Qodalis.Server.Plugin.PublicApi.EfCore;
 
 /// <summary>A row of <c>qcli_api_usage</c>: one token's requests in one window (a UTC day or minute).</summary>
 public class ApiUsageEntity

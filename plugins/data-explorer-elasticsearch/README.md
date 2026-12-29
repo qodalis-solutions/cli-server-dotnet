@@ -1,21 +1,21 @@
-# Qodalis.Cli.Plugin.DataExplorer.Elasticsearch
+# Qodalis.Server.Plugin.DataExplorer.Elasticsearch
 
-Elasticsearch data explorer provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Enables querying Elasticsearch clusters through the Data Explorer UI using REST-style queries, search DSL, cat APIs, and index mappings.
+Elasticsearch data explorer provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Enables querying Elasticsearch clusters through the Data Explorer UI using REST-style queries, search DSL, cat APIs, and index mappings.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.DataExplorer.Elasticsearch
+dotnet add package Qodalis.Server.Plugin.DataExplorer.Elasticsearch
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.DataExplorer.Elasticsearch;
+using Qodalis.Server.Plugin.DataExplorer.Elasticsearch;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddDataExplorerElasticsearch("http://localhost:9200", o =>
+    qd.AddDataExplorerElasticsearch("http://localhost:9200", o =>
     {
         o.Name = "my-cluster";
         o.Description = "Production Elasticsearch cluster";
@@ -37,7 +37,7 @@ GET /my-index/_search
 
 ## Workbench
 
-The integration tests in `tests/Qodalis.Cli.Tests.RealDatabases` run it against a real Elasticsearch (`DX_IT_ELASTICSEARCH`).
+The integration tests in `tests/Qodalis.Server.Tests.RealDatabases` run it against a real Elasticsearch (`DX_IT_ELASTICSEARCH`).
 
 | Capability | Value |
 |---|---|
@@ -73,12 +73,12 @@ The package declares an entry point (`ElasticsearchPluginEntry`, plugin id `data
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<ElasticsearchPluginEntry>();
+qd.AddPlugin<ElasticsearchPluginEntry>();
 ```
 
 It registers the source type `elasticsearch` and a connection tester for `elasticsearch` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
 `data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
-(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qd/data-explorer/admin/sources` is the same API (permission
 `data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 The one source the older settings of this plugin described (Elasticsearch) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code

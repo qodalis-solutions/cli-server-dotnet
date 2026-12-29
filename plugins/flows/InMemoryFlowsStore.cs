@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// Flows in memory (lost on a restart; the default without a database). Keeps the 1,000 newest finished runs and their steps. Every method runs to
@@ -822,7 +822,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
-    public Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    public Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Server.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
     {
         lock (_lock)
         {
@@ -839,7 +839,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             if (FlowSignals.IsWaiting(tok)) return Done(FlowSignalOutcome.NotWaiting);
             // The step made something answerable and has not parked yet: keep the signal for the park (SaveRunAsync hands it over)
             if (!_kept.TryGetValue(runId, out var kept)) _kept[runId] = kept = [];
-            if (!kept.Any(k => k is System.Text.Json.Nodes.JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Cli.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit))
+            if (!kept.Any(k => k is System.Text.Json.Nodes.JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Server.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit))
                 kept.Add(new System.Text.Json.Nodes.JsonObject { ["nodeId"] = nodeId, ["visit"] = visit, ["result"] = FlowSignals.ToJson(result) });
             return Done(FlowSignalOutcome.Recorded);
         }

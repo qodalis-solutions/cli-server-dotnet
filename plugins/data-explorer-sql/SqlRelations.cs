@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Sql;
+namespace Qodalis.Server.Plugin.DataExplorer.Sql;
 
 /// <summary>A column row of the SQLite relations query.</summary>
 internal sealed record SqliteColumnRow(string TableName, string Kind, string? ColumnName, string? DataType, long? NotNull, long? Pk);

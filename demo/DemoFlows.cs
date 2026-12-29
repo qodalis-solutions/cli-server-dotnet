@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>The demo host's own flow pieces: the step <c>demo.roll_dice</c> and the actions <c>custom.greet</c> and <c>custom.create_account</c> the example flows use.</summary>
 public static class DemoFlows

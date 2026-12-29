@@ -4,12 +4,12 @@ using Amazon.Lambda;
 using Amazon.Lambda.Model;
 using Amazon.CloudWatchLogs;
 using Amazon.CloudWatchLogs.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "lambda list" command to list all Lambda functions.
@@ -125,7 +125,7 @@ internal class LambdaInvokeProcessor : CliCommandProcessor, ICliOutputCommandPro
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var functionName = CliValueHelpers.GetPositionalText(command);
+        var functionName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(functionName))
             return AwsOutput.Error(output, "Function name is required. Usage: lambda invoke <function-name>");
@@ -220,7 +220,7 @@ internal class LambdaLogsProcessor : CliCommandProcessor, ICliOutputCommandProce
     /// <summary>Output v2: a progress, then a table Time (datetime), Message of the log group <c>/aws/lambda/&lt;name&gt;</c>.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var functionName = CliValueHelpers.GetPositionalText(command);
+        var functionName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(functionName))
             return AwsOutput.Error(output, "Function name is required. Usage: lambda logs <function-name>");

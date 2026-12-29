@@ -3,23 +3,23 @@ using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Messaging.Smtp.SmtpPluginEntry), Id = "messaging-smtp", Order = 56)]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Messaging.Smtp.SmtpPluginEntry), Id = "messaging-smtp", Order = 56)]
 
-namespace Qodalis.Cli.Plugin.Messaging.Smtp;
+namespace Qodalis.Server.Plugin.Messaging.Smtp;
 
 /// <summary>Registers the <c>smtp</c> provider type on the messaging plugin.</summary>
-public sealed class SmtpPluginEntry : ICliPluginEntry
+public sealed class SmtpPluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context) => context.Builder.AddMessagingSmtp();
+    public void Register(QdPluginContext context) => context.Builder.AddMessagingSmtp();
 }
 
-public static class CliBuilderSmtpExtensions
+public static class QdBuilderSmtpExtensions
 {
     /// <summary>Adds the <c>smtp</c> provider type (email) to the messaging plugin.</summary>
-    public static CliBuilder AddMessagingSmtp(this CliBuilder builder)
+    public static QdBuilder AddMessagingSmtp(this QdBuilder builder)
     {
         builder.AddInstalledPlugin(typeof(SmtpProvider).Assembly);
         return builder.AddMessagingProviderType<SmtpProviderType>();
@@ -63,7 +63,7 @@ internal sealed class RecordingSmtpClient : SmtpClient
 }
 
 /// <summary>Sends email through an SMTP server with MailKit.</summary>
-public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessageProvider
+public sealed class SmtpProvider(string id, SmtpSettings settings) : IQdMessageProvider
 {
     public string Id => id;
     public string Type => "smtp";
@@ -180,7 +180,7 @@ public sealed class SmtpProviderType : MessageProviderType
         new() { Key = "rejectUnauthorized", Label = "Verify the server certificate", Type = "boolean", Default = true, Description = "Turn off only for a server with a self-signed certificate", Endpoint = true },
     ];
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         string Get(string key) => settings[key] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()).Trim() : "";
         if (Get("host").Length == 0) throw new ArgumentException("host is required", "host");

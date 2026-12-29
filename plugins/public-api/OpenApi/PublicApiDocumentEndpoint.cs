@@ -12,10 +12,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
-using Qodalis.Cli.Portal;
+using Qodalis.Server.Portal;
 using Swashbuckle.AspNetCore.SwaggerUI;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// Serves <c>&lt;base&gt;/openapi.json</c> (anonymous, credentials ignored, CORS <c>*</c>) and Swagger UI at
@@ -108,9 +108,9 @@ internal sealed class PublicApiDocumentEndpoint
         }
 
         // The page, its script and the document's servers carry the request's path base.
-        if (CliPathBase.IsUnsafe(context.Request.PathBase.Value))
+        if (QdPathBase.IsUnsafe(context.Request.PathBase.Value))
         {
-            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, CliPathBase.InvalidBody);
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, QdPathBase.InvalidBody);
             return;
         }
 

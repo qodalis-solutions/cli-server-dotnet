@@ -4,10 +4,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Secrets;
 
-namespace Qodalis.Cli.Plugin.Secrets.Aws;
+namespace Qodalis.Server.Plugin.Secrets.Aws;
 
 /// <summary>What a SigV4 signature is made of. <see cref="AmzDate"/> is <c>YYYYMMDDTHHMMSSZ</c>.</summary>
 public sealed record SigV4Input(string Method, Uri Url, IReadOnlyDictionary<string, string> Headers, string Body, string Region, string Service, string AccessKey, string SecretKey, string? SessionToken, string AmzDate);
@@ -77,7 +77,7 @@ public static class SigV4
 /// Signature Version 4 (no SDK). The credentials are an access key id and secret (managed secrets of the mount) or, when the mount says so
 /// (<c>useServerCredentials</c>), the standard environment variables. Throttling is retried a few times; messages never hold a key.
 /// </summary>
-public sealed class AwsSecretsBackend : ICliSecretBackend
+public sealed class AwsSecretsBackend : IQdSecretBackend
 {
     public const string BackendId = "aws-secrets-manager";
 
@@ -98,13 +98,13 @@ public sealed class AwsSecretsBackend : ICliSecretBackend
     public string Id => BackendId;
     public string Title => "AWS Secrets Manager";
     public string? Description => "The secrets of an AWS account and region, signed with an access key or the environment";
-    public IReadOnlyList<CliConfigSettingDefinition> Settings { get; } = SettingDefinitions();
-    public CliSecretBackendCapabilities Capabilities => new(true, true, true);
+    public IReadOnlyList<QdConfigSettingDefinition> Settings { get; } = SettingDefinitions();
+    public QdSecretBackendCapabilities Capabilities => new(true, true, true);
 
-    public static List<CliConfigSettingDefinition> SettingDefinitions()
+    public static List<QdConfigSettingDefinition> SettingDefinitions()
     {
         // The keys are for a mount that signs with its own: with the server's credentials on they are not asked (a switch never set counts as off)
-        static CliConfigVisibleWhen NotServerCredentials() => new()
+        static QdConfigVisibleWhen NotServerCredentials() => new()
         {
             Key = "useServerCredentials",
             AnyOf = [new() { Key = "useServerCredentials", EqualsValue = JsonValue.Create(false) }, new() { Key = "useServerCredentials", EqualsNull = true }],
@@ -121,7 +121,7 @@ public sealed class AwsSecretsBackend : ICliSecretBackend
         ];
     }
 
-    public ICliSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, CliSecretBackendContext context) =>
+    public IQdSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, QdSecretBackendContext context) =>
         new AwsClient(AwsConfig.Of(settings, _env), context, _now, _sleep);
 }
 
@@ -166,7 +166,7 @@ internal sealed class AwsConfig
     }
 }
 
-internal sealed class AwsClient : ICliSecretBackendClient
+internal sealed class AwsClient : IQdSecretBackendClient
 {
     private const int MaxSecrets = 5000;
     private const int ReadParallel = 8;
@@ -174,12 +174,12 @@ internal sealed class AwsClient : ICliSecretBackendClient
     private const int MaxAttempts = 4;
 
     private readonly AwsConfig _config;
-    private readonly CliSecretBackendContext _context;
+    private readonly QdSecretBackendContext _context;
     private readonly Func<long> _now;
     private readonly Func<int, Task> _sleep;
     private readonly HttpClient _http;
 
-    public AwsClient(AwsConfig config, CliSecretBackendContext context, Func<long> now, Func<int, Task> sleep)
+    public AwsClient(AwsConfig config, QdSecretBackendContext context, Func<long> now, Func<int, Task> sleep)
     {
         _config = config;
         _context = context;
@@ -274,20 +274,20 @@ internal sealed class AwsClient : ICliSecretBackendClient
 
     private string? Rel(string vaultName) => vaultName.StartsWith(_config.Prefix, StringComparison.Ordinal) ? vaultName[_config.Prefix.Length..] : null;
 
-    public async Task<CliSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
+    public async Task<QdSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             await CallAsync("ListSecrets", new JsonObject { ["MaxResults"] = 1 }, cancellationToken).ConfigureAwait(false);
-            return new CliSecretBackendHealth(true);
+            return new QdSecretBackendHealth(true);
         }
         catch (InvalidOperationException e)
         {
-            return new CliSecretBackendHealth(false, Scrub(e.Message));
+            return new QdSecretBackendHealth(false, Scrub(e.Message));
         }
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
     {
         var wanted = Full(prefix);
         var names = new List<string>();
@@ -308,7 +308,7 @@ internal sealed class AwsClient : ICliSecretBackendClient
             if (names.Count > MaxSecrets) throw new InvalidOperationException($"more than {MaxSecrets} secrets: narrow the mount with a name prefix");
             token = page["NextToken"] is JsonValue t && t.TryGetValue<string>(out var ts) ? ts : null;
         } while (token != null);
-        var items = new CliSecretBackendItem?[names.Count];
+        var items = new QdSecretBackendItem?[names.Count];
         var next = -1;
         async Task Worker()
         {
@@ -319,9 +319,9 @@ internal sealed class AwsClient : ICliSecretBackendClient
         return items.Where(i => i != null).Select(i => i!).ToList();
     }
 
-    public Task<CliSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
+    public Task<QdSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
 
-    private async Task<CliSecretBackendItem?> ReadAsync(string name, string? versionId, CancellationToken ct)
+    private async Task<QdSecretBackendItem?> ReadAsync(string name, string? versionId, CancellationToken ct)
     {
         try
         {
@@ -343,9 +343,9 @@ internal sealed class AwsClient : ICliSecretBackendClient
         _ => v.ToJsonString(),
     };
 
-    private static CliSecretBackendItem Item(string name, JsonObject r)
+    private static QdSecretBackendItem Item(string name, JsonObject r)
     {
-        var item = new CliSecretBackendItem { Name = name };
+        var item = new QdSecretBackendItem { Name = name };
         if (r["CreatedDate"] is JsonValue c && c.TryGetValue<double>(out var created)) item.CreatedAt = Iso(created);
         if (r["SecretString"] is JsonValue ss && ss.TryGetValue<string>(out var s))
         {
@@ -378,7 +378,7 @@ internal sealed class AwsClient : ICliSecretBackendClient
         return item;
     }
 
-    public async Task PutAsync(string name, CliSecretBackendItem item, CancellationToken cancellationToken = default)
+    public async Task PutAsync(string name, QdSecretBackendItem item, CancellationToken cancellationToken = default)
     {
         if (_context.ReadOnly) throw new NotSupportedException("this mount is read-only");
         var binary = item.Type == "file" && item.Fields?["content"] is JsonValue cv && cv.TryGetValue<string>(out _);
@@ -412,13 +412,13 @@ internal sealed class AwsClient : ICliSecretBackendClient
         return true;
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
     {
         var all = await VersionIdsAsync(name, cancellationToken).ConfigureAwait(false);
-        return all.Select((v, i) => new CliSecretBackendVersion(i + 1, v.CreatedAt, null, v.Stages.Contains("AWSCURRENT") ? true : null)).ToList();
+        return all.Select((v, i) => new QdSecretBackendVersion(i + 1, v.CreatedAt, null, v.Stages.Contains("AWSCURRENT") ? true : null)).ToList();
     }
 
-    public async Task<CliSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default)
+    public async Task<QdSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default)
     {
         var all = await VersionIdsAsync(name, cancellationToken).ConfigureAwait(false);
         return version >= 1 && version <= all.Count ? await ReadAsync(name, all[(int)version - 1].Id, cancellationToken).ConfigureAwait(false) : null;

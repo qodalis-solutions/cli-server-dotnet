@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The definition of an action written as YAML or JSON text (the terminal and MCP take text): the spec's YAML uses <c>continue_on_error</c> and <c>expect_status</c> in <c>run</c>, the
@@ -16,9 +16,9 @@ public static class FlowActionText
 {
     public const int MaxBytes = 256 * 1024;
 
-    private sealed class Reader : Qodalis.Cli.Definitions.YamlTreeReader
+    private sealed class Reader : Qodalis.Server.Definitions.YamlTreeReader
     {
-        public (List<JsonNode> Documents, List<Qodalis.Cli.Definitions.YamlProblem> Errors) Run(string text)
+        public (List<JsonNode> Documents, List<Qodalis.Server.Definitions.YamlProblem> Errors) Run(string text)
         {
             var documents = ReadDocuments(text, MaxBytes, root => ToJson(root) ?? JsonValue.Create(""));
             return (documents, DistinctErrors());
@@ -76,7 +76,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
         Processors = [new ActionsList(services), new ActionsShow(services), new ActionsCreate(services), new ActionsUpdate(services), new ActionsDelete(services), new ActionsTest(services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new ActionsList(Services).HandleOutputAsync(command, output, ct);
 
     private sealed class ActionsList : FlowActionsProcessor
@@ -84,17 +84,17 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
         public ActionsList(IServiceProvider services) : base(services, "list", "Lists the custom actions: name, title, group, origin and revision")
         {
             RequiredPermissions = [FlowsPermissions.Read];
-            Parameters = [JsonParam(), .. CliPaging.Parameters()];
+            Parameters = [JsonParam(), .. QdPaging.Parameters()];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var result = await Actions.ListAsync(caller, new FlowQuery { Size = "100" }, ct);
             if (Flag(command, "json")) return Json(output, result);
             output.Table(
                 result.Items.Select(a => new object?[] { a.Name, a.Title, a.Group, a.Origin, a.Revision }).ToList(),
                 [Col.Code("Name"), Col.Text("Title"), Col.Text("Group"), Col.Text("Origin"), Col.Number("Revision")],
-                new CliTableOptions { RowCommand = row => $"flows actions show {((object?[])row)[0]}" });
+                new QdTableOptions { RowCommand = row => $"flows actions show {((object?[])row)[0]}" });
             return 0;
         }
     }
@@ -108,7 +108,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             Parameters = [JsonParam()];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var action = await Actions.GetAsync(caller, ActionName(command, "flows actions show <name>"), ct);
             if (Flag(command, "json")) return Json(output, action);
@@ -129,7 +129,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             Parameters = [DefinitionParam(), JsonParam()];
         }
 
-        protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) => SavingAsync(output, async () =>
+        protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) => SavingAsync(output, async () =>
         {
             var created = await Actions.CreateAsync(caller, new FlowActionRequest { Definition = FlowActionText.Parse(Text(command, "definition")) }, ct);
             if (Flag(command, "json")) return Json(output, created);
@@ -147,7 +147,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             Parameters = [DefinitionParam(), JsonParam()];
         }
 
-        protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) => SavingAsync(output, async () =>
+        protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) => SavingAsync(output, async () =>
         {
             var name = ActionName(command, "flows actions update <name> --definition <yaml|json>");
             var current = await Actions.GetAsync(caller, name, ct);
@@ -167,7 +167,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             Parameters = [YesParam(), Param("force", "Delete even when flows use it", CommandParameterType.Boolean)];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var name = ActionName(command, "flows actions delete <name> --yes [--force]");
             if (!Flag(command, "yes")) throw new ArgumentException($"this deletes {name}: add --yes to confirm");
@@ -186,7 +186,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             Parameters = [Param("input", "The inputs as JSON: --input '{\"name\":\"Ana\"}'"), JsonParam()];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var name = ActionName(command, "flows actions test <name> --input <json>");
             JsonNode? input = null;

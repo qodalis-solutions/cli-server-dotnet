@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 internal abstract class FlowTasksProcessor : FlowsProcessor
 {
@@ -30,7 +30,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
         Processors = [new TasksList(services), new TasksShow(services), new TasksClaim(services, "claim"), new TasksClaim(services, "release"), new TasksComplete(services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new TasksList(Services).HandleOutputAsync(command, output, ct);
 
     private sealed class TasksList : FlowTasksProcessor
@@ -40,13 +40,13 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             RequiredPermissions = [FlowTasks.Permission];
             Parameters =
             [
-                Param("all", "Every task of every flow (flows:admin)", CommandParameterType.Boolean), Param("status", "open, completed, cancelled or expired (a list with commas)"), JsonParam(), .. CliPaging.Parameters(),
+                Param("all", "Every task of every flow (flows:admin)", CommandParameterType.Boolean), Param("status", "open, completed, cancelled or expired (a list with commas)"), JsonParam(), .. QdPaging.Parameters(),
             ];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
-            var page = CliPaging.From(command);
+            var page = QdPaging.From(command);
             var (p, s) = PageQuery(page);
             var result = await Tasks.ListAsync(caller, new FlowQuery { Page = p, Size = s, Scope = Flag(command, "all") ? "all" : null, Status = Text(command, "status") }, ct);
             if (Flag(command, "json")) return Json(output, result);
@@ -58,7 +58,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             output.Table(
                 result.Items.Select(t => new object?[] { t.Id, t.Title, t.FlowName, t.Status, t.ClaimedBy?.Name ?? "", t.DueAt ?? "" }).ToList(),
                 [Col.Code("Id"), Col.Text("Title"), Col.Text("Flow"), Col.Text("Status"), Col.Text("Claimed by"), Col.DateTime("Due")],
-                new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows tasks show {((object?[])row)[0]}" });
+                new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows tasks show {((object?[])row)[0]}" });
             return 0;
         }
     }
@@ -72,7 +72,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             Parameters = [JsonParam()];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var task = await Tasks.GetAsync(caller, IdOf(command, "flows tasks show <id>"), ct);
             if (Flag(command, "json")) return Json(output, task);
@@ -103,7 +103,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             Parameters = [JsonParam()];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var id = IdOf(command, $"flows tasks {_verb} <id>");
             var task = _verb == "claim" ? await Tasks.ClaimAsync(caller, id, ct) : await Tasks.ReleaseAsync(caller, id, ct);
@@ -125,7 +125,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             ];
         }
 
-        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+        protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
         {
             var id = IdOf(command, "flows tasks complete <id> --outcome <name>");
             var body = new JsonObject();

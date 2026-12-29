@@ -7,16 +7,16 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Plugins;
-using Qodalis.Cli.Abstractions.Restart;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugins;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Plugins;
+using Qodalis.Server.Abstractions.Restart;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugins;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>An installed server plugin as <c>GET /installed</c> lists it.</summary>
 public sealed class InstalledServerPlugin
@@ -89,7 +89,7 @@ public sealed class InstalledServerPlugin
     /// <summary>How its dependencies are doing (this start's, else the unmet ones the last start kept).</summary>
     [JsonPropertyName("dependencies")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<CliPluginDependencyState>? Dependencies { get; init; }
+    public IReadOnlyList<QdPluginDependencyState>? Dependencies { get; init; }
 
     /// <summary>The installed and loaded plugins that hard-require it.</summary>
     [JsonPropertyName("dependents")]
@@ -151,7 +151,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     public static readonly IReadOnlyList<string> PlatformFilters = ["this", "all", "node", "python", "dotnet"];
 
     /// <summary>The permission to install, update and remove server plugins.</summary>
-    public const string InstallPermission = CliRoutePolicy.PluginsInstall;
+    public const string InstallPermission = QdRoutePolicy.PluginsInstall;
 
     /// <summary>nuget.org's flat container.</summary>
     public const string DefaultNuGetFeed = "https://api.nuget.org/v3-flatcontainer";
@@ -163,22 +163,22 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     public const int MaxPackages = 50;
 
     /// <summary>The server package whose version this server reports (every server package shares one version).</summary>
-    public const string ServerCorePackage = "Qodalis.Cli";
+    public const string ServerCorePackage = "Qodalis.Server";
 
     /// <summary>The packages a plugin's dependency range on the server is read from.</summary>
-    public static readonly IReadOnlyList<string> ServerCorePackages = ["Qodalis.Cli", "Qodalis.Cli.Abstractions"];
+    public static readonly IReadOnlyList<string> ServerCorePackages = ["Qodalis.Server", "Qodalis.Server.Abstractions"];
 
     /// <summary>Published when a server plugin is installed, updated or removed (audience <c>admin:access</c>).</summary>
     public const string ChangedEvent = "server:plugins-changed";
 
     /// <summary>The API's route.</summary>
-    public const string ApiPath = "/api/v1/qcli/server/marketplace";
+    public const string ApiPath = "/api/v1/qd/server/marketplace";
 
-    private readonly CliServerPlugins _plugins;
-    private readonly Func<IReadOnlyList<CliInstalledPlugin>> _installed;
-    private readonly Func<ICliServerRestart?> _restart;
+    private readonly QdServerPlugins _plugins;
+    private readonly Func<IReadOnlyList<QdInstalledPlugin>> _installed;
+    private readonly Func<IQdServerRestart?> _restart;
     private readonly Func<IAuditStore?> _audit;
-    private readonly Func<ICliEventBus?> _bus;
+    private readonly Func<IQdEventBus?> _bus;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly HttpClient _http;
@@ -197,11 +197,11 @@ public sealed partial class ServerPluginMarketplace : IDisposable
 
     public ServerPluginMarketplace(
         ConsoleMarketplaceOptions options,
-        CliServerPlugins plugins,
-        Func<IReadOnlyList<CliInstalledPlugin>> installed,
-        Func<ICliServerRestart?>? restart = null,
+        QdServerPlugins plugins,
+        Func<IReadOnlyList<QdInstalledPlugin>> installed,
+        Func<IQdServerRestart?>? restart = null,
         Func<IAuditStore?>? audit = null,
-        Func<ICliEventBus?>? bus = null,
+        Func<IQdEventBus?>? bus = null,
         ILogger? logger = null,
         TimeProvider? time = null)
     {
@@ -287,9 +287,9 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     }
 
     /// <summary>The server's runtime plugins.</summary>
-    public CliServerPlugins Plugins => _plugins;
+    public QdServerPlugins Plugins => _plugins;
 
-    /// <summary>The running server's version (<c>Qodalis.Cli</c>).</summary>
+    /// <summary>The running server's version (<c>Qodalis.Server</c>).</summary>
     public string? ServerVersion => _installed().FirstOrDefault(p => p.Id == ServerCorePackage)?.Version;
 
     /// <summary><c>GET /</c>: the marketplace, the policy, this platform and the server's version.</summary>
@@ -491,7 +491,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         var url = $"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{qs}";
         var body = await Lists.ReadAsync("search", url, async () => await GetJsonAsync(url, CancellationToken.None) as JsonObject ?? throw new ConsoleMarketplaceException(502, "plugin store unreachable"));
         if (body["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
-        var items = all.OfType<JsonObject>().Where(i => CliServerPlugins.IsValidName(Str(i, "name")) && Str(i, "kind") == "server").ToList();
+        var items = all.OfType<JsonObject>().Where(i => QdServerPlugins.IsValidName(Str(i, "name")) && Str(i, "kind") == "server").ToList();
         var filtered = items.Count == all.Count;
         var annotated = new JsonArray();
         foreach (var item in items)
@@ -631,7 +631,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
 
     private async Task<JsonObject> FetchPluginAsync(string? name, CancellationToken cancellationToken)
     {
-        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+        if (!QdServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
         if (await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins/{Uri.EscapeDataString(name!)}?{PlatformQuery()}", cancellationToken)
             is not JsonObject plugin)
             throw new ConsoleMarketplaceException(404, $"plugin not found: {name}");
@@ -641,36 +641,36 @@ public sealed partial class ServerPluginMarketplace : IDisposable
 
     // ---------------------------------------------------------------- installed
 
-    private CliServerPluginRecord? RecordOf(string name) => _plugins.Records().FirstOrDefault(r => r.Name == name);
+    private QdServerPluginRecord? RecordOf(string name) => _plugins.Records().FirstOrDefault(r => r.Name == name);
 
     /// <summary>Loaded in this process (registered, or waiting for its settings or its dependencies).</summary>
-    private static bool Running(CliServerPluginState s) =>
-        s.Status is CliServerPluginStatuses.Loaded or CliServerPluginStatuses.NeedsConfiguration or CliServerPluginStatuses.NeedsDependencies;
+    private static bool Running(QdServerPluginState s) =>
+        s.Status is QdServerPluginStatuses.Loaded or QdServerPluginStatuses.NeedsConfiguration or QdServerPluginStatuses.NeedsDependencies;
 
     /// <summary>This process's states of installed plugins (not those added in code).</summary>
-    private IEnumerable<CliServerPluginState> MarketplaceStates() => _plugins.States().Where(s => s.Source == CliServerPluginSources.Marketplace);
+    private IEnumerable<QdServerPluginState> MarketplaceStates() => _plugins.States().Where(s => s.Source == QdServerPluginSources.Marketplace);
 
-    private CliServerPluginState? LoadedOf(string name) => MarketplaceStates().FirstOrDefault(s => s.Name == name && Running(s));
+    private QdServerPluginState? LoadedOf(string name) => MarketplaceStates().FirstOrDefault(s => s.Name == name && Running(s));
 
     /// <summary>One installed plugin with how it runs in this process.</summary>
-    public InstalledServerPlugin View(CliServerPluginRecord record)
+    public InstalledServerPlugin View(QdServerPluginRecord record)
     {
         var state = MarketplaceStates().FirstOrDefault(s => s.Name == record.Name);
         var loaded = state != null && Running(state) ? state.Version : null;
         string status;
         var error = record.Error;
-        if (state != null && state.Version == record.Version && (state.Status != CliServerPluginStatuses.Loaded))
+        if (state != null && state.Version == record.Version && (state.Status != QdServerPluginStatuses.Loaded))
         {
             status = state.Status;
             error = state.Error ?? error;
         }
         else
         {
-            status = loaded == record.Version ? CliServerPluginStatuses.Loaded : "pending";
+            status = loaded == record.Version ? QdServerPluginStatuses.Loaded : "pending";
         }
         var dependencies = loaded == record.Version ? state!.Dependencies : null;
         if (dependencies == null && record.UnmetDependencies is { Count: > 0 }) dependencies = record.UnmetDependencies;
-        var declared = Fields(CliPluginDependencyResolver.Normalize(record.Declaration()));
+        var declared = Fields(QdPluginDependencyResolver.Normalize(record.Declaration()));
         var dependents = DependentsOf(record.Name).Select(d => d.Name).ToList();
         return new InstalledServerPlugin
         {
@@ -684,8 +684,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             InstalledBy = record.InstalledBy,
             Status = status,
             LoadedVersion = loaded,
-            Error = status is CliServerPluginStatuses.Loaded or "pending" ? null : error,
-            Missing = status == CliServerPluginStatuses.NeedsConfiguration ? state?.Missing : null,
+            Error = status is QdServerPluginStatuses.Loaded or "pending" ? null : error,
+            Missing = status == QdServerPluginStatuses.NeedsConfiguration ? state?.Missing : null,
             Settings = state?.Settings ?? record.Settings,
             Requires = declared.Requires,
             Optional = declared.Optional,
@@ -744,7 +744,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint) != null)
         {
-            _logger.LogError("[qcli-admin] server plugin store: the plugins folder cannot be written: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogError("[qd-admin] server plugin store: the plugins folder cannot be written: {Failure}", QdLogSafe.Failure(ex));
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint)!);
         }
         finally
@@ -801,7 +801,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
-            if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+            if (!QdServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
             var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             var (plugin, own, target) = await PrepareAsync(name, version, cancellationToken);
             var package = Str(own, "package")!;
@@ -843,7 +843,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     public Task<InstalledServerPlugin> RemovePluginAsync(string? name, ConsoleMarketplaceActor actor, ServerPluginChangeOptions options) =>
         ExclusiveAsync(async () =>
         {
-            if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+            if (!QdServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
             if (!_plugins.Enabled) throw new ConsoleMarketplaceException(403, "server plugins disabled");
             var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             var dependents = DependentsOf(current.Name);
@@ -872,14 +872,14 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            _logger.LogWarning("[qcli-admin] could not delete {Package} {Version}: {Error}", package, version, ex.Message);
+            _logger.LogWarning("[qd-admin] could not delete {Package} {Version}: {Error}", package, version, ex.Message);
         }
     }
 
     /// <summary>The plugin, this platform's package and the version to install, after the policy, platform, setup and range checks.</summary>
     private async Task<(JsonObject Plugin, JsonObject Own, JsonObject Target)> PrepareAsync(string? name, string? version, CancellationToken cancellationToken)
     {
-        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+        if (!QdServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
         if (version != null && !NuGetPackage.IsVersion(version)) throw new ConsoleMarketplaceException(400, "invalid version");
         if (!_plugins.Enabled) throw new ConsoleMarketplaceException(403, "server plugins disabled");
         var plugin = await FetchPluginAsync(name, cancellationToken);
@@ -887,7 +887,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (Install == "off") throw new ConsoleMarketplaceException(403, "install disabled");
         if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new ConsoleMarketplaceException(403, "publisher not verified");
         var own = PlatformsOf(plugin).GetValueOrDefault(Platform) ?? throw new ConsoleMarketplaceException(400, $"not available for {Platform}: {name}");
-        if (!CliServerPlugins.IsValidPackage(Str(own, "package"))) throw new ConsoleMarketplaceException(502, "invalid plugin store record: package");
+        if (!QdServerPlugins.IsValidPackage(Str(own, "package"))) throw new ConsoleMarketplaceException(502, "invalid plugin store record: package");
         var listed = ListedVersions(plugin, own);
         var server = ServerVersion;
         JsonObject? target;
@@ -915,10 +915,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// <summary>
     /// A plugin whose package the host has without adding it (<c>filesystem</c>, part of the server on .NET; a dependency
     /// of another package) and that has an entry there: its install turns the host's copy on, nothing is downloaded (see
-    /// <see cref="CliServerPlugins.HostEntry"/>).
+    /// <see cref="QdServerPlugins.HostEntry"/>).
     /// </summary>
     private static bool IsBuiltIn(string? name, string package, (string? Version, bool Listed)? code = null) =>
-        code is not { Listed: true } && CliServerPlugins.HostEntry(name, package) != null;
+        code is not { Listed: true } && QdServerPlugins.HostEntry(name, package) != null;
 
     /// <summary>
     /// The package as the host adds it in its code: listed among the installed plugins not from the marketplace, or an
@@ -926,9 +926,9 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// </summary>
     private (string? Version, bool Listed)? AddedInCode(string package)
     {
-        var listed = _installed().FirstOrDefault(p => string.Equals(p.Id, package, StringComparison.OrdinalIgnoreCase) && p.Source != CliInstalledPlugin.MarketplaceSource);
+        var listed = _installed().FirstOrDefault(p => string.Equals(p.Id, package, StringComparison.OrdinalIgnoreCase) && p.Source != QdInstalledPlugin.MarketplaceSource);
         if (listed != null) return (string.IsNullOrEmpty(listed.Version) ? null : listed.Version, true);
-        return CliPluginLoadContext.HostHas(package) ? (null, false) : null;
+        return QdPluginLoadContext.HostHas(package) ? (null, false) : null;
     }
 
     /// <summary>The flat container URL of a package (<c>{feed}/{id}/{version}/{id}.{version}.nupkg</c>, lower case).</summary>
@@ -988,15 +988,15 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     internal static string? HostBelowRange(string id, string? range, Func<string, string?>? hostVersion = null)
     {
         var minimum = NuGetPackage.RangeMinimum(range);
-        var version = (hostVersion ?? CliPluginLoadContext.HostVersion)(id);
+        var version = (hostVersion ?? QdPluginLoadContext.HostVersion)(id);
         if (minimum == null || version == null || !NuGetPackage.IsVersion(version)) return null;
         var compared = NuGetPackage.CompareVersions(version, minimum);
         var exclusive = (range ?? string.Empty).TrimStart().StartsWith('(');
         return compared < 0 || (compared == 0 && exclusive) ? version : null;
     }
 
-    /// <summary>A package of the official server plugins (<c>Qodalis.Cli.Plugin.*</c>), which the marketplace lists as plugins of their own.</summary>
-    internal static bool IsServerPluginPackage(string id) => id.StartsWith("Qodalis.Cli.Plugin.", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A package of the official server plugins (<c>Qodalis.Server.Plugin.*</c>), which the marketplace lists as plugins of their own.</summary>
+    internal static bool IsServerPluginPackage(string id) => id.StartsWith("Qodalis.Server.Plugin.", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The marketplace's record of the server plugin whose .NET package is <paramref name="package"/>: its newest listed
@@ -1039,7 +1039,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// Downloads the package, checks it against the marketplace's sha512 and itself, extracts its assemblies and those of
     /// the dependencies the server does not have, then moves them in place. Throws without changing anything when a check fails.
     /// </summary>
-    private async Task<CliServerPluginRecord> InstallPackageAsync(JsonObject plugin, JsonObject own, JsonObject target, ConsoleMarketplaceActor actor,
+    private async Task<QdServerPluginRecord> InstallPackageAsync(JsonObject plugin, JsonObject own, JsonObject target, ConsoleMarketplaceActor actor,
         CancellationToken cancellationToken)
     {
         var package = Str(own, "package")!;
@@ -1050,7 +1050,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (IsBuiltIn(Str(plugin, "name"), package, AddedInCode(package)))
         {
             // Part of the server: recorded with the server's copy's version, nothing downloaded or extracted
-            return NewRecord(plugin, target, package, CliPluginLoadContext.HostVersion(package) ?? version, integrity, new Dictionary<string, string>(), actor);
+            return NewRecord(plugin, target, package, QdPluginLoadContext.HostVersion(package) ?? version, integrity, new Dictionary<string, string>(), actor);
         }
         var bytes = await DownloadAsync(package, version, cancellationToken);
         if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Sha512Integrity(bytes)), System.Text.Encoding.ASCII.GetBytes(integrity)))
@@ -1083,7 +1083,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 var main = zip.GetEntry($"{folder}{package}.dll")
                     ?? zip.Entries.FirstOrDefault(e => e.FullName.Equals($"{folder}{package}.dll", StringComparison.OrdinalIgnoreCase))
                     ?? throw new ConsoleMarketplaceException(400, $"{package}@{version} has no {package}.dll in {folder}");
-                CliPluginAssemblyInfo info;
+                QdPluginAssemblyInfo info;
                 try
                 {
                     using var stream = new MemoryStream();
@@ -1098,7 +1098,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 if (!info.AutoInstall)
                     throw new ConsoleMarketplaceException(400, $"needs setup in code{(info.AutoInstallReason != null ? $": {info.AutoInstallReason}" : string.Empty)}");
                 if (!info.HasEntry)
-                    throw new ConsoleMarketplaceException(400, $"{package} declares no [assembly: CliPlugin(typeof(...))] entry");
+                    throw new ConsoleMarketplaceException(400, $"{package} declares no [assembly: QdPlugin(typeof(...))] entry");
                 foreach (var dependency in nuspec.Dependencies)
                 {
                     if (server != null && ServerCorePackages.Contains(dependency.Id, StringComparer.OrdinalIgnoreCase)
@@ -1117,7 +1117,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             {
                 var dependency = queue.Dequeue();
                 if (!seen.Add(dependency.Id) || IsFramework(dependency.Id)) continue;
-                if (CliPluginLoadContext.HostHas(dependency.Id))
+                if (QdPluginLoadContext.HostHas(dependency.Id))
                 {
                     // The plugin gets the host's copy: refused when it is older than the plugin needs
                     if (HostBelowRange(dependency.Id, dependency.Range) is { } hostVersion)
@@ -1126,7 +1126,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                     continue;
                 }
                 if (seen.Count > MaxPackages) throw new ConsoleMarketplaceException(502, $"too many dependencies: {package}");
-                if (!CliServerPlugins.IsValidPackage(dependency.Id)) throw new ConsoleMarketplaceException(502, $"invalid dependency: {dependency.Id}");
+                if (!QdServerPlugins.IsValidPackage(dependency.Id)) throw new ConsoleMarketplaceException(502, $"invalid dependency: {dependency.Id}");
                 string resolved;
                 string? expected = null;
                 if (PinFor(pinned, dependency.Id, dependency.Range) is { } pin)
@@ -1137,7 +1137,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 else if (IsServerPluginPackage(dependency.Id)
                          && await MarketplacePinAsync(dependency.Id, dependency.Range, cancellationToken) is { } listedPlugin)
                 {
-                    // A server plugin's package (Qodalis.Cli.Plugin.Databases.EfCore under the EF Core stores): the marketplace
+                    // A server plugin's package (Qodalis.Server.Plugin.Databases.EfCore under the EF Core stores): the marketplace
                     // does not pin the host's packages, so its own record gives the version, the sha512 and its dependencies' pins
                     resolved = listedPlugin.Version;
                     expected = listedPlugin.Integrity;
@@ -1178,7 +1178,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 Extract(zip, NuGetPackage.LibFolder(zip), staging, dependency.Id);
             }
 
-            files = CliServerPlugins.FileManifest(staging);
+            files = QdServerPlugins.FileManifest(staging);
             if (Directory.Exists(finalDir)) Directory.Delete(finalDir, recursive: true);
             Directory.Move(staging, finalDir);
         }
@@ -1198,14 +1198,14 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         return NewRecord(plugin, target, package, version, integrity, files, actor);
     }
 
-    private CliServerPluginRecord NewRecord(JsonObject plugin, JsonObject target, string package, string version, string integrity, Dictionary<string, string> files,
+    private QdServerPluginRecord NewRecord(JsonObject plugin, JsonObject target, string package, string version, string integrity, Dictionary<string, string> files,
         ConsoleMarketplaceActor actor)
     {
         var title = new[] { Str(plugin, "title"), Str(plugin, "name") }.First(t => !string.IsNullOrWhiteSpace(t))!.Trim();
         var description = Str(plugin, "description");
         // Its dependencies on other plugins, from the marketplace's version: its dependents are known without loading it
         var declared = Fields(DependenciesOf(target));
-        return new CliServerPluginRecord
+        return new QdServerPluginRecord
         {
             Name = Str(plugin, "name")!,
             Package = package,
@@ -1252,14 +1252,14 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             files.AddRange(NuGetPackage.LibFiles(zip, folder).Select(e => (e, e.FullName[folder.Length..], true)));
             files.AddRange(NuGetPackage.SatelliteFiles(zip, folder).Select(s => (s.Entry, s.Path, false)));
         }
-        files.AddRange(NuGetPackage.RuntimeFiles(zip, CliPluginLoadContext.RuntimeIdentifiers)
+        files.AddRange(NuGetPackage.RuntimeFiles(zip, QdPluginLoadContext.RuntimeIdentifiers)
             .Select(r => (r.Entry, r.Path, r.Path.Split('/')[2].Equals("lib", StringComparison.OrdinalIgnoreCase))));
         long total = 0;
         foreach (var (entry, relative, assembly) in files)
         {
             var path = PluginFilePaths.ResolveRelativeOrThrow(dir, relative, package);
             var fileName = relative.Split('/')[^1];
-            if (assembly && CliPluginLoadContext.HostHas(Path.GetFileNameWithoutExtension(fileName))) continue;
+            if (assembly && QdPluginLoadContext.HostHas(Path.GetFileNameWithoutExtension(fileName))) continue;
             total += entry.Length;
             if (total > 4 * MaxPackageBytes) throw new ConsoleMarketplaceException(502, "package too large unpacked");
             if (File.Exists(path)) continue;
@@ -1299,12 +1299,12 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         {
             var id = $"plugin:{name}";
             restart.ClearRequired(id);
-            if (pending) restart.MarkRequired(new CliRestartRequirementInput(id, "plugins", description));
+            if (pending) restart.MarkRequired(new QdRestartRequirementInput(id, "plugins", description));
         }
         return pending;
     }
 
-    private async Task ChangedAsync(string action, CliServerPluginRecord record, ConsoleMarketplaceActor actor, string? previousVersion)
+    private async Task ChangedAsync(string action, QdServerPluginRecord record, ConsoleMarketplaceActor actor, string? previousVersion)
     {
         var properties = new Dictionary<string, object?> { ["name"] = record.Name, ["package"] = record.Package, ["version"] = record.Version };
         if (previousVersion != null) properties["previousVersion"] = previousVersion;
@@ -1327,7 +1327,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError("[qcli-admin] audit of a server plugin change failed: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("[qd-admin] audit of a server plugin change failed: {Failure}", QdLogSafe.Failure(ex));
             }
         }
         if (_bus() is { } bus)
@@ -1336,11 +1336,11 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             {
                 var data = new Dictionary<string, object?> { ["action"] = action };
                 foreach (var (key, value) in properties) data[key] = value;
-                await bus.PublishAsync(ChangedEvent, data, CliEventAudience.WithPermission(CliRoutePolicy.AdminAccess));
+                await bus.PublishAsync(ChangedEvent, data, QdEventAudience.WithPermission(QdRoutePolicy.AdminAccess));
             }
             catch (Exception ex)
             {
-                _logger.LogError("[qcli-admin] publishing a server plugin change failed: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("[qd-admin] publishing a server plugin change failed: {Failure}", QdLogSafe.Failure(ex));
             }
         }
     }

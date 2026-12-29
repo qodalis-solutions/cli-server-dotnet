@@ -1,24 +1,24 @@
-# Qodalis.Cli.Plugin.Config.EfCore
+# Qodalis.Server.Plugin.Config.EfCore
 
-Entity Framework Core store for the server's [config providers](../../README.md#config-providers). Keeps the writable settings (changed with `PATCH /api/v1/qcli/config/{provider}/{section}`, `config set` or the `config_set` MCP tool) in a database, so they survive restarts and are shared by every instance of the server. Their source is `database`.
+Entity Framework Core store for the server's [config providers](../../README.md#config-providers). Keeps the writable settings (changed with `PATCH /api/v1/qd/config/{provider}/{section}`, `config set` or the `config_set` MCP tool) in a database, so they survive restarts and are shared by every instance of the server. Their source is `database`.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Config.EfCore
+dotnet add package Qodalis.Server.Plugin.Config.EfCore
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.Config.EfCore;
+using Qodalis.Server.Plugin.Config.EfCore;
 
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
         // Keep the settings in PostgreSQL (any EF Core provider works)
-        cli.AddEfCoreConfigStore(o => o.UseNpgsql(connectionString));
+        qd.AddEfCoreConfigStore(o => o.UseNpgsql(connectionString));
     });
 ```
 
@@ -26,14 +26,14 @@ That is the default store, for every provider without its own. Every provider ca
 in the database, the others elsewhere (a JSON file, `appsettings.json`, Redis):
 
 ```csharp
-cli.SetAppSettingsConfigStore();                                                   // the default store
-cli.AddEfCoreConfigStore(o => o.UseNpgsql(connectionString), providerId: "jobs");  // jobs in the database
-cli.SetConfigStore<EfCoreConfigStore>("users");                                    // users too, the same store
+qd.SetAppSettingsConfigStore();                                                   // the default store
+qd.AddEfCoreConfigStore(o => o.UseNpgsql(connectionString), providerId: "jobs");  // jobs in the database
+qd.SetConfigStore<EfCoreConfigStore>("users");                                    // users too, the same store
 ```
 
 ## The table
 
-`QcliConfig` holds one row per provider section:
+`QdConfig` holds one row per provider section:
 
 | Column | Type | |
 |---|---|---|
@@ -49,14 +49,14 @@ A change reads the row and writes it back with its version as a concurrency toke
 
 ## Where changes are saved
 
-The store describes itself as `{ "kind": "database", "title": "Database", "detail": "SQL Server database qcli, table QcliConfig", "persistent": true }`
-(the `store` of each provider it keeps, or `defaultStore`, in `GET /api/v1/qcli/config`, the Console's Config page and `config list`): the EF Core
+The store describes itself as `{ "kind": "database", "title": "Database", "detail": "SQL Server database qd, table QdConfig", "persistent": true }`
+(the `store` of each provider it keeps, or `defaultStore`, in `GET /api/v1/qd/config`, the Console's Config page and `config list`): the EF Core
 provider, the database's name as the connection reports it (a SQLite file by its name only) and the table. The
 connection string and credentials are never shown.
 
 ## Migrations and the databases plugin
 
-A host whose own migrations create the table adds the model with `modelBuilder.ApplyConfigStorageModel()`. With the databases plugin, `AddConfigStoreSchema("main")` lists the table as the source `qcli-config` of that database.
+A host whose own migrations create the table adds the model with `modelBuilder.ApplyConfigStorageModel()`. With the databases plugin, `AddConfigStoreSchema("main")` lists the table as the source `qd-config` of that database.
 
 ## Terminal commands
 
@@ -71,7 +71,7 @@ The package declares an entry point (`ConfigEfCorePluginEntry`, plugin id `confi
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<ConfigEfCorePluginEntry>(new { connectionString = "config.db" });
+qd.AddPlugin<ConfigEfCorePluginEntry>(new { connectionString = "config.db" });
 ```
 
 Its settings (config provider `config-efcore` unless noted; code options are their defaults, saved settings override them):

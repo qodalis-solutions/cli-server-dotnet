@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
-using Qodalis.Cli.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Authorization;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// The plugin's additions to the public document. Registered with <c>PostConfigure</c>, so they run after the host's
@@ -11,7 +11,7 @@ namespace Qodalis.Cli.Plugin.PublicApi;
 /// </summary>
 internal static class PublicApiDocumentTransformers
 {
-    public const string SchemeName = "qcliToken";
+    public const string SchemeName = "qdToken";
     public const string RequiredPermission = "x-required-permission";
     public const string HostTokenOnly = "x-host-token-only";
 
@@ -21,7 +21,7 @@ internal static class PublicApiDocumentTransformers
     {
         // Stacked guards (a route group and its endpoint): the most specific permission (the last one), host-token-only
         // when any guard is.
-        var guards = context.Description.ActionDescriptor.EndpointMetadata.OfType<IQcliAuthorizeMetadata>().ToList();
+        var guards = context.Description.ActionDescriptor.EndpointMetadata.OfType<IQdAuthorizeMetadata>().ToList();
         if (guards.Count == 0) return Task.CompletedTask;
         var permission = guards.LastOrDefault(g => g.Permission != null)?.Permission;
         var hostTokenOnly = guards.Any(g => g.HostTokenOnly);
@@ -34,7 +34,7 @@ internal static class PublicApiDocumentTransformers
         return Task.CompletedTask;
     }
 
-    /// <summary>The bearer scheme <c>qcliToken</c> and the top-level requirement on it, unless the host set them.</summary>
+    /// <summary>The bearer scheme <c>qdToken</c> and the top-level requirement on it, unless the host set them.</summary>
     public static Task AddSecurity(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken ct)
     {
         document.Components ??= new OpenApiComponents();
@@ -45,8 +45,8 @@ internal static class PublicApiDocumentTransformers
             {
                 Type = SecuritySchemeType.Http,
                 Scheme = "bearer",
-                BearerFormat = "qcli_pat",
-                Description = "API token (qcli_pat_…), sent as Authorization: Bearer <token>",
+                BearerFormat = "qd_pat",
+                Description = "API token (qd_pat_…), sent as Authorization: Bearer <token>",
             };
         }
 

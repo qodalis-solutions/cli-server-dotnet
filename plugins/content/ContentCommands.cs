@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>
 /// The <c>content</c> terminal commands (output v2): <c>content articles list|show|publish|hide|rm</c>,
@@ -33,7 +33,7 @@ public sealed class ContentCommands : ContentProcessor
         var list = processors.ToList();
         output.Heading(title, icon: "file-text");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(), [Col.Code("Command"), Col.Text("Description")],
-            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -43,10 +43,10 @@ public abstract class ContentProcessor : CliCommandProcessor, ICliOutputCommandP
 {
     protected static readonly Dictionary<string, string> StatusTones = new()
     {
-        [ContentStatuses.Published] = CliTones.Success, [ContentStatuses.Scheduled] = CliTones.Info, [ContentStatuses.Draft] = CliTones.Warning,
-        [ContentStatuses.Hidden] = CliTones.Muted, [ContentStatuses.Archived] = CliTones.Muted,
-        [ContentCommentStatuses.Approved] = CliTones.Success, [ContentCommentStatuses.Pending] = CliTones.Warning, [ContentCommentStatuses.Spam] = CliTones.Error,
-        [ContentCommentStatuses.Deleted] = CliTones.Muted,
+        [ContentStatuses.Published] = QdTones.Success, [ContentStatuses.Scheduled] = QdTones.Info, [ContentStatuses.Draft] = QdTones.Warning,
+        [ContentStatuses.Hidden] = QdTones.Muted, [ContentStatuses.Archived] = QdTones.Muted,
+        [ContentCommentStatuses.Approved] = QdTones.Success, [ContentCommentStatuses.Pending] = QdTones.Warning, [ContentCommentStatuses.Spam] = QdTones.Error,
+        [ContentCommentStatuses.Deleted] = QdTones.Muted,
     };
 
     private readonly IServiceProvider _services;
@@ -70,7 +70,7 @@ public abstract class ContentProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         try
         {
-            var principal = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
+            var principal = _services.GetService<IHttpContextAccessor>().GetQdPrincipal();
             return await RunAsync(command, output, ContentActor.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is ContentException or ArgumentException or InvalidOperationException)
@@ -86,7 +86,7 @@ public abstract class ContentProcessor : CliCommandProcessor, ICliOutputCommandP
     protected static string? Text(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var v) ? v switch { string s => s, JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(), _ => null } : null;
 
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
 
     protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String) =>
         new() { Name = name, Description = description, Type = type };
@@ -124,13 +124,13 @@ internal sealed class ListArticles : ContentProcessor
         Parameters =
         [
             Param("status", "draft, scheduled, published, hidden or archived"), Param("source", "Only what this importer source added"), Param("q", "Search the title, excerpt and body"),
-            Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters(),
+            Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters(),
         ];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ContentActor actor, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var result = await Service.ListArticlesAsync(new ContentArticleQuery
         {
             Status = Text(command, "status"), SourceId = Text(command, "source"), Q = Text(command, "q"), Sort = "-updatedAt",
@@ -139,7 +139,7 @@ internal sealed class ListArticles : ContentProcessor
         if (Flag(command, "json")) return Json(output, new { items = result.Items.Select(a => ContentViews.Summary(a)), total = result.Total });
         output.Table(result.Items.Select(a => new object?[] { a.Id, a.Title, a.Kind, a.Status, a.Language ?? "", a.PublishedAt, a.CommentCount }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Status("Status", StatusTones), Col.Text("Language"), Col.DateTime("Published"), Col.Number("Comments")],
-            new CliTableOptions { Total = result.Total, Page = page });
+            new QdTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }
@@ -230,18 +230,18 @@ internal sealed class ListSources : ContentProcessor
 {
     public ListSources(ContentService service, IServiceProvider services) : base(service, services, "list", "Lists the feed sources")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ContentActor actor, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var all = (await Service.ListSourcesAsync(actor, ct)).OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal).ToList();
         var sources = all.Skip(page.Skip).Take(Math.Min(page.Take, 100)).ToList();
         if (Flag(command, "json")) return Json(output, new { items = sources.Select(ContentViews.Source), total = all.Count });
         output.Table(sources.Select(s => new object?[] { s.Id, s.Name, s.Enabled ? "enabled" : "disabled", s.IntervalMinutes, s.LastFetchedAt, s.LastError ?? "" }).ToList(),
-            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")],
-            new CliTableOptions { Total = all.Count, Page = page });
+            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")],
+            new QdTableOptions { Total = all.Count, Page = page });
         return 0;
     }
 }
@@ -285,12 +285,12 @@ internal sealed class CommentQueue : ContentProcessor
 {
     public CommentQueue(ContentService service, IServiceProvider services) : base(service, services, "queue", "Lists the comments waiting for moderation")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ContentActor actor, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var (items, total) = await Service.ListCommentsAsync(new ContentCommentQuery
         {
             Status = ContentCommentStatuses.Pending, Page = page.Skip / Math.Max(page.Take, 1) + 1, Size = Math.Min(page.Take, 100),
@@ -298,7 +298,7 @@ internal sealed class CommentQueue : ContentProcessor
         if (Flag(command, "json")) return Json(output, new { items, total });
         output.Table(items.Select(c => new object?[] { c.Id, c.AuthorName, c.ArticleTitle ?? "", c.Body.Length > 80 ? c.Body[..80] + "…" : c.Body, c.ReportCount, c.CreatedAt }).ToList(),
             [Col.Code("Id"), Col.Text("Author"), Col.Text("Article"), Col.Text("Comment"), Col.Number("Reports"), Col.DateTime("Created")],
-            new CliTableOptions { Total = total, Page = page });
+            new QdTableOptions { Total = total, Page = page });
         return 0;
     }
 }

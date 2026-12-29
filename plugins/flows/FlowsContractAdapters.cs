@@ -1,10 +1,10 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Tasks;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Tasks;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What the tasks plugin asks of flows (<see cref="IFlowsNames"/>): the names of flows and the end of the waits of a flow that lost its place in a project.</summary>
 internal sealed class FlowsNamesAdapter(FlowsService service) : IFlowsNames
@@ -35,7 +35,7 @@ public sealed class FlowApprovalsMyWork(FlowTasksService tasks) : IMyWorkProvide
 
     public IReadOnlyList<string> InvalidateOn => ApprovalEvents;
 
-    private static CliPrincipal CallerOf(MyWorkUser user) =>
+    private static QdPrincipal CallerOf(MyWorkUser user) =>
         new(user.UserId ?? "system", user.UserName ?? user.UserId ?? "system", user.Permissions ?? []);
 
     public async Task<IReadOnlyList<MyWorkItem>> ListAsync(MyWorkUser user, IReadOnlyList<string> kinds, int limit)

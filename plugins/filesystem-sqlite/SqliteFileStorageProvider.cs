@@ -1,10 +1,10 @@
 using System.Data.Common;
 using System.Text;
 using Microsoft.Data.Sqlite;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases;
 
-namespace Qodalis.Cli.Plugin.FileSystem.Sqlite;
+namespace Qodalis.Server.Plugin.FileSystem.Sqlite;
 
 /// <summary>
 /// File storage provider that persists files and directories in a SQLite database.
@@ -19,22 +19,22 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
     private readonly string _connectionString;
     private readonly SqliteConnection? _keepAliveConnection;
 
-    // The table and the columns whose names changed (cli-server-dotnet#99), quoted; SQLite matches the others
+    // The table and the columns whose names changed (server-dotnet#99), quoted; SQLite matches the others
     // (path, name, ...) case-insensitively
     private readonly string _t;
     private readonly string _created;
     private readonly string _modified;
     private readonly string _parent;
 
-    /// <summary>The files table's migrations (source <c>qcli-filesystem</c>), to show them in the databases plugin.</summary>
-    public ICliMigrationSource MigrationSource { get; }
+    /// <summary>The files table's migrations (source <c>qd-filesystem</c>), to show them in the databases plugin.</summary>
+    public IQdMigrationSource MigrationSource { get; }
 
     /// <summary>A new connection to the database, for the databases plugin (<c>db.UseConnection(_ =&gt; provider.CreateMigrationConnection())</c>).</summary>
     public DbConnection CreateMigrationConnection() => new SqliteConnection(_connectionString);
 
     /// <summary>
     /// Initializes a new instance, migrating the database schema: the first start after an upgrade renames the
-    /// <c>files</c> table of 1.0.0-beta.29 and older to <c>QcliFiles</c> with its columns, keeping the files.
+    /// <c>files</c> table of 1.0.0-beta.29 and older to <c>QdFiles</c> with its columns, keeping the files.
     /// For in-memory databases, a persistent connection is kept open to prevent data loss.
     /// </summary>
     /// <param name="options">Options specifying the database path.</param>
@@ -56,9 +56,9 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
             _keepAliveConnection.Open();
         }
 
-        var table = QcliTableNames.Resolve("Files", options, "files");
+        var table = QdTableNames.Resolve("Files", options, "files");
         var legacy = options.LegacyTableNames && table == "files";
-        _t = CliSqlSchema.QuoteIdent(CliSqlDialects.Sqlite, table);
+        _t = QdSqlSchema.QuoteIdent(QdSqlDialects.Sqlite, table);
         _created = legacy ? "created_at" : "\"CreatedAt\"";
         _modified = legacy ? "modified_at" : "\"ModifiedAt\"";
         _parent = legacy ? "parent_path" : "\"ParentPath\"";
@@ -73,21 +73,21 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         ["permissions"] = "Permissions", ["created_at"] = "CreatedAt", ["modified_at"] = "ModifiedAt", ["parent_path"] = "ParentPath",
     };
 
-    /// <summary>The files table's schema as migrations (source <c>qcli-filesystem</c>), as on the Node and Python servers.</summary>
-    private static ICliMigrationSource Migrations(string table, bool legacy)
+    /// <summary>The files table's schema as migrations (source <c>qd-filesystem</c>), as on the Node and Python servers.</summary>
+    private static IQdMigrationSource Migrations(string table, bool legacy)
     {
         string Col(string name) => "\"" + (legacy ? LegacyColumns.First(c => c.Value == name).Key : name) + "\"";
-        var t = CliSqlSchema.QuoteIdent(CliSqlDialects.Sqlite, table);
-        return new CliCodeMigrationSource("qcli-filesystem",
+        var t = QdSqlSchema.QuoteIdent(QdSqlDialects.Sqlite, table);
+        return new QdCodeMigrationSource("qd-filesystem",
         [
-            new CliMigration
+            new QdMigration
             {
                 Id = "1",
                 Name = "files table",
-                Up = CliMigrationStep.FromCode(async db =>
+                Up = QdMigrationStep.FromCode(async db =>
                 {
-                    if (!legacy) await CliSqlSchema.AdoptLegacyTableAsync(db, "files", table, LegacyColumns);
-                    if (await CliSqlSchema.TableExistsAsync(db, table)) return;
+                    if (!legacy) await QdSqlSchema.AdoptLegacyTableAsync(db, "files", table, LegacyColumns);
+                    if (await QdSqlSchema.TableExistsAsync(db, table)) return;
                     await db.ExecuteAsync($@"CREATE TABLE {t} (
                         {Col("Id")} INTEGER PRIMARY KEY AUTOINCREMENT,
                         {Col("Path")} TEXT NOT NULL UNIQUE,
@@ -102,14 +102,14 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
                     )");
                 }),
             },
-            new CliMigration
+            new QdMigration
             {
                 Id = "2",
                 Name = "index on the parent path",
-                Up = CliMigrationStep.FromCode(async db =>
+                Up = QdMigrationStep.FromCode(async db =>
                 {
                     if (!legacy) await db.ExecuteAsync("DROP INDEX IF EXISTS \"idx_files_parent\"");
-                    var index = CliSqlSchema.QuoteIdent(CliSqlDialects.Sqlite, legacy ? "idx_files_parent" : $"IX_{table}_ParentPath");
+                    var index = QdSqlSchema.QuoteIdent(QdSqlDialects.Sqlite, legacy ? "idx_files_parent" : $"IX_{table}_ParentPath");
                     await db.ExecuteAsync($"CREATE INDEX IF NOT EXISTS {index} ON {t} ({Col("ParentPath")})");
                 }),
             },
@@ -477,13 +477,13 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
                 Directory.CreateDirectory(dir);
         }
 
-        // The schema is versioned (QcliMigrations / QcliMigrationRuns next to the files table)
-        var runner = new CliMigrationRunner("files", new CliMigrationDatabaseOptions
+        // The schema is versioned (QdMigrations / QdMigrationRuns next to the files table)
+        var runner = new QdMigrationRunner("files", new QdMigrationDatabaseOptions
         {
             Connection = _ => CreateMigrationConnection(),
             TablePrefix = _options.TablePrefix,
         }.WithSource(MigrationSource), new NoServices());
-        var run = runner.UpAsync(new CliMigrationRunOptions { Trigger = "startup", Wait = true }).GetAwaiter().GetResult();
+        var run = runner.UpAsync(new QdMigrationRunOptions { Trigger = "startup", Wait = true }).GetAwaiter().GetResult();
         if (run.Status == "failed") throw new InvalidOperationException($"filesystem-sqlite schema: {run.Error}");
     }
 

@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// An error of the flows API: <see cref="Status"/> is the HTTP status, <see cref="Code"/> the <c>error</c> of the answer

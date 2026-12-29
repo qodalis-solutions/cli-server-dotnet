@@ -1,21 +1,21 @@
-# Qodalis.Cli.Plugin.DataExplorer.Mongo
+# Qodalis.Server.Plugin.DataExplorer.Mongo
 
-MongoDB data explorer provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Enables querying MongoDB databases through the Data Explorer UI using shell-style commands such as `db.collection.find({})`, aggregation pipelines, and CRUD operations.
+MongoDB data explorer provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Enables querying MongoDB databases through the Data Explorer UI using shell-style commands such as `db.collection.find({})`, aggregation pipelines, and CRUD operations.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.DataExplorer.Mongo
+dotnet add package Qodalis.Server.Plugin.DataExplorer.Mongo
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.DataExplorer.Mongo;
+using Qodalis.Server.Plugin.DataExplorer.Mongo;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddDataExplorerMongo(
+    qd.AddDataExplorerMongo(
         "mongodb://localhost:27017",
         "myDatabase",
         o =>
@@ -80,7 +80,7 @@ The provider automatically infers the schema by listing all collections and samp
 
 ## Workbench
 
-The source declares `kind: document`, `terms: collection / field` and these capabilities. The integration tests in `tests/Qodalis.Cli.Tests.RealDatabases` run it against a real MongoDB (`DX_IT_MONGO`).
+The source declares `kind: document`, `terms: collection / field` and these capabilities. The integration tests in `tests/Qodalis.Server.Tests.RealDatabases` run it against a real MongoDB (`DX_IT_MONGO`).
 
 | Capability | Value |
 |---|---|
@@ -121,12 +121,12 @@ The package declares an entry point (`MongoPluginEntry`, plugin id `data-explore
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<MongoPluginEntry>();
+qd.AddPlugin<MongoPluginEntry>();
 ```
 
 It registers the source type `mongodb` and a connection tester for `mongodb` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
 `data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
-(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qd/data-explorer/admin/sources` is the same API (permission
 `data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 The one source the older settings of this plugin described (MongoDB) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code

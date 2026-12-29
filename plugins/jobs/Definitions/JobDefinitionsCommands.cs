@@ -2,15 +2,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>
 /// The <c>jobs</c> terminal command (output v2): <c>list</c> (the scheduler's jobs), <c>trigger</c> and <c>definitions</c> for the jobs defined at runtime:
@@ -27,7 +27,7 @@ public sealed class JobsCommands : JobsProcessor
         Processors = [new JobsList(services), new JobsTrigger(services), new JobsDefinitionsRoot(services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new JobsList(Services).HandleOutputAsync(command, output, ct);
 }
 
@@ -36,7 +36,7 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
 {
     protected static readonly Dictionary<string, string> RunTones = new()
     {
-        ["completed"] = CliTones.Success, ["failed"] = CliTones.Error, ["timed_out"] = CliTones.Error, ["cancelled"] = CliTones.Muted, ["running"] = CliTones.Info,
+        ["completed"] = QdTones.Success, ["failed"] = QdTones.Error, ["timed_out"] = QdTones.Error, ["cancelled"] = QdTones.Muted, ["running"] = QdTones.Info,
     };
 
     protected JobsProcessor(IServiceProvider services, string command, string description)
@@ -53,17 +53,17 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
     public override string Command { get; set; }
     public override string Description { get; set; }
 
-    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct);
+    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct);
 
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
         try
         {
             // The signed-in user, the ambient caller of a plugin's command run, or (a server without sign-in) the system
-            var caller = Services.GetService<IHttpContextAccessor>().GetCliPrincipal() ?? JobDefinitionsService.SystemCaller;
+            var caller = Services.GetService<IHttpContextAccessor>().GetQdPrincipal() ?? JobDefinitionsService.SystemCaller;
             return await RunAsync(command, output, caller, cancellationToken);
         }
-        catch (Exception ex) when (ex is JobDefinitionException or ArgumentException or InvalidOperationException or JsonException or Qodalis.Cli.Parameters.ParameterValuesException)
+        catch (Exception ex) when (ex is JobDefinitionException or ArgumentException or InvalidOperationException or JsonException or Qodalis.Server.Parameters.ParameterValuesException)
         {
             output.Error($"Error: {ex.Message}");
             return 1;
@@ -85,7 +85,7 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
             _ => null,
         } : null;
 
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
 
     protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String, bool required = false) =>
         new() { Name = name, Description = description, Type = type, Required = required };
@@ -131,7 +131,7 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
         Positionals(command).Skip(index).FirstOrDefault() ?? throw new JobDefinitionException(400, "invalid_input", $"name the job: {usage}");
 
     /// <summary><c>--skip</c>/<c>--take</c> as the <c>page</c>/<c>size</c> of the lists.</summary>
-    protected static JobQuery PageQuery(CliPageRequest page, string? q = null)
+    protected static JobQuery PageQuery(QdPageRequest page, string? q = null)
     {
         var size = Math.Min(Math.Max(page.Take, 1), 100);
         return new JobQuery { Page = (page.Skip / size + 1).ToString(), Size = size.ToString(), Q = q };
@@ -155,9 +155,9 @@ internal sealed class JobsList : JobsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
-        var scheduler = Services.GetRequiredService<CliJobScheduler>();
+        var scheduler = Services.GetRequiredService<QdJobScheduler>();
         var jobs = scheduler.Jobs.Values.OrderBy(j => j.Id, StringComparer.Ordinal).ToList();
         string Origin(JobRegistration j) => j.Job is RuntimeJob r ? r.Origin : JobOrigins.Code;
         string When(JobRegistration j) => j.Options.Schedule ?? (j.Options.Interval is { } i ? $"{(long)i.TotalMilliseconds} ms" : "");
@@ -188,16 +188,16 @@ internal sealed class JobsTrigger : JobsProcessor
         Parameters = [ParamsParam(), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var wanted = NameOf(command, "jobs trigger <id|name> [--params <json>]");
-        var scheduler = Services.GetRequiredService<CliJobScheduler>();
+        var scheduler = Services.GetRequiredService<QdJobScheduler>();
         var job = scheduler.Jobs.TryGetValue(wanted, out var byId) ? byId : scheduler.Jobs.Values.FirstOrDefault(j => j.Options.Name == wanted)
             ?? throw new JobDefinitionException(404, "not_found", $"job {wanted} not found");
         var outcome = await scheduler.TriggerWithOutcomeAsync(job.Id, ParamsOf(command), ct);
-        await new JobEvents(Services.GetService<ICliEventBus>(), caller.UserName).TriggeredAsync(job.Id);
-        if (Flag(command, "json")) return Json(output, new JsonObject { ["ok"] = true, ["id"] = job.Id, ["queued"] = outcome == CliJobTriggerOutcome.Queued });
-        output.Success(outcome == CliJobTriggerOutcome.Queued ? $"{job.Id} queued." : $"{job.Id} triggered.");
+        await new JobEvents(Services.GetService<IQdEventBus>(), caller.UserName).TriggeredAsync(job.Id);
+        if (Flag(command, "json")) return Json(output, new JsonObject { ["ok"] = true, ["id"] = job.Id, ["queued"] = outcome == QdJobTriggerOutcome.Queued });
+        output.Success(outcome == QdJobTriggerOutcome.Queued ? $"{job.Id} queued." : $"{job.Id} triggered.");
         return 0;
     }
 }
@@ -213,7 +213,7 @@ internal sealed class JobsDefinitionsRoot : JobsProcessor
         ];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct) =>
         new DefinitionsList(Services).HandleOutputAsync(command, output, ct);
 }
 
@@ -222,12 +222,12 @@ internal sealed class DefinitionsList : JobsProcessor
     public DefinitionsList(IServiceProvider services) : base(services, "list", "Lists the jobs defined at runtime: name, kind, origin and state")
     {
         RequiredPermissions = [JobsPermissions.Read];
-        Parameters = [Param("q", "Text in the name, title or description"), JsonParam(), .. CliPaging.Parameters()];
+        Parameters = [Param("q", "Text in the name, title or description"), JsonParam(), .. QdPaging.Parameters()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var result = await Service.ListAsync(caller, PageQuery(page, Text(command, "q")), ct);
         if (Flag(command, "json")) return Json(output, result);
         var items = result["items"]!.AsArray();
@@ -238,8 +238,8 @@ internal sealed class DefinitionsList : JobsProcessor
         }
         output.Table(
             items.Select(j => new object?[] { (string?)j!["name"], (string?)j["title"] ?? "", (string?)j["kind"], (string?)j["origin"], (bool)j["enabled"]! ? "enabled" : "disabled" }).ToList(),
-            [Col.Code("Name"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Origin"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted })],
-            new CliTableOptions { Page = page, Total = (int)result["total"]!, RowCommand = row => $"jobs definitions show {((object?[])row)[0]}" });
+            [Col.Code("Name"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Origin"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted })],
+            new QdTableOptions { Page = page, Total = (int)result["total"]!, RowCommand = row => $"jobs definitions show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -253,7 +253,7 @@ internal sealed class DefinitionsShow : JobsProcessor
         Parameters = [Param("yaml", "Print the definition as YAML", CommandParameterType.Boolean), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var view = await Service.GetAsync(caller, NameOf(command, "jobs definitions show <name>"), ct);
         if (Flag(command, "yaml"))
@@ -280,7 +280,7 @@ internal sealed class DefinitionsCreate : JobsProcessor
         Parameters = [DefinitionParam(), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         try
         {
@@ -307,7 +307,7 @@ internal sealed class DefinitionsUpdate : JobsProcessor
         Parameters = [DefinitionParam(), Param("expected-revision", "The revision you read (default: the current one)", CommandParameterType.Number), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         try
         {
@@ -340,7 +340,7 @@ internal sealed class DefinitionsDelete : JobsProcessor
         Parameters = [YesParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "jobs definitions delete <name> --yes");
         if (!Flag(command, "yes")) throw new ArgumentException($"this deletes the job {name}: add --yes to confirm");
@@ -359,7 +359,7 @@ internal sealed class DefinitionsTest : JobsProcessor
         Parameters = [ParamsParam(), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var values = ParamsOf(command);
         var result = await Service.TestAsync(caller, NameOf(command, "jobs definitions test <name> [--params <json>]"), values, ct);
@@ -381,18 +381,18 @@ internal sealed class DefinitionsVersions : JobsProcessor
     {
         TakesValue();
         RequiredPermissions = [JobsPermissions.Read];
-        Parameters = [JsonParam(), .. CliPaging.Parameters()];
+        Parameters = [JsonParam(), .. QdPaging.Parameters()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
-        var page = CliPaging.From(command);
+        var page = QdPaging.From(command);
         var result = await Service.VersionsAsync(caller, NameOf(command, "jobs definitions versions <name>"), PageQuery(page), ct);
         if (Flag(command, "json")) return Json(output, result);
         output.Table(
             result["items"]!.AsArray().Select(v => new object?[] { (int)v!["version"]!, (string?)v["savedAt"], (string?)v["savedBy"] ?? "", (string?)v["note"] ?? "" }).ToList(),
             [Col.Number("Version"), Col.DateTime("Saved"), Col.Text("By"), Col.Text("Note")],
-            new CliTableOptions { Page = page, Total = (int)result["total"]! });
+            new QdTableOptions { Page = page, Total = (int)result["total"]! });
         return 0;
     }
 }
@@ -406,7 +406,7 @@ internal sealed class DefinitionsRestore : JobsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "jobs definitions restore <name> <version>");
         if (!int.TryParse(Positionals(command).Skip(1).FirstOrDefault(), out var version)) throw new ArgumentException("name the version: jobs definitions restore <name> <version>");
@@ -425,7 +425,7 @@ internal sealed class DefinitionsCheck : JobsProcessor
         Parameters = [DefinitionParam(), JsonParam()];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var yaml = Text(command, "definition");
         var result = Service.YamlCheck(caller, yaml == null ? null : JsonValue.Create(yaml));
@@ -445,7 +445,7 @@ internal sealed class DefinitionsImport : JobsProcessor
         Parameters = [DefinitionParam(), Param("overwrite", "Replace a job of the same name", CommandParameterType.Boolean), JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         try
         {
@@ -472,7 +472,7 @@ internal sealed class DefinitionsExport : JobsProcessor
         Parameters = [JsonParam()];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal caller, CancellationToken ct)
     {
         var yaml = await Service.ToYamlAsync(caller, new JsonArray(NameOf(command, "jobs definitions export <name>")), null, ct);
         if (Flag(command, "json")) return Json(output, new JsonObject { ["yaml"] = yaml });

@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliHashCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -56,7 +56,7 @@ public class CliHashCommandProcessor : CliCommandProcessor, ICliOutputCommandPro
 
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
             return Task.FromResult("Usage: hash <text> [--algorithm sha256]");
 
@@ -70,7 +70,7 @@ public class CliHashCommandProcessor : CliCommandProcessor, ICliOutputCommandPro
     /// <summary>Output v2: one text <c>&lt;algorithm&gt;: &lt;digest&gt;</c>; the usage and an unknown algorithm are errors (exit 1).</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
+        var text = QdValueHelpers.GetPositionalText(command);
         if (string.IsNullOrWhiteSpace(text))
         {
             output.Error("Error: usage: hash <text> [--algorithm sha256]");

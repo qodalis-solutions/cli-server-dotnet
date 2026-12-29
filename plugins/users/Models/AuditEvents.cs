@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// Audit event names logged by the plugin.

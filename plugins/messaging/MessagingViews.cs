@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 public class MessageDto
 {

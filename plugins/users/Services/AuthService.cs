@@ -1,5 +1,5 @@
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
@@ -11,13 +11,13 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Services;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Security;
+using Qodalis.Server.Services;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Authentication core: password hashing (bounded concurrency), login/logout, atomic lockout,
@@ -33,20 +33,20 @@ public partial class AuthService
     private readonly IAuditStore _auditStore;
     private readonly IGroupStore _groupStore;
     private readonly UsersModuleOptions _options;
-    private readonly ICliEventSocketManager? _events;
+    private readonly IQdEventSocketManager? _events;
     private readonly TimeProvider _time;
     private readonly ILogger<AuthService> _logger;
-    private readonly ICliShellSessions? _shells;
-    private readonly ICliLogSocketManager? _logs;
-    private readonly ICliPluginSocketSessions? _pluginSockets;
+    private readonly IQdShellSessions? _shells;
+    private readonly IQdLogSocketManager? _logs;
+    private readonly IQdPluginSocketSessions? _pluginSockets;
     private readonly IApiTokenStore _apiTokens;
     private readonly SemaphoreSlim _tokenGate = new(1, 1);
     private readonly ConcurrentDictionary<string, LockoutState> _lockouts = new();
     private readonly ConcurrentDictionary<string, WsTicket> _tickets = new();
-    private readonly ConditionalWeakTable<CliPrincipal, ExternalRequestSnapshot> _externalRequests = new();
+    private readonly ConditionalWeakTable<QdPrincipal, ExternalRequestSnapshot> _externalRequests = new();
     private readonly SemaphoreSlim _hashGate;
     private volatile Func<User, string, UsersSignInRefusal?>? _signInPolicy;
-    private readonly Qodalis.Cli.Abstractions.Cache.ICliCache? _principals;
+    private readonly Qodalis.Server.Abstractions.Cache.IQdCache? _principals;
     private readonly PrincipalDrops _drops;
 
     /// <summary>Tracked lockout entries above which expired ones are pruned.</summary>
@@ -91,8 +91,8 @@ public partial class AuthService
     private sealed record WsTicket(string? SessionId, ExternalAuthResult? External, ExternalRequestSnapshot? ExternalRequest,
         long ExpiresAt, string? ApiTokenId = null, string? UserId = null);
 
-    /// <summary>Prefix of API tokens (<c>qcli_pat_</c> + 32 random bytes, base64url without padding).</summary>
-    public const string ApiTokenPrefix = "qcli_pat_";
+    /// <summary>Prefix of API tokens (<c>qd_pat_</c> + 32 random bytes, base64url without padding).</summary>
+    public const string ApiTokenPrefix = "qd_pat_";
 
     /// <summary>Maximum number of (non-expired) API tokens per user.</summary>
     public const int MaxApiTokensPerUser = 20;
@@ -111,7 +111,7 @@ public partial class AuthService
     public const string ApiTokensCannotCreateTokensMessage = "forbidden: API tokens cannot create tokens";
     public const string HostTokensCreatedByHostMessage = "host tokens can only be created by the host application";
     public const string InvalidAudienceMessage = "audience must be cli or host";
-    public const string HostTokensCannotUseCliRoutesMessage = "forbidden: host tokens cannot use CLI routes";
+    public const string HostTokensCannotUseQdRoutesMessage = "forbidden: host tokens cannot use CLI routes";
     public const string HostTokenRequiredMessage = "forbidden: a host token is required";
     public const string HostTokensNeedPermissionsMessage = "host tokens need permissions";
     public const string NotAHostPermissionMessagePrefix = "not a host permission: ";
@@ -130,15 +130,15 @@ public partial class AuthService
         IAuditStore auditStore,
         IGroupStore groupStore,
         UsersModuleOptions? options = null,
-        ICliEventSocketManager? eventSocketManager = null,
+        IQdEventSocketManager? eventSocketManager = null,
         TimeProvider? timeProvider = null,
         ILogger<AuthService>? logger = null,
-        ICliShellSessions? shellSessions = null,
-        ICliLogSocketManager? logSocketManager = null,
+        IQdShellSessions? shellSessions = null,
+        IQdLogSocketManager? logSocketManager = null,
         IApiTokenStore? apiTokenStore = null,
-        ICliEventBus? eventBus = null,
-        ICliPluginSocketSessions? pluginSocketSessions = null,
-        Qodalis.Cli.Abstractions.Cache.ICliCache? cache = null)
+        IQdEventBus? eventBus = null,
+        IQdPluginSocketSessions? pluginSocketSessions = null,
+        Qodalis.Server.Abstractions.Cache.IQdCache? cache = null)
     {
         Events = new UsersEvents(eventBus);
         _options = options ?? new UsersModuleOptions();
@@ -323,8 +323,7 @@ public partial class AuthService
     // -------------------------------------------------------------------------
 
     /// <summary>
-    /// Effective permissions: union of the permissions of the user's groups, with the new name of every renamed one
-    /// appended (<c>dashboard:install</c> also lists <c>console:install</c>, see <see cref="Qodalis.Cli.Abstractions.CliPermissionAliases"/>).
+    /// Effective permissions: union of the permissions of the user's groups.
     /// </summary>
     public async Task<List<string>> GetEffectivePermissionsAsync(User user)
     {
@@ -334,7 +333,7 @@ public partial class AuthService
             var group = await _groupStore.GetGroupAsync(groupName);
             lists.Add(group?.Permissions);
         }
-        return Qodalis.Cli.Abstractions.CliPermissionAliases.WithAliases(PermissionMatcher.Merge(lists));
+        return PermissionMatcher.Merge(lists).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
     }
 
     // -------------------------------------------------------------------------
@@ -613,7 +612,7 @@ public partial class AuthService
     {
         if (adapter != null)
         {
-            // API tokens next to the host's sign-in (UsersModuleOptions.ApiTokensWithExternalAuth): a qcli_pat_ bearer
+            // API tokens next to the host's sign-in (UsersModuleOptions.ApiTokensWithExternalAuth): a qd_pat_ bearer
             // token is the plugin's own, so the adapter never sees it
             if (_options.ApiTokensWithExternalAuth && BearerToken(context) is { } bearer && IsApiToken(bearer))
                 return await AuthenticateApiTokenAsync(bearer, context);
@@ -751,7 +750,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Failed to send session-kicked for session {SessionId}: {Failure}", session.Id, CliLogSafe.Failure(ex));
+            _logger.LogWarning("Failed to send session-kicked for session {SessionId}: {Failure}", session.Id, QdLogSafe.Failure(ex));
         }
     }
 
@@ -776,7 +775,7 @@ public partial class AuthService
         if (!Options.ProtectServer || Options.ServerAccessPermission is not { Length: > 0 } permission) return;
         try
         {
-            async Task<bool> HasAccess(CliPrincipal principal)
+            async Task<bool> HasAccess(QdPrincipal principal)
             {
                 if (IsExternalPrincipal(principal)) return true;
                 var ctx = principal.TokenId != null
@@ -791,7 +790,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Failed to close sockets of accounts without server access: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogWarning("Failed to close sockets of accounts without server access: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 
@@ -801,7 +800,7 @@ public partial class AuthService
     /// External-adapter principals have no stored session and stay valid here: they are re-checked through
     /// the adapter by <see cref="RecheckExternalSocketsAsync"/>.
     /// </summary>
-    public async Task<bool> IsSocketSessionActiveAsync(CliPrincipal principal)
+    public async Task<bool> IsSocketSessionActiveAsync(QdPrincipal principal)
     {
         if (principal.TokenId != null)
             return await RevalidateApiTokenAsync(principal.TokenId, principal.UserId) != null;
@@ -831,7 +830,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Failed to close sockets of ended sessions: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogWarning("Failed to close sockets of ended sessions: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 
@@ -879,7 +878,7 @@ public partial class AuthService
     /// Remembers the request behind an external-adapter <paramref name="principal"/> so a long-lived
     /// connection (an open shell) can be re-validated with <see cref="RevalidateExternalAsync"/>.
     /// </summary>
-    public void BindExternalRequest(CliPrincipal principal, ExternalRequestSnapshot request) =>
+    public void BindExternalRequest(QdPrincipal principal, ExternalRequestSnapshot request) =>
         _externalRequests.AddOrUpdate(principal, request);
 
     /// <summary>
@@ -887,7 +886,7 @@ public partial class AuthService
     /// request it originally accepted (see <see cref="BindExternalRequest"/>). Null when no request is
     /// known, the adapter returns no user, a different or disabled user, or throws.
     /// </summary>
-    public async Task<UsersAuthContext?> RevalidateExternalAsync(CliPrincipal principal, IExternalAuthAdapter adapter,
+    public async Task<UsersAuthContext?> RevalidateExternalAsync(QdPrincipal principal, IExternalAuthAdapter adapter,
         IServiceProvider? services = null, CancellationToken cancellationToken = default)
     {
         if (!_externalRequests.TryGetValue(principal, out var request)) return null;
@@ -900,7 +899,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("External auth adapter failed while re-validating user {UserId}: {Failure}", principal.UserId, CliLogSafe.Failure(ex));
+            _logger.LogWarning("External auth adapter failed while re-validating user {UserId}: {Failure}", principal.UserId, QdLogSafe.Failure(ex));
             return null;
         }
         if (result?.User == null || result.User.Id != principal.UserId || result.User.Disabled) return null;
@@ -909,7 +908,7 @@ public partial class AuthService
     }
 
     /// <summary>True for principals authenticated by an external adapter (no stored session or token).</summary>
-    internal static bool IsExternalPrincipal(CliPrincipal principal) =>
+    internal static bool IsExternalPrincipal(QdPrincipal principal) =>
         principal.TokenId == null && principal.SessionId?.StartsWith("external-", StringComparison.Ordinal) == true;
 
     /// <summary>
@@ -928,11 +927,11 @@ public partial class AuthService
                 _events?.CloseEndedSessionsAsync(p =>
                     IsExternalSocketActiveAsync(p, null, adapter, services, cancellationToken)) ?? Task.CompletedTask,
                 _logs?.CloseEndedSessionsAsync(p =>
-                    IsExternalSocketActiveAsync(p, CliRoutePolicy.LogsRead, adapter, services, cancellationToken)) ?? Task.CompletedTask);
+                    IsExternalSocketActiveAsync(p, QdRoutePolicy.LogsRead, adapter, services, cancellationToken)) ?? Task.CompletedTask);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Failed to re-check external-auth sockets: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogWarning("Failed to re-check external-auth sockets: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 
@@ -940,7 +939,7 @@ public partial class AuthService
     /// Whether an external-adapter socket principal is still authenticated and holds
     /// <paramref name="permission"/>; true for any other principal.
     /// </summary>
-    internal async Task<bool> IsExternalSocketActiveAsync(CliPrincipal principal, string? permission,
+    internal async Task<bool> IsExternalSocketActiveAsync(QdPrincipal principal, string? permission,
         IExternalAuthAdapter adapter, IServiceProvider? services, CancellationToken cancellationToken)
     {
         if (!IsExternalPrincipal(principal)) return true;
@@ -968,22 +967,22 @@ public partial class AuthService
     // API tokens
     // -------------------------------------------------------------------------
 
-    /// <summary>True when <paramref name="token"/> has the API token format (<c>qcli_pat_…</c>).</summary>
+    /// <summary>True when <paramref name="token"/> has the API token format (<c>qd_pat_…</c>).</summary>
     public static bool IsApiToken(string? token) =>
         token != null && token.StartsWith(ApiTokenPrefix, StringComparison.Ordinal);
 
-    /// <summary>Generates a new raw API token: <c>qcli_pat_</c> + 32 random bytes, base64url without padding.</summary>
+    /// <summary>Generates a new raw API token: <c>qd_pat_</c> + 32 random bytes, base64url without padding.</summary>
     public static string GenerateApiToken() =>
         ApiTokenPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>
     /// Effective permissions of a token: the user's live permissions, narrowed to the scope entries
-    /// the user still holds when the token is scoped (renamed permissions listed under their new name too).
+    /// the user still holds when the token is scoped.
     /// </summary>
     public static List<string> ScopePermissions(List<string> userPermissions, List<string>? scope) =>
         scope == null
             ? userPermissions
-            : Qodalis.Cli.Abstractions.CliPermissionAliases.WithAliases(scope.Where(p => PermissionMatcher.HasPermission(userPermissions, p)));
+            : scope.Where(p => PermissionMatcher.HasPermission(userPermissions, p) && !string.IsNullOrWhiteSpace(p)).ToList();
 
     /// <summary>Validates a stored token: not expired, live user present and enabled (401 otherwise).</summary>
     private async Task<UsersAuthContext> ValidateApiTokenAsync(ApiToken token)
@@ -1010,7 +1009,7 @@ public partial class AuthService
     }
 
     /// <summary>
-    /// True when the request's bearer is an API token (<c>qcli_pat_…</c>) whose stored audience is not exactly
+    /// True when the request's bearer is an API token (<c>qd_pat_…</c>) whose stored audience is not exactly
     /// <c>cli</c>. Reads the token store only: no <c>LastUsedAt</c> update, no external adapter, no expiry or user check.
     /// The stored token is kept on the request, so authenticating it afterwards does not read the store again.
     /// With <paramref name="exceptExpired"/> an expired host token gives false, so authentication answers 401 for it
@@ -1027,7 +1026,7 @@ public partial class AuthService
     /// <summary>A stored API token by id, expired or not (no pruning, no validation).</summary>
     internal Task<ApiToken?> GetApiTokenAsync(string id) => _apiTokens.GetTokenAsync(id);
 
-    private const string ApiTokenLookupKey = "Qodalis.Cli.Plugin.Users.ApiTokenLookup";
+    private const string ApiTokenLookupKey = "Qodalis.Server.Plugin.Users.ApiTokenLookup";
 
     /// <summary>A token store lookup made earlier in the request (by hash; the token is null when none matched).</summary>
     private sealed record ApiTokenLookup(string Hash, ApiToken? Token);
@@ -1165,7 +1164,7 @@ public partial class AuthService
     /// then the name (409) and the 20-token limit (400). Audits <c>token_created</c> as <paramref name="actorName"/>.
     /// </summary>
     internal async Task<(string Token, ApiToken ApiToken)> CreateApiTokenForAsync(User owner, IReadOnlyList<string> grantable,
-        ApiTokenCreateOptions options, string actorName, string? actorId, ICliPermissionCatalog? catalog = null)
+        ApiTokenCreateOptions options, string actorName, string? actorId, IQdPermissionCatalog? catalog = null)
     {
         // Also checked by CreateApiTokenAsync before it parses the body (keeps the HTTP error order).
         var name = options.Name;
@@ -1199,7 +1198,7 @@ public partial class AuthService
             if (permissions == null || permissions.Count == 0)
                 throw UsersApiException.BadRequest(HostTokensNeedPermissionsMessage);
             permissions = permissions
-                .Select(p => catalog?.Find(p) is { Surface: CliPermissionSurface.Host } entry
+                .Select(p => catalog?.Find(p) is { Surface: QdPermissionSurface.Host } entry
                     ? entry.Name
                     : throw UsersApiException.BadRequest(NotAHostPermissionMessagePrefix + p))
                 .Distinct()

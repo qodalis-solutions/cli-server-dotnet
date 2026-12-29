@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// A stored session. References the user by id; the live user is resolved on every request.
