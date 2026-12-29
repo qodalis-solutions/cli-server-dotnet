@@ -36,6 +36,17 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
         return manager == null ? Bad("the data sources are not started yet", "not_ready", 503) : null;
     }
 
+    /// <summary>What a source takes (<c>DataExplorerSourceInput</c>).</summary>
+    private static readonly string[] SourceKeys = ["name", "description", "type", "connection", "readOnly", "timeoutMs", "maxRows", "masking", "maskColumns", "dropColumns", "allowedObjects", "requiredPermissions", "exportPermissions", "audit"];
+
+    /// <summary>The body, a JSON object that holds no key the request does not take (an ignored key would let it look like it worked).</summary>
+    private async Task<JsonObject> KnownBodyAsync(params string[] allowed)
+    {
+        var body = await BodyAsync();
+        if (CliBodyKeys.Unknown(body, allowed) is { } u) throw new DataExplorerSourceException("invalid", u.Message, new Dictionary<string, string> { [u.Key] = CliBodyKeys.FieldMessage });
+        return body;
+    }
+
     private async Task<JsonObject> BodyAsync()
     {
         try
@@ -66,7 +77,7 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
     [HttpPost("test")]
     public Task<IActionResult> Test() => Run(async manager =>
     {
-        var body = await BodyAsync();
+        var body = await KnownBodyAsync("connection", "type");
         if (body["connection"] is not JsonValue c || !c.TryGetValue<string>(out var connection) || connection.Trim().Length == 0)
             throw new DataExplorerSourceException("invalid", "connection is required", new Dictionary<string, string> { ["connection"] = "name the connection to test" });
         var type = body["type"] is JsonValue t && t.TryGetValue<string>(out var typeName) && typeName.Length > 0 ? typeName : null;
@@ -76,7 +87,7 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
     [HttpPost("")]
     public Task<IActionResult> Create() => Run(async manager =>
     {
-        var created = await manager.CreateAsync(await BodyAsync());
+        var created = await manager.CreateAsync(await KnownBodyAsync(SourceKeys));
         api.Audit("data_source_created", created.Name);
         return Json(created.ToJson(), 201);
     });
@@ -91,7 +102,7 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
     [HttpPut("{name}")]
     public Task<IActionResult> Update(string name) => Run(async manager =>
     {
-        var input = await BodyAsync();
+        var input = await KnownBodyAsync([.. SourceKeys, "expectedVersion"]);
         var expected = input["expectedVersion"];
         input.Remove("expectedVersion");
         if (expected is not JsonValue v || !v.TryGetValue<double>(out var number) || number != Math.Floor(number))

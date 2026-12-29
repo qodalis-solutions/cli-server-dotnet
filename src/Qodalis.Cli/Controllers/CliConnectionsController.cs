@@ -26,6 +26,10 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
         return Json(o, status);
     }
 
+    /// <summary>The answer 400 that names the first key of the body the route does not take, or null.</summary>
+    private static ContentResult? Unknown(JsonObject body, params string[] allowed) =>
+        CliBodyKeys.Unknown(body, allowed) is { } u ? Bad(u.Message, "invalid", 400, Fields(u.Key, CliBodyKeys.FieldMessage)) : null;
+
     private static JsonObject Fields(string key, string message) => new() { ["fields"] = new JsonObject { [key] = message } };
 
     private IActionResult? Gate(string permission)
@@ -127,6 +131,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
     {
         if (Gate(CliRoutePolicy.ConnectionsWrite) is { } refused) return refused;
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "type", "settings", "name") is { } unknownTest) return unknownTest;
         if (!IsText(body["type"])) return Bad("type is required", "invalid", 400, Fields("type", "is required"));
         if (body["settings"] != null && body["settings"] is not JsonObject) return Bad("settings is an object", "invalid", 400, Fields("settings", "must be an object"));
         if (body["name"] != null && !IsText(body["name"])) return Bad("name is text", "invalid", 400, Fields("name", "must be text"));
@@ -167,6 +172,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
     {
         if (Gate(CliRoutePolicy.ConnectionsWrite) is { } refused) return refused;
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "name", "type", "description", "settings", "default") is { } unknownCreate) return unknownCreate;
         if (!IsText(body["name"])) return Bad("name is required", "invalid", 400, Fields("name", "is required"));
         if (!IsText(body["type"])) return Bad("type is required", "invalid", 400, Fields("type", "is required"));
         if (body["settings"] != null && body["settings"] is not JsonObject) return Bad("settings is an object", "invalid", 400, Fields("settings", "must be an object"));
@@ -213,6 +219,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
         if (Gate(CliRoutePolicy.ConnectionsWrite) is { } refused) return refused;
         if (NameProblem(name) is { } invalid) return invalid;
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "description", "settings", "expectedVersion") is { } unknownUpdate) return unknownUpdate;
         if (body["settings"] != null && body["settings"] is not JsonObject) return Bad("settings is an object", "invalid", 400, Fields("settings", "must be an object"));
         if (body["description"] != null && !IsText(body["description"])) return Bad("description is text", "invalid", 400, Fields("description", "must be text"));
         if (body.ContainsKey("expectedVersion") && !IsInteger(body["expectedVersion"])) return Bad("expectedVersion is a number", "invalid", 400, Fields("expectedVersion", "must be a number"));
