@@ -812,9 +812,9 @@ public sealed class DataExplorerSqliteProviderTests(SqliteProviderSeed seed) : I
             Assert.Equal((DataExplorerDialect.Sqlite, true), (entry!.Value.Options.Dialect, entry.Value.Options.ReadOnly));
             Assert.IsType<SqlDataExplorerProvider>(entry.Value.Provider);
             Assert.True((await entry.Value.Provider.ExecuteAsync(Ctx("SELECT 1"))).Success);
-            // The entry offers SQLite only: its connection setting is a file, there is no engine to choose
-            Assert.Contains(SqlPluginEntry.Settings, s => s.Key == "filename");
-            Assert.DoesNotContain(SqlPluginEntry.Settings, s => s.Key == "type");
+            // The entry is a source type with no settings of its own: the file is the connection's
+            Assert.Empty(SqlPluginEntry.Settings);
+            Assert.Equal("sqlite", Assert.Single(SqlPluginEntry.SourceType.ConnectionTypes));
         }
         finally
         {

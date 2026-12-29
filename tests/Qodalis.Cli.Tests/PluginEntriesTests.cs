@@ -243,10 +243,10 @@ public class PluginEntriesTests : IAsyncLifetime
         var states = await States(host);
         // The data explorer (Core) registers before its sources (Source), whatever order they were added in
         var providers = host.Services.GetServices<ICliConfigProvider>().Select(p => p.Id).Where(id => id.StartsWith("data-explorer", StringComparison.Ordinal));
+        // The provider plugins have no settings of their own any more (they are source types): the postgres one loads and waits for a source on a connection
         Assert.Equal(["data-explorer", "data-explorer-sql", "data-explorer-postgres"], providers);
         var postgres = states.Single(s => s.Name == "data-explorer-postgres");
-        Assert.Equal((CliServerPluginStatuses.NeedsConfiguration, "data-explorer-postgres"), (postgres.Status, postgres.Settings));
-        Assert.Equal(["settings.connectionString"], postgres.Missing);
+        Assert.Equal(CliServerPluginStatuses.Loaded, postgres.Status);
 
         var registry = host.Services.GetRequiredService<Qodalis.Cli.Services.DataExplorerRegistry>();
         Assert.Equal(["host", "local"], registry.GetSources().Select(s => s.Name).Order());
@@ -254,7 +254,6 @@ public class PluginEntriesTests : IAsyncLifetime
         Assert.Equal((true, 50, 10), (local.ReadOnly, local.MaxRows, local.RateLimit!.MaxQueries));
         var own = registry.Get("host")!.Value.Options;
         Assert.Equal((false, 5000, null), (own.ReadOnly, own.MaxRows, own.RateLimit));
-        Assert.True(File.Exists(Path.Combine(dir, "plugin-data", "data-explorer-sql", "data.db")) || registry.Get("local") != null);
     }
 
     [Fact]

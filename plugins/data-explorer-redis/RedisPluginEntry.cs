@@ -7,11 +7,9 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
 
 /// <summary>
-/// The Redis source installed from the Console (or <c>cli.AddPlugin&lt;RedisPluginEntry&gt;(new { ... })</c>): one source of the
-/// data explorer (<c>/api/qcli/data-explorer</c>, the Console's Data explorer page, the <c>data_*</c> MCP tools), its
-/// connection as settings (secrets kept server-side, never returned), read-only by default. Nothing is added until it
-/// is configured (the plugin is <c>needs-configuration</c> until then); a change applies after a restart. Loads after
-/// the data explorer's own entry.
+/// The Redis source type of the data explorer, installed from the Console (or <c>cli.AddPlugin&lt;RedisPluginEntry&gt;()</c>). It registers a source type and a connection tester and has no settings: the
+/// sources themselves are made in the Console or with <c>data sources add</c>, each on a connection by name. The settings it had (one source) are converted once into a connection and a stored source of the
+/// same name, and code options (<c>new { ... }</c> under the old keys) become a code connection and a code source. Loads after the data explorer's own entry.
 /// </summary>
 public sealed class RedisPluginEntry : ICliPluginEntry
 {
@@ -21,23 +19,32 @@ public sealed class RedisPluginEntry : ICliPluginEntry
     /// </summary>
     public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["data-explorer"] = "*" };
 
-    /// <summary>What the source is: its defaults, connection settings and provider.</summary>
-    public static CliDataExplorerSourceSpec Spec(CliPluginContext? context = null) => new()
+    /// <summary>Its settings: none. A source is made in the Console or with <c>data sources add</c> and names a connection.</summary>
+    public static IReadOnlyList<CliConfigSettingDefinition> Settings => [];
+
+    /// <summary>What opens a source on a Redis connection.</summary>
+    public static DataExplorerSourceType SourceType { get; } = new()
     {
-        Name = "redis",
-        Description = "Redis database",
+        Type = "redis",
+        Title = "Redis",
+        ConnectionTypes = ["redis"],
         Language = DataExplorerLanguage.Redis,
-        OutputFormat = DataExplorerOutputFormat.Json,
-        Connection =
-        [
-            new() { Key = "connectionString", Label = "Connection string", Description = "e.g. host:6379,password=... (kept as a secret, never returned)", Type = CliConfigEntryTypes.Secret, Required = true, RequiresRestart = true },
-        ],
-        Create = settings => new RedisDataExplorerProvider(settings.Text("connectionString")),
+        Kind = DataExplorerKind.Keyvalue,
+        DefaultOutputFormat = DataExplorerOutputFormat.Json,
+        Create = (connection, _) => new RedisDataExplorerProvider(CliDataExplorerSourceTypes.ConnectionStringOf(connection)),
+        Check = provider => CliDataExplorerSourceTypes.ProbeObjectsAsync(provider, SourceType!),
     };
 
-    /// <summary>Its settings (the marketplace's <c>config</c>; code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings => CliPluginDataExplorerExtensions.SourceSettings(Spec());
+    /// <summary>What the per-plugin upgrade converts: the old keys of the one source this plugin used to be.</summary>
+    public static CliLegacySourceDeclaration LegacySource { get; } = new()
+    {
+        NameFrom = "name",
+        NameDefault = "redis",
+        DescriptionFrom = "description",
+        Options = new Dictionary<string, string> { ["readOnly"] = "readOnly", ["timeoutMs"] = "timeoutMs", ["maxRows"] = "maxRows" },
+        Connection = new CliConnectionLegacy { From = "connectionString", Type = "redis", NameFrom = "name" },
+    };
 
     public void Register(CliPluginContext context) =>
-        context.AddDataExplorerSource("Data explorer: Redis", "A Redis source of the data explorer", Spec(context));
+        context.AddDataExplorerSourceType("Data explorer: Redis", "A Redis source type of the data explorer", SourceType, LegacySource, "redis", "Redis database");
 }

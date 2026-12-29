@@ -106,9 +106,9 @@ internal sealed class DataSourcesHost : IAsyncDisposable
             configure?.Invoke(cli, h.Calls);
         });
         h.Root = await h.Host.RootTokenAsync();
-        h.Querier = await h.Host.UserWithPermissionsAsync(h.Root, "querier", "data:query");
-        h.Admin = await h.Host.UserWithPermissionsAsync(h.Root, "admin", "data:query", "data:admin");
-        h.OnlyAdmin = await h.Host.UserWithPermissionsAsync(h.Root, "onlyadmin", "data:admin");
+        h.Querier = await h.Host.UserWithPermissionsAsync(h.Root, "querier", "data:query", "commands:execute");
+        h.Admin = await h.Host.UserWithPermissionsAsync(h.Root, "admin", "data:query", "data:admin", "commands:execute");
+        h.OnlyAdmin = await h.Host.UserWithPermissionsAsync(h.Root, "onlyadmin", "data:admin", "commands:execute");
         h.Conn = await h.Host.UserWithPermissionsAsync(h.Root, "conn", "connections:read", "config:read");
         return h;
     }

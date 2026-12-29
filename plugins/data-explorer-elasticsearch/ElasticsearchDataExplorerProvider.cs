@@ -46,6 +46,22 @@ public class ElasticsearchDataExplorerProvider : IDataExplorerProvider
     {
     }
 
+    /// <summary>
+    /// Initializes a new instance over a connection's fields: the node URL and, when set, the user name and password (HTTP Basic) or the API key (<c>ApiKey</c>); the API key wins.
+    /// Credentials in the URL itself keep working.
+    /// </summary>
+    /// <param name="node">The Elasticsearch node URL.</param>
+    /// <param name="username">The user name, or empty.</param>
+    /// <param name="password">The password, or empty.</param>
+    /// <param name="apiKey">The API key, or empty.</param>
+    public ElasticsearchDataExplorerProvider(string node, string? username, string? password, string? apiKey)
+        : this(node)
+    {
+        if (!string.IsNullOrEmpty(apiKey)) _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("ApiKey", apiKey);
+        else if (!string.IsNullOrEmpty(username))
+            _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}")));
+    }
+
     /// <summary>Creates the provider over a given HTTP handler (a test double).</summary>
     internal ElasticsearchDataExplorerProvider(string node, HttpMessageHandler handler)
     {

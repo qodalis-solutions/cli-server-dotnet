@@ -96,7 +96,7 @@ public static class MvcBuilderExtensions
             // The data command whenever the data explorer is added (unless the host registered a `data` command of its own)
             if (cliBuilder.ServerOptions.CliRoutes && cliBuilder.HasDataExplorer && registry.FindProcessor("data") == null)
             {
-                registry.Register(new DataCommandProcessor(() => sp.GetService<DataExplorerFacade>()));
+                registry.Register(new DataCommandProcessor(() => sp.GetService<DataExplorerFacade>(), () => sp.GetService<Qodalis.Cli.DataSources.DataExplorerSourcesApi>()));
             }
             // The config command (unless the host registered its own)
             if (cliBuilder.ServerOptions.CliRoutes && cliBuilder.ConfigOptions.Command && registry.FindProcessor("config") == null)
@@ -272,7 +272,7 @@ public static class MvcBuilderExtensions
                 }
 
                 foreach (var policy in policies.Where(p => p.After <= index)) policy.Apply(options);
-                registry.Register(provider, options, new DataExplorerRegistryMeta(registration.Origin ?? DataExplorerSourceConstants.Code));
+                registry.Register(provider, options, new DataExplorerRegistryMeta(options.Origin ?? registration.Origin ?? DataExplorerSourceConstants.Code));
             }
 
             return registry;

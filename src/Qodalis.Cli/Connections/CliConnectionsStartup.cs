@@ -122,6 +122,8 @@ internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceP
                     Connections = connections, Secrets = vault?.Vault, DataDir = pending.DataDir, Logger = pending.Logger,
                     DriverConnection = id => services.GetService<CliConfigRegistry>()?.Find(id) is CliStoredConfigProvider driver ? driver.Text("connection") : null,
                     Existed = existed,
+                    LegacySource = pending.Provider.LegacySource,
+                    Sources = builder.PluginServices.Get<Qodalis.Cli.DataSources.DataExplorerSourceManager>(Qodalis.Cli.Abstractions.DataExplorer.DataExplorerSourceConstants.ServiceId),
                 })) failed = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

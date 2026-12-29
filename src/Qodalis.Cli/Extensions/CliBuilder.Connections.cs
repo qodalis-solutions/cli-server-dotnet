@@ -152,6 +152,16 @@ public partial class CliBuilder
         return this;
     }
 
+    /// <summary>Like <see cref="AddConnectionTester"/>, but leaves the tester another plugin registered for the type in place (the data explorer provider plugins share the types the drivers also test).</summary>
+    public CliBuilder AddConnectionTesterIfAbsent(string type, CliConnectionTester tester)
+    {
+        WithConnections(c =>
+        {
+            if (!c.Testable(type)) c.AddTester(type, tester);
+        });
+        return this;
+    }
+
     /// <summary>
     /// Declares a connection in code (origin <c>code</c>: shown, not editable; kept in memory only). Secret fields as text or <c>{ "secretRef": ... }</c>; <paramref name="isDefault"/>
     /// fixes the default of its kind; <paramref name="opaque"/> ones have no fields (a live object the databases plugin holds).

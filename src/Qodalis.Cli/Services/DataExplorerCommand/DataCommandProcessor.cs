@@ -31,6 +31,9 @@ internal sealed class DataEnv
     public required IReadOnlyList<string> Positionals { get; init; }
     public required bool Json { get; init; }
 
+    /// <summary>What the sources administration commands share (the manager, the caller's permissions, the audit log).</summary>
+    public Qodalis.Cli.DataSources.DataExplorerSourcesApi? Sources { get; init; }
+
     /// <summary>
     /// Ends an operation: <c>--json</c> prints the REST answer, otherwise <paramref name="render"/> writes the success; a failure is its
     /// code and message (exit 1), a request that needs confirmation its statements and token (exit 2).
@@ -95,8 +98,11 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
     private readonly string _path;
     private readonly Dictionary<string, string> _declared;
 
-    public DataLeaf(DataLeafSpec spec, Func<DataExplorerFacade?> facade, string path)
+    private readonly Func<Qodalis.Cli.DataSources.DataExplorerSourcesApi?> _sources;
+
+    public DataLeaf(DataLeafSpec spec, Func<DataExplorerFacade?> facade, string path, Func<Qodalis.Cli.DataSources.DataExplorerSourcesApi?>? sources = null)
     {
+        _sources = sources ?? (() => null);
         _spec = spec;
         _facade = facade;
         _path = path;
@@ -151,6 +157,7 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
                 Call = new DataCall(facade.CurrentCaller(), cancellationToken),
                 Positionals = CliValueHelpers.GetPositionals(command),
                 Json = json,
+                Sources = _sources(),
             };
             return await _spec.Run(env);
         }
@@ -263,9 +270,9 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
 
     /// <summary>Initializes the command over the facade the server shares.</summary>
     /// <param name="facade">Resolved on every call (the sources may be added after the command is made).</param>
-    public DataCommandProcessor(Func<DataExplorerFacade?> facade)
+    public DataCommandProcessor(Func<DataExplorerFacade?> facade, Func<Qodalis.Cli.DataSources.DataExplorerSourcesApi?>? sources = null)
     {
-        Processors = Leaves(facade);
+        Processors = Leaves(facade, sources ?? (() => null));
         Module = "data";
         Icon = "🔍";
         RequiredPermissions = [QueryPermission];
@@ -273,7 +280,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
             "The data explorer from the server's command line: what scripts and agents that run server commands use (the browser-side data-explorer plugin runs in the browser and talks to the HTTP API). "
             + "Every sub-command runs as you, with the permissions, row cap, allowed objects, masking and read-only rules of the REST API. Add --json for exactly the REST JSON. "
             + "Exit codes: 0 done, 1 failed or refused, 2 a write needs confirmation (re-run with --confirm <token>) or the command line is wrong.\n\n"
-            + "Sub-commands: sources, schema, objects, describe, count, browse, query, explain, cancel, export, relations, access, saved list|show|create|update|delete|run.";
+            + "Sub-commands: sources (and sources list|types|add|set|rm for those who hold data:admin), schema, objects, describe, count, browse, query, explain, cancel, export, relations, access, saved list|show|create|update|delete|run.";
         Examples =
         [
             new CliCommandExample("data sources", "The sources you may use"),
@@ -313,9 +320,9 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
         return Task.FromResult(DataCommandExit.Ok);
     }
 
-    private static List<ICliCommandProcessor> Leaves(Func<DataExplorerFacade?> facade)
+    private static List<ICliCommandProcessor> Leaves(Func<DataExplorerFacade?> facade, Func<Qodalis.Cli.DataSources.DataExplorerSourcesApi?> sourcesApi)
     {
-        DataLeaf Make(DataLeafSpec spec, string prefix = "") => new(spec, facade, $"{prefix}{spec.Command}");
+        DataLeaf Make(DataLeafSpec spec, string prefix = "") => new(spec, facade, $"{prefix}{spec.Command}", sourcesApi);
 
         var sources = Make(new DataLeafSpec("sources", "List the data sources you may use", "[--json]", async env =>
             env.Finish(await env.Facade.SourcesAsync(env.Call), data =>
@@ -342,6 +349,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
         {
             Examples = [new("data sources", "The sources, their language, kind, capabilities and row cap"), new("data sources --json", "The same as the GET /sources JSON")],
         });
+        sources.Processors = [.. DataSourcesAdminLeaves.Make((spec, prefix) => Make(spec, prefix))];
 
         var schema = Make(new DataLeafSpec("schema", "The tables (or collections) of a source and their columns", "<source> [--json]", async env =>
         {

@@ -33,11 +33,7 @@ public sealed class ConnectionUpgradeTests
     /// <summary>
     /// Cases of the shared fixture that describe a plugin this repository does not have (no case is skipped silently: <see cref="TheCasesThatDoNotApply_AreTheOnesNamedHere"/> pins the list).
     /// </summary>
-    internal static readonly Dictionary<string, string> NotApplicable = new()
-    {
-        ["F5: a SQLite source on the default file is converted to a connection even when nothing was stored"] =
-            "data-explorer-sql (a source served on data.db whether or not the file existed) is a Node plugin; here the only fieldDefaults declarations are the EF stores' own SQLite files, which exist only once the store used them, and an EF store with nothing configured and no file must need configuration (spec 2x)",
-    };
+    internal static readonly Dictionary<string, string> NotApplicable = new();
 
     public static IEnumerable<object[]> Cases() =>
         SecretsFixtures.Section("upgrade").GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("name").GetString()!)

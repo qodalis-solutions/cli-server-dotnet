@@ -121,12 +121,17 @@ The package declares an entry point (`MongoPluginEntry`, plugin id `data-explore
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<MongoPluginEntry>(new { name = "app" });
+cli.AddPlugin<MongoPluginEntry>();
 ```
 
-Its settings (config provider `data-explorer-mongo` unless noted; code options are their defaults, saved settings override them):
-`name`, `description`, `connectionString` (required secret), `database` (required), `readOnly` (default true), `timeoutMs`, `maxRows`; order Source (70), after the data explorer entry; no source is added until it is configured. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+It registers the source type `mongodb` and a connection tester for `mongodb` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
+`data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+`data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+
+The one source the older settings of this plugin described (MongoDB) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code
+(`cli.AddPlugin<MongoPluginEntry>(new { ... })`) still work: they become a connection of origin `code` and a read-only source of origin `code`, with a deprecation warning; declare a connection with
+`cli.AddConnection(...)` instead.
 
 Access (MongoDB, no diagram: a database declares no relations): `DescribeAccessAsync` runs `connectionStatus` with `showPrivileges` and `buildInfo`. A connection with no authenticated user is named `(no authentication)` and may do everything. Otherwise the privileges are matched against each collection (a database-wide one counts for all): `read` is `all` when every collection allows `find`, `some` on part; `write` needs `insert`, `update` and `remove`; `ddl` is `yes` with `createCollection`, `createIndex`, `dropCollection` and the like; `admin` is `yes` with cluster actions such as `createUser` or `shutdown`; `anyAction` or the `root` role is a superuser.
 
