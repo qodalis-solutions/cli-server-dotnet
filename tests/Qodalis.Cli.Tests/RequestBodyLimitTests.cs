@@ -57,10 +57,6 @@ public sealed class RequestBodyLimitTests
 
     [Theory]
     [InlineData("PUT", "secrets/big")]
-    [InlineData("POST", "secrets/import")]
-    [InlineData("POST", "secrets/import/preview")]
-    [InlineData("POST", "secrets/restore")]
-    [InlineData("POST", "secrets/restore/preview")]
     [InlineData("POST", "secrets/folders")]
     [InlineData("POST", "secrets/-/mounts")]
     [InlineData("POST", "secrets/big/reveal")]
@@ -73,6 +69,20 @@ public sealed class RequestBodyLimitTests
         await AssertTooLarge(await Send(h.Host.Client, http, url, h.Admin, Big(2 * 1024 * 1024), chunked: true));
         // a caller who may not use the route is refused (403) by the route policy before the body is read
         Assert.Equal(403, (int)(await Send(h.Host.Client, http, url, h.Nobody, Big(5 * 1024 * 1024))).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("secrets/import", 4 * 1024 * 1024)]
+    [InlineData("secrets/import/preview", 4 * 1024 * 1024)]
+    [InlineData("secrets/restore", 4 * 1024 * 1024)]
+    [InlineData("secrets/restore/preview", 4 * 1024 * 1024)]
+    public async Task Secrets_ImportAndRestore_AreCappedAtTheirOwnLimit_HoweverTheBodyIsSent(string path, int bytes)
+    {
+        await using var h = await SecretsApiHost.StartAsync();
+        var url = $"{SecretsApiHost.V1}/{path}";
+        await AssertTooLarge(await Send(h.Host.Client, HttpMethod.Post, url, h.Admin, Big(bytes)));
+        await AssertTooLarge(await Send(h.Host.Client, HttpMethod.Post, url, h.Admin, Big(bytes), chunked: true));
+        Assert.Equal(403, (int)(await Send(h.Host.Client, HttpMethod.Post, url, h.Nobody, Big(5 * 1024 * 1024))).StatusCode);
     }
 
     [Fact]
