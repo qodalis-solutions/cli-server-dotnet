@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Where a file of an installed plugin may be written: a plain file name directly in the plugin's folder, on every OS.

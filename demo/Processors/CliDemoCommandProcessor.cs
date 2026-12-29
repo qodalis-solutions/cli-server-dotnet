@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 /// <summary>The <c>demo</c> command: examples of what a server command can write.</summary>
 public class CliDemoCommandProcessor : CliCommandProcessor
@@ -72,8 +72,8 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
 
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        output.Heading("Output v2", level: 1, icon: CliIcons.Star);
-        output.Rich([Span.Of("2", bold: true), Span.Of(" jobs failed", tone: CliTones.Error)]);
+        output.Heading("Output v2", level: 1, icon: QdIcons.Star);
+        output.Rich([Span.Of("2", bold: true), Span.Of(" jobs failed", tone: QdTones.Error)]);
 
         output.Table(
             new object?[][]
@@ -83,14 +83,14 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
             },
             [
                 Col.Text("Name"),
-                Col.Status("State", new() { ["running"] = CliTones.Success, ["failed"] = CliTones.Error }),
+                Col.Status("State", new() { ["running"] = QdTones.Success, ["failed"] = QdTones.Error }),
                 Col.Bytes("Size"),
                 Col.Duration("Took"),
                 Col.DateTime("Last run"),
                 Col.Bool("On"),
                 Col.Tags("Tags"),
             ],
-            new CliTableOptions
+            new QdTableOptions
             {
                 Page = new(0, 2),
                 Total = 5,
@@ -100,31 +100,31 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
 
         output.KeyValue(
         [
-            Entry("Uptime", CliTyped.Duration(7500000)),
-            Entry("Memory", CliTyped.Bytes(1610612736)),
-            Entry("State", CliTyped.Status("running", new() { ["running"] = CliTones.Success })),
+            Entry("Uptime", QdTyped.Duration(7500000)),
+            Entry("Memory", QdTyped.Bytes(1610612736)),
+            Entry("State", QdTyped.Status("running", new() { ["running"] = QdTones.Success })),
             Entry("Version", "1.0.0"),
         ]);
 
         output.Panel("Server", inner =>
         {
-            inner.KeyValue([Entry("Uptime", CliTyped.Duration(250))]);
-            inner.Badges([new CliBadge { Label = "node", Tone = CliTones.Accent }, new CliBadge { Label = "beta" }]);
-        }, tone: CliTones.Info);
+            inner.KeyValue([Entry("Uptime", QdTyped.Duration(250))]);
+            inner.Badges([new QdBadge { Label = "node", Tone = QdTones.Accent }, new QdBadge { Label = "beta" }]);
+        }, tone: QdTones.Info);
 
         output.Tree(
         [
-            new CliTreeNode
+            new QdTreeNode
             {
                 Label = "src",
-                Icon = CliIcons.Folder,
+                Icon = QdIcons.Folder,
                 Children =
                 [
-                    new CliTreeNode { Label = "index.ts", Icon = CliIcons.File },
-                    new CliTreeNode { Label = "lib", Children = [new CliTreeNode { Label = "a.ts" }] },
+                    new QdTreeNode { Label = "index.ts", Icon = QdIcons.File },
+                    new QdTreeNode { Label = "lib", Children = [new QdTreeNode { Label = "a.ts" }] },
                 ],
             },
-            new CliTreeNode { Label = "README.md" },
+            new QdTreeNode { Label = "README.md" },
         ]);
 
         output.Code("SELECT 1;", language: "sql", title: "Query");
@@ -132,8 +132,8 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
         output.Sparkline([1, 2.5, 3], title: "CPU", unit: "%");
         output.Bar(
         [
-            new CliChartItem { Label = "data", Value = 12, Tone = CliTones.Warning },
-            new CliChartItem { Label = "logs", Value = 1.5 },
+            new QdChartItem { Label = "data", Value = 12, Tone = QdTones.Warning },
+            new QdChartItem { Label = "logs", Value = 1.5 },
         ], title: "Disk", unit: " GB");
         output.Callout("warning", "2 jobs failed", title: "Heads up");
         output.Link("https://cli.qodalis.com/docs", "Docs");
@@ -149,8 +149,8 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
 
         output.Actions(
         [
-            new CliAction { Label = "Restart", Command = "admin restart" },
-            new CliAction { Label = "Logs", Command = "server logs", Tone = CliTones.Muted },
+            new QdAction { Label = "Restart", Command = "admin restart" },
+            new QdAction { Label = "Logs", Command = "server logs", Tone = QdTones.Muted },
         ]);
         return 0;
     }

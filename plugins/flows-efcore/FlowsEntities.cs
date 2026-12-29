@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.Flows.EfCore;
+namespace Qodalis.Server.Plugin.Flows.EfCore;
 
 // Dates are ISO 8601 UTC text (2026-12-24T10:00:00.000Z) on every provider, so text order is time order and the conditional updates compare text. Documents are JSON text.
 
-/// <summary>A row of <c>QcliFlows</c>: the draft document and the columns the lists, the trigger index and the worker read without it.</summary>
+/// <summary>A row of <c>QdFlows</c>: the draft document and the columns the lists, the trigger index and the worker read without it.</summary>
 public class FlowEntity
 {
     public string Id { get; set; } = "";
@@ -44,7 +44,7 @@ public class FlowEntity
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliFlowVersions</c>: a published definition, never changed.</summary>
+/// <summary>A row of <c>QdFlowVersions</c>: a published definition, never changed.</summary>
 public class FlowVersionEntity
 {
     public string FlowId { get; set; } = "";
@@ -55,7 +55,7 @@ public class FlowVersionEntity
     public string? PublishedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliFlowRuns</c>.</summary>
+/// <summary>A row of <c>QdFlowRuns</c>.</summary>
 public class FlowRunEntity
 {
     public string Id { get; set; } = "";
@@ -93,7 +93,7 @@ public class FlowRunEntity
     public string? WaitDataJson { get; set; }
 }
 
-/// <summary>A row of <c>QcliFlowRunSteps</c>.</summary>
+/// <summary>A row of <c>QdFlowRunSteps</c>.</summary>
 public class FlowRunStepEntity
 {
     public string RunId { get; set; } = "";
@@ -113,7 +113,7 @@ public class FlowRunStepEntity
     public string? TraceJson { get; set; }
 }
 
-/// <summary>A row of <c>QcliFlowActions</c>: a custom action (contract section 7a); <see cref="GroupName"/> is the palette group (GROUP is a keyword).</summary>
+/// <summary>A row of <c>QdFlowActions</c>: a custom action (contract section 7a); <see cref="GroupName"/> is the palette group (GROUP is a keyword).</summary>
 public class FlowActionEntity
 {
     public string Id { get; set; } = "";
@@ -128,7 +128,7 @@ public class FlowActionEntity
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliFlowTasks</c>: a task for people (contract section 7c). The actors are also indexed in <see cref="FlowTaskActorEntity"/>.</summary>
+/// <summary>A row of <c>QdFlowTasks</c>: a task for people (contract section 7c). The actors are also indexed in <see cref="FlowTaskActorEntity"/>.</summary>
 public class FlowTaskEntity
 {
     public string Id { get; set; } = "";
@@ -157,7 +157,7 @@ public class FlowTaskEntity
     public string CreatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliFlowTaskActors</c>: one key (<c>user</c>, <c>group</c> or <c>permission</c> and its value) of the actors of a task, so "my tasks" is one indexed query.</summary>
+/// <summary>A row of <c>QdFlowTaskActors</c>: one key (<c>user</c>, <c>group</c> or <c>permission</c> and its value) of the actors of a task, so "my tasks" is one indexed query.</summary>
 public class FlowTaskActorEntity
 {
     public string TaskId { get; set; } = "";
@@ -165,7 +165,7 @@ public class FlowTaskActorEntity
     public string Value { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliFlowHooks</c>: the webhook token of a flow (one per flow; the token is the credential of the public hook route).</summary>
+/// <summary>A row of <c>QdFlowHooks</c>: the webhook token of a flow (one per flow; the token is the credential of the public hook route).</summary>
 public class FlowHookEntity
 {
     public string Token { get; set; } = "";
@@ -173,7 +173,7 @@ public class FlowHookEntity
     public string CreatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliFlowEventWaits</c>: a run parked on <c>wait_for_event</c> (the event type, what it must match, until when, the permissions of the run).</summary>
+/// <summary>A row of <c>QdFlowEventWaits</c>: a run parked on <c>wait_for_event</c> (the event type, what it must match, until when, the permissions of the run).</summary>
 public class FlowEventWaitEntity
 {
     public string Id { get; set; } = "";

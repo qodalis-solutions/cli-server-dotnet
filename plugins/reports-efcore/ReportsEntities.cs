@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Reports.EfCore;
+namespace Qodalis.Server.Plugin.Reports.EfCore;
 
-/// <summary>A row of <c>QcliReports</c>: a report defined in the Console (the whole definition is the JSON text).</summary>
+/// <summary>A row of <c>QdReports</c>: a report defined in the Console (the whole definition is the JSON text).</summary>
 public class ReportEntity
 {
     public string Id { get; set; } = "";
@@ -19,7 +19,7 @@ public class ReportEntity
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliReportRuns</c>.</summary>
+/// <summary>A row of <c>QdReportRuns</c>.</summary>
 public class ReportRunEntity
 {
     public string Id { get; set; } = "";
@@ -52,7 +52,7 @@ public class ReportRunEntity
     public string? Worker { get; set; }
 }
 
-/// <summary>A row of <c>QcliReportSchedules</c>.</summary>
+/// <summary>A row of <c>QdReportSchedules</c>.</summary>
 public class ReportScheduleEntity
 {
     public string Id { get; set; } = "";
@@ -78,14 +78,14 @@ public class ReportScheduleEntity
     public string UpdatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliReportFavorites</c>.</summary>
+/// <summary>A row of <c>QdReportFavorites</c>.</summary>
 public class ReportFavoriteEntity
 {
     public string UserId { get; set; } = "";
     public string ReportId { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliReportWorkers</c>: a process that runs the background work, its exporter formats and its last heartbeat.</summary>
+/// <summary>A row of <c>QdReportWorkers</c>: a process that runs the background work, its exporter formats and its last heartbeat.</summary>
 public class ReportWorkerEntity
 {
     public string Id { get; set; } = "";
@@ -97,7 +97,7 @@ public class ReportWorkerEntity
     public string At { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliReportSettings</c>: a value shared by every process on the database (the signed links' secret, key <c>reports.linkSecret</c>).</summary>
+/// <summary>A row of <c>QdReportSettings</c>: a value shared by every process on the database (the signed links' secret, key <c>reports.linkSecret</c>).</summary>
 public class ReportSettingEntity
 {
     public string Name { get; set; } = "";

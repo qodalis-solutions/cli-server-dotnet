@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Plugin.Flows.Yaml;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
+using Qodalis.Server.Plugin.Flows.Yaml;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What the sources part of the service needs of the definition sources (set by the plugin once they exist).</summary>
 public interface IFlowSourcesPort
@@ -49,14 +49,14 @@ public sealed partial class FlowsService
     }
 
     /// <summary>The definition sources with their state (<c>flows:admin</c>).</summary>
-    public IReadOnlyList<FlowSourceRow> ListSources(CliPrincipal caller)
+    public IReadOnlyList<FlowSourceRow> ListSources(QdPrincipal caller)
     {
         Require(caller, FlowsPermissions.Admin);
         return _sources?.List() ?? [];
     }
 
     /// <summary>Reloads a source now (<c>flows:admin</c>; audited as <c>flows.source.reload</c>).</summary>
-    public async Task<FlowSourceRow> ReloadSourceAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    public async Task<FlowSourceRow> ReloadSourceAsync(QdPrincipal caller, string id, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Admin);
         if (_sources == null) throw FlowsException.NotFound("source");

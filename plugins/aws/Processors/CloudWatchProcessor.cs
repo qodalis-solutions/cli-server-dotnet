@@ -2,12 +2,12 @@ using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
 using Amazon.CloudWatchLogs;
 using Amazon.CloudWatchLogs.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "cloudwatch alarms" command to list CloudWatch metric alarms.
@@ -112,7 +112,7 @@ internal class CloudWatchLogsProcessor : CliCommandProcessor, ICliOutputCommandP
     /// <summary>Output v2: a progress, then a table Time (datetime), Message.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var logGroupName = CliValueHelpers.GetPositionalText(command);
+        var logGroupName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(logGroupName))
             return AwsOutput.Error(output, "Log group name is required. Usage: cloudwatch logs <log-group>");
@@ -184,7 +184,7 @@ internal class CloudWatchMetricsProcessor : CliCommandProcessor, ICliOutputComma
     /// <summary>Output v2: a progress, then a table Metric, Dimensions (tags <c>Name=Value</c>).</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var ns = CliValueHelpers.GetPositionalText(command);
+        var ns = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(ns))
             return AwsOutput.Error(output, "Namespace is required. Usage: cloudwatch metrics <namespace>");

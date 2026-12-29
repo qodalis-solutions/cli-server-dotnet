@@ -34,8 +34,8 @@ Thumbs.db
 *.log
 node_modules/
 
-# Console pages copied at build (build/Qcli.ConsoleModules.targets), the Qodalis Console, the portal
+# Console pages copied at build (build/Qd.ConsoleModules.targets), the Qodalis Console, the portal
 wwwroot/
 
 # Console plugins installed from the marketplace and the server data (admin plugin, default directory)
-qcli-data/
+qd-data/

@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Controllers;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Controllers;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>
 /// Sessions resource:
@@ -18,7 +18,7 @@ namespace Qodalis.Cli.Plugin.Users.Controllers;
 /// </list>
 /// Login and logout return 501 when an external auth adapter is configured.
 /// </summary>
-[Route("api/v1/qcli/sessions")]
+[Route("api/v1/qd/sessions")]
 public class SessionsController : UsersControllerBase
 {
     private readonly ISessionStore _sessionStore;
@@ -93,7 +93,7 @@ public class SessionsController : UsersControllerBase
     [UsersPermission(UsersPermissions.SessionsRead)]
     public async Task<IActionResult> GetAll([FromQuery] string? user, [FromQuery] string? q)
     {
-        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        var paged = QdListPage.TryRead(QdListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var currentId = Auth.Session?.Id;
         var sessions = await _sessionStore.GetActiveSessionsAsync();
@@ -105,9 +105,9 @@ public class SessionsController : UsersControllerBase
         // paged: `user` (id or name) and `q` (user name, address, agent); newest first
         var found = views
             .Where(v => (string.IsNullOrEmpty(user) || v.UserId == user || string.Equals(v.UserName, user, StringComparison.OrdinalIgnoreCase))
-                && CliListPage.Matches(q, v.UserName, v.Metadata?.RemoteAddress, v.Metadata?.UserAgent))
+                && QdListPage.Matches(q, v.UserName, v.Metadata?.RemoteAddress, v.Metadata?.UserAgent))
             .OrderByDescending(v => v.CreatedAt).ToList();
-        var result = CliListPage.Of(found, page, size);
+        var result = QdListPage.Of(found, page, size);
         return JsonOk(new { items = result.Items, total = result.Total });
     }
 

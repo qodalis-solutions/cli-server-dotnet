@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Definitions;
+using Qodalis.Server.Definitions;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>A kind a job may run on this server (<c>GET /definitions/schema</c>'s <c>kinds</c>).</summary>
 /// <param name="Group">The step type's group; null for the built-in kinds.</param>
@@ -70,7 +70,7 @@ public static class JobKinds
     {
         var o = new JsonObject();
         if (schema["properties"] is JsonObject props)
-            foreach (var (k, v) in props) o[Qodalis.Cli.Definitions.YamlNames.CamelToSnake(k)] = v?.DeepClone();
+            foreach (var (k, v) in props) o[Qodalis.Server.Definitions.YamlNames.CamelToSnake(k)] = v?.DeepClone();
         return o;
     }
 
@@ -96,7 +96,7 @@ public static class JobKinds
             runs.Add(new JsonObject
             {
                 ["title"] = k.Title, ["type"] = "object", ["properties"] = properties,
-                ["required"] = StringList(["type", .. (builtIn ? requiredKeys.Select(Qodalis.Cli.Definitions.YamlNames.CamelToSnake) : [])]),
+                ["required"] = StringList(["type", .. (builtIn ? requiredKeys.Select(Qodalis.Server.Definitions.YamlNames.CamelToSnake) : [])]),
                 ["additionalProperties"] = false,
             });
         }

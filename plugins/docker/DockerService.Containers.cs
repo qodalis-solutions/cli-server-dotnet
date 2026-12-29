@@ -2,9 +2,9 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// Creating and editing containers (contract section 13), as cli-server-node's service.ts.
+// Creating and editing containers (contract section 13), as server-node's service.ts.
 
 public sealed partial class DockerService
 {
@@ -45,7 +45,7 @@ public sealed partial class DockerService
         // without a data folder (library use) a fresh 0700 folder straight under the system temporary folder, which only this user can open
         if (string.IsNullOrEmpty(Options.DataDir))
         {
-            var fresh = Directory.CreateTempSubdirectory("qcli-docker-");
+            var fresh = Directory.CreateTempSubdirectory("qd-docker-");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(fresh.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return fresh.FullName;
         }

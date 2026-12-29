@@ -5,9 +5,9 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>Answers a <see cref="JobDefinitionException"/> with its status and <c>{ error, message, field?, ...details }</c>.</summary>
 internal sealed class JobDefinitionErrorsAttribute : ExceptionFilterAttribute
@@ -21,7 +21,7 @@ internal sealed class JobDefinitionErrorsAttribute : ExceptionFilterAttribute
 }
 
 /// <summary>
-/// The API of section 17 (<c>/api/v1/qcli/jobs/definitions</c>) over <see cref="JobDefinitionsService"/>: thin, every decision (permissions, limits, errors) is the service's. The
+/// The API of section 17 (<c>/api/v1/qd/jobs/definitions</c>) over <see cref="JobDefinitionsService"/>: thin, every decision (permissions, limits, errors) is the service's. The
 /// gate is <c>jobs:read</c>; the service checks <c>jobs:edit</c> for the writes and <c>jobs:manage</c> for a test. A caller without a sign-in (a server without authentication) is the system.
 /// </summary>
 [ApiController]
@@ -29,7 +29,7 @@ internal sealed class JobDefinitionErrorsAttribute : ExceptionFilterAttribute
 [JobDefinitionErrors]
 public sealed class JobDefinitionsController(JobDefinitionsService jobs) : ControllerBase
 {
-    public const string Prefix = "/api/v1/qcli/jobs/definitions";
+    public const string Prefix = "/api/v1/qd/jobs/definitions";
 
     /// <summary>The most a body takes (2 MB).</summary>
     public const int BodyLimit = 2 * 1024 * 1024;
@@ -37,7 +37,7 @@ public sealed class JobDefinitionsController(JobDefinitionsService jobs) : Contr
     /// <summary>The most the YAML routes take (256 KB).</summary>
     public const int YamlBodyLimit = 256 * 1024;
 
-    private CliPrincipal Caller => HttpContext.GetCliPrincipal() ?? JobDefinitionsService.SystemCaller;
+    private QdPrincipal Caller => HttpContext.GetQdPrincipal() ?? JobDefinitionsService.SystemCaller;
 
     private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? v.FirstOrDefault() : null;
 
@@ -77,7 +77,7 @@ public sealed class JobDefinitionsController(JobDefinitionsService jobs) : Contr
     /// <summary>A version number of a path: a whole number, else -1 (there is no such version).</summary>
     private static int VersionOf(string value) => value.Length > 0 && value.All(char.IsAsciiDigit) && int.TryParse(value, out var n) ? n : -1;
 
-    private bool NotModified(string etag) => Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag));
+    private bool NotModified(string etag) => Qodalis.Server.Http.QdHttpCacheExtensions.IsNotModified(Request, new Qodalis.Server.Abstractions.Http.QdValidators(etag));
 
     // ---------------------------------------------------------------- literal segments first: they win over {id}
 
@@ -88,7 +88,7 @@ public sealed class JobDefinitionsController(JobDefinitionsService jobs) : Contr
         var text = jobs.Schema(Caller).ToJsonString();
         var etag = $"\"{Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant()[..20]}\"";
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
+        Response.Headers.CacheControl = Qodalis.Server.Abstractions.Http.QdCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }

@@ -1,46 +1,46 @@
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugin.Reports;
-using Qodalis.Cli.Plugin.Reports.Pdf;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Reports;
+using Qodalis.Server.Plugin.Reports.Pdf;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(ReportsPdfPluginEntry), Id = "reports-pdf", Order = 71)]
+[assembly: QdPlugin(typeof(ReportsPdfPluginEntry), Id = "reports-pdf", Order = 71)]
 
-namespace Qodalis.Cli.Plugin.Reports.Pdf;
+namespace Qodalis.Server.Plugin.Reports.Pdf;
 
 /// <summary>
-/// The <c>pdf</c> and <c>png</c> exporters as a plugin (<c>cli.AddPlugin&lt;ReportsPdfPluginEntry&gt;()</c>): needs the reports plugin,
+/// The <c>pdf</c> and <c>png</c> exporters as a plugin (<c>qd.AddPlugin&lt;ReportsPdfPluginEntry&gt;()</c>): needs the reports plugin,
 /// loads after it (order 71). The settings are read while the server starts.
 /// </summary>
-public sealed class ReportsPdfPluginEntry : ICliPluginEntry
+public sealed class ReportsPdfPluginEntry : IQdPluginEntry
 {
     public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["reports"] = "*" };
 
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
         new()
         {
-            Key = "chromiumPath", Label = "Chromium path", Description = "The Chromium or Chrome executable; empty: Playwright's managed Chromium", Type = CliConfigEntryTypes.String,
-            Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+            Key = "chromiumPath", Label = "Chromium path", Description = "The Chromium or Chrome executable; empty: Playwright's managed Chromium", Type = QdConfigEntryTypes.String,
+            Default = "", RequiresRestart = true, Validation = new QdConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "pageSize", Label = "Page size", Description = "Paper size of the PDF", Type = CliConfigEntryTypes.Enum, Default = "A4", RequiresRestart = true,
-            Validation = new CliConfigValidation { Options = [.. ReportsPdfOptions.PageSizes] },
+            Key = "pageSize", Label = "Page size", Description = "Paper size of the PDF", Type = QdConfigEntryTypes.Enum, Default = "A4", RequiresRestart = true,
+            Validation = new QdConfigValidation { Options = [.. ReportsPdfOptions.PageSizes] },
         },
-        new() { Key = "landscape", Label = "Landscape", Description = "Print landscape instead of portrait", Type = CliConfigEntryTypes.Boolean, Default = false, RequiresRestart = true },
+        new() { Key = "landscape", Label = "Landscape", Description = "Print landscape instead of portrait", Type = QdConfigEntryTypes.Boolean, Default = false, RequiresRestart = true },
         new()
         {
-            Key = "maxConcurrent", Label = "Max concurrent", Description = "Pages rendered at once (PDF and PNG exports wait for a free slot)", Type = CliConfigEntryTypes.Number, Default = 2,
-            RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 8 },
+            Key = "maxConcurrent", Label = "Max concurrent", Description = "Pages rendered at once (PDF and PNG exports wait for a free slot)", Type = QdConfigEntryTypes.Number, Default = 2,
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 8 },
         },
     ];
 
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
-        var settings = context.BootSettings(new CliPluginSettingsOptions
+        var settings = context.BootSettings(new QdPluginSettingsOptions
         {
             Title = "Reports: PDF", Description = "PDF and PNG export through headless Chromium", Settings = [.. Settings],
         });
@@ -60,7 +60,7 @@ public static class ReportsPdfExtensions
     /// Adds the <c>pdf</c> and <c>png</c> exporters to the reports plugin (it picks up every <see cref="IReportExporter"/> of the
     /// services). The browser starts with the first export and closes when the host stops. Once per builder.
     /// </summary>
-    public static CliBuilder AddReportsPdf(this CliBuilder builder, Action<ReportsPdfOptions>? configure = null)
+    public static QdBuilder AddReportsPdf(this QdBuilder builder, Action<ReportsPdfOptions>? configure = null)
     {
         if (builder.Services.Any(d => d.ServiceType == typeof(PdfBrowser))) return builder;
         var options = new ReportsPdfOptions();

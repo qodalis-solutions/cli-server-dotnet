@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Postgres;
+namespace Qodalis.Server.Plugin.DataExplorer.Postgres;
 
 /// <summary>
 /// The relations and access reads of the PostgreSQL provider: one catalog query per kind of thing (tables and columns, keys,

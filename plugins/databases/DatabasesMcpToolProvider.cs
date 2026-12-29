@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Mcp;
+using Qodalis.Server.Mcp;
 
-namespace Qodalis.Cli.Plugin.Databases;
+namespace Qodalis.Server.Plugin.Databases;
 
 /// <summary>
 /// MCP tools of the databases plugin: <c>databases_list</c>, <c>databases_stats</c>, <c>migrations_status</c>,
@@ -21,7 +21,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
 
     public string? Feature => "databases";
 
-    private CliDatabases Databases => services.GetRequiredService<CliDatabases>();
+    private QdDatabases Databases => services.GetRequiredService<QdDatabases>();
 
     public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken)
     {
@@ -47,7 +47,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
                 CallAsync = Guarded(async (args, _, ct) =>
                 {
                     var stats = await Databases.StatsAsync(McpSchema.GetString(args, "database")!, ct);
-                    return McpToolResult.Ok(CliDatabaseFormat.Stats(stats), (JsonObject)JsonSerializer.SerializeToNode(stats, Json)!);
+                    return McpToolResult.Ok(QdDatabaseFormat.Stats(stats), (JsonObject)JsonSerializer.SerializeToNode(stats, Json)!);
                 }),
             },
             new()
@@ -141,7 +141,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
         {
             return await call(args, context, ct);
         }
-        catch (Exception ex) when (ex is CliMigrationException or InvalidOperationException or System.Data.Common.DbException)
+        catch (Exception ex) when (ex is QdMigrationException or InvalidOperationException or System.Data.Common.DbException)
         {
             return McpToolResult.Error(ex.Message);
         }
@@ -168,7 +168,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
         var databases = await Databases.OverviewAsync(ct);
         var text = string.Join('\n', databases.Select(d => d.Error != null
             ? $"{d.Name} ({d.Dialect}): error: {d.Error}"
-            : $"{d.Name} ({d.Dialect}{(d.SizeBytes is { } size ? $", {CliDatabaseFormat.Bytes(size)}" : "")}): {d.Applied} applied, {d.Pending} pending{(d.Problems > 0 ? $", {d.Problems} problem(s)" : "")}"));
+            : $"{d.Name} ({d.Dialect}{(d.SizeBytes is { } size ? $", {QdDatabaseFormat.Bytes(size)}" : "")}): {d.Applied} applied, {d.Pending} pending{(d.Problems > 0 ? $", {d.Problems} problem(s)" : "")}"));
         return McpToolResult.Ok(text.Length > 0 ? text : "No databases",
             new JsonObject { ["databases"] = JsonSerializer.SerializeToNode(databases, Json) });
     }
@@ -177,7 +177,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
     {
         var to = Optional(McpSchema.GetString(args, "to"));
         if (direction == "down" && to == null) return McpToolResult.Error("to is required to roll back (an id, or base for everything)");
-        var run = await Databases.RunAsync(McpSchema.GetString(args, "database")!, direction, new CliMigrationRunOptions
+        var run = await Databases.RunAsync(McpSchema.GetString(args, "database")!, direction, new QdMigrationRunOptions
         {
             To = to,
             Force = args["force"]?.GetValue<bool>() == true,

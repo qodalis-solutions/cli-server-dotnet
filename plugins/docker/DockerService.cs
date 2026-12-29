@@ -4,11 +4,11 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>Who asks (the audit log and the operations say who did it).</summary>
 /// <param name="Name">The user's name, when signed in.</param>
@@ -17,7 +17,7 @@ namespace Qodalis.Cli.Plugin.Docker;
 public sealed record DockerCaller(string? Name = null, bool SignedIn = false, bool Admin = false)
 {
     /// <summary>The caller of a request or socket: the server's principal (null on a server that is not protected: without an identity the caller can do everything).</summary>
-    public static DockerCaller Of(CliPrincipal? principal) => new(principal?.UserName, principal != null, principal == null || principal.Can(DockerPermissions.Admin));
+    public static DockerCaller Of(QdPrincipal? principal) => new(principal?.UserName, principal != null, principal == null || principal.Can(DockerPermissions.Admin));
 }
 
 /// <summary>The options of a one-off exec (raw JSON values, validated by the service as Node's does).</summary>
@@ -48,7 +48,7 @@ public sealed class DockerExecSession(Stream stream, Func<int, int, Task> resize
 }
 
 /// <summary>
-/// All the logic of the Docker plugin (cli-server-node's service.ts): hosts, the hide / protect / read-only rules,
+/// All the logic of the Docker plugin (server-node's service.ts): hosts, the hide / protect / read-only rules,
 /// container references and the shapes of the contract. The REST routes, the terminal commands, the exec socket and
 /// the MCP tools all call it, so the rules hold for each of them.
 /// </summary>
@@ -82,7 +82,7 @@ public sealed partial class DockerService : IDisposable
         Logger = logger;
         _now = options.Now ?? (() => DateTimeOffset.UtcNow);
         _newId = options.NewId ?? (() => Guid.NewGuid().ToString());
-        Hosts = new DockerHosts(() => options.Settings(), logger, options.EngineFactory, services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>());
+        Hosts = new DockerHosts(() => options.Settings(), logger, options.EngineFactory, services.GetService<Qodalis.Server.Abstractions.Health.IQdServiceHealth>());
         _registryStore = new RegistryStore(options.DataDir);
     }
 
@@ -1044,19 +1044,19 @@ public sealed partial class DockerService : IDisposable
     }
 
     /// <summary>The operation event as sockets without <c>docker:admin</c> may see it (the plugin's event personalizer uses it).</summary>
-    public CliEvent PersonalizeOperationEvent(CliEvent e, CliPrincipal? principal)
+    public QdEvent PersonalizeOperationEvent(QdEvent e, QdPrincipal? principal)
     {
         // no principal (a server that is not protected): the full log only when allowUnprotected is on
         var admin = principal == null ? Settings.AllowUnprotected : principal.Can(DockerPermissions.Admin);
         return admin ? e : OperationEventForReaders(e);
     }
 
-    public CliEvent OperationEventForReaders(CliEvent e)
+    public QdEvent OperationEventForReaders(QdEvent e)
     {
         if (!e.Data.TryGetValue("kind", out var kind) || kind as string != "stack-up") return e;
         var data = new Dictionary<string, object?>(e.Data) { ["log"] = Array.Empty<string>() };
         data.Remove("message");
-        return new CliEvent { Type = e.Type, Timestamp = e.Timestamp, Data = data, Audience = e.Audience };
+        return new QdEvent { Type = e.Type, Timestamp = e.Timestamp, Data = data, Audience = e.Audience };
     }
 
     public OperationsResponse Operations(DockerCaller? caller = null)
@@ -1143,9 +1143,9 @@ public sealed partial class DockerService : IDisposable
                 record.LastProgressEvent = now;
                 copy = record.Op.Copy();
             }
-            var bus = Services.GetService<ICliEventBus>().ForSource(DockerEvents.Source);
+            var bus = Services.GetService<IQdEventBus>().ForSource(DockerEvents.Source);
             if (bus == null) return;
-            _ = bus.PublishAsync(OperationEvent, copy, CliEventAudience.WithPermission(DockerPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
+            _ = bus.PublishAsync(OperationEvent, copy, QdEventAudience.WithPermission(DockerPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
         }
         // The run starts on this thread and goes on until its first real wait; what it does by then is part of the
         // operation the caller gets back (as in Node). Changes made from other threads before that snapshot is taken are

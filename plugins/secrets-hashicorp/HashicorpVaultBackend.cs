@@ -7,17 +7,17 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Secrets;
 
-namespace Qodalis.Cli.Plugin.Secrets.HashiCorp;
+namespace Qodalis.Server.Plugin.Secrets.HashiCorp;
 
 /// <summary>
 /// HashiCorp Vault as an external backend of the secrets vault (spec 1b.8): a KV engine (version 2, or 1) attached to a folder by a mount.
 /// Plain <see cref="HttpClient"/> calls (no SDK, no dependency). Auth by token or AppRole (the token of a login is replaced at 70% of its lease
 /// and after a 403). Every error message is short and holds neither a token, a role secret nor a response body that echoes one.
 /// </summary>
-public sealed class HashicorpVaultBackend : ICliSecretBackend
+public sealed class HashicorpVaultBackend : IQdSecretBackend
 {
     public const string BackendId = "hashicorp-vault";
 
@@ -29,13 +29,13 @@ public sealed class HashicorpVaultBackend : ICliSecretBackend
     public string Id => BackendId;
     public string Title => "HashiCorp Vault";
     public string? Description => "A KV secrets engine (version 2 or 1) of a HashiCorp Vault server, signed in with a token or an AppRole";
-    public IReadOnlyList<CliConfigSettingDefinition> Settings { get; } = SettingDefinitions();
-    public CliSecretBackendCapabilities Capabilities => new(true, true, true);
+    public IReadOnlyList<QdConfigSettingDefinition> Settings { get; } = SettingDefinitions();
+    public QdSecretBackendCapabilities Capabilities => new(true, true, true);
 
     /// <summary>The form of a mount of this backend (key, type, default and meaning; the hints draw it).</summary>
-    public static List<CliConfigSettingDefinition> SettingDefinitions()
+    public static List<QdConfigSettingDefinition> SettingDefinitions()
     {
-        static CliConfigVisibleWhen When(string key, string value) => new() { Key = key, EqualsValue = JsonValue.Create(value) };
+        static QdConfigVisibleWhen When(string key, string value) => new() { Key = key, EqualsValue = JsonValue.Create(value) };
         return
         [
             new() { Key = "address", Label = "Address", Description = "The Vault server: scheme, host and port (https://vault.example.com:8200)", Type = "string", Default = "", Validation = new() { Required = true, Max = 500 }, Placeholder = "https://vault.example.com:8200", Endpoint = true },
@@ -53,7 +53,7 @@ public sealed class HashicorpVaultBackend : ICliSecretBackend
         ];
     }
 
-    public ICliSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, CliSecretBackendContext context) =>
+    public IQdSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, QdSecretBackendContext context) =>
         new VaultClient(VaultConfig.Of(settings), context, _now);
 }
 
@@ -113,7 +113,7 @@ internal sealed class VaultConfig
     }
 }
 
-internal sealed class VaultClient : ICliSecretBackendClient
+internal sealed class VaultClient : IQdSecretBackendClient
 {
     private const int MaxDepth = 12;
     private const int MaxSecrets = 5000;
@@ -121,7 +121,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
     private const long MaxBody = 4 * 1024 * 1024;
 
     private readonly VaultConfig _config;
-    private readonly CliSecretBackendContext _context;
+    private readonly QdSecretBackendContext _context;
     private readonly Func<long> _now;
     private readonly List<string> _hide;
     private readonly HttpClient _http;
@@ -130,7 +130,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
     private long _tokenAt;
     private long _lease;
 
-    public VaultClient(VaultConfig config, CliSecretBackendContext context, Func<long> now)
+    public VaultClient(VaultConfig config, QdSecretBackendContext context, Func<long> now)
     {
         _config = config;
         _context = context;
@@ -295,19 +295,19 @@ internal sealed class VaultClient : ICliSecretBackendClient
         return version != null ? $"{path}?version={version}" : path;
     }
 
-    public async Task<CliSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
+    public async Task<QdSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             var sys = await CallAsync(HttpMethod.Get, "/v1/sys/health?standbyok=true&perfstandbyok=true", null, false, true, cancellationToken).ConfigureAwait(false);
-            if (sys.Json["sealed"]?.GetValue<bool>() == true) return new CliSecretBackendHealth(false, "Vault is sealed: unseal it first");
+            if (sys.Json["sealed"]?.GetValue<bool>() == true) return new QdSecretBackendHealth(false, "Vault is sealed: unseal it first");
             await CallAsync(HttpMethod.Get, "/v1/auth/token/lookup-self", null, true, true, cancellationToken).ConfigureAwait(false);
             var version = sys.Json["version"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-            return new CliSecretBackendHealth(true, null, version);
+            return new QdSecretBackendHealth(true, null, version);
         }
         catch (InvalidOperationException e)
         {
-            return new CliSecretBackendHealth(false, Scrub(e.Message));
+            return new QdSecretBackendHealth(false, Scrub(e.Message));
         }
     }
 
@@ -319,7 +319,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
         return reply.Json["data"]?["keys"] is JsonArray keys ? keys.Select(k => k is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Where(s => s.Length > 0).ToList() : [];
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
     {
         var leaves = new List<string>();
         async Task Walk(string folder, int depth)
@@ -334,7 +334,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
         }
         await Walk(Full(prefix), 0).ConfigureAwait(false);
         var strip = _config.Prefix != "" ? _config.Prefix.Length + 1 : 0;
-        var items = new CliSecretBackendItem?[leaves.Count];
+        var items = new QdSecretBackendItem?[leaves.Count];
         var next = -1;
         async Task Worker()
         {
@@ -345,12 +345,12 @@ internal sealed class VaultClient : ICliSecretBackendClient
         return items.Where(i => i != null).Select(i => i!).ToList();
     }
 
-    public Task<CliSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
+    public Task<QdSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
 
-    public Task<CliSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default) =>
+    public Task<QdSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default) =>
         _config.Kv == 2 ? ReadAsync(name, version, cancellationToken) : throw new NotSupportedException("this backend keeps no versions");
 
-    private async Task<CliSecretBackendItem?> ReadAsync(string name, long? version, CancellationToken ct)
+    private async Task<QdSecretBackendItem?> ReadAsync(string name, long? version, CancellationToken ct)
     {
         var reply = await CallAsync(HttpMethod.Get, DataPath(name, version), null, true, true, ct).ConfigureAwait(false);
         if (reply.Status == 404) return null;
@@ -374,9 +374,9 @@ internal sealed class VaultClient : ICliSecretBackendClient
     };
 
     /// <summary>A KV map as a typed secret: only a <c>value</c> is <c>text</c>; anything else is a <c>keyvalue</c> whose values are text.</summary>
-    private static CliSecretBackendItem Item(string name, JsonObject map, JsonObject? meta)
+    private static QdSecretBackendItem Item(string name, JsonObject map, JsonObject? meta)
     {
-        var item = new CliSecretBackendItem { Name = name };
+        var item = new QdSecretBackendItem { Name = name };
         if (meta?["version"] is JsonValue v && v.TryGetValue<double>(out var ver)) item.Version = (long)ver;
         if (meta?["created_time"] is JsonValue c && c.TryGetValue<string>(out var cs) && cs != "") item.CreatedAt = cs;
         if (meta?["custom_metadata"] is JsonObject custom && custom["description"] is JsonValue dv && dv.TryGetValue<string>(out var desc)) item.Description = desc;
@@ -392,7 +392,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
         return item;
     }
 
-    public async Task PutAsync(string name, CliSecretBackendItem item, CancellationToken cancellationToken = default)
+    public async Task PutAsync(string name, QdSecretBackendItem item, CancellationToken cancellationToken = default)
     {
         if (_context.ReadOnly) throw new NotSupportedException("this mount is read-only");
         JsonObject data = item.Type == "text" || (item.Fields == null && item.Value != null)
@@ -411,14 +411,14 @@ internal sealed class VaultClient : ICliSecretBackendClient
         return true;
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
     {
         if (_config.Kv != 2) throw new NotSupportedException("this backend keeps no versions");
         var reply = await CallAsync(HttpMethod.Get, $"/v1/{Encode(_config.Mount)}/metadata/{Encode(Full(name))}", null, true, true, cancellationToken).ConfigureAwait(false);
         if (reply.Status == 404) return [];
         var data = reply.Json["data"] as JsonObject;
         var current = data?["current_version"] is JsonValue cv && cv.TryGetValue<double>(out var cd) ? (long)cd : -1;
-        var list = new List<CliSecretBackendVersion>();
+        var list = new List<QdSecretBackendVersion>();
         if (data?["versions"] is JsonObject versions)
         {
             foreach (var (key, node) in versions)
@@ -427,7 +427,7 @@ internal sealed class VaultClient : ICliSecretBackendClient
                 var created = v["created_time"] is JsonValue c && c.TryGetValue<string>(out var cs) && cs != "" ? cs : null;
                 var deletion = v["deletion_time"] is JsonValue dt && dt.TryGetValue<string>(out var dts) && dts != "";
                 var destroyed = v["destroyed"] is JsonValue d && d.TryGetValue<bool>(out var db) && db;
-                list.Add(new CliSecretBackendVersion(version, created, null, version == current ? true : null, destroyed || deletion ? true : null));
+                list.Add(new QdSecretBackendVersion(version, created, null, version == current ? true : null, destroyed || deletion ? true : null));
             }
         }
         return list.OrderBy(v => v.Version).ToList();

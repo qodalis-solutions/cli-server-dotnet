@@ -1,6 +1,6 @@
-using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Audit;
 
-namespace Qodalis.Cli.Plugin.Audit;
+namespace Qodalis.Server.Plugin.Audit;
 
 /// <summary>
 /// In-memory implementation of <see cref="IAuditStore"/>. Keeps the most recent

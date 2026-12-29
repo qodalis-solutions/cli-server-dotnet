@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Events.EfCore;
+namespace Qodalis.Server.Plugin.Events.EfCore;
 
-/// <summary>A row of <c>QcliEvents</c>: an event kept while a delivery of it is pending (or dead).</summary>
+/// <summary>A row of <c>QdEvents</c>: an event kept while a delivery of it is pending (or dead).</summary>
 public class EventEntity
 {
     public string Id { get; set; } = "";
@@ -18,7 +18,7 @@ public class EventEntity
     public string? RequestedAt { get; set; }
 }
 
-/// <summary>A row of <c>QcliEventGroups</c>: a delivery group, or the instance group of one server copy (<c>Kind</c> <c>instance</c>: broadcast).</summary>
+/// <summary>A row of <c>QdEventGroups</c>: a delivery group, or the instance group of one server copy (<c>Kind</c> <c>instance</c>: broadcast).</summary>
 public class EventGroupEntity
 {
     public string Name { get; set; } = "";
@@ -36,7 +36,7 @@ public class EventGroupEntity
     public string? DeclarationJson { get; set; }
 }
 
-/// <summary>A row of <c>QcliScheduledEvents</c>: a delayed event waiting for its time (contract 28.1).</summary>
+/// <summary>A row of <c>QdScheduledEvents</c>: a delayed event waiting for its time (contract 28.1).</summary>
 public class ScheduledEventEntity
 {
     public string Id { get; set; } = "";
@@ -55,7 +55,7 @@ public class ScheduledEventEntity
     public string CreatedAt { get; set; } = "";
 }
 
-/// <summary>A row of <c>QcliEventDeliveries</c>: one event for one group (or instance), <c>pending</c> or <c>dead</c>.</summary>
+/// <summary>A row of <c>QdEventDeliveries</c>: one event for one group (or instance), <c>pending</c> or <c>dead</c>.</summary>
 public class EventDeliveryEntity
 {
     public string Id { get; set; } = "";

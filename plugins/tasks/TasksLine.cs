@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// The words of a <c>todo</c> command line, read the way the commands mean them. The server's own parser stores one value per flag and takes the word after
@@ -40,7 +40,7 @@ public static class TasksLine
     /// <summary>The words after the sub-command in the raw line: the first word that is the sub-command (or one of its names) after the command word.</summary>
     public static List<string> WordsAfter(string? rawCommand, IReadOnlyList<string> names)
     {
-        var words = CliValueHelpers.SplitShellWords(rawCommand ?? "");
+        var words = QdValueHelpers.SplitShellWords(rawCommand ?? "");
         var at = -1;
         for (var i = 1; i < words.Count && at < 0; i++)
             if (names.Any(n => string.Equals(n, words[i], StringComparison.OrdinalIgnoreCase))) at = i;

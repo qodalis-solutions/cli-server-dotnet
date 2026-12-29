@@ -1,19 +1,19 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Actions;
-using Qodalis.Cli.Abstractions.Commands;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Parameters;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Actions;
+using Qodalis.Server.Abstractions.Commands;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Parameters;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The flows the <c>flow</c> kind of a custom action starts and follows (the flows service).</summary>
 public interface IFlowActionFlows
 {
     /// <summary>Starts a run of <paramref name="flow"/> with <paramref name="input"/> as <paramref name="caller"/>; answers the run's id.</summary>
-    Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct, bool openRunnersOnly = false);
+    Task<string> StartAsync(string flow, JsonObject input, QdPrincipal caller, CancellationToken ct, bool openRunnersOnly = false);
 
     /// <summary>Follows the run until it finishes (or <paramref name="ct"/> is cancelled).</summary>
     Task<FlowActionRunOutcome> WaitAsync(string runId, CancellationToken ct);
@@ -93,7 +93,7 @@ public static class FlowActionStep
             throw new FlowStepException("config_error", $"the action {name}: {error.Message}");
         }
         // Inside the action only what the flow (or job) and the action's own list both hold is held
-        var effective = new CliPrincipal(ctx.Caller.UserId, ctx.Caller.UserName, FlowActionModel.EffectivePermissions(ctx.Caller.Permissions, FlowActionModel.PermissionsOf(definition)), ctx.Caller.SessionId, ctx.Caller.TokenId) { Flow = ctx.Caller.Flow };
+        var effective = new QdPrincipal(ctx.Caller.UserId, ctx.Caller.UserName, FlowActionModel.EffectivePermissions(ctx.Caller.Permissions, FlowActionModel.PermissionsOf(definition)), ctx.Caller.SessionId, ctx.Caller.TokenId) { Flow = ctx.Caller.Flow };
         var result = await RunAsync(definition, run, ctx.With(effective), deps, ct);
         JsonNode? output = result;
         var spec = definition["output"];
@@ -132,14 +132,14 @@ public static class FlowActionStep
                 var commands = (run["commands"] as JsonArray ?? []).Select(c => FlowExpression.ToText(c)).ToList();
                 foreach (var command in commands)
                 {
-                    var missing = CliPermissionMatcher.Missing(ctx.Caller.Permissions, executor.RequiredPermissions(command));
+                    var missing = QdPermissionMatcher.Missing(ctx.Caller.Permissions, executor.RequiredPermissions(command));
                     if (missing.Count > 0) throw new FlowStepException("permission_denied", $"the flow does not grant {string.Join(", ", missing)}, which the command needs");
                 }
                 var result = await CommandAction.RunAsync(executor, new CommandActionInput { Commands = commands, ContinueOnError = FlowExpression.IsBool(run["continueOnError"], out var c) && c }, ctx.Caller, ct);
                 var output = new JsonObject
                 {
                     ["exitCode"] = result.ExitCode,
-                    ["outputs"] = JsonSerializer.SerializeToNode<IReadOnlyList<Qodalis.Cli.Models.CliServerOutput>>(result.Outputs, Web),
+                    ["outputs"] = JsonSerializer.SerializeToNode<IReadOnlyList<Qodalis.Server.Models.CliServerOutput>>(result.Outputs, Web),
                     ["text"] = result.Text,
                 };
                 if (result.ExitCode != 0)
@@ -149,7 +149,7 @@ public static class FlowActionStep
             case "http":
             {
                 var http = deps.Http() ?? throw new FlowStepException("step_unavailable", "the HTTP step is not configured");
-                if (!CliPermissionMatcher.HasPermission(ctx.Caller.Permissions, "http:request")) throw new FlowStepException("permission_denied", "the flow and the action together do not grant http:request");
+                if (!QdPermissionMatcher.HasPermission(ctx.Caller.Permissions, "http:request")) throw new FlowStepException("permission_denied", "the flow and the action together do not grant http:request");
                 var inner = new FlowStepContext
                 {
                     Config = run, Context = ctx.Context, IdempotencyKey = ctx.IdempotencyKey, TimeoutMs = ctx.TimeoutMs, Caller = ctx.Caller, Logger = ctx.Logger, Now = ctx.Now,
@@ -161,7 +161,7 @@ public static class FlowActionStep
             case "flow":
             {
                 var flows = deps.Flows() ?? throw new FlowStepException("step_unavailable", "the flows service is not available");
-                if (!CliPermissionMatcher.HasPermission(ctx.Caller.Permissions, "flows:run")) throw new FlowStepException("permission_denied", "the flow does not grant flows:run");
+                if (!QdPermissionMatcher.HasPermission(ctx.Caller.Permissions, "flows:run")) throw new FlowStepException("permission_denied", "the flow does not grant flows:run");
                 var flow = FlowExpression.ToText(run["flow"]);
                 string runId;
                 try

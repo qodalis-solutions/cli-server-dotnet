@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Stores;
+namespace Qodalis.Server.Plugin.Users.Stores;
 
 /// <summary>
 /// In-memory implementation of <see cref="ICredentialStore"/>.

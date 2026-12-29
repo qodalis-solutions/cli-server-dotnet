@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Logs;
+using Qodalis.Server.Abstractions.Logs;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// A fixed-size ring buffer that stores recent log entries for the admin logs endpoint.
@@ -46,7 +46,7 @@ public class LogRingBuffer : ILoggerProvider, ILogStore
     public void Add(LogEntry entry)
     {
         // A safety net: entries are served to the Console and sent to sockets
-        entry.Message = Qodalis.Cli.Logging.CliLogRedaction.Redact(entry.Message);
+        entry.Message = Qodalis.Server.Logging.QdLogRedaction.Redact(entry.Message);
         lock (_lock)
         {
             var rank = IndexOfLevel(entry.Level);

@@ -1,49 +1,49 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Events.EfCore;
+namespace Qodalis.Server.Plugin.Events.EfCore;
 
 /// <summary>The events plugin's own EF Core context (<c>AddEventsEfCore(o =&gt; o.UseNpgsql(...))</c>).</summary>
 public class EventsDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public EventsDbContext(DbContextOptions<EventsDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQcliEvents(_tables.Table, _tables.Schema);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQdEvents(_tables.Table, _tables.Schema);
 }
 
 /// <summary>The events tables as part of another model.</summary>
 public static class EventsModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliEvents</c>, <c>QcliEventGroups</c>, <c>QcliEventDeliveries</c> with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdEvents</c>, <c>QdEventGroups</c>, <c>QdEventDeliveries</c> with the default prefix).</summary>
     public const string Events = "Events", Groups = "EventGroups", Deliveries = "EventDeliveries", Scheduled = "ScheduledEvents";
 
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [Events, Groups, Deliveries, Scheduled];
 
     /// <summary>The name of the migration source of the events tables. The transport creates the tables and any index they lack (<c>EnsureIndexesAsync</c>) when it starts, so the index on <c>ClaimToken</c> reaches tables of an earlier version without a separate migration step.</summary>
-    public const string MigrationSource = "qcli-events";
+    public const string MigrationSource = "qd-events";
 
     /// <summary>
     /// The upgrades of an events database made by an earlier version, as migrations for the databases plugin: the columns the groups and events tables gained (group state, declaration,
     /// the time a delayed event was asked for) and the scheduled events table. The transport runs the same steps when it starts (<c>EnsureColumnsAsync</c>), so they are there without a migration step.
     /// </summary>
-    public static IReadOnlyList<Qodalis.Cli.Plugin.Databases.CliMigration> Upgrades { get; } =
+    public static IReadOnlyList<Qodalis.Server.Plugin.Databases.QdMigration> Upgrades { get; } =
     [
-        QcliEfStoreSchema.ColumnsUpgrade<EventsDbContext>("2", "Event group state and declaration, and when a delayed event was asked for",
+        QdEfStoreSchema.ColumnsUpgrade<EventsDbContext>("2", "Event group state and declaration, and when a delayed event was asked for",
             (typeof(EventGroupEntity), [nameof(EventGroupEntity.State), nameof(EventGroupEntity.DeclarationJson)]), (typeof(EventEntity), [nameof(EventEntity.RequestedAt)])),
-        QcliEfStoreSchema.TableUpgrade<EventsDbContext>("3", "Scheduled events"),
+        QdEfStoreSchema.TableUpgrade<EventsDbContext>("3", "Scheduled events"),
     ];
 
     /// <summary>Adds the events tables to <paramref name="modelBuilder"/>.</summary>
-    public static ModelBuilder ApplyQcliEvents(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
+    public static ModelBuilder ApplyQdEvents(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
         modelBuilder.Entity<EventEntity>(e =>
         {
             e.ToTable(Name(Events), schema);

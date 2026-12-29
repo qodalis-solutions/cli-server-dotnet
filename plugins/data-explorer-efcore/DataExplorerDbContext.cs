@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.EfCore;
+namespace Qodalis.Server.Plugin.DataExplorer.EfCore;
 
-/// <summary>A row of <c>QcliDataExplorerSavedQueries</c>: a saved query of the data explorer.</summary>
+/// <summary>A row of <c>QdDataExplorerSavedQueries</c>: a saved query of the data explorer.</summary>
 public class DataExplorerSavedQueryEntity
 {
     public string Id { get; set; } = "";
@@ -35,37 +35,37 @@ public class DataExplorerSavedQueryEntity
 /// <summary>The data explorer plugin's own EF Core context (<c>AddDataExplorerEfCore(o =&gt; o.UseSqlite("Data Source=explorer.db"))</c>).</summary>
 public class DataExplorerDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public DataExplorerDbContext(DbContextOptions<DataExplorerDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQcliDataExplorer(_tables.Table, _tables.Schema);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQdDataExplorer(_tables.Table, _tables.Schema);
 }
 
 /// <summary>The saved queries table as part of another model: a host maps it into its own <c>DbContext</c> and creates it in its own EF migrations.</summary>
 public static class DataExplorerModelBuilderExtensions
 {
-    /// <summary>Base name of the table (<c>QcliDataExplorerSavedQueries</c> with the default prefix).</summary>
+    /// <summary>Base name of the table (<c>QdDataExplorerSavedQueries</c> with the default prefix).</summary>
     public const string SavedQueries = "DataExplorerSavedQueries";
 
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [SavedQueries];
 
     /// <summary>
-    /// Adds the saved queries table (<c>QcliDataExplorerSavedQueries</c> unless <paramref name="table"/> names it) to
+    /// Adds the saved queries table (<c>QdDataExplorerSavedQueries</c> unless <paramref name="table"/> names it) to
     /// <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the store the same names
     /// (<c>AddDataExplorerEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
-    /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
+    /// <param name="table">Base name → table name (default <c>Qd</c> + base name).</param>
     /// <param name="schema">The table's schema.</param>
-    public static ModelBuilder ApplyQcliDataExplorer(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
+    public static ModelBuilder ApplyQdDataExplorer(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
 
         modelBuilder.Entity<DataExplorerSavedQueryEntity>(e =>
         {

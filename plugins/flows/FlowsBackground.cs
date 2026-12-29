@@ -1,13 +1,13 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The daily prune of finished runs older than <c>runRetentionDays</c> as a job of the jobs plugin (<c>flows:prune-runs</c>).</summary>
-internal sealed class FlowsPruneJob(FlowsService flows, FlowsServiceSettings settings) : ICliJob
+internal sealed class FlowsPruneJob(FlowsService flows, FlowsServiceSettings settings) : IQdJob
 {
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var removed = await flows.PruneRunsAsync(FlowsService.SystemCaller, FlowsBackground.Retention(settings), cancellationToken);
         context.Properties["removed"] = removed;
@@ -19,7 +19,7 @@ internal sealed class FlowsPruneJob(FlowsService flows, FlowsServiceSettings set
 /// Starts the plugin's daily work: the prune of old runs, a job of the jobs plugin when it is mounted (<c>0 3 * * *</c>), else a timer. The
 /// service does it as the system caller (and audits it).
 /// </summary>
-internal sealed class FlowsBackground(FlowsService flows, FlowsServiceSettings settings, ICliJobRegistry? jobs, TimeProvider time, ILogger? logger = null) : IHostedService
+internal sealed class FlowsBackground(FlowsService flows, FlowsServiceSettings settings, IQdJobRegistry? jobs, TimeProvider time, ILogger? logger = null) : IHostedService
 {
     public const string PruneJobId = "flows:prune-runs";
 
@@ -37,7 +37,7 @@ internal sealed class FlowsBackground(FlowsService flows, FlowsServiceSettings s
             try
             {
                 if (!jobs.IsRegistered(PruneJobId))
-                    jobs.Register(new FlowsPruneJob(flows, settings), new CliJobOptions
+                    jobs.Register(new FlowsPruneJob(flows, settings), new QdJobOptions
                     {
                         Id = PruneJobId, Name = "Flows: prune runs", Description = "Deletes finished flow runs older than the retention", Group = "flows", Tags = ["flows"],
                         Schedule = "0 3 * * *", MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = true,

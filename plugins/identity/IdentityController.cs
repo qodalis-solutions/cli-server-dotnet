@@ -5,21 +5,21 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Extensions;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>
-/// The routes under <c>/api/v1/qcli/identity</c>: <c>GET /providers</c>, <c>GET /{provider}/start</c> and <c>GET /{provider}/callback</c>
+/// The routes under <c>/api/v1/qd/identity</c>: <c>GET /providers</c>, <c>GET /{provider}/start</c> and <c>GET /{provider}/callback</c>
 /// (public), and for signed-in callers <c>GET /links</c>, <c>POST /link-intents</c>, <c>DELETE /links/{provider}</c>, and for
 /// administrators <c>GET /users/{id}/links</c> and <c>DELETE /users/{id}/links/{provider}</c>. Errors are <c>{ "error", "code" }</c>.
 /// </summary>
-[Route("api/v1/qcli/identity")]
+[Route("api/v1/qd/identity")]
 [IdentityActive]
 public sealed class IdentityController(IdentityService service, IUserStore userStore, ILogger<IdentityController> logger) : ControllerBase
 {
@@ -46,7 +46,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("[identity] unhandled error: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("[identity] unhandled error: {Failure}", QdLogSafe.Failure(ex));
             return Error(500, "internal_error", "internal server error");
         }
     }
@@ -54,7 +54,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
     /// <summary>The signed-in caller (a session or an API token); a failure carries a code.</summary>
     private async Task<(UsersAuthContext? Auth, IActionResult? Failure)> SignedInAsync(string? permission = null)
     {
-        var failure = await QcliAuthorization.CheckAsync(HttpContext, permission);
+        var failure = await QdAuthorization.CheckAsync(HttpContext, permission);
         if (failure is { } f)
         {
             var code = f.Status switch { 401 => "unauthorized", 403 => "forbidden", >= 500 => "internal_error", _ => "bad_request" };
@@ -62,7 +62,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         var auth = HttpContext.GetUsersAuth()!;
         // Host tokens belong to the host's own routes, never to the CLI's
-        if (auth.IsHostToken) return (null, Error(403, "forbidden", AuthService.HostTokensCannotUseCliRoutesMessage));
+        if (auth.IsHostToken) return (null, Error(403, "forbidden", AuthService.HostTokensCannotUseQdRoutesMessage));
         return (auth, null);
     }
 
@@ -210,7 +210,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("[identity] the callback failed: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("[identity] the callback failed: {Failure}", QdLogSafe.Failure(ex));
             result = new IdentityCallbackResult(IdentityReturnTo.WithQuery(IdentityReturnTo.Default, ("identityError", IdentityErrorCodes.ProviderError)), service.ClearCookieHeader(HttpContext));
         }
         NoStore();
@@ -231,7 +231,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex)
         {
-            logger.LogError("[identity] the redirect address was refused: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("[identity] the redirect address was refused: {Failure}", QdLogSafe.Failure(ex));
             Response.Headers.Location = IdentityReturnTo.WithQuery(IdentityReturnTo.Default, ("identityError", IdentityErrorCodes.ProviderError));
         }
         return new EmptyResult();

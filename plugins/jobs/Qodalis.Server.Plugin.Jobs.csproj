@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Qodalis.Server.Plugin.Jobs</RootNamespace>
+    <Version>3.1.0</Version>
+    <Description>Job scheduling plugin for Qodalis Server</Description>
+    <Authors>Nicolae Lupei</Authors>
+    <Company>Qodalis Solutions</Company>
+    <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/qodalis-solutions/server-dotnet</RepositoryUrl>
+    <PackageTags>cli;qodalis;jobs;scheduler;plugin</PackageTags>
+    <PackageOutputPath>nupkg\</PackageOutputPath>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>logo.png</PackageIcon>
+    <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
+    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Qodalis.Server.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\assets\logo.png" Pack="True" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="True" PackagePath="\" />
+    <None Include="README.md" Pack="True" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Qodalis.Server\Qodalis.Server.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Cronos" Version="0.11.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's icon on the Console's plugins page (QdInstalledPlugin.Icon) -->
+    <AssemblyMetadata Include="QodalisCliIcon" Value="⏱️" />
+  </ItemGroup>
+  <!-- The Console pages this package serves (build/Qd.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QdConsoleModule Include="jobs" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qd.ConsoleModules.targets" />
+</Project>

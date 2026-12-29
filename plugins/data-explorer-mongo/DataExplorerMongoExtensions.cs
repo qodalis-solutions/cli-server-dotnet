@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mongo;
+namespace Qodalis.Server.Plugin.DataExplorer.Mongo;
 
 /// <summary>
 /// Extension methods for registering the MongoDB data explorer provider with the CLI builder.
@@ -16,7 +16,7 @@ public static class DataExplorerMongoExtensions
     /// <param name="database">The name of the MongoDB database to connect to.</param>
     /// <param name="configure">An action to configure the provider options.</param>
     /// <returns>The CLI builder for chaining.</returns>
-    public static CliBuilder AddDataExplorerMongo(this CliBuilder builder, string connectionString, string database, Action<DataExplorerProviderOptions> configure)
+    public static QdBuilder AddDataExplorerMongo(this QdBuilder builder, string connectionString, string database, Action<DataExplorerProviderOptions> configure)
     {
         return builder.AddDataExplorerProvider(new MongoDataExplorerProvider(connectionString, database), configure);
     }

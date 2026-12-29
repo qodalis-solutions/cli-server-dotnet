@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>A refused query value; the message names it (<c>--since must be ...</c>).</summary>
 public sealed class AdminQueryException(string message) : Exception(message);

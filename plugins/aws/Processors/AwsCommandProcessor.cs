@@ -1,11 +1,11 @@
 using Amazon.SecurityToken;
 using Amazon.SecurityToken.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "aws configure set" command to persist AWS credentials and region.
@@ -109,7 +109,7 @@ internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliOutputCommand
         }
 
         output.Success("AWS configuration updated.");
-        output.Actions([new CliAction { Label = "Test the connection", Command = "aws status" }]);
+        output.Actions([new QdAction { Label = "Test the connection", Command = "aws status" }]);
         return Task.FromResult(0);
     }
 }

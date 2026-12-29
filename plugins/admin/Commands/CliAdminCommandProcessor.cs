@@ -5,20 +5,20 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Abstractions.Logs;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Abstractions.Logs;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 /// <summary>
 /// <c>admin</c>: <c>status [--history]</c>, <c>plugins [list|show|enable|disable &lt;id&gt;|deps|search|info|installed|install|update|remove]</c>,
 /// <c>clients</c>, <c>logs [...]</c>, <c>restart [--yes] [--reason] | restart status</c>, <c>updates [check]</c>,
-/// <c>console [list|search|info|config|install|update|remove]</c> (alias <c>dashboard</c>).
+/// <c>console [list|search|info|config|install|update|remove]</c>.
 /// Needs <c>admin:access</c> on a protected server; <c>logs</c> also <c>logs:read</c>, <c>restart</c> (not <c>restart
 /// status</c>) also <c>server:restart</c>, <c>plugins install|update|remove</c> also <c>plugins:install</c>, <c>updates</c>
 /// <c>updates:read</c> or <c>plugins:install</c>, <c>console install|update|remove</c> also <c>console:install</c>.
@@ -42,7 +42,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             new LogsProcessor(services),
         ];
         // Restart (core's restart service)
-        if (services.GetService<Qodalis.Cli.Abstractions.Restart.ICliServerRestart>() is { } restart)
+        if (services.GetService<Qodalis.Server.Abstractions.Restart.IQdServerRestart>() is { } restart)
             Processors = [.. Processors, new RestartProcessor(restart, services)];
         // Updates (the update checker: plugin store on and a fetch available)
         if (services.GetService<UpdateChecker>() is { } checker)
@@ -56,7 +56,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
     public override string Description { get; set; } = "Server administration: status, plugins and command modules, WebSocket clients, logs, restart, updates, Console plugins";
     public override string? Module { get; set; } = ModuleName;
     public override string? Icon { get; set; } = "🛠️";
-    public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.AdminAccess];
+    public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.AdminAccess];
 
     /// <summary><c>admin</c> alone: the status.</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
@@ -84,7 +84,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
     private static KeyValuePair<string, object?> Entry(string key, object? value) => new(key, value);
 
     /// <summary>Status tones of the command modules.</summary>
-    private static readonly Dictionary<string, string> ModuleTones = new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted };
+    private static readonly Dictionary<string, string> ModuleTones = new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted };
 
     /// <summary>A whole number flag from 1 to <paramref name="max"/>: <paramref name="fallback"/> when absent, an error text when invalid.</summary>
     private static (int Value, string? Error) IntArg(CliProcessCommand command, string[] names, int fallback, int max, string label)
@@ -142,8 +142,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 return 1;
             }
             var status = await services.GetRequiredService<ServerStatus>().SnapshotAsync(cancellationToken);
-            var plugins = services.GetService<CliInstalledPlugins>()?.All ?? [];
-            var server = plugins.FirstOrDefault(p => p.Id == "Qodalis.Cli") ?? plugins.FirstOrDefault();
+            var plugins = services.GetService<QdInstalledPlugins>()?.All ?? [];
+            var server = plugins.FirstOrDefault(p => p.Id == "Qodalis.Server") ?? plugins.FirstOrDefault();
             if (Flag(command, "json"))
             {
                 var body = new JsonObject
@@ -163,26 +163,26 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             if (status.App.Name != null || status.App.Version != null)
             {
                 entries.Add(Entry("App", $"{status.App.Name ?? "app"}{(status.App.Version != null ? $" {status.App.Version}" : "")}"));
-                if (status.App.BuiltAt != null) entries.Add(Entry("Built", new CliTyped(status.App.BuiltAt, CliColumnTypes.DateTime)));
+                if (status.App.BuiltAt != null) entries.Add(Entry("Built", new QdTyped(status.App.BuiltAt, QdColumnTypes.DateTime)));
             }
             entries.AddRange(
             [
                 Entry("Server", server == null ? "unknown" : $"{server.Id}{(server.Version != null ? $" {server.Version}" : "")}"),
                 Entry("Platform", $"{status.Platform} {status.PlatformVersion} ({status.Os})"),
-                Entry("Uptime", CliTyped.Duration(Math.Max(0, status.UptimeSeconds) * 1000d)),
-                Entry("Started", new CliTyped(status.StartedAt, CliColumnTypes.DateTime)),
+                Entry("Uptime", QdTyped.Duration(Math.Max(0, status.UptimeSeconds) * 1000d)),
+                Entry("Started", new QdTyped(status.StartedAt, QdColumnTypes.DateTime)),
                 Entry("Memory", AdminFormat.MemoryLine(status)),
                 Entry("CPU", status.CpuUsagePercent is { } cpu ? $"{Number(cpu)}%" : "n/a"),
                 Entry("Connections", $"{status.ActiveWsConnections} WebSocket, {status.ActiveShellSessions} shell"),
-                Entry("Commands", CliTyped.Number(status.RegisteredCommands)),
-                Entry("Jobs", CliTyped.Number(status.RegisteredJobs)),
-                Entry("Features", CliTyped.Tags(status.EnabledFeatures)),
+                Entry("Commands", QdTyped.Number(status.RegisteredCommands)),
+                Entry("Jobs", QdTyped.Number(status.RegisteredJobs)),
+                Entry("Features", QdTyped.Tags(status.EnabledFeatures)),
             ]);
             output.KeyValue(entries);
             output.Actions(
             [
-                new CliAction { Label = "History", Command = "admin status --history" },
-                new CliAction { Label = "Logs", Command = "admin logs" },
+                new QdAction { Label = "History", Command = "admin status --history" },
+                new QdAction { Label = "Logs", Command = "admin logs" },
             ]);
             return 0;
         }
@@ -213,13 +213,13 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             }
             static string Range(StatusRange r, string unit) =>
                 $"min {Number(r.Min)}{unit}  avg {Number(r.Avg)}{unit}  max {Number(r.Max)}{unit}";
-            output.Heading($"Last {minutes} min", level: 2, icon: CliIcons.Clock);
+            output.Heading($"Last {minutes} min", level: 2, icon: QdIcons.Clock);
             output.KeyValue(
             [
-                Entry("Samples", CliTyped.Number(summary.Count)),
-                Entry("Interval", CliTyped.Duration(interval * 1000d)),
-                Entry("From", new CliTyped(summary.From, CliColumnTypes.DateTime)),
-                Entry("To", new CliTyped(summary.To, CliColumnTypes.DateTime)),
+                Entry("Samples", QdTyped.Number(summary.Count)),
+                Entry("Interval", QdTyped.Duration(interval * 1000d)),
+                Entry("From", new QdTyped(summary.From, QdColumnTypes.DateTime)),
+                Entry("To", new QdTyped(summary.To, QdColumnTypes.DateTime)),
                 Entry("Memory", Range(summary.MemoryMb!, " MB")),
                 Entry("CPU", summary.CpuPercent is { } cpu ? Range(cpu, "%") : "n/a"),
                 Entry("Peak", $"{summary.MaxWsConnections} WebSocket, {summary.MaxShellSessions} shell"),
@@ -237,10 +237,10 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             _list = new PluginsListProcessor(services);
             Processors = [_list, new PluginsShowProcessor(services), new PluginsSwitchProcessor(services, true), new PluginsSwitchProcessor(services, false)];
             // The plugins' dependencies (this start's)
-            if (services.GetService<Qodalis.Cli.Plugins.CliServerPlugins>() is { } plugins)
+            if (services.GetService<Qodalis.Server.Plugins.QdServerPlugins>() is { } plugins)
             {
                 Processors = [.. Processors, new PluginsDepsProcessor(() => PluginDependencyGraph.Of(plugins.States(),
-                    services.GetService<CliInstalledPlugins>()?.All ?? []))];
+                    services.GetService<QdInstalledPlugins>()?.All ?? []))];
             }
             // Server plugins from the marketplace, unless it is turned off
             if (services.GetService<ServerPluginMarketplace>() is { } marketplace)
@@ -278,7 +278,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 {
                     m.Id, m.Name, string.IsNullOrEmpty(m.Version) ? "-" : m.Version, m.Enabled ? "enabled" : "disabled", m.ProcessorCount,
                 }), [Col.Text("ID"), Col.Text("Name"), Col.Text("Version"), Col.Status("Status", ModuleTones), Col.Number("Commands")],
-                new CliTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
+                new QdTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
             }
             return Task.FromResult(0);
         }
@@ -314,7 +314,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         /// </summary>
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error($"Error: name one module: admin plugins {Command} <id> (admin plugins lists them)");
@@ -364,7 +364,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         /// <summary>Output v2: an info line <c>&lt;n&gt; client(s)</c>, a table ID, Type, Connected (datetime), Address.</summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var clients = services.GetRequiredService<ICliEventSocketManager>().GetClients();
+            var clients = services.GetRequiredService<IQdEventSocketManager>().GetClients();
             if (Flag(command, "json")) output.Text(ToJson(clients));
             else if (clients.Count == 0) output.Info("No WebSocket clients connected.");
             else
@@ -382,7 +382,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         /// <summary>Tones of the log levels.</summary>
         private static readonly Dictionary<string, string> LevelTones = new()
         {
-            ["DEBUG"] = CliTones.Muted, ["INFO"] = CliTones.Info, ["WARN"] = CliTones.Warning, ["ERROR"] = CliTones.Error,
+            ["DEBUG"] = QdTones.Muted, ["INFO"] = QdTones.Info, ["WARN"] = QdTones.Warning, ["ERROR"] = QdTones.Error,
         };
 
         private const int MaxLines = 1000;
@@ -392,7 +392,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         public override string Description { get; set; } =
             "Shows the latest server log entries (oldest first), filtered by level, text, service and time";
         public override string? Module { get; set; } = ModuleName;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.LogsRead];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.LogsRead];
 
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
@@ -514,7 +514,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
     }
 }
 
-/// <summary>A log entry as <c>GET /api/v1/qcli/logs</c> and <c>admin logs --json</c> write it.</summary>
+/// <summary>A log entry as <c>GET /api/v1/qd/logs</c> and <c>admin logs --json</c> write it.</summary>
 public sealed record AdminLogView(string Timestamp, string Level, string Message, string Source, string? Service, string? Exception)
 {
     public static AdminLogView Of(LogRecord e) =>

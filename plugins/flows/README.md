@@ -1,4 +1,4 @@
-# Qodalis.Cli.Plugin.Flows
+# Qodalis.Server.Plugin.Flows
 
 Flows for the Qodalis CLI server: automations built from a trigger, steps and branches.
 
@@ -6,15 +6,15 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
 
 ## What is in this package
 
-- **Model, expressions, validation:** `FlowModel` (canonical form, durations, reserved names), `FlowExpression` (the expression and template language, shared in `Qodalis.Cli.Abstractions`: no reflection, no culture), `FlowValidator` and `FlowConfigCheck` (the 90 validation vectors of the contract run as tests).
-- **Stores:** `IFlowsStore` with `InMemoryFlowsStore`, and `Qodalis.Cli.Plugin.Flows.EfCore` for a database (SQLite, PostgreSQL, MySQL, SQL Server; EF Core migrations `1` to `7`, see [its README](../flows-efcore)).
+- **Model, expressions, validation:** `FlowModel` (canonical form, durations, reserved names), `FlowExpression` (the expression and template language, shared in `Qodalis.Server.Abstractions`: no reflection, no culture), `FlowValidator` and `FlowConfigCheck` (the 90 validation vectors of the contract run as tests).
+- **Stores:** `IFlowsStore` with `InMemoryFlowsStore`, and `Qodalis.Server.Plugin.Flows.EfCore` for a database (SQLite, PostgreSQL, MySQL, SQL Server; EF Core migrations `1` to `7`, see [its README](../flows-efcore)).
 - **Service:** `FlowsService`: flows, drafts with revisions, versions, publish, enable, restore, manual runs, runs, cancel, retry, prune, signals, with permissions, audit (`flows.create|update|delete|publish|enable|disable|restore|run|run.cancel|run.retry|runs.prune|import|source.reload|task.*|action.*`, `flows.trigger.refused`) and the `flow:*` events (`flow:created|updated|deleted|published|enabled|disabled`, `flow:run-started|waiting|completed|failed|cancelled`, `flow:task-*`, `flow:action-*`, `flow:source-error`; source `flows`).
 - **Engine and worker:** `FlowEngine` and the hosted `FlowWorker`: claim and lease (60 s, renewed every 20 s), checkpoints, at-least-once steps with an idempotency key, retries, timeouts, waits, run limits, secrets, cancelling a running step. Time goes only through an injected `TimeProvider`.
 - **Triggers:** manual (with parameters), event, schedule (needs the jobs plugin) and webhook (`FlowTriggers`, `FlowWebhooks`).
 - **Built-in steps and blocks:** `control.*` (set, if, switch, end, fail, wait, assert/`check`, `loop`, `wait_for_event`, `subflow`/`run_flow`) and `action.*` (command, HTTP, publish event, notify, `log`), `human.task` (`task`) for people, and custom actions (`custom.<name>`).
 - **Steps from plugins:** `messaging.send`, `jobs.trigger`, `reports.generate`, `databases.query`, `filesystem.read|write`, `docker.container`, `users.notify`; any plugin can share its own through an `IFlowStepProvider`.
 - **Parameters, people, outcomes:** `params` on the manual trigger, tasks with actors, runners, lanes and outcomes, the task API.
-- **YAML:** reader, writer, JSON Schema, check, import and export (`Qodalis.Cli.Plugin.Flows.Yaml`; the 111 read and 53 write cases of the shared vectors run as tests).
+- **YAML:** reader, writer, JSON Schema, check, import and export (`Qodalis.Server.Plugin.Flows.Yaml`; the 111 read and 53 write cases of the shared vectors run as tests).
 - **Definition sources:** flows from code, files, a directory, a package folder and your own source, read-only in the Console, reloaded on change.
 - **API, commands, MCP tools, Console page:** below; settings and builder options below; the demo server (`demo/`) loads the eleven example flows.
 
@@ -25,8 +25,8 @@ the plugin) and again on `server:plugins-changed` (wrong names are logged and le
 listed as unavailable ("the plugin <id> is not installed"): flows that use it still read, they cannot be published, and a run in flight fails the step
 with `step_unavailable`.
 
-YAML in detail: `FlowYamlReader.Read(text, registry, context)` gives `{ Flows, Errors }` with line and column (the shared core in `Qodalis.Cli.Abstractions`,
-`Qodalis.Cli.Definitions`, uses YamlDotNet's parser for the events and their marks; plain scalars, the refusals of anchors, aliases, tags, merge keys and
+YAML in detail: `FlowYamlReader.Read(text, registry, context)` gives `{ Flows, Errors }` with line and column (the shared core in `Qodalis.Server.Abstractions`,
+`Qodalis.Server.Definitions`, uses YamlDotNet's parser for the events and their marks; plain scalars, the refusals of anchors, aliases, tags, merge keys and
 duplicate keys, and the placing of validation issues are the plugin's own code); `FlowYamlWriter.Write(flows, registry)` is the plugin's own writer, so the
 bytes equal those of the Node and Python servers; `FlowYamlSchema.Get(registry)` is the JSON Schema of a document, rebuilt when the registry's
 `Signature()` changes. The routes, commands and tools that use them are below.
@@ -34,17 +34,17 @@ bytes equal those of the Node and Python servers; `FlowYamlSchema.Get(registry)`
 ## Registering it
 
 ```csharp
-cli.AddFlows(f => f
+qd.AddFlows(f => f
     .SetSecrets(new Dictionary<string, string> { ["API_KEY"] = "..." })   // secrets.API_KEY in flows (a function works too)
     .AddStep(myStep));                                                    // a step type of the host: demo.roll_dice
-// or, as a plugin entry with settings in the Console: cli.AddPlugin<FlowsPluginEntry>();
-// a database: cli.AddFlowsEfCore(o => o.UseSqlite("Data Source=flows.db"));   (Qodalis.Cli.Plugin.Flows.EfCore)
+// or, as a plugin entry with settings in the Console: qd.AddPlugin<FlowsPluginEntry>();
+// a database: qd.AddFlowsEfCore(o => o.UseSqlite("Data Source=flows.db"));   (Qodalis.Server.Plugin.Flows.EfCore)
 ```
 
 Without a database the flows are kept in memory and "Needs attention" says so. Step types of other plugins (`IFlowStepProvider`) reach flows however the plugin
 was added and in either order.
 
-### Options (`CliFlowsBuilder`)
+### Options (`QdFlowsBuilder`)
 
 | Option | Meaning |
 |---|---|
@@ -58,7 +58,7 @@ was added and in either order.
 | `SetSettings(() => FlowsRuntimeSettings)` | The five values above read live (what the plugin entry passes) |
 | `UseMemory()`, `UseStore(store)`, `UseStore<T>()` | The store (default memory; `AddFlowsEfCore` sets a database one, in either order) |
 | `AddStep(step, plugin = "host")` | A step type of the host (`<prefix>.<name>`, not `trigger.`, `control.` or `action.`) |
-| `SetSecrets(map)` / `SetSecrets(func)` | `secrets.NAME`, asked first (then `QCLI_FLOW_SECRET_<NAME>`, then an `IFlowSecretService`) |
+| `SetSecrets(map)` / `SetSecrets(func)` | `secrets.NAME`, asked first (then `QD_FLOW_SECRET_<NAME>`, then an `IFlowSecretService`) |
 | `SetAudit(func)`, `SetTimeProvider(time)`, `SetHttpAction(deps)` | Audit sink, clock, the HTTP client of `action.http` |
 | `SetConsolePage(false)` | Leaves the Console page out |
 | `Background(false)` | No worker, triggers or daily prune (tests and tooling) |
@@ -83,7 +83,7 @@ was added and in either order.
 - **Cancel of a running step.** While a step that is not inline executes, the worker looks for a cancel request every 2 seconds (on the injected `TimeProvider`), cancels that step's `CancellationToken` and discards whatever it returns; the step row and the run end `cancelled`. A step that ignores its token is left to finish.
 - **One list of reserved flow names** (`FlowModel.ReservedFlowNames`: `steps`, `runs`, `schema`, `yaml`, `import`, `sources`, `actions`, `tasks`, `hooks`, `validate`) serves the service and the YAML reader; a validation issue found by two checks is reported once.
 
-## API (`/api/v1/qcli/flows`)
+## API (`/api/v1/qd/flows`)
 
 The gate is `flows:read`; the service checks the permission of each action. Lists take `page` (from 1) and `size` (1 to 100, default 20) and answer `{ items, total }`.
 Errors are `{ error, message, field? }` (403: `{ error: "forbidden", message, permission }`).
@@ -126,7 +126,7 @@ Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-
 
 ## Overview: `GET /stats`
 
-`GET /api/v1/qcli/flows/stats?range=1h|24h|7d` (`flows:read`; 24h by default, anything else, or a repeated `range`, is 400 `invalid_field` on `range`; the permission is checked first) answers whether the flows are healthy, computed from the stored runs (the same on every copy and after a restart, no sampler). On a server the answer of each range is kept in the server's cache for 10 seconds (`flows:stats:<range>`, tag `flows:stats`, shown on `GET /cache/stats` under `flows`), so every viewer and copy shares one computation and `to` and the buckets are those of the kept one:
+`GET /api/v1/qd/flows/stats?range=1h|24h|7d` (`flows:read`; 24h by default, anything else, or a repeated `range`, is 400 `invalid_field` on `range`; the permission is checked first) answers whether the flows are healthy, computed from the stored runs (the same on every copy and after a restart, no sampler). On a server the answer of each range is kept in the server's cache for 10 seconds (`flows:stats:<range>`, tag `flows:stats`, shown on `GET /cache/stats` under `flows`), so every viewer and copy shares one computation and `to` and the buckets are those of the kept one:
 
 | Field | Meaning |
 |---|---|
@@ -255,13 +255,13 @@ A plugin's step may park the run on events and a plugin may add a **trigger type
   (`on_timeout`, `on_deleted`).
 - **Guards.** A plugin may register an `IFlowGuards` in the container: `CanSeeRunDataAsync` (hides input, outputs, variables and error texts of runs: `dataHidden: true`),
   `RestrictsRunDataAsync` (events of such runs carry no error text), `CanPublishAsync` (asked on publish, enable and a draft run; 403 `forbidden`) and `ValidateAsync` (warnings).
-  A step run by a flow's run carries the flow in `CliPrincipal.Flow` (commands and tools a step runs act as the flow).
+  A step run by a flow's run carries the flow in `QdPrincipal.Flow` (commands and tools a step runs act as the flow).
 - **My work.** When the tasks plugin is there, in either mounting order, flows registers the provider `flows` (kind `approval`, `InvalidateOn` the events that open or close a task for people)
   with `ITasksMyWork`. `IFlowsNames` gives the tasks plugin the names of flows and ends the waits of a flow taken out of a project. Nothing changes without the tasks plugin.
 
 ## Custom actions
 
-A custom action is a definition `{ name, title?, description?, icon?, group?, inputs?, run, output? }` stored with the flows (table `QcliFlowActions`, `FlowActionsService`)
+A custom action is a definition `{ name, title?, description?, icon?, group?, inputs?, run, output? }` stored with the flows (table `QdFlowActions`, `FlowActionsService`)
 that becomes the step type `custom.<name>` (port `out`, group `Custom` unless set). `inputs` is the shared parameter list (the settings of the step); `run` is a
 `command`, `http` or `flow` (`wait: false` answers `{ runId, status: "started" }`), rendered over `{ input, secrets, run, flow }`; `output` is an expression or an
 object or list of templates over `{ input, result }`. An `http` action needs `http:request` and a `flow` action `flows:run` in the flow's permissions. Code actions:
@@ -323,12 +323,12 @@ A job or custom action of kind flow is checked when it is saved (403 `permission
 
 ## Webhook trigger
 
-`trigger.webhook` (YAML `webhook`) takes an optional `secret` (may be `{{ secrets.NAME }}`). `POST /api/qcli/flows/hooks/<token>` starts the flow: the route is public (the 64-hex-character token
-is the only credential) and sits outside `/api/v1/qcli` because the server opens no public prefix there. The JSON body (at most 256 KB, 413 above; not JSON: 400 `invalid_json`; empty: `{}`) is `trigger.data`
+`trigger.webhook` (YAML `webhook`) takes an optional `secret` (may be `{{ secrets.NAME }}`). `POST /api/qd/flows/hooks/<token>` starts the flow: the route is public (the 64-hex-character token
+is the only credential) and sits outside `/api/v1/qd` because the server opens no public prefix there. The JSON body (at most 256 KB, 413 above; not JSON: 400 `invalid_json`; empty: `{}`) is `trigger.data`
 (and `trigger.input`), the headers `trigger.headers` (lower case, without `authorization` and `cookie`). With a secret the call needs `X-Signature: sha256=<hmac-sha256 of the raw body>` (401 `bad_signature`).
 Answers 202 `{ runId }`, 404 for an unknown or malformed token or a flow that is disabled or unpublished, 429 `rate_limited` over 60 calls a minute per token (counted in this process) and 429
 `flow_busy` when the flow's limits refuse a run. `GET /flows/{id}/webhook` (`flows:edit`) returns `{ token, path, url, signed }` (the token is made on first use), `POST /flows/{id}/webhook/rotate`
-makes a new one and the old stops working. Tokens are stored in `QcliFlowHooks` (EF Core migration 6).
+makes a new one and the old stops working. Tokens are stored in `QdFlowHooks` (EF Core migration 6).
 
 ### Steps from plugins
 
@@ -355,7 +355,7 @@ starts it for real and runs the examples through the API.
 
 The wire format, the YAML bytes, the vectors and the API are the same; these are the intended differences of this implementation:
 
-- **Webhook:** a body that is not JSON is 400 `invalid_json`; the HMAC is over the raw bytes whatever the content type; the 60 calls a minute per token are counted in this process; the route is `/api/qcli/flows/hooks/<token>` (outside `/api/v1/qcli`, which opens no public prefix here).
+- **Webhook:** a body that is not JSON is 400 `invalid_json`; the HMAC is over the raw bytes whatever the content type; the 60 calls a minute per token are counted in this process; the route is `/api/qd/flows/hooks/<token>` (outside `/api/v1/qd`, which opens no public prefix here).
 - **EF Core:** the webhook token table is migration `6` here (Node: `5`); SQLite writes of one process are queued (SQLite lets one writer in) and the multi-row insert sizes depend on the provider.
 - **Prune:** `PruneRunsAsync` (job `flows:prune-runs`, cron `0 3 * * *`) is audited as the system; there is no prune route.
 - **Settings:** no Node `database` setting for jobs or flows: a database is `AddFlowsEfCore` (or `AddEfCoreJobStorage`) in code.
@@ -373,4 +373,4 @@ The wire format, the YAML bytes, the vectors and the API are the same; these are
 
 ## Choices in the step catalog
 
-A step input may carry `choices` in its schema (`{ "provider", "params"?, "paramsFrom"?, "allowCustom"? }`): the Console offers the options of that choice provider (`GET /api/v1/qcli/choices/{provider}`), and `paramsFrom` names the sibling inputs whose values the provider takes as params (the tasks steps pass `project`). The built-in steps use `event-types`, `time-zones`, `permissions`, `flows` and `flows.cache-namespaces` (the namespaces `cache.invalidate` may name: `flows.steps` and the setting `cacheNamespaces`; `flows:edit`, `flows:cache`, `flows:admin` or `config:read`); the `flows` provider lists the flows by name for `flows:read`. A catalog entry carries `"secrets": true` when the step renders `{{ secrets.NAME }}` in its settings (`action.http`, `action.command`, `messaging.send`, `databases.query`). A `select` parameter may name a provider instead of `options` (any text is a value).
+A step input may carry `choices` in its schema (`{ "provider", "params"?, "paramsFrom"?, "allowCustom"? }`): the Console offers the options of that choice provider (`GET /api/v1/qd/choices/{provider}`), and `paramsFrom` names the sibling inputs whose values the provider takes as params (the tasks steps pass `project`). The built-in steps use `event-types`, `time-zones`, `permissions`, `flows` and `flows.cache-namespaces` (the namespaces `cache.invalidate` may name: `flows.steps` and the setting `cacheNamespaces`; `flows:edit`, `flows:cache`, `flows:admin` or `config:read`); the `flows` provider lists the flows by name for `flows:read`. A catalog entry carries `"secrets": true` when the step renders `{{ secrets.NAME }}` in its settings (`action.http`, `action.command`, `messaging.send`, `databases.query`). A `select` parameter may name a provider instead of `options` (any text is a value).

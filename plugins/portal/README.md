@@ -1,6 +1,6 @@
-# Qodalis.Cli.Plugin.Portal
+# Qodalis.Server.Plugin.Portal
 
-Portal plugin for the Qodalis CLI Server: the prebuilt documentation site (`@qodalis/cli-server-portal`) at one
+Portal plugin for the Qodalis Server: the prebuilt documentation site (`@qodalis/server-portal`) at one
 mount, with the guides of the [docs plugin](../docs/README.md) and the API reference of the
 [public-api plugin](../public-api/README.md) (OpenAPI document, code samples, Swagger UI). The plugins never reference
 each other: each registers its section and the portal lists the sections it finds.
@@ -8,23 +8,23 @@ each other: each registers its section and the portal lists the sections it find
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Portal
+dotnet add package Qodalis.Server.Plugin.Portal
 ```
 
 ## Quick start
 
 ```csharp
-using Qodalis.Cli.Plugin.Docs;
-using Qodalis.Cli.Plugin.Portal;
-using Qodalis.Cli.Plugin.PublicApi;
+using Qodalis.Server.Plugin.Docs;
+using Qodalis.Server.Plugin.Portal;
+using Qodalis.Server.Plugin.PublicApi;
 
 builder.Services.AddOpenApi("public", o => o.ShouldInclude = d => d.GroupName == "public");
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddUsers();
-    cli.AddPublicApi();
-    cli.AddDocs(o => o.AddFolder("docs"));
-    cli.AddPortal(o =>
+    qd.AddUsers();
+    qd.AddPublicApi();
+    qd.AddDocs(o => o.AddFolder("docs"));
+    qd.AddPortal(o =>
     {
         o.Path = "/";                       // RateBell serves its docs at the root
         o.Name = "RateBell API";
@@ -48,7 +48,7 @@ app.MapControllers();
 
 | Option | Default | Description |
 |---|---|---|
-| `Path` | `/qcli/portal` | The mount: starts with `/`, no trailing `/`; `/` mounts the site at the root. A mount holding the CLI's routes or inside them (`/api`, `/ws`, `/api/v1`, `/api/v1/qcli/...`, `/api/qcli/...`, `/api/cli/...`, any case) is refused |
+| `Path` | `/qd/portal` | The mount: starts with `/`, no trailing `/`; `/` mounts the site at the root. A mount holding the CLI's routes or inside them (`/api`, `/ws`, `/api/v1`, `/api/v1/qd/...`, `/api/qd/...`, `/api/cli/...`, any case) is refused |
 | `Name` | `Documentation` | The portal's name: 1-80 characters without control characters |
 | `LogoUrl` | `null` | An http(s) URL, a root-relative path or a base64 `data:image/…` URL (up to 200 000 characters) |
 | `Theme` | mode `System`, no colours | `Mode` (`System`, `Dark`, `Light`) and the `Dark` / `Light` colours: the Qodalis Console's 23 tokens (`Primary`, `PrimaryHover`, `OnPrimary`, `Accent`, `Background`, `BackgroundAccent`, `Sidebar`, `Surface`, `Popover`, `Control`, `ControlHover`, `Field`, `FieldBorder`, `Border`, `Overlay`, `Heading`, `Text`, `Muted`, `Subtle`, `Success`, `Warning`, `Error`, `Info`) |
@@ -78,8 +78,8 @@ host, so a portal mounted at `/` never shadows the host's routes (`/v1/rates`, `
   "logo": "/logo.svg",
   "theme": { "mode": "system", "dark": {}, "light": { "primary": "#0a7" } },
   "footerLinks": [ { "label": "Terms", "url": "https://ratebell.app/terms" } ],
-  "docs": { "title": "Guides", "pages": "/qcli/docs/pages" },
-  "api": { "title": "API reference", "openapi": "/qcli/api/openapi.json", "swagger": "/qcli/api/swagger" }
+  "docs": { "title": "Guides", "pages": "/qd/docs/pages" },
+  "api": { "title": "API reference", "openapi": "/qd/api/openapi.json", "swagger": "/qd/api/swagger" }
 }
 ```
 
@@ -92,10 +92,10 @@ breaks, so `/\t/evil.example` becomes `//evil.example`), would point them at ano
 
 ## The site
 
-The package embeds the site at build time, preferring the sibling repo's `cli-server-dashboard/portal/dist`, then the
-npm package `@qodalis/cli-server-portal` (`npm install` in this folder). At run time the plugin looks for
-`node_modules/@qodalis/cli-server-portal/dist` and the sibling repo near the content root, then the embedded copy.
-Without a site it logs `[qcli] portal site not found; the portal is not served` once and serves nothing,
+The package embeds the site at build time, preferring the sibling repo's `qodalis-console/portal/dist`, then the
+npm package `@qodalis/server-portal` (`npm install` in this folder). At run time the plugin looks for
+`node_modules/@qodalis/server-portal/dist` and the sibling repo near the content root, then the embedded copy.
+Without a site it logs `[qd] portal site not found; the portal is not served` once and serves nothing,
 `portal.json` included.
 
 ## Terminal commands
@@ -115,14 +115,14 @@ portal.branding`). As plain text (MCP, older clients):
 
 ```text
 $ portal
-Portal: /qcli/portal
+Portal: /qd/portal
 Site: found
-Source: @qodalis/cli-server-portal
-Directory: /app/node_modules/@qodalis/cli-server-portal/dist
+Source: @qodalis/server-portal
+Directory: /app/node_modules/@qodalis/server-portal/dist
 Sections
 Section | Title | Pages | URL
-docs | Guides | 12 | /qcli/docs/pages
-api | API reference |  | /qcli/api/openapi.json
+docs | Guides | 12 | /qd/docs/pages
+api | API reference |  | /qd/api/openapi.json
 Branding
 name: RateBell API
 logoUrl: /logo.svg
@@ -132,9 +132,8 @@ Change the branding with config set portal.branding.<key> <value> (name, logoUrl
 Branding: config get portal.branding
 ```
 
-Where the site came from (Source): `SitePath`, `@qodalis/cli-server-portal`, `qodalis-console/portal/dist (or
-cli-server-dashboard/portal/dist)` or `bundled with the plugin` (the embedded copy, shown without a Directory); without
-one, `Site: not found` and the warning `The portal is not served: install @qodalis/cli-server-portal or set SitePath.`
+Where the site came from (Source): `SitePath`, `@qodalis/server-portal`, `qodalis-console/portal/dist` or `bundled with the plugin` (the embedded copy, shown without a Directory); without
+one, `Site: not found` and the warning `The portal is not served: install @qodalis/server-portal or set SitePath.`
 Without sections: `No sections: the site shows "Nothing published yet".`
 
 `--json` prints `portal.json` (with the current branding; `docs` adds `pageCount`) and the site:
@@ -145,9 +144,9 @@ Without sections: `No sections: the site shows "Nothing published yet".`
   "logo": "/logo.svg",
   "theme": { "mode": "system", "dark": {}, "light": {} },
   "footerLinks": [{ "label": "Terms", "url": "https://example.com/terms" }],
-  "docs": { "title": "Guides", "pages": "/qcli/docs/pages", "pageCount": 12 },
-  "api": { "title": "API reference", "openapi": "/qcli/api/openapi.json", "swagger": "/qcli/api/swagger" },
-  "site": { "path": "/qcli/portal", "found": true, "source": "package", "dir": "/app/node_modules/@qodalis/cli-server-portal/dist" }
+  "docs": { "title": "Guides", "pages": "/qd/docs/pages", "pageCount": 12 },
+  "api": { "title": "API reference", "openapi": "/qd/api/openapi.json", "swagger": "/qd/api/swagger" },
+  "site": { "path": "/qd/portal", "found": true, "source": "package", "dir": "/app/node_modules/@qodalis/server-portal/dist" }
 }
 ```
 
@@ -158,7 +157,7 @@ Without sections: `No sections: the site shows "Nothing published yet".`
 
 The plugin brings the `portal` config provider (the server's [config providers](../../README.md#config-providers)):
 the branding changes at runtime, through `config set`, the Console's Settings page or
-`PATCH /api/v1/qcli/config/portal/branding` (`config:write`). The options' values are the defaults, stored values
+`PATCH /api/v1/qd/config/portal/branding` (`config:write`). The options' values are the defaults, stored values
 override them, and every change is in the next `/portal.json`, no restart. `null` (`config reset`) brings the options'
 value back. The changes are kept in the server's default config store unless the plugin gets its own,
 `cli.AddPortal(o => o.ConfigStore = store)`; the host's store for the id (`cli.SetConfigStore(store, "portal")`) still
@@ -188,7 +187,7 @@ The package declares an entry point (`PortalPluginEntry`, plugin id `portal`), s
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<PortalPluginEntry>(new { path = "/docs" });
+qd.AddPlugin<PortalPluginEntry>(new { path = "/docs" });
 ```
 
 Its settings (config provider `portal` unless noted; code options are their defaults, saved settings override them):

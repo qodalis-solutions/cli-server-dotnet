@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Plugin.Tasks;
+using Qodalis.Server.Plugin.Tasks;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// The demo project of the tasks plugin: <c>DEMO</c> with a few tasks, made at the start when the database holds no project yet (anyone with

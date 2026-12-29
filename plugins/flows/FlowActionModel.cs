@@ -1,12 +1,12 @@
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Definitions;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Parameters;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Server.Definitions;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Parameters;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// A custom action (contract section 7a): a stored definition that becomes the step type <c>custom.&lt;name&gt;</c>. Definitions are <see cref="JsonObject"/>s
@@ -74,7 +74,7 @@ public static class FlowActionModel
     {
         var a = using_?.ToList() ?? [];
         var b = own?.ToList() ?? [];
-        return [.. a.Where(p => CliPermissionMatcher.HasPermission(b, p)).Concat(b.Where(p => CliPermissionMatcher.HasPermission(a, p))).Distinct()];
+        return [.. a.Where(p => QdPermissionMatcher.HasPermission(b, p)).Concat(b.Where(p => QdPermissionMatcher.HasPermission(a, p))).Distinct()];
     }
 
     /// <summary>The canonical form: empty members dropped, <c>group</c> and <c>inputs</c> left as written (the defaults are applied when the type is built).</summary>
@@ -156,7 +156,7 @@ public static class FlowActionModel
         {
             var kind = FlowExpression.IsString(run["type"], out var t) ? t : FlowExpression.ToText(run["type"]);
             if (!Kinds.Contains(kind)) issues.Add(Issue("invalid_field", "run.type", $"run.type must be one of {string.Join(", ", Kinds)}"));
-            else issues.AddRange(Qodalis.Cli.Definitions.RunKinds.Validate(run, "run").Select(r => Issue(r.Code, r.Field, r.Message)));
+            else issues.AddRange(Qodalis.Server.Definitions.RunKinds.Validate(run, "run").Select(r => Issue(r.Code, r.Field, r.Message)));
             var rest = new JsonObject();
             foreach (var (key, value) in run)
                 if (key != "type") rest[key] = value?.DeepClone();

@@ -1,7 +1,7 @@
 using System.Globalization;
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliTimeCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {

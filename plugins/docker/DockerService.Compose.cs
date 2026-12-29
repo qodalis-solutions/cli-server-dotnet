@@ -2,12 +2,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// Compose (contract section 12, cli-server-node's compose part of service.ts): the compose CLI of the server's machine
+// Compose (contract section 12, server-node's compose part of service.ts): the compose CLI of the server's machine
 // starts, stops and writes the stacks whose compose files lie under composeRoots.
 public sealed partial class DockerService
 {
@@ -77,7 +77,7 @@ public sealed partial class DockerService
 
     private List<string> ComposeWords()
     {
-        var words = CliValueHelpers.SplitShellWords(string.IsNullOrWhiteSpace(Settings.ComposeCommand) ? "docker compose" : Settings.ComposeCommand.Trim()).ToList();
+        var words = QdValueHelpers.SplitShellWords(string.IsNullOrWhiteSpace(Settings.ComposeCommand) ? "docker compose" : Settings.ComposeCommand.Trim()).ToList();
         return words.Count > 0 ? words : ["docker", "compose"];
     }
 
@@ -115,10 +115,10 @@ public sealed partial class DockerService
         if (!ComposeHostNames().Contains(h.Name)) return new ComposeInfo(false, null, roots, $"compose is not enabled for host {h.Name}");
         var key = JsonSerializer.Serialize(new object[] { ComposeWords(), h.Name });
         // About this machine's binary: the cache of this process (`cache.Local`, the namespace `docker`), one check at a time, for 60 seconds (contract 35.5)
-        if (Services.GetService<ICliCache>()?.Namespace("docker").Local is { } kept)
+        if (Services.GetService<IQdCache>()?.Namespace("docker").Local is { } kept)
         {
             var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key))).Replace('+', '-').Replace('/', '_')[..32];
-            var check = await kept.GetOrCreateAsync($"compose-check:{hash}", () => RunComposeCheckAsync(h), new CliCacheOptions { Ttl = (int)(ComposeCheckCacheMs / 1000) }, ct).ConfigureAwait(false);
+            var check = await kept.GetOrCreateAsync($"compose-check:{hash}", () => RunComposeCheckAsync(h), new QdCacheOptions { Ttl = (int)(ComposeCheckCacheMs / 1000) }, ct).ConfigureAwait(false);
             return check.Error != null ? new ComposeInfo(false, null, roots, check.Error) : new ComposeInfo(true, check.Version, roots, null);
         }
         Task? pending = null;
@@ -966,7 +966,7 @@ public sealed partial class DockerService
                 // the CLI is given the real path of the folder it works in
                 var realFolder = DockerCompose.RealPath(folder)!;
                 var id = new string(_newId().Where(char.IsAsciiLetterOrDigit).ToArray());
-                temp = Path.Combine(realFolder, $".qcli-{name}-{id[..Math.Min(12, id.Length)]}.yaml");
+                temp = Path.Combine(realFolder, $".qd-{name}-{id[..Math.Min(12, id.Length)]}.yaml");
                 using (var stream = new FileStream(temp, new FileStreamOptions
                 {
                     Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,

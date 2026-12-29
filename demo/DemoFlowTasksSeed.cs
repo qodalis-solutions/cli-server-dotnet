@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Plugin.Flows;
-using Qodalis.Cli.Plugin.Tasks;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Plugin.Flows;
+using Qodalis.Server.Plugin.Tasks;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// Flows and tasks together: when a task of <c>DEMO</c> moves to a done status the flow <c>demo-comment-on-done</c> comments on it. The flow is a member of

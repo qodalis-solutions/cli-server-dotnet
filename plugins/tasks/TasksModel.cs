@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>Names of the plugin.</summary>
 public static class TasksNames
@@ -9,7 +9,7 @@ public static class TasksNames
     public const string PluginId = "tasks";
     public const string Use = "tasks:use";
     public const string Admin = "tasks:admin";
-    public const string Prefix = "/api/v1/qcli/tasks";
+    public const string Prefix = "/api/v1/qd/tasks";
 }
 
 /// <summary>The limits of section 4 and the ones this version adds where the spec was silent.</summary>

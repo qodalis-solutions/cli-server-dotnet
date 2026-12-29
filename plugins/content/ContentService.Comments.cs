@@ -6,11 +6,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The body of a public comment request.</summary>
 public sealed class ContentCommentInput
@@ -200,15 +200,15 @@ public sealed partial class ContentService
 
     private void NotifyPending(ContentComment comment, ContentArticle article)
     {
-        if (_services.GetService<ICliNotifications>() is not { } notifications) return;
+        if (_services.GetService<IQdNotifications>() is not { } notifications) return;
         try
         {
             var text = comment.Body.Length > 140 ? comment.Body[..140] + "…" : comment.Body;
-            notifications.Notify(new CliNotificationInput
+            notifications.Notify(new QdNotificationInput
             {
-                Key = NotificationKey(comment.Id), Kind = PendingNotificationKind, Severity = CliNotificationSeverities.Info,
+                Key = NotificationKey(comment.Id), Kind = PendingNotificationKind, Severity = QdNotificationSeverities.Info,
                 Title = "Comment awaiting moderation", Message = $"{comment.AuthorName} on “{article.Title}”: {text}".Trim(),
-                Link = "/qcli/modules/content", RequiredPermission = ContentPermissions.ModerateComments,
+                Link = "/qd/modules/content", RequiredPermission = ContentPermissions.ModerateComments,
                 Data = new JsonObject { ["commentId"] = comment.Id, ["articleId"] = article.Id },
             });
         }
@@ -222,7 +222,7 @@ public sealed partial class ContentService
     {
         try
         {
-            _services.GetService<ICliNotifications>()?.Resolve(NotificationKey(commentId));
+            _services.GetService<IQdNotifications>()?.Resolve(NotificationKey(commentId));
         }
         catch (Exception ex)
         {
@@ -255,7 +255,7 @@ public sealed partial class ContentService
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning("content: the author avatars hook failed: {Failure}", CliLogSafe.Failure(ex));
+            _logger?.LogWarning("content: the author avatars hook failed: {Failure}", QdLogSafe.Failure(ex));
         }
         return found;
     }
@@ -382,7 +382,7 @@ public sealed partial class ContentService
     /// </summary>
     public async Task<ContentCaller?> ResolveCallerAsync(HttpContext http, CancellationToken ct)
     {
-        if (Options.CommenterHook is not { } hook) return ContentCaller.Of(http.GetCliPrincipal());
+        if (Options.CommenterHook is not { } hook) return ContentCaller.Of(http.GetQdPrincipal());
         ContentCommenter? commenter;
         try
         {
@@ -394,7 +394,7 @@ public sealed partial class ContentService
         }
         catch (Exception ex)
         {
-            _logger?.LogError("content: the commenter hook failed: {Failure}", CliLogSafe.Failure(ex));
+            _logger?.LogError("content: the commenter hook failed: {Failure}", QdLogSafe.Failure(ex));
             throw new ContentException(500, "the commenter could not be identified", null, "internal_error");
         }
         if (commenter == null) return null;

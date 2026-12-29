@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Text;
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
+namespace Qodalis.Server.Plugin.DataExplorer.Redis;
 
 /// <summary>
 /// Pure helpers of the Redis data explorer provider: reading a command line, the command allow-list, turning a raw reply into
@@ -14,7 +14,7 @@ internal static class RedisSupport
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     /// <summary>Parses a Redis command string into its words with redis-cli's quoting rules (the one reader the data explorer policy uses too).</summary>
-    public static List<string> ParseCommandArgs(string input) => Qodalis.Cli.Abstractions.DataExplorer.RedisWords.Of(input);
+    public static List<string> ParseCommandArgs(string input) => Qodalis.Server.Abstractions.DataExplorer.RedisWords.Of(input);
 
     /// <summary>The commands a query may run: the reads the data explorer policy knows, and the writes of a writable source.</summary>
     public static readonly string[] AllowedCommandList =

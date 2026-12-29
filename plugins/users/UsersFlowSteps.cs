@@ -1,17 +1,17 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Users;
+namespace Qodalis.Server.Plugin.Users;
 
 /// <summary>
 /// The flow step <c>users.notify</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the users plugin does not reference flows): tells people through the
 /// server's notifications. The people are the actors of the tasks for people: named users (id or name), the members of groups (as of now) and, for a permission, everyone who
 /// holds it through a group. One notification per flow step: a second run updates it for the people it names. The flow must grant <c>users:read</c>.
 /// </summary>
-public sealed class UsersFlowSteps(Func<IUserStore> users, Func<IGroupStore> groups, Func<ICliNotifications?> notifications) : IFlowStepProvider
+public sealed class UsersFlowSteps(Func<IUserStore> users, Func<IGroupStore> groups, Func<IQdNotifications?> notifications) : IFlowStepProvider
 {
     private const string ReadPermission = "users:read";
 
@@ -38,9 +38,9 @@ public sealed class UsersFlowSteps(Func<IUserStore> users, Func<IGroupStore> gro
                     ["type"] = "object", ["title"] = "Who", ["description"] = "users (ids or names), groups and permission",
                     ["properties"] = new JsonObject
                     {
-                        ["users"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("users", allowCustom: true) },
-                        ["groups"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("groups") },
-                        ["permission"] = new JsonObject { ["type"] = "string", ["format"] = "permission", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("permissions", allowCustom: true) },
+                        ["users"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("users", allowCustom: true) },
+                        ["groups"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("groups") },
+                        ["permission"] = new JsonObject { ["type"] = "string", ["format"] = "permission", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("permissions", allowCustom: true) },
                     },
                 },
                 ["title"] = new JsonObject { ["type"] = "string", ["title"] = "Title" },
@@ -84,14 +84,14 @@ public sealed class UsersFlowSteps(Func<IUserStore> users, Func<IGroupStore> gro
                 if (u.Groups.Any(g => wantedGroups.Contains(g.ToLowerInvariant()))) Add(u.Id);
         if (!string.IsNullOrEmpty(actors.Permission))
         {
-            var holding = (await groups().GetGroupsAsync()).Where(g => CliPermissionMatcher.HasPermission(g.Permissions, actors.Permission)).Select(g => g.Name.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+            var holding = (await groups().GetGroupsAsync()).Where(g => QdPermissionMatcher.HasPermission(g.Permissions, actors.Permission)).Select(g => g.Name.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
             foreach (var u in all)
                 if (u.Groups.Any(g => holding.Contains(g.ToLowerInvariant()))) Add(u.Id);
         }
         if (wanted.Count == 0) return FlowStepResult.Next("out", new JsonObject { ["count"] = 0 });
         try
         {
-            service.Notify(new CliNotificationInput
+            service.Notify(new QdNotificationInput
             {
                 Key = $"flows:{ctx.Flow.Id}:{ctx.NodeId}", Kind = "flows.notify", Severity = "info", Title = Cut(Text(ctx.Config["title"]), 200), Message = Cut(Text(ctx.Config["message"]), 2000),
                 Link = Text(ctx.Config["link"]) is { Length: > 0 } link ? link : null, AudienceUsers = wanted,

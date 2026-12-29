@@ -1,10 +1,10 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>A problem found in a definition (contract section 4): an <c>error</c> makes it invalid, a <c>warning</c> does not.</summary>
 public sealed record FlowIssue(string Code, string Message, string Severity = "error", [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NodeId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EdgeId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Field = null)

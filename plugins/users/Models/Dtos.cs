@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// DTO for creating a new user (<c>POST /users</c>).

@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// The flow step <c>jobs.trigger</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the jobs plugin does not reference flows): starts a job
@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// execution it started (<c>runId</c>; null, with <c>queued: true</c>, while the run is only queued). With <c>wait</c> the step ends when the run does (<c>status</c>) and
 /// fails when the job fails or the step's time limit passes.
 /// </summary>
-public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProvider storage, TimeProvider? time = null) : IFlowStepProvider
+public sealed class JobsFlowSteps(IQdJobScheduler scheduler, IQdJobStorageProvider storage, TimeProvider? time = null) : IFlowStepProvider
 {
     // 10 s of looks at 25 ms: the step ends at once when the run is seen, so the limit only matters when the scheduler is slow to start it (a busy host)
     private const int Looks = 400;
@@ -37,15 +37,15 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                // `format: job`: the Console offers the server's jobs (GET /api/v1/qcli/jobs, ids and names), so jobs added at runtime are listed too
-                ["job"] = new JsonObject { ["type"] = "string", ["title"] = "Job", ["description"] = "The job to start (its id or name)", ["format"] = "job", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("jobs") },
+                // `format: job`: the Console offers the server's jobs (GET /api/v1/qd/jobs, ids and names), so jobs added at runtime are listed too
+                ["job"] = new JsonObject { ["type"] = "string", ["title"] = "Job", ["description"] = "The job to start (its id or name)", ["format"] = "job", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("jobs") },
                 ["params"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "The values of the job's parameters (templates are rendered); the defaults fill the rest" },
                 ["wait"] = new JsonObject { ["type"] = "boolean", ["title"] = "Wait for the run", ["description"] = "End when the job run has finished; fail when it fails", ["default"] = false },
             },
             ["required"] = new JsonArray("job"),
         },
         OutputSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["runId"] = new JsonObject { ["type"] = "string" }, ["status"] = new JsonObject { ["type"] = "string" } } },
-        RequiredPermissions = [Qodalis.Cli.Security.CliRoutePolicy.JobsManage],
+        RequiredPermissions = [Qodalis.Server.Security.QdRoutePolicy.JobsManage],
         Execute = ExecuteAsync,
     };
 
@@ -67,9 +67,9 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
         bool queued;
         try
         {
-            queued = await scheduler.TriggerWithOutcomeAsync(job.Id, ctx.Config["params"] as JsonObject, ct) == CliJobTriggerOutcome.Queued;
+            queued = await scheduler.TriggerWithOutcomeAsync(job.Id, ctx.Config["params"] as JsonObject, ct) == QdJobTriggerOutcome.Queued;
         }
-        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        catch (Qodalis.Server.Parameters.ParameterValuesException ex)
         {
             throw new FlowStepException("config_error", ex.Message);
         }

@@ -1,22 +1,22 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Plugin.Users;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Plugin.Users;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.PublicApi.PublicApiPluginEntry), Id = "public-api")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.PublicApi.PublicApiPluginEntry), Id = "public-api")]
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
-/// The public-api plugin from the Console (or <c>cli.AddPlugin&lt;PublicApiPluginEntry&gt;(new { requestsPerDay = 1000 })</c>):
+/// The public-api plugin from the Console (or <c>qd.AddPlugin&lt;PublicApiPluginEntry&gt;(new { requestsPerDay = 1000 })</c>):
 /// the guard of the host's public routes (tokens of the users plugin, per-account quotas), usage counters, and the
 /// OpenAPI document (<c>public</c>, added when the host has none) with Swagger UI at <c>basePath</c>. Needs the users
 /// plugin (it authenticates the tokens): without it, it is <c>needs-configuration</c>. Settings are read while the
 /// server starts.
 /// </summary>
-public sealed class PublicApiPluginEntry : ICliPluginEntry
+public sealed class PublicApiPluginEntry : IQdPluginEntry
 {
     /// <summary>
     /// The users plugin is optional (the host may add it in code; without it, this plugin needs configuration): loaded
@@ -25,23 +25,23 @@ public sealed class PublicApiPluginEntry : ICliPluginEntry
     public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["users"] = "*" };
 
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
         new()
         {
-            Key = "basePath", Label = "Path", Description = "Where the OpenAPI document and Swagger UI are served", Type = CliConfigEntryTypes.String,
-            Default = "/qcli/api", RequiresRestart = true, Validation = new CliConfigValidation { Required = true, Pattern = "^(/[A-Za-z0-9._~-]+)+$" },
+            Key = "basePath", Label = "Path", Description = "Where the OpenAPI document and Swagger UI are served", Type = QdConfigEntryTypes.String,
+            Default = "/qd/api", RequiresRestart = true, Validation = new QdConfigValidation { Required = true, Pattern = "^(/[A-Za-z0-9._~-]+)+$" },
         },
-        new() { Key = "title", Label = "Title", Type = CliConfigEntryTypes.String, Default = "API reference", RequiresRestart = true, Validation = new CliConfigValidation { Required = true, Max = 100 } },
-        new() { Key = "serverUrl", Label = "Server URL", Description = "The document's servers URL; empty: the request's", Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true },
-        new() { Key = "requestsPerDay", Label = "Requests per day", Description = "Per account; 0: unlimited", Type = CliConfigEntryTypes.Number, Default = 0, RequiresRestart = true, Validation = new CliConfigValidation { Min = 0 } },
-        new() { Key = "requestsPerMinute", Label = "Requests per minute", Description = "Per account; 0: unlimited", Type = CliConfigEntryTypes.Number, Default = 0, RequiresRestart = true, Validation = new CliConfigValidation { Min = 0 } },
-        new() { Key = "usageRetentionDays", Label = "Usage kept (days)", Type = CliConfigEntryTypes.Number, Default = 31, RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 3660 } },
+        new() { Key = "title", Label = "Title", Type = QdConfigEntryTypes.String, Default = "API reference", RequiresRestart = true, Validation = new QdConfigValidation { Required = true, Max = 100 } },
+        new() { Key = "serverUrl", Label = "Server URL", Description = "The document's servers URL; empty: the request's", Type = QdConfigEntryTypes.String, Default = "", RequiresRestart = true },
+        new() { Key = "requestsPerDay", Label = "Requests per day", Description = "Per account; 0: unlimited", Type = QdConfigEntryTypes.Number, Default = 0, RequiresRestart = true, Validation = new QdConfigValidation { Min = 0 } },
+        new() { Key = "requestsPerMinute", Label = "Requests per minute", Description = "Per account; 0: unlimited", Type = QdConfigEntryTypes.Number, Default = 0, RequiresRestart = true, Validation = new QdConfigValidation { Min = 0 } },
+        new() { Key = "usageRetentionDays", Label = "Usage kept (days)", Type = QdConfigEntryTypes.Number, Default = 31, RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 3660 } },
     ];
 
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
-        var settings = context.BootSettings(new CliPluginSettingsOptions
+        var settings = context.BootSettings(new QdPluginSettingsOptions
         {
             Title = "Public API", Description = "The guard, quotas and reference of the host's public API", Settings = [.. Settings],
         });

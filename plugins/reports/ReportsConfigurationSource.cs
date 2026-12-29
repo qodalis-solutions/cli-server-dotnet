@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Primitives;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>
 /// Turns a configuration section into definition JSON. <c>IConfiguration</c> holds strings and numbers its arrays as keys, so each value is

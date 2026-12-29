@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// <c>jobs</c>: the history retention every job gets (unless it sets its own), changeable at runtime; the next
@@ -10,10 +10,10 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// </summary>
 public static class JobsConfigProvider
 {
-    public static CliStoredConfigProvider Create(CliJobScheduler scheduler)
+    public static QdStoredConfigProvider Create(QdJobScheduler scheduler)
     {
         var initial = scheduler.History;
-        JsonNode? AsDuration(TimeSpan? value) => value is { } v ? CliConfigValues.FormatDuration(v) : null;
+        JsonNode? AsDuration(TimeSpan? value) => value is { } v ? QdConfigValues.FormatDuration(v) : null;
         JsonNode? AsCount(int? value) => value is { } v ? v : null;
 
         void Apply(Action<JobHistoryRetention, JsonNode?> set, JsonNode? value)
@@ -31,11 +31,11 @@ public static class JobsConfigProvider
         }
 
         static TimeSpan? Duration(JsonNode? value) =>
-            CliConfigValues.ParseDuration(value) is { } ms ? TimeSpan.FromMilliseconds(ms) : null;
-        static int? Count(JsonNode? value) => CliConfigValues.AsNumber(value) is { } n ? (int)n : null;
-        static string? CountRule(JsonNode value) => CliConfigValues.IsInteger(value) ? null : "must be a whole number";
+            QdConfigValues.ParseDuration(value) is { } ms ? TimeSpan.FromMilliseconds(ms) : null;
+        static int? Count(JsonNode? value) => QdConfigValues.AsNumber(value) is { } n ? (int)n : null;
+        static string? CountRule(JsonNode value) => QdConfigValues.IsInteger(value) ? null : "must be a whole number";
 
-        return new CliStoredConfigProvider(new CliStoredConfigProviderOptions
+        return new QdStoredConfigProvider(new QdStoredConfigProviderOptions
         {
             Id = "jobs",
             Title = "Jobs",
@@ -43,48 +43,48 @@ public static class JobsConfigProvider
             Order = 60,
             Sections =
             [
-                new CliConfigSectionDefinition
+                new QdConfigSectionDefinition
                 {
                     Id = "history",
                     Title = "Run history retention",
                     Description = "Applied to every job without its own history options by the jobs:prune-history job; empty keeps every run",
                     Settings =
                     [
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "maxAge", Label = "Keep runs for", Description = "Delete runs that started longer ago than this",
-                            Type = CliConfigEntryTypes.Duration, Default = AsDuration(initial.MaxAge),
-                            Validation = new CliConfigValidation { Min = 1000 },
+                            Type = QdConfigEntryTypes.Duration, Default = AsDuration(initial.MaxAge),
+                            Validation = new QdConfigValidation { Min = 1000 },
                             Apply = value => Apply((l, v) => l.MaxAge = Duration(v), value),
                         },
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "maxRunsPerJob", Label = "Runs kept per job", Description = "Keep at most this many runs per job, the newest",
-                            Type = CliConfigEntryTypes.Number, Default = AsCount(initial.MaxRunsPerJob),
-                            Validation = new CliConfigValidation { Min = 1 },
+                            Type = QdConfigEntryTypes.Number, Default = AsCount(initial.MaxRunsPerJob),
+                            Validation = new QdConfigValidation { Min = 1 },
                             Validate = CountRule,
                             Apply = value => Apply((l, v) => l.MaxRunsPerJob = Count(v), value),
                         },
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "failedMaxAge", Label = "Keep failed runs for", Description = "Delete failed runs that started longer ago than this (default: Keep runs for)",
-                            Type = CliConfigEntryTypes.Duration, Default = AsDuration(initial.FailedMaxAge),
-                            Validation = new CliConfigValidation { Min = 1000 },
+                            Type = QdConfigEntryTypes.Duration, Default = AsDuration(initial.FailedMaxAge),
+                            Validation = new QdConfigValidation { Min = 1000 },
                             Apply = value => Apply((l, v) => l.FailedMaxAge = Duration(v), value),
                         },
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "failedMaxRunsPerJob", Label = "Failed runs kept per job", Description = "Keep at most this many failed runs per job, counted on their own",
-                            Type = CliConfigEntryTypes.Number, Default = AsCount(initial.FailedMaxRunsPerJob),
-                            Validation = new CliConfigValidation { Min = 1 },
+                            Type = QdConfigEntryTypes.Number, Default = AsCount(initial.FailedMaxRunsPerJob),
+                            Validation = new QdConfigValidation { Min = 1 },
                             Validate = CountRule,
                             Apply = value => Apply((l, v) => l.FailedMaxRunsPerJob = Count(v), value),
                         },
-                        new CliConfigSettingDefinition
+                        new QdConfigSettingDefinition
                         {
                             Key = "pruneInterval", Label = "Prune every", Description = "How often jobs:prune-history runs (set in code)",
-                            Type = CliConfigEntryTypes.Duration, Mutable = false, RequiresRestart = true,
-                            Default = CliConfigValues.FormatDuration(initial.PruneInterval),
+                            Type = QdConfigEntryTypes.Duration, Mutable = false, RequiresRestart = true,
+                            Default = QdConfigValues.FormatDuration(initial.PruneInterval),
                         },
                     ],
                 },

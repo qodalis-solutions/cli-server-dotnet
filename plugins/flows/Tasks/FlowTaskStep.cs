@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The step <c>human.task</c> (contract section 7c): creates a task for people and waits for it to be completed.</summary>
 public static class FlowTaskStep

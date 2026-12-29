@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
 /// <summary>
 /// Reads pages: folders of <c>*.md</c> files and pages given in code, with the front matter parsed line by line

@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem.Json;
+namespace Qodalis.Server.Plugin.FileSystem.Json;
 
 /// <summary>
 /// Configuration options for the JSON file-based storage provider.

@@ -1,17 +1,17 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Reports.EfCore;
+namespace Qodalis.Server.Plugin.Reports.EfCore;
 
 /// <summary>Options of the EF Core reports store (<c>AddReportsEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreReportsStoreOptions : QcliTableNameOptions
+public sealed class EfCoreReportsStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the reports tables on first use when they do not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddReportsEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQcliReports()</c>).
+    /// (<c>AddReportsEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQdReports()</c>).
     /// Set it explicitly to change that.
     /// </summary>
     public bool? EnsureCreated { get; set; }
@@ -20,7 +20,7 @@ public sealed class EfCoreReportsStoreOptions : QcliTableNameOptions
 /// <summary>
 /// <see cref="IReportsStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the plugin's
 /// <see cref="ReportsDbContext"/>, or a host's <c>DbContext</c> whose model has the reports entities
-/// (<see cref="ReportsModelBuilderExtensions.ApplyQcliReports"/>). Dates are ISO 8601 UTC text, JSON columns are text.
+/// (<see cref="ReportsModelBuilderExtensions.ApplyQdReports"/>). Dates are ISO 8601 UTC text, JSON columns are text.
 /// </summary>
 public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext : DbContext
 {
@@ -74,9 +74,9 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
                     // a store of an earlier release: the column of the runs handed to workers (the ReportWorkers table is created by EnsureAsync)
-                    await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ReportRunEntity))!.GetTableName()!, RunColumns, ct);
+                    await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ReportRunEntity))!.GetTableName()!, RunColumns, ct);
                     _initialized = true;
                 }
             }
@@ -139,7 +139,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
                 await l.Db.SaveChangesAsync(cancellationToken);
                 return true;
             }
-            catch (DbUpdateException ex) when (QcliEfStoreSchema.IsUniqueViolation(ex))
+            catch (DbUpdateException ex) when (QdEfStoreSchema.IsUniqueViolation(ex))
             {
                 return false; // another writer took the id between the check and the insert
             }
@@ -218,7 +218,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
                 await l.Db.SaveChangesAsync(cancellationToken);
                 return;
             }
-            catch (DbUpdateException ex) when (attempt == 0 && QcliEfStoreSchema.IsUniqueViolation(ex))
+            catch (DbUpdateException ex) when (attempt == 0 && QdEfStoreSchema.IsUniqueViolation(ex))
             {
                 // the same worker saved at once: the second attempt updates it
             }
@@ -256,7 +256,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
                 await l.Db.SaveChangesAsync(cancellationToken);
                 return;
             }
-            catch (DbUpdateException ex) when (attempt == 0 && existing == null && QcliEfStoreSchema.IsUniqueViolation(ex))
+            catch (DbUpdateException ex) when (attempt == 0 && existing == null && QdEfStoreSchema.IsUniqueViolation(ex))
             {
                 // the same run saved at once by another writer: the second attempt updates it
             }
@@ -361,7 +361,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
                 await l.Db.SaveChangesAsync(cancellationToken);
                 return;
             }
-            catch (DbUpdateException ex) when (attempt == 0 && existing == null && QcliEfStoreSchema.IsUniqueViolation(ex))
+            catch (DbUpdateException ex) when (attempt == 0 && existing == null && QdEfStoreSchema.IsUniqueViolation(ex))
             {
                 // saved at once by another writer: the second attempt updates it
             }
@@ -396,7 +396,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
         {
             await l.Db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (QcliEfStoreSchema.IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (QdEfStoreSchema.IsUniqueViolation(ex))
         {
             // already a favorite (set at once by another writer)
         }
@@ -419,7 +419,7 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
             await l.Db.SaveChangesAsync(cancellationToken);
             return candidate;
         }
-        catch (DbUpdateException ex) when (QcliEfStoreSchema.IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (QdEfStoreSchema.IsUniqueViolation(ex))
         {
             // another process inserted it first: read its value back
         }

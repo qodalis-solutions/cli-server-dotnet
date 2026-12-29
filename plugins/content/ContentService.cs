@@ -3,10 +3,10 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>
 /// The rules of the content plugin over an <see cref="IContentStore"/>: slugs and redirects, statuses and scheduling,
@@ -33,7 +33,7 @@ public sealed partial class ContentService
         _services = services;
         _logger = logger;
         // Any change, on any copy, drops every cached public answer (they all carry the tag content:articles)
-        services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("content").InvalidateOn(ContentEvents.Changed, _ => [ContentCacheTags.Articles], "Drops the cached public answers");
+        services.GetService<Qodalis.Server.Abstractions.Cache.IQdCache>()?.Namespace("content").InvalidateOn(ContentEvents.Changed, _ => [ContentCacheTags.Articles], "Drops the cached public answers");
     }
 
     public IContentStore Store { get; }
@@ -68,11 +68,11 @@ public sealed partial class ContentService
         if (parts.Length < 3 || parts[0] != "content") return;
         try
         {
-            if (_services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>() is { } cache) await cache.Namespace("content").DeleteByTagAsync(ContentCacheTags.Articles);
+            if (_services.GetService<Qodalis.Server.Abstractions.Cache.IQdCache>() is { } cache) await cache.Namespace("content").DeleteByTagAsync(ContentCacheTags.Articles);
             var data = new Dictionary<string, object?> { ["kind"] = parts[1], ["action"] = parts[2] };
             if (properties?.GetValueOrDefault("slug") is string slug) data["slug"] = slug;
-            if (_services.GetService<Qodalis.Cli.Abstractions.Events.ICliEventBus>() is { } bus)
-                _ = Qodalis.Cli.Abstractions.Events.CliEventBusSourceExtensions.ForSource(bus, ContentEvents.Source)!.PublishAsync(ContentEvents.Changed, data, new Qodalis.Cli.Abstractions.Events.CliEventAudience(Internal: true));
+            if (_services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>() is { } bus)
+                _ = Qodalis.Server.Abstractions.Events.QdEventBusSourceExtensions.ForSource(bus, ContentEvents.Source)!.PublishAsync(ContentEvents.Changed, data, new Qodalis.Server.Abstractions.Events.QdEventAudience(Internal: true));
         }
         catch (Exception ex)
         {
@@ -445,7 +445,7 @@ public sealed partial class ContentService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger?.LogWarning("content: the import hook failed for {Url} of source {Id}: {Failure}", url, source.Id, CliLogSafe.Failure(ex));
+                _logger?.LogWarning("content: the import hook failed for {Url} of source {Id}: {Failure}", url, source.Id, QdLogSafe.Failure(ex));
                 throw new ContentImportHookException(ex.Message, ex);
             }
             if (context.Skip) return null;

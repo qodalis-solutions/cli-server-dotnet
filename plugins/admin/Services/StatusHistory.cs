@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
-/// <summary>One sample of the server status (<c>GET /api/v1/qcli/status/history</c>).</summary>
+/// <summary>One sample of the server status (<c>GET /api/v1/qd/status/history</c>).</summary>
 /// <param name="Timestamp">When it was taken (UTC).</param>
 /// <param name="MemoryMb">The process working set in MB.</param>
 /// <param name="CpuPercent">Process CPU over the previous interval as a percentage of one core; null for the first sample or when unknown.</param>
@@ -18,7 +18,7 @@ public sealed record StatusSample(
     long? SystemMemoryUsedMb = null, long? SystemMemoryTotalMb = null);
 
 /// <summary>
-/// Samples the values of <c>GET /api/v1/qcli/status</c> every <see cref="Interval"/> (the first at start) into a ring
+/// Samples the values of <c>GET /api/v1/qd/status</c> every <see cref="Interval"/> (the first at start) into a ring
 /// buffer of <see cref="Capacity"/> samples (24 hours), in memory. A hosted service: it stops with the host and does
 /// not keep the process alive.
 /// </summary>
@@ -84,8 +84,8 @@ public sealed class StatusHistory : BackgroundService
             now,
             Math.Round(_memoryMb(), 2),
             cpuPercent,
-            _services.GetService<ICliEventSocketManager>()?.GetClients().Count ?? 0,
-            _services.GetService<ICliShellSessions>()?.Count ?? 0,
+            _services.GetService<IQdEventSocketManager>()?.GetClients().Count ?? 0,
+            _services.GetService<IQdShellSessions>()?.Count ?? 0,
             system.UsedMb,
             system.TotalMb);
         Add(sample);
@@ -206,8 +206,8 @@ public sealed class StatusHistorySummary
     public static StatusHistorySummary Of(IReadOnlyList<StatusSample> samples) => new()
     {
         Count = samples.Count,
-        From = samples.Count > 0 ? Qodalis.Cli.Abstractions.Insights.TimeBuckets.Format(samples[0].Timestamp) : null,
-        To = samples.Count > 0 ? Qodalis.Cli.Abstractions.Insights.TimeBuckets.Format(samples[^1].Timestamp) : null,
+        From = samples.Count > 0 ? Qodalis.Server.Abstractions.Insights.TimeBuckets.Format(samples[0].Timestamp) : null,
+        To = samples.Count > 0 ? Qodalis.Server.Abstractions.Insights.TimeBuckets.Format(samples[^1].Timestamp) : null,
         MemoryMb = Range(samples.Select(s => s.MemoryMb).ToList()),
         CpuPercent = Range(samples.Where(s => s.CpuPercent != null).Select(s => s.CpuPercent!.Value).ToList()),
         MaxWsConnections = samples.Count > 0 ? samples.Max(s => s.ActiveWsConnections) : 0,

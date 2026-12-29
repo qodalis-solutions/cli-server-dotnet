@@ -4,7 +4,7 @@
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <RootNamespace>Qodalis.Cli.Demo</RootNamespace>
+        <RootNamespace>Qodalis.Server.Demo</RootNamespace>
     </PropertyGroup>
 
     <ItemGroup>
@@ -15,54 +15,54 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../src/Qodalis.Cli/Qodalis.Cli.csproj" />
-        <ProjectReference Include="../plugins/weather/Qodalis.Cli.Plugin.Weather.csproj" />
-        <ProjectReference Include="../plugins/jobs/Qodalis.Cli.Plugin.Jobs.csproj" />
-        <ProjectReference Include="../plugins/jobs-efcore/Qodalis.Cli.Plugin.Jobs.EfCore.csproj" />
-        <ProjectReference Include="../plugins/filesystem-json/Qodalis.Cli.Plugin.FileSystem.Json.csproj" />
-        <ProjectReference Include="../plugins/filesystem-sqlite/Qodalis.Cli.Plugin.FileSystem.Sqlite.csproj" />
-        <ProjectReference Include="../plugins/filesystem-efcore/Qodalis.Cli.Plugin.FileSystem.EfCore.csproj" />
-        <ProjectReference Include="../plugins/filesystem-s3/Qodalis.Cli.Plugin.FileSystem.S3.csproj" />
-        <ProjectReference Include="../plugins/admin/Qodalis.Cli.Plugin.Admin.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-sql/Qodalis.Cli.Plugin.DataExplorer.Sql.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-mongo/Qodalis.Cli.Plugin.DataExplorer.Mongo.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-postgres/Qodalis.Cli.Plugin.DataExplorer.Postgres.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-mysql/Qodalis.Cli.Plugin.DataExplorer.Mysql.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-mssql/Qodalis.Cli.Plugin.DataExplorer.Mssql.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-redis/Qodalis.Cli.Plugin.DataExplorer.Redis.csproj" />
-        <ProjectReference Include="../plugins/data-explorer-elasticsearch/Qodalis.Cli.Plugin.DataExplorer.Elasticsearch.csproj" />
-        <ProjectReference Include="../plugins/aws/Qodalis.Cli.Plugin.Aws.csproj" />
-        <ProjectReference Include="../plugins/users/Qodalis.Cli.Plugin.Users.csproj" />
-        <ProjectReference Include="../plugins/public-api/Qodalis.Cli.Plugin.PublicApi.csproj" />
-        <ProjectReference Include="../plugins/docs/Qodalis.Cli.Plugin.Docs.csproj" />
-        <ProjectReference Include="../plugins/portal/Qodalis.Cli.Plugin.Portal.csproj" />
-        <ProjectReference Include="../plugins/content/Qodalis.Cli.Plugin.Content.csproj" />
-        <ProjectReference Include="../plugins/reports/Qodalis.Cli.Plugin.Reports.csproj" />
-        <ProjectReference Include="../plugins/reports-xlsx/Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
-        <ProjectReference Include="../plugins/identity/Qodalis.Cli.Plugin.Identity.csproj" />
-        <ProjectReference Include="../plugins/identity-github/Qodalis.Cli.Plugin.Identity.GitHub.csproj" />
-        <ProjectReference Include="../plugins/reports-pdf/Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
-        <ProjectReference Include="../plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj" />
-        <ProjectReference Include="../plugins/databases/Qodalis.Cli.Plugin.Databases.csproj" />
-        <ProjectReference Include="../plugins/flows/Qodalis.Cli.Plugin.Flows.csproj" />
-        <ProjectReference Include="../plugins/tasks/Qodalis.Cli.Plugin.Tasks.csproj" />
-        <ProjectReference Include="../plugins/tasks-efcore/Qodalis.Cli.Plugin.Tasks.EfCore.csproj" />
-        <ProjectReference Include="../plugins/events-efcore/Qodalis.Cli.Plugin.Events.EfCore.csproj" />
-        <ProjectReference Include="../plugins/events-rabbitmq/Qodalis.Cli.Plugin.Events.RabbitMq.csproj" />
-        <ProjectReference Include="../plugins/cache-redis/Qodalis.Cli.Plugin.Cache.Redis.csproj" />
-        <ProjectReference Include="../plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj" />
-        <ProjectReference Include="../plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj" />
-        <ProjectReference Include="../plugins/secrets-hashicorp/Qodalis.Cli.Plugin.Secrets.HashiCorp.csproj" />
-        <ProjectReference Include="../plugins/secrets-aws/Qodalis.Cli.Plugin.Secrets.Aws.csproj" />
-        <ProjectReference Include="../plugins/secrets-azure/Qodalis.Cli.Plugin.Secrets.Azure.csproj" />
-        <ProjectReference Include="../plugins/messaging-fcm/Qodalis.Cli.Plugin.Messaging.Fcm.csproj" />
-        <ProjectReference Include="../plugins/messaging-telegram/Qodalis.Cli.Plugin.Messaging.Telegram.csproj" />
-        <ProjectReference Include="../plugins/config-efcore/Qodalis.Cli.Plugin.Config.EfCore.csproj" />
-        <ProjectReference Include="../plugins/config-redis/Qodalis.Cli.Plugin.Config.Redis.csproj" />
+        <ProjectReference Include="../src/Qodalis.Server/Qodalis.Server.csproj" />
+        <ProjectReference Include="../plugins/weather/Qodalis.Server.Plugin.Weather.csproj" />
+        <ProjectReference Include="../plugins/jobs/Qodalis.Server.Plugin.Jobs.csproj" />
+        <ProjectReference Include="../plugins/jobs-efcore/Qodalis.Server.Plugin.Jobs.EfCore.csproj" />
+        <ProjectReference Include="../plugins/filesystem-json/Qodalis.Server.Plugin.FileSystem.Json.csproj" />
+        <ProjectReference Include="../plugins/filesystem-sqlite/Qodalis.Server.Plugin.FileSystem.Sqlite.csproj" />
+        <ProjectReference Include="../plugins/filesystem-efcore/Qodalis.Server.Plugin.FileSystem.EfCore.csproj" />
+        <ProjectReference Include="../plugins/filesystem-s3/Qodalis.Server.Plugin.FileSystem.S3.csproj" />
+        <ProjectReference Include="../plugins/admin/Qodalis.Server.Plugin.Admin.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-sql/Qodalis.Server.Plugin.DataExplorer.Sql.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-mongo/Qodalis.Server.Plugin.DataExplorer.Mongo.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-postgres/Qodalis.Server.Plugin.DataExplorer.Postgres.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-mysql/Qodalis.Server.Plugin.DataExplorer.Mysql.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-mssql/Qodalis.Server.Plugin.DataExplorer.Mssql.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-redis/Qodalis.Server.Plugin.DataExplorer.Redis.csproj" />
+        <ProjectReference Include="../plugins/data-explorer-elasticsearch/Qodalis.Server.Plugin.DataExplorer.Elasticsearch.csproj" />
+        <ProjectReference Include="../plugins/aws/Qodalis.Server.Plugin.Aws.csproj" />
+        <ProjectReference Include="../plugins/users/Qodalis.Server.Plugin.Users.csproj" />
+        <ProjectReference Include="../plugins/public-api/Qodalis.Server.Plugin.PublicApi.csproj" />
+        <ProjectReference Include="../plugins/docs/Qodalis.Server.Plugin.Docs.csproj" />
+        <ProjectReference Include="../plugins/portal/Qodalis.Server.Plugin.Portal.csproj" />
+        <ProjectReference Include="../plugins/content/Qodalis.Server.Plugin.Content.csproj" />
+        <ProjectReference Include="../plugins/reports/Qodalis.Server.Plugin.Reports.csproj" />
+        <ProjectReference Include="../plugins/reports-xlsx/Qodalis.Server.Plugin.Reports.Xlsx.csproj" />
+        <ProjectReference Include="../plugins/identity/Qodalis.Server.Plugin.Identity.csproj" />
+        <ProjectReference Include="../plugins/identity-github/Qodalis.Server.Plugin.Identity.GitHub.csproj" />
+        <ProjectReference Include="../plugins/reports-pdf/Qodalis.Server.Plugin.Reports.Pdf.csproj" />
+        <ProjectReference Include="../plugins/messaging/Qodalis.Server.Plugin.Messaging.csproj" />
+        <ProjectReference Include="../plugins/databases/Qodalis.Server.Plugin.Databases.csproj" />
+        <ProjectReference Include="../plugins/flows/Qodalis.Server.Plugin.Flows.csproj" />
+        <ProjectReference Include="../plugins/tasks/Qodalis.Server.Plugin.Tasks.csproj" />
+        <ProjectReference Include="../plugins/tasks-efcore/Qodalis.Server.Plugin.Tasks.EfCore.csproj" />
+        <ProjectReference Include="../plugins/events-efcore/Qodalis.Server.Plugin.Events.EfCore.csproj" />
+        <ProjectReference Include="../plugins/events-rabbitmq/Qodalis.Server.Plugin.Events.RabbitMq.csproj" />
+        <ProjectReference Include="../plugins/cache-redis/Qodalis.Server.Plugin.Cache.Redis.csproj" />
+        <ProjectReference Include="../plugins/messaging-smtp/Qodalis.Server.Plugin.Messaging.Smtp.csproj" />
+        <ProjectReference Include="../plugins/messaging-resend/Qodalis.Server.Plugin.Messaging.Resend.csproj" />
+        <ProjectReference Include="../plugins/secrets-hashicorp/Qodalis.Server.Plugin.Secrets.HashiCorp.csproj" />
+        <ProjectReference Include="../plugins/secrets-aws/Qodalis.Server.Plugin.Secrets.Aws.csproj" />
+        <ProjectReference Include="../plugins/secrets-azure/Qodalis.Server.Plugin.Secrets.Azure.csproj" />
+        <ProjectReference Include="../plugins/messaging-fcm/Qodalis.Server.Plugin.Messaging.Fcm.csproj" />
+        <ProjectReference Include="../plugins/messaging-telegram/Qodalis.Server.Plugin.Messaging.Telegram.csproj" />
+        <ProjectReference Include="../plugins/config-efcore/Qodalis.Server.Plugin.Config.EfCore.csproj" />
+        <ProjectReference Include="../plugins/config-redis/Qodalis.Server.Plugin.Config.Redis.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-        <!-- The guides (cli.AddDocs(o => o.AddFolder("docs"))), read from the content root -->
+        <!-- The guides (qd.AddDocs(o => o.AddFolder("docs"))), read from the content root -->
         <None Update="docs\**\*.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <!-- Report definitions the files definition source reads (demo/reports/*.json) -->
         <Content Update="reports\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

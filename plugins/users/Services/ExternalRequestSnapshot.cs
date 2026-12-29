@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// The parts of a request that an <see cref="Models.IExternalAuthAdapter"/> accepted (method, URL,

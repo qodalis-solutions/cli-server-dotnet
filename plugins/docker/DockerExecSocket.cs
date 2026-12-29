@@ -4,15 +4,15 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
-/// The exec WebSocket (<c>/ws/v1/qcli/docker/exec?host=&amp;container=&amp;cmd=&amp;user=&amp;cols=&amp;rows=&amp;ticket=</c>, also
-/// <c>/ws/qcli/docker/exec</c>): an interactive session with a TTY (cli-server-node's exec-socket.ts). The messages are
-/// those of <c>/ws/v1/qcli/shell</c>: the client sends <c>{ type: "stdin", data }</c> and <c>{ type: "resize", cols, rows }</c>;
+/// The exec WebSocket (<c>/ws/v1/qd/docker/exec?host=&amp;container=&amp;cmd=&amp;user=&amp;cols=&amp;rows=&amp;ticket=</c>, also
+/// <c>/ws/qd/docker/exec</c>): an interactive session with a TTY (server-node's exec-socket.ts). The messages are
+/// those of <c>/ws/v1/qd/shell</c>: the client sends <c>{ type: "stdin", data }</c> and <c>{ type: "resize", cols, rows }</c>;
 /// the server <c>{ type: "ready", shell, os }</c>, <c>{ type: "stdout", data }</c>, <c>{ type: "exit", code }</c> (the exec's
 /// real exit code) and <c>{ type: "error", message }</c>. The server's socket hook answers the sign-in (4401) and
 /// <c>docker:exec</c> (4403) before this runs; a browser cannot read the status of a refused upgrade, so once the caller
@@ -25,7 +25,7 @@ public static class DockerExecSocket
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The endpoint the plugin registers (<c>docker:exec</c> on a protected server).</summary>
-    public static readonly CliPluginSocket Endpoint = new()
+    public static readonly QdPluginSocket Endpoint = new()
     {
         Path = DockerCommands.ExecSocketPath,
         Permission = DockerPermissions.Exec,
@@ -42,7 +42,7 @@ public static class DockerExecSocket
 
     private static string Message(object message) => JsonSerializer.Serialize(message, Json);
 
-    public static async Task HandleAsync(CliPluginSocketConnection connection)
+    public static async Task HandleAsync(QdPluginSocketConnection connection)
     {
         var service = connection.HttpContext.RequestServices.GetRequiredService<DockerService>();
         var query = connection.HttpContext.Request.Query;
@@ -108,7 +108,7 @@ public static class DockerExecSocket
                 service.AssertConfigured();
                 var cmd = query["cmd"].FirstOrDefault();
                 prepared = await service.PrepareExecSessionAsync(query["host"].FirstOrDefault(), container,
-                    string.IsNullOrEmpty(cmd) ? null : CliValueHelpers.SplitShellWords(cmd), user, caller, cts.Token);
+                    string.IsNullOrEmpty(cmd) ? null : QdValueHelpers.SplitShellWords(cmd), user, caller, cts.Token);
             }
             catch (Exception ex) when (!cts.IsCancellationRequested)
             {
@@ -158,7 +158,7 @@ public static class DockerExecSocket
     }
 
     /// <summary>Copies the exec's output to the socket; the exit code (the real one) when it ends, 0 once the session was closed.</summary>
-    private static async Task<int> PumpAsync(CliPluginSocketConnection connection, DockerExecSession exec, CancellationTokenSource cts)
+    private static async Task<int> PumpAsync(QdPluginSocketConnection connection, DockerExecSession exec, CancellationTokenSource cts)
     {
         var decoder = Encoding.UTF8.GetDecoder();
         var buffer = new byte[16 * 1024];
@@ -186,7 +186,7 @@ public static class DockerExecSocket
     }
 
     /// <summary>Reads the client's messages (stdin, resize) until it closes the socket, then ends the session.</summary>
-    private static async Task ReceiveAsync(CliPluginSocketConnection connection, Func<DockerExecSession?> exec, CancellationTokenSource cts)
+    private static async Task ReceiveAsync(QdPluginSocketConnection connection, Func<DockerExecSession?> exec, CancellationTokenSource cts)
     {
         var buffer = new byte[16 * 1024];
         using var message = new MemoryStream();

@@ -1,15 +1,15 @@
-# Qodalis.Cli.Plugin.Reports.Pdf
+# Qodalis.Server.Plugin.Reports.Pdf
 
 PDF (`pdf`) and PNG (`png`) export for the [reports plugin](../reports/README.md) of the Qodalis CLI server, through headless
 Chromium ([Microsoft.Playwright](https://playwright.dev/dotnet/)).
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Reports
-dotnet add package Qodalis.Cli.Plugin.Reports.Pdf
+dotnet add package Qodalis.Server.Plugin.Reports
+dotnet add package Qodalis.Server.Plugin.Reports.Pdf
 ```
 
 ```csharp
-cli.AddReportsPdf(o => { o.PageSize = "Letter"; o.MaxConcurrent = 2; });   // or cli.AddPlugin<ReportsPdfPluginEntry>() (after reports, order 71)
+qd.AddReportsPdf(o => { o.PageSize = "Letter"; o.MaxConcurrent = 2; });   // or qd.AddPlugin<ReportsPdfPluginEntry>() (after reports, order 71)
 ```
 
 The reports plugin picks up every `IReportExporter` in the services, so `pdf` and `png` show up in `reports export --format pdf`

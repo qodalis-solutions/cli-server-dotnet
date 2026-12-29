@@ -1,16 +1,16 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Abstractions.Insights;
-using Qodalis.Cli.Abstractions.Logs;
+using Qodalis.Server.Abstractions.Insights;
+using Qodalis.Server.Abstractions.Logs;
 
-namespace Qodalis.Cli.Plugin.Admin.Controllers;
+namespace Qodalis.Server.Plugin.Admin.Controllers;
 
 /// <summary>
 /// Admin controller for querying server log entries from the <see cref="ILogStore"/>: the latest entries of this
 /// process by default, or a persistent store such as Seq.
 /// </summary>
-[Route("api/v1/qcli/logs")]
+[Route("api/v1/qd/logs")]
 public class LogsController : ControllerBase
 {
     private readonly ILogStore _store;

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The ranges of <c>GET /flows/stats</c> (contract 25.1): the width of the range and of its buckets.</summary>
 public static class FlowStatsRanges

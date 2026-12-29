@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Calendar arithmetic in an IANA time zone: local parts of an instant, the instant of a local time, the start of a local day, week (Monday), month, quarter and year. Instants are Unix milliseconds. Shared by parameter presets and chart bucketing.</summary>
 public static partial class ReportsTime

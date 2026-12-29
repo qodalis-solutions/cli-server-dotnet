@@ -1,28 +1,28 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Tasks.EfCore;
+namespace Qodalis.Server.Plugin.Tasks.EfCore;
 
 /// <summary>The tasks plugin's own EF Core context (<c>AddTasksEfCore(o =&gt; o.UseNpgsql(...))</c>).</summary>
 public class TasksDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public TasksDbContext(DbContextOptions<TasksDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyQcliTasks(_tables.Table, _tables.Schema, TasksModelBuilderExtensions.RankCollationOf(Database.ProviderName));
+        modelBuilder.ApplyQdTasks(_tables.Table, _tables.Schema, TasksModelBuilderExtensions.RankCollationOf(Database.ProviderName));
 }
 
 /// <summary>The tasks tables as part of another model: a host maps them into its own <c>DbContext</c> and creates them in its own EF migrations.</summary>
 public static class TasksModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliTasksProjects</c>, <c>QcliTasksMembers</c>, … with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdTasksProjects</c>, <c>QdTasksMembers</c>, … with the default prefix).</summary>
     public const string Projects = "TasksProjects", Members = "TasksMembers", Statuses = "TasksStatuses", Labels = "TasksLabels", Tasks = "TasksTasks", Assignees = "TasksAssignees",
         TaskLabels = "TasksTaskLabels", Comments = "TasksComments", Activity = "TasksActivity", Watchers = "TasksWatchers", Mentions = "TasksMentions", ReminderRuns = "TasksReminderRuns";
 
@@ -30,7 +30,7 @@ public static class TasksModelBuilderExtensions
     public static readonly IReadOnlyList<string> TableBaseNames = [Projects, Members, Statuses, Labels, Tasks, Assignees, TaskLabels, Comments, Activity, Watchers, Mentions, ReminderRuns];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddTasksSchema</c>).</summary>
-    public const string MigrationSource = "qcli-tasks";
+    public const string MigrationSource = "qd-tasks";
 
     /// <summary>
     /// The binary collation of the rank column on a provider (a rank's order is ASCII order, so the database must compare by code unit): <c>C</c> on PostgreSQL,
@@ -46,24 +46,24 @@ public static class TasksModelBuilderExtensions
     };
 
     /// <summary>
-    /// <see cref="ApplyQcliTasks(ModelBuilder, Func{string, string}?, string?, string?)"/> with the rank column's binary collation of the host context's provider
-    /// (<c>modelBuilder.ApplyQcliTasks(Database)</c> in <c>OnModelCreating</c>): the board's order comes from the database, so it must compare ranks by code unit. The store also
+    /// <see cref="ApplyQdTasks(ModelBuilder, Func{string, string}?, string?, string?)"/> with the rank column's binary collation of the host context's provider
+    /// (<c>modelBuilder.ApplyQdTasks(Database)</c> in <c>OnModelCreating</c>): the board's order comes from the database, so it must compare ranks by code unit. The store also
     /// sorts with the binary collation at query time, so a model without it is correct, only slower (no index for the order).
     /// </summary>
-    public static ModelBuilder ApplyQcliTasks(this ModelBuilder modelBuilder, DatabaseFacade database, Func<string, string>? table = null, string? schema = null) =>
-        modelBuilder.ApplyQcliTasks(table, schema, RankCollationOf(database.ProviderName));
+    public static ModelBuilder ApplyQdTasks(this ModelBuilder modelBuilder, DatabaseFacade database, Func<string, string>? table = null, string? schema = null) =>
+        modelBuilder.ApplyQdTasks(table, schema, RankCollationOf(database.ProviderName));
 
     /// <summary>
-    /// Adds the tasks tables (<c>QcliTasksProjects</c>, …) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the store the same
+    /// Adds the tasks tables (<c>QdTasksProjects</c>, …) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the store the same
     /// names (<c>AddTasksEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
-    /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
+    /// <param name="table">Base name → table name (default <c>Qd</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
     /// <param name="rankCollation">The binary collation of the rank column (see <see cref="RankCollationOf"/>); none: the database's default (the store then sorts with the collation at query time).</param>
-    public static ModelBuilder ApplyQcliTasks(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? rankCollation = null)
+    public static ModelBuilder ApplyQdTasks(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? rankCollation = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
 
         modelBuilder.Entity<TasksProjectEntity>(e =>
         {

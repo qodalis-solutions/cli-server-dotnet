@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Syntactic checks of a visual query builder model (no schema needed): used by the definition validator and the compiler.</summary>
 public static partial class ReportsQueryBuilder

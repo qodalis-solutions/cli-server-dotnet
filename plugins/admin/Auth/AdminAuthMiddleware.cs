@@ -2,9 +2,9 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Auth;
+namespace Qodalis.Server.Plugin.Admin.Auth;
 
 /// <summary>
 /// ASP.NET Core middleware that validates JWT Bearer tokens for admin API routes.
@@ -36,10 +36,10 @@ public class AdminAuthMiddleware
     public async Task Invoke(HttpContext context)
     {
         var path = context.Request.Path.Value ?? string.Empty;
-        var bridge = context.RequestServices.GetService<ICliAuthBridge>();
+        var bridge = context.RequestServices.GetService<IQdAuthBridge>();
 
-        // Only protect /api/v1/qcli/ admin routes
-        if (!path.StartsWith("/api/v1/qcli/", StringComparison.OrdinalIgnoreCase))
+        // Only protect /api/v1/qd/ admin routes
+        if (!path.StartsWith("/api/v1/qd/", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogDebug("Path {Path} is not an admin route, skipping auth", path);
             AttachStaticAdmin(context, bridge, path);
@@ -48,7 +48,7 @@ public class AdminAuthMiddleware
         }
 
         // Skip auth for the login endpoint (exact match only)
-        if (string.Equals(path.TrimEnd('/'), "/api/v1/qcli/auth/login", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(path.TrimEnd('/'), "/api/v1/qd/auth/login", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogDebug("Path {Path} is the login endpoint, skipping auth", path);
             await _next(context);
@@ -59,14 +59,14 @@ public class AdminAuthMiddleware
         if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
         {
             var probe = path.TrimEnd('/');
-            if (probe.Equals("/api/v1/qcli/status/live", StringComparison.OrdinalIgnoreCase) || probe.Equals("/api/v1/qcli/status/ready", StringComparison.OrdinalIgnoreCase))
+            if (probe.Equals("/api/v1/qd/status/live", StringComparison.OrdinalIgnoreCase) || probe.Equals("/api/v1/qd/status/ready", StringComparison.OrdinalIgnoreCase))
             {
                 await _next(context);
                 return;
             }
         }
 
-        // Skip auth for non-admin qcli routes (commands, execute, version, etc.)
+        // Skip auth for non-admin qd routes (commands, execute, version, etc.)
         // Only protect admin-specific routes
         // Restart: behind the Console's sign-in when it is the server's only one; with the users plugin the server's
         // auth gate checks server:restart (POST) and admin:access (GET) itself.
@@ -81,12 +81,12 @@ public class AdminAuthMiddleware
         // When the users plugin is installed, authenticate through it and require admin:access.
         if (bridge != null)
         {
-            CliPrincipal? user;
+            QdPrincipal? user;
             try
             {
                 user = await bridge.AuthenticateAsync(context);
             }
-            catch (CliAuthException ex)
+            catch (QdAuthException ex)
             {
                 context.Response.StatusCode = ex.StatusCode;
                 await context.Response.WriteAsJsonAsync(new { error = ex.Message, code = "FORBIDDEN" });
@@ -101,22 +101,22 @@ public class AdminAuthMiddleware
             }
 
             // An account the users plugin's ServerAccessPermission refuses is still told so by auth/me (serverAccess: false)
-            var tellsNoServerAccess = context.Items.TryGetValue(CliServerAccess.ItemKey, out var access) && access is false
-                && CliServerAccess.IsAuthMe(context.Request.Method, path);
-            if (!tellsNoServerAccess && !user.Can(CliRoutePolicy.AdminAccess))
+            var tellsNoServerAccess = context.Items.TryGetValue(QdServerAccess.ItemKey, out var access) && access is false
+                && QdServerAccess.IsAuthMe(context.Request.Method, path);
+            if (!tellsNoServerAccess && !user.Can(QdRoutePolicy.AdminAccess))
             {
                 context.Response.StatusCode = 403;
-                await context.Response.WriteAsJsonAsync(new { error = $"permission denied: {CliRoutePolicy.AdminAccess}", code = "FORBIDDEN" });
+                await context.Response.WriteAsJsonAsync(new { error = $"permission denied: {QdRoutePolicy.AdminAccess}", code = "FORBIDDEN" });
                 return;
             }
 
             // The config API checks config:read / config:write against the caller's permissions
-            if (context.GetCliPrincipal() == null) context.SetCliPrincipal(user);
+            if (context.GetQdPrincipal() == null) context.SetQdPrincipal(user);
             context.Items["AdminUser"] = new ClaimsPrincipal(new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, user.UserName),
                 new Claim("authenticated_at", DateTimeOffset.UtcNow.ToString("o")),
-            ], "qcli-users"));
+            ], "qd-users"));
             await _next(context);
             return;
         }
@@ -144,15 +144,15 @@ public class AdminAuthMiddleware
         _logger.LogDebug("Admin auth succeeded for {Path}", path);
         context.Items["AdminUser"] = principal;
         // The static admin may do everything: restart, install plugins, change settings
-        if (context.GetCliPrincipal() == null) context.SetCliPrincipal(StaticAdmin(principal));
+        if (context.GetQdPrincipal() == null) context.SetQdPrincipal(StaticAdmin(principal));
         await _next(context);
     }
 
     /// <summary>The static admin of the Console's password sign-in as the server's caller: every permission.</summary>
-    internal static CliPrincipal StaticAdmin(ClaimsPrincipal user)
+    internal static QdPrincipal StaticAdmin(ClaimsPrincipal user)
     {
         var name = user.Identity?.Name ?? "admin";
-        return new CliPrincipal(name, name, ["*"]);
+        return new QdPrincipal(name, name, ["*"]);
     }
 
     /// <summary>
@@ -160,39 +160,38 @@ public class AdminAuthMiddleware
     /// a valid Console token makes the static admin the caller, so it may run the commands an anonymous caller may not
     /// (installing plugins, changing settings, restarting). Without a token, or with another one, nothing changes.
     /// </summary>
-    private void AttachStaticAdmin(HttpContext context, ICliAuthBridge? bridge, string path)
+    private void AttachStaticAdmin(HttpContext context, IQdAuthBridge? bridge, string path)
     {
-        if (bridge != null || context.GetCliPrincipal() != null || !CliRoutePolicy.IsCliPath(path)) return;
-        if (context.RequestServices.GetService<CliServerOptions>() is { RequireAuthentication: true }) return;
+        if (bridge != null || context.GetQdPrincipal() != null || !QdRoutePolicy.IsQdPath(path)) return;
+        if (context.RequestServices.GetService<QdServerOptions>() is { RequireAuthentication: true }) return;
         var header = context.Request.Headers.Authorization.FirstOrDefault();
         if (string.IsNullOrEmpty(header) || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return;
         if (_jwtService.ValidateToken(header["Bearer ".Length..].Trim()) is { } user)
         {
             context.Items["AdminUser"] = user;
-            context.SetCliPrincipal(StaticAdmin(user));
+            context.SetQdPrincipal(StaticAdmin(user));
         }
     }
 
     private static bool IsRestartRoute(string path) =>
-        path.TrimEnd('/').Equals("/api/v1/qcli/server/restart", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("/api/v1/qcli/server/restart/", StringComparison.OrdinalIgnoreCase);
+        path.TrimEnd('/').Equals("/api/v1/qd/server/restart", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/v1/qd/server/restart/", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsAdminRoute(string path)
     {
         // Admin-specific routes that require authentication
         var adminPrefixes = new[]
         {
-            "/api/v1/qcli/auth/me",
-            "/api/v1/qcli/status",
-            "/api/v1/qcli/attention",
-            "/api/v1/qcli/plugins",
-            "/api/v1/qcli/config",
-            "/api/v1/qcli/logs",
-            "/api/v1/qcli/ws/clients",
-            "/api/v1/qcli/console",
-            "/api/v1/qcli/dashboard",
-            "/api/v1/qcli/server/marketplace",
-            "/api/v1/qcli/updates",
+            "/api/v1/qd/auth/me",
+            "/api/v1/qd/status",
+            "/api/v1/qd/attention",
+            "/api/v1/qd/plugins",
+            "/api/v1/qd/config",
+            "/api/v1/qd/logs",
+            "/api/v1/qd/ws/clients",
+            "/api/v1/qd/console",
+            "/api/v1/qd/server/marketplace",
+            "/api/v1/qd/updates",
         };
 
         foreach (var prefix in adminPrefixes)

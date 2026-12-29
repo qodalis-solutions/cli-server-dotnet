@@ -4,9 +4,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// Section 14 (cli-server-node's registries, stack and network parts of service.ts): registry logins, the folders a stack may
+// Section 14 (server-node's registries, stack and network parts of service.ts): registry logins, the folders a stack may
 // not live in, what a stack answers about its compose file, the merged logs of a stack and networks connect / disconnect.
 public sealed partial class DockerService
 {
@@ -240,7 +240,7 @@ public sealed partial class DockerService
     private long _folderCheckHits, _folderCheckMisses;
 
     /// <summary>The folder checks as a cache on the Cache tab (contract 35.4): their count and hit rate, clearable on this copy.</summary>
-    public Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration FolderChecksRegistration() => new()
+    public Qodalis.Server.Abstractions.Cache.QdLocalCacheRegistration FolderChecksRegistration() => new()
     {
         Name = "docker.folder-checks", Title = "Stack folder checks",
         Stats = () => new(_folderChecks.Count, 0, Interlocked.Read(ref _folderCheckHits), Interlocked.Read(ref _folderCheckMisses)), Clear = _folderChecks.Clear,
@@ -334,7 +334,7 @@ public sealed partial class DockerService
         return found != null && !ForbiddenFolder(Path.GetDirectoryName(found.Path)!) ? found : null;
     }
 
-    /// <summary>Whether a path lies in one of the plugin's private folders (the compose files of a run: <c>&lt;dataDir&gt;/tmp/...</c>, or <c>qcli-docker-*</c> under the system temporary folder).</summary>
+    /// <summary>Whether a path lies in one of the plugin's private folders (the compose files of a run: <c>&lt;dataDir&gt;/tmp/...</c>, or <c>qd-docker-*</c> under the system temporary folder).</summary>
     private bool IsPrivatePath(string path)
     {
         var folders = new List<string>();
@@ -346,9 +346,9 @@ public sealed partial class DockerService
             folders.Add(RealOrText(own));
         }
         foreach (var b in new[] { Path.GetTempPath(), RealOrText(Path.GetTempPath()) })
-            prefixes.Add(Path.Combine(b.Length > 1 ? b.TrimEnd('/') : b, "qcli-docker-"));
+            prefixes.Add(Path.Combine(b.Length > 1 ? b.TrimEnd('/') : b, "qd-docker-"));
         var normalized = DockerContainers.NormalizeHostPath(path) ?? path;
-        // `<tmp>/qcli-docker-<random>/...` is a folder named by prefix, the others are folders
+        // `<tmp>/qd-docker-<random>/...` is a folder named by prefix, the others are folders
         return prefixes.Any(p => normalized.StartsWith(p, StringComparison.Ordinal)) || folders.Any(f => DockerContainers.IsUnder(normalized, f));
     }
 

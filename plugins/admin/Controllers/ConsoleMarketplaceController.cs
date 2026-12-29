@@ -5,19 +5,18 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Admin.Controllers;
+namespace Qodalis.Server.Plugin.Admin.Controllers;
 
 /// <summary>
-/// Console plugins from the marketplace (<c>/api/v1/qcli/console/marketplace</c>, and the old
-/// <c>/api/v1/qcli/dashboard/marketplace</c> with the same handlers and protection): reading needs <c>admin:access</c>,
-/// installing, updating and removing <c>console:install</c> (or its old name <c>dashboard:install</c>). 404 when the
+/// Console plugins from the marketplace (<c>/api/v1/qd/console/marketplace</c>): reading needs <c>admin:access</c>,
+/// installing, updating and removing <c>console:install</c>. 404 when the
 /// marketplace is off.
 /// <list type="bullet">
-/// <item><c>GET /</c>: <c>{ marketplaceUrl, install, consoleApi, dashboardApi }</c></item>
+/// <item><c>GET /</c>: <c>{ marketplaceUrl, install, consoleApi }</c></item>
 /// <item><c>GET /plugins?query=&amp;page=&amp;pageSize=</c>: the marketplace's Console plugins, annotated (<c>installed</c>, <c>updateAvailable</c>, <c>allowed</c>, <c>blockedReason</c>, <c>requires</c>)</item>
 /// <item><c>GET /plugins/{name}</c>: one plugin with its versions</item>
 /// <item><c>GET /installed</c>: the installed plugins (<c>updateAvailable</c> when the marketplace answers)</item>
@@ -30,8 +29,7 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// <c>{ error: 'validation failed', errors: { key: message } }</c>.
 /// </summary>
 [ApiController]
-[Route("api/v1/qcli/console/marketplace")]
-[Route("api/v1/qcli/dashboard/marketplace")]
+[Route("api/v1/qd/console/marketplace")]
 public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogger<ConsoleMarketplaceController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -65,7 +63,7 @@ public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogge
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("[qcli-admin] Console plugin store request failed: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("[qd-admin] Console plugin store request failed: {Failure}", QdLogSafe.Failure(ex));
             return Error(500, "internal server error");
         }
     }
@@ -73,8 +71,8 @@ public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogge
     /// <summary>The caller: the server's principal, else the Console session (the static admin may do everything).</summary>
     private (ConsoleMarketplaceActor Actor, bool CanInstall) Caller()
     {
-        if (HttpContext.GetCliPrincipal() is { } principal)
-            return (new ConsoleMarketplaceActor(principal.UserId, principal.UserName), principal.Can(CliRoutePolicy.ConsoleInstall));
+        if (HttpContext.GetQdPrincipal() is { } principal)
+            return (new ConsoleMarketplaceActor(principal.UserId, principal.UserName), principal.Can(QdRoutePolicy.ConsoleInstall));
         var user = HttpContext.Items["AdminUser"] as ClaimsPrincipal;
         return (new ConsoleMarketplaceActor(null, user?.Identity?.Name ?? ConsoleMarketplaceActor.Anonymous.UserName), true);
     }
@@ -83,7 +81,7 @@ public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogge
     private ConsoleMarketplaceActor? Installer(out IActionResult? denied)
     {
         var (actor, can) = Caller();
-        denied = can ? null : Error(403, $"forbidden: missing permission {CliRoutePolicy.ConsoleInstall}");
+        denied = can ? null : Error(403, $"forbidden: missing permission {QdRoutePolicy.ConsoleInstall}");
         return can ? actor : null;
     }
 

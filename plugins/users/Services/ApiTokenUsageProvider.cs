@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Supplies the <c>usage</c> of token views (<c>GET /tokens</c>, <see cref="IApiTokenManager.ListAsync"/>). Optional:
@@ -33,7 +33,7 @@ internal static class ApiTokenUsageViews
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("The token usage provider failed; tokens are listed without usage: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("The token usage provider failed; tokens are listed without usage: {Failure}", QdLogSafe.Failure(ex));
             foreach (var view in views) view.Usage = null;
         }
     }

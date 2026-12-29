@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
 /// <summary>
 /// <c>{{ key }}</c> variables: the built-in <c>baseUrl</c> and <c>name</c> and the host's own, replaced in titles and

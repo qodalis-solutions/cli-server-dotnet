@@ -1,9 +1,9 @@
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Events;
-using Qodalis.Cli.Extensions;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Events;
+using Qodalis.Server.Extensions;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// The demo's own event types, each with its audience and schema (an undeclared type is internal: no socket receives it).
@@ -17,19 +17,19 @@ namespace Qodalis.Cli.Demo;
 public static class DemoEvents
 {
     /// <summary>The bus the demo's commands publish on (set when the server starts).</summary>
-    public static ICliEventBus? Bus { get; set; }
+    public static IQdEventBus? Bus { get; set; }
 
-    public static CliBuilder Declare(CliBuilder cli) => cli.AddEventsOnce("demo", e => e
-        .Add("demo:ping", "A ping anyone may publish", "Demo", audience: CliEventAudienceSpec.Authenticated, publishable: true,
-            schema: CliEventPolicy.Fields("note"), sample: new() { ["note"] = "hi" })
-        .Add("demo:order-placed", "An order was placed (demo command `demo order`)", "Demo", audience: CliEventAudienceSpec.WithPermission("demo:read"),
-            schema: CliEventPolicy.Fields("orderId", "total:number"), sample: new() { ["orderId"] = "o-1", ["total"] = 42 })
-        .Add("demo:fail", "An event the demo group `demo.always-fails` always fails on (dead letters and replay)", "Demo", audience: CliEventAudienceSpec.Authenticated,
-            schema: CliEventPolicy.Fields("n:number"), sample: new() { ["n"] = 1 }));
+    public static QdBuilder Declare(QdBuilder qd) => qd.AddEventsOnce("demo", e => e
+        .Add("demo:ping", "A ping anyone may publish", "Demo", audience: QdEventAudienceSpec.Authenticated, publishable: true,
+            schema: QdEventPolicy.Fields("note"), sample: new() { ["note"] = "hi" })
+        .Add("demo:order-placed", "An order was placed (demo command `demo order`)", "Demo", audience: QdEventAudienceSpec.WithPermission("demo:read"),
+            schema: QdEventPolicy.Fields("orderId", "total:number"), sample: new() { ["orderId"] = "o-1", ["total"] = 42 })
+        .Add("demo:fail", "An event the demo group `demo.always-fails` always fails on (dead letters and replay)", "Demo", audience: QdEventAudienceSpec.Authenticated,
+            schema: QdEventPolicy.Fields("n:number"), sample: new() { ["n"] = 1 }));
 }
 
 /// <summary>Subscribes the group that always fails (three attempts, so a dead letter appears after the first retries) and hands the bus to the demo's commands.</summary>
-internal sealed class DemoEventsHost(ICliEventBus bus) : IHostedService
+internal sealed class DemoEventsHost(IQdEventBus bus) : IHostedService
 {
     private IDisposable? _subscription;
 
@@ -37,7 +37,7 @@ internal sealed class DemoEventsHost(ICliEventBus bus) : IHostedService
     {
         DemoEvents.Bus = bus;
         _subscription = bus.ForSource("demo").Subscribe("demo:fail", (_, _) => throw new InvalidOperationException("the demo group always fails"),
-            new CliEventSubscribeOptions { Group = "demo.always-fails", MaxAttempts = 3 });
+            new QdEventSubscribeOptions { Group = "demo.always-fails", MaxAttempts = 3 });
         return Task.CompletedTask;
     }
 

@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
 /// Where the messaging plugin keeps its data: in memory (<see cref="InMemoryMessagingStore"/>) or a database
-/// (<c>Qodalis.Cli.Plugin.Messaging.EfCore</c>). Implementations are singletons and thread-safe. The rules (rendering, suppression,
+/// (<c>Qodalis.Server.Plugin.Messaging.EfCore</c>). Implementations are singletons and thread-safe. The rules (rendering, suppression,
 /// the rate limit, retries, failover) live in <see cref="MessagingService"/>; a store only keeps and finds.
 /// </summary>
 public interface IMessagingStore

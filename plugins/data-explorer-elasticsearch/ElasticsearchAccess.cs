@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Elasticsearch;
+namespace Qodalis.Server.Plugin.DataExplorer.Elasticsearch;
 
 /// <summary>The access report of the Elasticsearch provider: <c>_security/_authenticate</c> and <c>_security/user/_has_privileges</c> shaped into the summary and per-index verbs.</summary>
 internal static class ElasticsearchAccess

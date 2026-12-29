@@ -1,18 +1,18 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugin.Identity;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Identity;
 
-namespace Qodalis.Cli.Plugin.Users.EfCore;
+namespace Qodalis.Server.Plugin.Users.EfCore;
 
 /// <summary>Options of <see cref="EfCoreIdentityStore"/> (<c>AddEfCoreIdentityStore(..., o =&gt; ...)</c>): the table's name.</summary>
-public sealed class EfCoreIdentityStoreOptions : QcliTableNameOptions;
+public sealed class EfCoreIdentityStoreOptions : QdTableNameOptions;
 
 /// <summary>
-/// <see cref="ICliIdentityStore"/> backed by EF Core (table <c>QcliIdentities</c>): the linked sign-in accounts survive restarts and are shared
+/// <see cref="IQdIdentityStore"/> backed by EF Core (table <c>QdIdentities</c>): the linked sign-in accounts survive restarts and are shared
 /// by every instance of the server. The table is created on first use, also inside a database that already has other tables.
 /// </summary>
-public class EfCoreIdentityStore : ICliIdentityStore
+public class EfCoreIdentityStore : IQdIdentityStore
 {
     private readonly IDbContextFactory<IdentityStorageDbContext> _dbFactory;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -29,7 +29,7 @@ public class EfCoreIdentityStore : ICliIdentityStore
         {
             if (!_initialized)
             {
-                await QcliEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>());
+                await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>());
                 _initialized = true;
             }
         }

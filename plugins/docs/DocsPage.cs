@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Docs;
+namespace Qodalis.Server.Plugin.Docs;
 
 /// <summary>
 /// A markdown page: its slug (the file name without <c>.md</c>, lower-cased), title, group and order (from the front

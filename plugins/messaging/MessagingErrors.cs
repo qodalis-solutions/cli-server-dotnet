@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>Answers a <see cref="MessagingException"/> with its status and <c>{ "error", "code"?, "field"?, "position"?, "line"?, "column"? }</c>.</summary>
 internal sealed class MessagingErrorsAttribute : ExceptionFilterAttribute

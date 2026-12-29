@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
-/// The admin API (<c>/api/v1/qcli/messaging</c>): send, the delivery log, templates, providers, suppressions, the capture inbox and
+/// The admin API (<c>/api/v1/qd/messaging</c>): send, the delivery log, templates, providers, suppressions, the capture inbox and
 /// stats. Permissions: <c>messaging:send</c> sends, <c>messaging:read</c> reads the log, stats and capture, <c>messaging:manage</c>
 /// edits templates, retries and cancels (and sees addresses and bodies), <c>messaging:admin</c> providers and suppressions.
 /// </summary>
@@ -17,20 +17,20 @@ namespace Qodalis.Cli.Plugin.Messaging;
 [RequestSizeLimit(1_000_000)]
 public sealed class MessagingController(MessagingService messaging) : ControllerBase
 {
-    public const string Prefix = "/api/v1/qcli/messaging";
+    public const string Prefix = "/api/v1/qd/messaging";
 
-    private MessagingCaller Caller => MessagingCaller.Of(HttpContext.GetCliPrincipal());
+    private MessagingCaller Caller => MessagingCaller.Of(HttpContext.GetQdPrincipal());
 
     /// <summary>The most a send body takes: attachments are base64 (10 MB by default) in the JSON; every other route keeps 1 MB.</summary>
     public const long SendBodyLimit = 16 * 1024 * 1024;
 
     /// <summary>
     /// Sends a message (<c>attachments</c>: base64 <c>content</c>, up to the <c>maxAttachmentBytes</c> setting). The body is read here, after the
-    /// sign-in and permission checks (<see cref="CliAuthorizeBeforeBodyAttribute"/> runs before model binding), up to 16 MB, so a request that
+    /// sign-in and permission checks (<see cref="QdAuthorizeBeforeBodyAttribute"/> runs before model binding), up to 16 MB, so a request that
     /// is not allowed is refused before anything is buffered.
     /// </summary>
     [HttpPost("send")]
-    [CliAuthorizeBeforeBody]
+    [QdAuthorizeBeforeBody]
     [RequestSizeLimit(SendBodyLimit)]
     public async Task<IActionResult> Send(CancellationToken ct)
     {
@@ -177,7 +177,7 @@ public sealed class MessagingController(MessagingService messaging) : Controller
 }
 
 /// <summary>
-/// The anonymous endpoints (<c>/api/qcli/messaging</c>): <c>POST /webhooks/{providerId}</c> (the provider verifies its signature on
+/// The anonymous endpoints (<c>/api/qd/messaging</c>): <c>POST /webhooks/{providerId}</c> (the provider verifies its signature on
 /// the raw body) and <c>GET|POST /unsubscribe?t=</c> (the signed link of marketing email; POST is the one-click <c>List-Unsubscribe-Post</c>).
 /// </summary>
 [ApiController]
@@ -186,7 +186,7 @@ public sealed class MessagingController(MessagingService messaging) : Controller
 [MessagingJson]
 public sealed class MessagingPublicController(MessagingService messaging) : ControllerBase
 {
-    public const string Prefix = "/api/qcli/messaging";
+    public const string Prefix = "/api/qd/messaging";
 
     private static string Page(string title, string message) =>
         $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title></head>" +

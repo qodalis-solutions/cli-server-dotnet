@@ -1,6 +1,6 @@
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// The authenticated principal for a users-plugin request, set by
@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Plugin.Users.Services;
 /// </summary>
 public sealed class UsersAuthContext
 {
-    internal const string ItemKey = "Qodalis.Cli.Plugin.Users.AuthContext";
+    internal const string ItemKey = "Qodalis.Server.Plugin.Users.AuthContext";
 
     /// <summary>The live user (resolved from the store, or from the external adapter).</summary>
     public required User User { get; init; }
@@ -58,7 +58,7 @@ public sealed class UsersAuthContext
     public bool IsSelf(User other) => other.Id == User.Id;
 
     /// <summary>The server-wide principal shared with core and other plugins.</summary>
-    public Qodalis.Cli.Security.CliPrincipal ToCliPrincipal() => ApiToken != null
+    public Qodalis.Server.Security.QdPrincipal ToQdPrincipal() => ApiToken != null
         ? new(User.Id, User.Name, Permissions, null, ApiToken.Id) { ServerAccessGranted = IsAdminMember && ApiToken.Permissions == null, Groups = [.. User.Groups] }
         : new(User.Id, User.Name, Permissions, Session?.Id ?? SessionId) { ServerAccessGranted = IsAdminMember, Groups = [.. User.Groups] };
 

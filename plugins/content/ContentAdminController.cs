@@ -2,9 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The body of the bulk routes.</summary>
 public sealed class ContentBulkRequest
@@ -14,7 +14,7 @@ public sealed class ContentBulkRequest
 }
 
 /// <summary>
-/// The content admin API at <c>/api/v1/qcli/content</c>: articles, revisions, categories, taxonomies, sources, comments to
+/// The content admin API at <c>/api/v1/qd/content</c>: articles, revisions, categories, taxonomies, sources, comments to
 /// moderate, settings and statistics. Errors answer <c>{ "error": "...", "field"?: "..." }</c>: 400 bad input, 403 a
 /// permission the route needs (the finer ones are checked here: <c>content:publish</c>, <c>content:admin</c>,
 /// <c>content:sources</c>, <c>comments:moderate</c>), 404 unknown id, 409 a taken slug or a stale revision.
@@ -25,11 +25,11 @@ public sealed class ContentBulkRequest
 [ContentJson]
 public sealed class ContentAdminController(ContentService content) : ControllerBase
 {
-    public const string Prefix = "/api/v1/qcli/content";
+    public const string Prefix = "/api/v1/qd/content";
 
     internal static readonly string[] Sorts = ["publishedAt", "-publishedAt", "updatedAt", "-updatedAt", "title"];
 
-    private ContentActor Actor => ContentActor.Of(HttpContext.GetCliPrincipal());
+    private ContentActor Actor => ContentActor.Of(HttpContext.GetQdPrincipal());
 
     internal static int Page(int? page) =>
         page is null ? 1 : page >= 1 ? page.Value : throw ContentException.BadRequest("page is at least 1", "page");

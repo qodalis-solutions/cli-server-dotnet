@@ -1,13 +1,13 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Demo.Processors;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Demo.Processors;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// The demo's own example commands (echo, status, time, hello, math, system, hash, base64) as one module: <c>GET /commands</c> lists them
 /// with <c>module: "demo"</c>, and the Console's plugins page shows them as the demo plugin (enable/disable).
 /// </summary>
-public class DemoModule : Cli.CliModule
+public class DemoModule : Server.CliModule
 {
     /// <inheritdoc />
     public override string Name => "demo";

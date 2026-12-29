@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Controllers;
+using Qodalis.Server.Controllers;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>
 /// API tokens resource (long-lived, revocable bearer tokens for MCP clients, CI and scripts):
@@ -16,7 +16,7 @@ namespace Qodalis.Cli.Plugin.Users.Controllers;
 /// </list>
 /// Token creation answers 501 when an external auth adapter is configured (no sessions, no bearer tokens).
 /// </summary>
-[Route("api/v1/qcli/tokens")]
+[Route("api/v1/qd/tokens")]
 public class TokensController : UsersControllerBase
 {
     private readonly AuthService _auth;
@@ -37,7 +37,7 @@ public class TokensController : UsersControllerBase
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? all, [FromQuery] string? q, [FromQuery] string? user)
     {
-        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        var paged = QdListPage.TryRead(QdListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var caller = Auth;
         if (all != null && all != "true" && all != "false")
@@ -63,9 +63,9 @@ public class TokensController : UsersControllerBase
         }
         // paged: `q` over name and user, `user` (id or name); newest first; usage only for the page
         var found = views
-            .Where(v => (string.IsNullOrEmpty(user) || v.UserId == user || string.Equals(v.UserName, user, StringComparison.OrdinalIgnoreCase)) && CliListPage.Matches(q, v.Name, v.UserName))
+            .Where(v => (string.IsNullOrEmpty(user) || v.UserId == user || string.Equals(v.UserName, user, StringComparison.OrdinalIgnoreCase)) && QdListPage.Matches(q, v.Name, v.UserName))
             .OrderByDescending(v => v.CreatedAt).ToList();
-        var result = CliListPage.Of(found, page, size);
+        var result = QdListPage.Of(found, page, size);
         var pageViews = result.Items.ToList();
         await ApiTokenUsageViews.AddUsageAsync(_usage, pageViews, _logger, HttpContext.RequestAborted);
         return JsonOk(new { items = pageViews, total = result.Total });
@@ -104,8 +104,8 @@ public class TokensController : UsersControllerBase
 
     /// <summary>The users plugin's ServerAccessPermission is on and this caller does not hold it (self-service routes only).</summary>
     private bool LacksServerAccess =>
-        HttpContext.Items.TryGetValue(Qodalis.Cli.Security.CliServerAccess.ItemKey, out var access) && access is false;
+        HttpContext.Items.TryGetValue(Qodalis.Server.Security.QdServerAccess.ItemKey, out var access) && access is false;
 
     private static UsersApiException ServerAccessDenied() =>
-        new(403, Qodalis.Cli.Security.CliServerAccess.Message, Qodalis.Cli.Security.CliServerAccess.Code);
+        new(403, Qodalis.Server.Security.QdServerAccess.Message, Qodalis.Server.Security.QdServerAccess.Code);
 }

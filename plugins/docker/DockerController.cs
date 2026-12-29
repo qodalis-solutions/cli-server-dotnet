@@ -5,10 +5,10 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using Qodalis.Cli.Controllers;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Controllers;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>The permissions of the plugin (contract section 3).</summary>
 public static class DockerPermissions
@@ -53,10 +53,10 @@ internal sealed class DockerApiAttribute : ActionFilterAttribute, IExceptionFilt
         {
             var service = context.HttpContext.RequestServices.GetService(typeof(DockerService)) as DockerService;
             var request = context.HttpContext.Request;
-            if (context.HttpContext.GetCliPrincipal() == null && !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsOptions(request.Method)
+            if (context.HttpContext.GetQdPrincipal() == null && !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsOptions(request.Method)
                 && DockerCrossSite.IsCrossSite(request))
                 throw new DockerEngineException(403, DockerCrossSite.Text);
-            service?.AssertCaller(DockerCaller.Of(context.HttpContext.GetCliPrincipal()));
+            service?.AssertCaller(DockerCaller.Of(context.HttpContext.GetQdPrincipal()));
             service?.AssertConfigured();
         }
         catch (DockerEngineException ex)
@@ -78,7 +78,7 @@ internal sealed class DockerApiAttribute : ActionFilterAttribute, IExceptionFilt
 }
 
 /// <summary>
-/// The Docker REST API (<c>/api/v1/qcli/docker</c>): <c>docker:read</c> on GET, <c>docker:manage</c> on the other
+/// The Docker REST API (<c>/api/v1/qd/docker</c>): <c>docker:read</c> on GET, <c>docker:manage</c> on the other
 /// methods, <c>docker:exec</c> under <c>/exec</c> and <c>docker:admin</c> under <c>/admin</c> (route permissions).
 /// Every answer is JSON written with <see cref="DockerJson"/>; errors are <c>{ "error": text }</c>.
 /// </summary>
@@ -88,7 +88,7 @@ internal sealed class DockerApiAttribute : ActionFilterAttribute, IExceptionFilt
 public sealed class DockerController(DockerService docker) : ControllerBase
 {
     /// <summary>Where the API is served.</summary>
-    public const string Prefix = "/api/v1/qcli/docker";
+    public const string Prefix = "/api/v1/qd/docker";
 
     private const int MaxBodyBytes = 512 * 1024;
 
@@ -109,7 +109,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
 
     private CancellationToken Ct => HttpContext.RequestAborted;
 
-    private DockerCaller Caller => DockerCaller.Of(HttpContext.GetCliPrincipal());
+    private DockerCaller Caller => DockerCaller.Of(HttpContext.GetQdPrincipal());
 
     // ---- request values ----
 
@@ -174,19 +174,19 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     /// </summary>
     private IActionResult? PageOf<T>(string host, List<T> rows, Func<T, bool> matches, out bool paged)
     {
-        paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        paged = QdListPage.TryRead(QdListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (!paged) return null;
-        var result = CliListPage.Of(rows.Where(matches).ToList(), page, size);
+        var result = QdListPage.Of(rows.Where(matches).ToList(), page, size);
         return Json(new { host, items = result.Items, total = result.Total });
     }
 
-    private bool Matches(params string?[] values) => CliListPage.Matches(Str("q"), values);
+    private bool Matches(params string?[] values) => QdListPage.Matches(Str("q"), values);
 
     [HttpGet("events")]
     public async Task<IActionResult> Events()
     {
-        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        var paged = QdListPage.TryRead(QdListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var type = Str("type");
         if (!paged)
@@ -197,7 +197,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
         }
         // paged: the newest events (up to the engine's limit of 1000) of `since` seconds, filtered by `type`, newest first
         var all = await docker.EventsAsync(HostName, Whole("since"), 1000, Ct);
-        var result = CliListPage.Of(all.Events.Where(e => string.IsNullOrEmpty(type) || e.Type == type).ToList(), page, size);
+        var result = QdListPage.Of(all.Events.Where(e => string.IsNullOrEmpty(type) || e.Type == type).ToList(), page, size);
         return Json(new { host = all.Host, items = result.Items, total = result.Total });
     }
 

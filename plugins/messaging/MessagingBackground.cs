@@ -1,16 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>The daily cleanup of old messages (<c>messaging-cleanup</c>, on the jobs plugin when it is mounted).</summary>
-internal sealed class MessagingCleanupJob(MessagingService service) : ICliJob
+internal sealed class MessagingCleanupJob(MessagingService service) : IQdJob
 {
     public const string JobId = "messaging-cleanup";
 
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var deleted = await service.CleanupAsync(cancellationToken);
         context.Properties["deleted"] = deleted;
@@ -39,14 +39,14 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
         {
             logger.LogWarning("messaging: the providers did not start: {Message}", ex.Message);
         }
-        var registry = services.GetService<ICliJobRegistry>();
+        var registry = services.GetService<IQdJobRegistry>();
         var cleanupByJob = false;
         if (registry != null)
         {
             try
             {
                 if (!registry.IsRegistered(MessagingCleanupJob.JobId))
-                    registry.Register(new MessagingCleanupJob(service), new CliJobOptions
+                    registry.Register(new MessagingCleanupJob(service), new QdJobOptions
                     {
                         Id = MessagingCleanupJob.JobId, Name = "Messaging: clean up the log", Description = "Deletes delivered, sent and failed messages past the retention", Group = "messaging",
                         Tags = ["messaging"], Interval = TimeSpan.FromDays(1), MaxRetries = 0,

@@ -1,23 +1,21 @@
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Resolves the Qodalis Console's dist directory at runtime.
 /// </summary>
 public static class ConsoleResolver
 {
-    /// <summary>The Console's npm packages: the new name, then the old one.</summary>
-    private static readonly string[] Packages = ["console", "cli-server-dashboard"];
+    /// <summary>The Console's npm package.</summary>
+    private static readonly string[] Packages = ["console"];
 
-    /// <summary>The Console repo's folder names: the new one, then the old one.</summary>
-    private static readonly string[] Repos = ["qodalis-console", "cli-server-dashboard"];
+    /// <summary>The Console repo's folder name.</summary>
+    private static readonly string[] Repos = ["qodalis-console"];
 
     /// <summary>
     /// Resolves the Console's dist directory. Looks for:
     /// 1. The explicitly configured path (<see cref="AdminConfig.ConsolePath"/>)
-    /// 2. <c>node_modules/@qodalis/console/dist</c>, then <c>node_modules/@qodalis/cli-server-dashboard/dist</c> (the npm
-    ///    package installed nearby, under its new or old name)
-    /// 3. The sibling repo's <c>dist</c>: <c>qodalis-console</c>, then <c>cli-server-dashboard</c> (walks up from the
-    ///    content root)
+    /// 2. <c>node_modules/@qodalis/console/dist</c> (the npm package installed nearby)
+    /// 3. The sibling repo's <c>dist</c>: <c>qodalis-console</c> (walks up from the content root)
     /// </summary>
     public static string? Resolve(string? explicitPath, string contentRootPath)
     {

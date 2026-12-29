@@ -1,14 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Controllers;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
+using Qodalis.Server.Controllers;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>
 /// Groups resource: CRUD (with permissions) and membership management.
 /// </summary>
-[Route("api/v1/qcli/groups")]
+[Route("api/v1/qd/groups")]
 public class GroupsController : UsersControllerBase
 {
     private readonly UsersService _users;
@@ -23,10 +23,10 @@ public class GroupsController : UsersControllerBase
     public async Task<IActionResult> GetAll([FromQuery] string? q)
     {
         var withCounts = Auth.Can(UsersPermissions.UsersRead);
-        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync(withCounts));
+        if (!QdListPage.TryRead(QdListPage.QueryOf(this), out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync(withCounts));
         // paged: `q` over name and description; by name
-        var all = (await _users.ListGroupsAsync(withCounts)).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => CliListPage.Key(g.Name), StringComparer.Ordinal).ToList();
-        var result = CliListPage.Of(all, page, size);
+        var all = (await _users.ListGroupsAsync(withCounts)).Where(g => QdListPage.Matches(q, g.Name, g.Description)).OrderBy(g => QdListPage.Key(g.Name), StringComparer.Ordinal).ToList();
+        var result = QdListPage.Of(all, page, size);
         return JsonOk(new { items = result.Items, total = result.Total });
     }
 

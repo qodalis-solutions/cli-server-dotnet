@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Mcp;
+using Qodalis.Server.Mcp;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>
 /// The reports MCP tools. Read-only (<c>readOnlyHint</c>): <c>reports_list</c>, <c>reports_get</c> (<c>reports:read</c>), <c>reports_run</c> (the summary and the

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The RSS 2.0 feed, the Atom 1.0 feed and the sitemap of the published articles.</summary>
 public static class ContentFeeds

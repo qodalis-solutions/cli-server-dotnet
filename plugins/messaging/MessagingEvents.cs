@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Events;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Events;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>The events the plugin publishes (its event catalog entries).</summary>
 internal static class MessagingEvents
@@ -10,11 +10,11 @@ internal static class MessagingEvents
     /// <summary>The plugin's id (its assembly's name): the source of its events.</summary>
     public static readonly string Source = typeof(MessagingEvents).Assembly.GetName().Name!;
 
-    public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("messaging:status", "A message changed status (queued, sent, delivered, bounced, ...)", "Messaging", audience: CliEventAudienceSpec.WithPermission("messaging:read"), schema: CliEventPolicy.Fields("id", "channel", "status"), sample: Sample("""{"id":"m1","channel":"email","status":"sent"}"""))
+    public static void Declare(QdEventCatalogBuilder e) => e
+        .Add("messaging:status", "A message changed status (queued, sent, delivered, bounced, ...)", "Messaging", audience: QdEventAudienceSpec.WithPermission("messaging:read"), schema: QdEventPolicy.Fields("id", "channel", "status"), sample: Sample("""{"id":"m1","channel":"email","status":"sent"}"""))
         // Every copy reads the stored providers again at once (contract 35.7); the one-minute reload stays as the safety net. Never shown to a socket, never kept, not a flow trigger
-        .Add(ProvidersChangedEvent, "A stored provider was created, changed or deleted: every copy reads the providers again (the one-minute reload stays as the safety net)", "Messaging", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
-            schema: CliEventPolicy.Fields("id"), sample: Sample("""{"id":"smtp"}"""));
+        .Add(ProvidersChangedEvent, "A stored provider was created, changed or deleted: every copy reads the providers again (the one-minute reload stays as the safety net)", "Messaging", audience: QdEventAudienceSpec.Internal, triggers: false, history: false,
+            schema: QdEventPolicy.Fields("id"), sample: Sample("""{"id":"smtp"}"""));
 
     public const string ProvidersChangedEvent = "messaging:providers-changed";
 

@@ -1,12 +1,12 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Databases;
+namespace Qodalis.Server.Plugin.Databases;
 
 /// <summary>
 /// The read-only check of <c>databases.query</c> (contract section 22.3): the statement is read with the quoting rules of its dialect and refused when it is not one plain
 /// SELECT-like statement, or cannot be read with certainty. It is a guard behind which sit the database's own read-only transaction (PostgreSQL, MySQL) or <c>PRAGMA query_only</c>
-/// (SQLite), and on PostgreSQL the statement is also sent so the server accepts exactly one (<see cref="CliSqlSession.QuerySingleStatementAsync"/>).
+/// (SQLite), and on PostgreSQL the statement is also sent so the server accepts exactly one (<see cref="QdSqlSession.QuerySingleStatementAsync"/>).
 /// </summary>
 public static partial class SqlReadGuard
 {
@@ -36,11 +36,11 @@ public static partial class SqlReadGuard
     /// </summary>
     public static string? Bare(string sql, string dialect = Generic)
     {
-        var pg = dialect == CliSqlDialects.Postgres;
-        var my = dialect == CliSqlDialects.MySql;
+        var pg = dialect == QdSqlDialects.Postgres;
+        var my = dialect == QdSqlDialects.MySql;
         var generic = dialect == Generic;
-        var brackets = dialect is CliSqlDialects.SqlServer or CliSqlDialects.Sqlite || generic;
-        var nested = pg || dialect == CliSqlDialects.SqlServer || generic;
+        var brackets = dialect is QdSqlDialects.SqlServer or QdSqlDialects.Sqlite || generic;
+        var nested = pg || dialect == QdSqlDialects.SqlServer || generic;
         var output = new StringBuilder();
         var i = 0;
         var n = sql.Length;
@@ -166,7 +166,7 @@ public static partial class SqlReadGuard
         // SET and INTO are the only words a read can contain by accident; they are refused all the same (SELECT ... INTO writes)
         var word = WriteWords().Match(text);
         if (word.Success) return $"{word.Groups[1].Value.ToUpperInvariant()} is not allowed in a read-only query (set write: true)";
-        if ((dialect is CliSqlDialects.SqlServer or Generic) && MssqlReach().IsMatch(text)) return "OPENQUERY, OPENROWSET, OPENDATASOURCE and xp_ / sp_ procedures are not allowed in a read-only query";
+        if ((dialect is QdSqlDialects.SqlServer or Generic) && MssqlReach().IsMatch(text)) return "OPENQUERY, OPENROWSET, OPENDATASOURCE and xp_ / sp_ procedures are not allowed in a read-only query";
         return null;
     }
 

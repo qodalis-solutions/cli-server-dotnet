@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>The steps and the trigger of the tasks plugin, shared with the flows plugin as the step provider <c>tasks</c> (no reference between the two plugins: the contract types are in the abstractions).</summary>
 public sealed class TasksFlowStepProvider(TasksService service, TasksActions actions) : IFlowStepProvider
@@ -35,7 +35,7 @@ public static class TasksFlowSteps
         var held = permissions.ToList();
         return new TasksCaller
         {
-            UserName = $"flow:{flow.Name}", Permissions = held, Can = p => CliPermissionMatcher.HasPermission(held, p),
+            UserName = $"flow:{flow.Name}", Permissions = held, Can = p => QdPermissionMatcher.HasPermission(held, p),
             Flow = new TasksCallerFlow(flow.Id, flow.Name, runId, hops, correlationId, key),
         };
     }
@@ -115,11 +115,11 @@ public static class TasksFlowSteps
     private static readonly Dictionary<string, string> OfProject = new() { ["project"] = "project" };
 
     /// <summary>The picker of a status name of the project the step names (any text is still accepted: a status name is matched loosely).</summary>
-    private static JsonObject StatusChoices() => Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.statuses", allowCustom: true, paramsFrom: OfProject);
+    private static JsonObject StatusChoices() => Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.statuses", allowCustom: true, paramsFrom: OfProject);
 
-    private static JsonObject Project() => Str("Project", "The key of the project (the flow must be a member of it)", "task-project", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects"));
+    private static JsonObject Project() => Str("Project", "The key of the project (the flow must be a member of it)", "task-project", Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects"));
 
-    private static JsonObject Ref() => Str("Task", "The task, such as RB-42 (usually a template like {{ trigger.input.task.ref }})", "task-ref", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.tasks", allowCustom: true, paramsFrom: OfProject));
+    private static JsonObject Ref() => Str("Task", "The task, such as RB-42 (usually a template like {{ trigger.input.task.ref }})", "task-ref", Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.tasks", allowCustom: true, paramsFrom: OfProject));
 
     private static JsonObject Due() => Str("Due", "A day (2026-12-30) or a word: today, tomorrow, a weekday, +3d, +2w", "task-due");
 
@@ -127,9 +127,9 @@ public static class TasksFlowSteps
 
     private static JsonObject Priority() => new() { ["type"] = "string", ["title"] = "Priority", ["enum"] = new JsonArray([.. TasksKinds.Priorities.Select(p => (JsonNode?)p)]) };
 
-    private static JsonObject People(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names or ids of accounts that can see the project", ["format"] = "task-people", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.people", allowCustom: true, paramsFrom: OfProject) };
+    private static JsonObject People(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names or ids of accounts that can see the project", ["format"] = "task-people", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.people", allowCustom: true, paramsFrom: OfProject) };
 
-    private static JsonObject Labels(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names of labels of the project", ["format"] = "task-labels", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.labels", allowCustom: true, paramsFrom: OfProject) };
+    private static JsonObject Labels(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names of labels of the project", ["format"] = "task-labels", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.labels", allowCustom: true, paramsFrom: OfProject) };
 
     private static JsonObject TaskOutput() => new()
     {
@@ -442,7 +442,7 @@ public static class TasksFlowSteps
                     ["type"] = "array", ["title"] = "On", ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. FlowRules.TriggerOn.Select(o => (JsonNode?)o)]) },
                     ["description"] = "created, moved (a status change) and commented (a comment was added)",
                 },
-                ["project"] = Str("Project", "The key of the project; the flow must be a member of it", "task-project", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects")),
+                ["project"] = Str("Project", "The key of the project; the flow must be a member of it", "task-project", Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects")),
                 ["toStatus"] = Str("Moved to the status", "For moved: a status name (ignoring case, spaces, dashes and underscores)", "task-status", StatusChoices()),
                 ["toCategory"] = new JsonObject { ["type"] = "string", ["title"] = "Or to the category", ["enum"] = new JsonArray([.. TasksKinds.Categories.Select(k => (JsonNode?)k)]) },
             }, "on", "project"),
@@ -486,7 +486,7 @@ public static class TasksFlowSteps
                     var caller = FlowCaller(new FlowIdentity(flow.Id, flow.Name), flow.Permissions);
                     // The flow acts only where it is a member (a project it cannot see, or only sees, starts nothing); a flow without tasks:use is a member of nothing.
                     // What its owner must fix is answered as a refusal, shown on the flow
-                    var grantsUse = CliPermissionMatcher.HasPermission(flow.Permissions, "tasks:use") || CliPermissionMatcher.HasPermission(flow.Permissions, "tasks:admin");
+                    var grantsUse = QdPermissionMatcher.HasPermission(flow.Permissions, "tasks:use") || QdPermissionMatcher.HasPermission(flow.Permissions, "tasks:admin");
                     var member = false;
                     if (grantsUse)
                     {

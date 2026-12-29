@@ -4,10 +4,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
-/// The current weather of a place (<c>GET /api/v1/qcli/weather/current</c>, and what <c>weather current</c> shows).
+/// The current weather of a place (<c>GET /api/v1/qd/weather/current</c>, and what <c>weather current</c> shows).
 /// Numbers are null when Open-Meteo sent no usable value.
 /// </summary>
 /// <param name="Query">The place asked for (after the default was applied).</param>
@@ -45,7 +45,7 @@ public sealed record WeatherCurrent(
 /// <param name="Rain">The day's highest chance of rain in percent.</param>
 public sealed record WeatherForecastDay(string Date, string? Condition, double? MinC, double? MaxC, double? Rain);
 
-/// <summary>The forecast of a place (<c>GET /api/v1/qcli/weather/forecast</c>, and what <c>weather forecast</c> shows).</summary>
+/// <summary>The forecast of a place (<c>GET /api/v1/qd/weather/forecast</c>, and what <c>weather forecast</c> shows).</summary>
 /// <param name="Query">The place asked for (after the default was applied).</param>
 /// <param name="Location"><c>&lt;name&gt;, &lt;country&gt;</c>.</param>
 /// <param name="Days">The days, first one today.</param>

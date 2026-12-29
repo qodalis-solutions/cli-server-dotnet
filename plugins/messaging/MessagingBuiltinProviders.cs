@@ -5,10 +5,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>Logs the message and counts it delivered (development).</summary>
-internal sealed class ConsoleProvider(string id, ProviderDeps deps) : ICliMessageProvider
+internal sealed class ConsoleProvider(string id, ProviderDeps deps) : IQdMessageProvider
 {
     public string Id => id;
     public string Type => "console";
@@ -25,7 +25,7 @@ internal sealed class ConsoleProvider(string id, ProviderDeps deps) : ICliMessag
 }
 
 /// <summary>Keeps the message in the capture inbox (a Console tab, <c>GET /capture</c>): a fake inbox for development and tests.</summary>
-internal sealed class CaptureProvider(string id, ProviderDeps deps) : ICliMessageProvider
+internal sealed class CaptureProvider(string id, ProviderDeps deps) : IQdMessageProvider
 {
     public string Id => id;
     public string Type => "capture";
@@ -39,8 +39,8 @@ internal sealed class CaptureProvider(string id, ProviderDeps deps) : ICliMessag
     }
 }
 
-/// <summary>POSTs the message as JSON to a URL, signed: <c>X-Qcli-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;</c>.</summary>
-internal sealed class WebhookProvider(string id, string url, string secret, ProviderDeps deps, HttpClient http, MessagingOptions options) : ICliMessageProvider
+/// <summary>POSTs the message as JSON to a URL, signed: <c>X-Qd-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;</c>.</summary>
+internal sealed class WebhookProvider(string id, string url, string secret, ProviderDeps deps, HttpClient http, MessagingOptions options) : IQdMessageProvider
 {
     public string Id => id;
     public string Type => "webhook";
@@ -51,10 +51,10 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
     internal const string Refused = "the webhook host is not allowed (a private, loopback or link-local address)";
 
     internal static Task<System.Net.IPAddress[]> ResolveAsync(MessagingOptions options, string host, CancellationToken ct) =>
-        Qodalis.Cli.Abstractions.Http.CliGuardedHttp.ResolveAsync(host, Resolver(options), ct);
+        Qodalis.Server.Abstractions.Http.QdGuardedHttp.ResolveAsync(host, Resolver(options), ct);
 
     /// <summary>The options' resolver as the shared guard's (null: DNS).</summary>
-    internal static Qodalis.Cli.Abstractions.Http.CliHostResolver? Resolver(MessagingOptions options) =>
+    internal static Qodalis.Server.Abstractions.Http.QdHostResolver? Resolver(MessagingOptions options) =>
         options.HostResolver is { } resolver ? (host, ct) => resolver(host, ct) : null;
 
     private static async Task CheckTargetAsync(MessagingOptions options, Uri uri, CancellationToken ct)
@@ -68,7 +68,7 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
         {
             throw new ProviderException("the webhook host could not be resolved", false, "network");
         }
-        if (addresses.Length == 0 || addresses.Any(a => !Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress(a)))
+        if (addresses.Length == 0 || addresses.Any(a => !Qodalis.Server.Security.QdAddressGuard.IsPublicAddress(a)))
             throw new ProviderException(Refused, false, "host_not_allowed");
     }
 
@@ -85,7 +85,7 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
         var payload = body.ToJsonString();
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
         if (secret.Length > 0)
-            request.Headers.TryAddWithoutValidation("X-Qcli-Signature", "sha256=" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant());
+            request.Headers.TryAddWithoutValidation("X-Qd-Signature", "sha256=" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant());
         HttpResponseMessage response;
         try
         {
@@ -122,7 +122,7 @@ internal sealed class ConsoleProviderType : MessageProviderType
     public override string Title => "Console (log)";
     public override IReadOnlyList<string> Channels => MessageChannels.All;
     public override IReadOnlyList<ProviderSettingDefinition> Settings => [];
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new ConsoleProvider(id, deps);
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new ConsoleProvider(id, deps);
 }
 
 internal sealed class CaptureProviderType : MessageProviderType
@@ -131,7 +131,7 @@ internal sealed class CaptureProviderType : MessageProviderType
     public override string Title => "Capture inbox (fake, for development)";
     public override IReadOnlyList<string> Channels => MessageChannels.All;
     public override IReadOnlyList<ProviderSettingDefinition> Settings => [];
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new CaptureProvider(id, deps);
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new CaptureProvider(id, deps);
 }
 
 internal sealed class WebhookProviderType : MessageProviderType
@@ -143,19 +143,19 @@ internal sealed class WebhookProviderType : MessageProviderType
     public override IReadOnlyList<ProviderSettingDefinition> Settings { get; } =
     [
         new() { Key = "url", Label = "URL", Required = true, Description = "Receives a JSON POST per message", Endpoint = true },
-        new() { Key = "secret", Label = "Secret", Secret = true, Description = "Signs the body: X-Qcli-Signature: sha256=<hex HMAC>" },
+        new() { Key = "secret", Label = "Secret", Secret = true, Description = "Signs the body: X-Qd-Signature: sha256=<hex HMAC>" },
     ];
 
     private readonly MessagingOptions _options;
 
     /// <summary>The client of a guarded webhook: no redirects, and the connection goes only to an address that passed the check (DNS rebinding included).</summary>
     private static HttpClient GuardedClient(MessagingOptions options) =>
-        Qodalis.Cli.Abstractions.Http.CliGuardedHttp.CreateClient(TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)),
+        Qodalis.Server.Abstractions.Http.QdGuardedHttp.CreateClient(TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)),
             WebhookProvider.Resolver(options), refusedMessage: WebhookProvider.Refused);
 
     public WebhookProviderType(MessagingOptions? options = null) => _options = options ?? new MessagingOptions();
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         var url = (settings["url"]?.GetValue<string>() ?? "").Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("the url setting must be an http or https URL", "url");

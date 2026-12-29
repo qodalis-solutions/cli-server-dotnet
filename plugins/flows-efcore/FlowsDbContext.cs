@@ -1,44 +1,44 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Flows.EfCore;
+namespace Qodalis.Server.Plugin.Flows.EfCore;
 
 /// <summary>The flows plugin's own EF Core context (<c>AddFlowsEfCore(o =&gt; o.UseNpgsql(...))</c>).</summary>
 public class FlowsDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public FlowsDbContext(DbContextOptions<FlowsDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQcliFlows(_tables.Table, _tables.Schema);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQdFlows(_tables.Table, _tables.Schema);
 }
 
 /// <summary>The flows tables as part of another model: a host maps them into its own <c>DbContext</c> and creates them in its own EF migrations.</summary>
 public static class FlowsModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, … with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdFlows</c>, <c>QdFlowVersions</c>, … with the default prefix).</summary>
     public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions", Tasks = "FlowTasks", TaskActors = "FlowTaskActors", Hooks = "FlowHooks", EventWaits = "FlowEventWaits";
 
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions, Tasks, TaskActors, Hooks, EventWaits];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddFlowsSchema</c>).</summary>
-    public const string MigrationSource = "qcli-flows";
+    public const string MigrationSource = "qd-flows";
 
     /// <summary>
-    /// Adds the flows tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, <c>QcliFlowRuns</c>, <c>QcliFlowRunSteps</c>, <c>QcliFlowActions</c>, <c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>, <c>QcliFlowHooks</c>) to <paramref name="modelBuilder"/>; call it from the
+    /// Adds the flows tables (<c>QdFlows</c>, <c>QdFlowVersions</c>, <c>QdFlowRuns</c>, <c>QdFlowRunSteps</c>, <c>QdFlowActions</c>, <c>QdFlowTasks</c>, <c>QdFlowTaskActors</c>, <c>QdFlowHooks</c>) to <paramref name="modelBuilder"/>; call it from the
     /// host's <c>OnModelCreating</c>, and give the store the same names (<c>AddFlowsEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
-    /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
+    /// <param name="table">Base name → table name (default <c>Qd</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
-    public static ModelBuilder ApplyQcliFlows(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
+    public static ModelBuilder ApplyQdFlows(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
 
         modelBuilder.Entity<FlowEntity>(e =>
         {

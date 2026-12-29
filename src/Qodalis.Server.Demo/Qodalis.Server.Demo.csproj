@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 10.x: Microsoft.OpenApi 2, as the public-api plugin -->
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.2.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Qodalis.Server\Qodalis.Server.csproj" />
+    <ProjectReference Include="..\..\plugins\weather\Qodalis.Server.Plugin.Weather.csproj" />
+    <ProjectReference Include="..\..\plugins\docker\Qodalis.Server.Plugin.Docker.csproj" />
+    <ProjectReference Include="..\..\plugins\jobs\Qodalis.Server.Plugin.Jobs.csproj" />
+    <ProjectReference Include="..\..\plugins\jobs-efcore\Qodalis.Server.Plugin.Jobs.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\admin\Qodalis.Server.Plugin.Admin.csproj" />
+    <ProjectReference Include="..\..\plugins\logs-seq\Qodalis.Server.Plugin.Logs.Seq.csproj" />
+  </ItemGroup>
+
+</Project>

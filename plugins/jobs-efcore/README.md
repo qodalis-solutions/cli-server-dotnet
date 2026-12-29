@@ -1,30 +1,30 @@
-# Qodalis.Cli.Plugin.Jobs.EfCore
+# Qodalis.Server.Plugin.Jobs.EfCore
 
-Entity Framework Core persistence provider for [Qodalis CLI Server Jobs](../jobs/README.md). Persists job execution history, logs, and state to any EF Core-supported database.
+Entity Framework Core persistence provider for [Qodalis Server Jobs](../jobs/README.md). Persists job execution history, logs, and state to any EF Core-supported database.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Jobs.EfCore
+dotnet add package Qodalis.Server.Plugin.Jobs.EfCore
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.Jobs.EfCore;
+using Qodalis.Server.Plugin.Jobs.EfCore;
 
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
-        cli.AddJob<HealthCheckJob>(o =>
+        qd.AddJob<HealthCheckJob>(o =>
         {
             o.Name = "health-check";
             o.Interval = TimeSpan.FromSeconds(30);
         });
 
         // Persist job history to SQLite
-        cli.AddEfCoreJobStorage(o => o.UseSqlite("Data Source=jobs.db"));
+        qd.AddEfCoreJobStorage(o => o.UseSqlite("Data Source=jobs.db"));
     });
 ```
 
@@ -32,10 +32,10 @@ Any EF Core database provider works — SQLite, SQL Server, PostgreSQL, MySQL, e
 
 ```csharp
 // PostgreSQL
-cli.AddEfCoreJobStorage(o => o.UseNpgsql(connectionString));
+qd.AddEfCoreJobStorage(o => o.UseNpgsql(connectionString));
 
 // SQL Server
-cli.AddEfCoreJobStorage(o => o.UseSqlServer(connectionString));
+qd.AddEfCoreJobStorage(o => o.UseSqlServer(connectionString));
 ```
 
 ## Database Schema
@@ -45,22 +45,22 @@ application's own):
 
 | Table | Purpose |
 |-------|---------|
-| `QcliJobExecutions` | Execution records (status, timestamps, duration, error, retry attempt) |
-| `QcliJobLogEntries` | Structured log entries per execution (timestamp, level, message) |
-| `QcliJobStates` | Persistent job state (active/paused/stopped, last run time) |
-| `QcliJobDefinitions` | The jobs defined at runtime: the definition as JSON, its `Revision` (optimistic lock) and `Version`, who created and changed it |
-| `QcliJobDefinitionVersions` | Every saved version of a definition (`Name` + `Version`, the JSON, when, by whom, a note) |
+| `QdJobExecutions` | Execution records (status, timestamps, duration, error, retry attempt) |
+| `QdJobLogEntries` | Structured log entries per execution (timestamp, level, message) |
+| `QdJobStates` | Persistent job state (active/paused/stopped, last run time) |
+| `QdJobDefinitions` | The jobs defined at runtime: the definition as JSON, its `Revision` (optimistic lock) and `Version`, who created and changed it |
+| `QdJobDefinitionVersions` | Every saved version of a definition (`Name` + `Version`, the JSON, when, by whom, a note) |
 
-`AddEfCoreJobStorage` also registers the `ICliJobDefinitionStore` (`EfCoreJobDefinitionStore`) over these two tables: a save is one transaction, the revision
+`AddEfCoreJobStorage` also registers the `IQdJobDefinitionStore` (`EfCoreJobDefinitionStore`) over these two tables: a save is one transaction, the revision
 check of an update is one conditional `UPDATE`, so of two saves of one revision exactly one wins. A database of an earlier release gets the two tables on the store's first start,
-or through migration `3` of the `qcli-jobs` schema source with the databases plugin.
+or through migration `3` of the `qd-jobs` schema source with the databases plugin.
 
 Executions keep their `properties` (the job's own values) as JSON.
 
 Executions are indexed on `StartedAt`, `(JobId, StartedAt)` and `(Status, StartedAt)`, which history lists and
-summaries filter and sort on (cli-server-dotnet#96). Tables created by an earlier version get these indexes on the
+summaries filter and sort on (server-dotnet#96). Tables created by an earlier version get these indexes on the
 store's first start (each one checked by name, so later starts create nothing), or through migration `2` of the
-`qcli-jobs` schema source with the databases plugin. A host that maps the tables in its own model (below) gets them
+`qd-jobs` schema source with the databases plugin. A host that maps the tables in its own model (below) gets them
 in its next `dotnet ef migrations add`; apply that migration before the store is first used (as startup migrations
 do), since the store would otherwise create the indexes first and the migration's `CreateIndex` would fail.
 
@@ -77,9 +77,9 @@ var lastSuccess = summary.Where(s => s.Status == JobExecutionStatus.Completed)
 
 ## Table names (1.0.0-beta.30)
 
-The tables are `QcliJobExecutions`, `QcliJobLogEntries` and `QcliJobStates` (cli-server-dotnet#99: `Qcli` + PascalCase, the same on the three servers). On the first start
+The tables are `QdJobExecutions`, `QdJobLogEntries` and `QdJobStates` (server-dotnet#99: `Qd` + PascalCase, the same on the three servers). On the first start
 after an upgrade the store renames the `job_executions`, `job_log_entries` and `job_states` of 1.0.0-beta.29 and older to the new names, with their keys and indexes, keeping the rows.
-The store's options (`AddEfCoreJobStorage(..., o => ...)`) set the names: `TablePrefix` (default `Qcli`), `Tables["…"]` for one table, `Schema`, and
+The store's options (`AddEfCoreJobStorage(..., o => ...)`) set the names: `TablePrefix` (default `Qd`), `Tables["…"]` for one table, `Schema`, and
 `LegacyTableNames = true` to keep the old names.
 
 A host that maps the tables in its own model (`modelBuilder.ApplyJobStorageModel()`) gets the new names there too: its next
@@ -88,7 +88,7 @@ A host that maps the tables in its own model (`modelBuilder.ApplyJobStorageModel
 With the [databases plugin](../databases-efcore), the schema is a source of a database, so the Console shows it and startup applies it.
 
 ```csharp
-cli.AddDatabases(d => d.AddJobStorageSchema("cli", db => db.ApplyMigrationsOnStartup()));
+qd.AddDatabases(d => d.AddJobStorageSchema("cli", db => db.ApplyMigrationsOnStartup()));
 ```
 
 ## Host migrations
@@ -121,8 +121,8 @@ The package declares an entry point (`JobsEfCorePluginEntry`, plugin id `jobs-ef
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddConnection("jobs-db", "postgres", settings: new JsonObject { ["host"] = "db", ["database"] = "app", ["username"] = "app", ["password"] = "..." });
-cli.AddPlugin<JobsEfCorePluginEntry>(new { connection = "jobs-db" });
+qd.AddConnection("jobs-db", "postgres", settings: new JsonObject { ["host"] = "db", ["database"] = "app", ["username"] = "app", ["password"] = "..." });
+qd.AddPlugin<JobsEfCorePluginEntry>(new { connection = "jobs-db" });
 ```
 
 Its settings (config provider `jobs-efcore` unless noted; code options are their defaults, saved settings override them):

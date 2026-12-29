@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>Display formatting of cell values (tables of the HTML export, axis labels). Locale-neutral: en-US digits.</summary>
 public static class ReportsFormat

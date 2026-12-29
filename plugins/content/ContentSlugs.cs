@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>Slugs: lowercase <c>[a-z0-9-]</c>, 1..200 characters, made from a title with accents folded away.</summary>
 public static partial class ContentSlugs

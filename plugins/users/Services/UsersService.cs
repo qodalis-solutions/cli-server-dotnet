@@ -1,8 +1,8 @@
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// User and group management with the contract's validations, protections, cascades,

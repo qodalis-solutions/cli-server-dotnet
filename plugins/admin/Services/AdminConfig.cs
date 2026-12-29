@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Admin configuration: the credentials, JWT settings, appearance and sign-in URL; reads the credentials from
@@ -13,9 +13,9 @@ public class AdminConfig
 {
     /// <summary>
     /// Keeps the <c>logs</c> (the log buffer) and <c>console</c> config providers' changes in this store (its own) instead of the server's
-    /// default one; the host's store for the provider's id (<c>cli.SetConfigStore(store, "logs")</c>) still wins.
+    /// default one; the host's store for the provider's id (<c>qd.SetConfigStore(store, "logs")</c>) still wins.
     /// </summary>
-    public Qodalis.Cli.Abstractions.Config.ICliConfigStore? LogsConfigStore { get; set; }
+    public Qodalis.Server.Abstractions.Config.IQdConfigStore? LogsConfigStore { get; set; }
 
     /// <summary>
     /// Console plugins (and server plugins) from the marketplace (on by default): the marketplace's URL, who may install
@@ -28,7 +28,7 @@ public class AdminConfig
     /// The periodic check for updates while the marketplace is on (marketplace plugins, plugins added in code, the server
     /// package): <c>Enabled</c> (default true), <c>Interval</c> (6 hours; a job of the jobs plugin when it is mounted),
     /// <c>InitialDelay</c> (60 s after a start). <c>Enabled = false</c> turns the periodic check off; "Check now"
-    /// (<c>POST /api/v1/qcli/updates/check</c>) still works.
+    /// (<c>POST /api/v1/qd/updates/check</c>) still works.
     /// </summary>
     public AdminUpdateCheckOptions UpdateChecks { get; set; } = new();
 
@@ -62,30 +62,22 @@ public class AdminConfig
     /// <summary>Optional explicit path to the Qodalis Console's dist directory.</summary>
     public string? ConsolePath { get; set; }
 
-    /// <summary>The old name of <see cref="ConsolePath"/> (the same value).</summary>
-    [Obsolete("Use AdminConfig.ConsolePath.")]
-    public string? DashboardPath
-    {
-        get => ConsolePath;
-        set => ConsolePath = value;
-    }
-
     /// <summary>
     /// Color scheme of the Console: the mode and per-scheme color overrides.
-    /// Served at <c>/qcli/admin/theme.json</c>; values are validated at startup.
+    /// Served at <c>/qd/admin/theme.json</c>; values are validated at startup.
     /// </summary>
     public AdminTheme Theme { get; set; } = new();
 
     /// <summary>
     /// The Console's name and icon and its terminal's branding, for applications that ship the Console under
-    /// their own name. Served with the color scheme at <c>/qcli/admin/theme.json</c>; values are validated at
+    /// their own name. Served with the color scheme at <c>/qd/admin/theme.json</c>; values are validated at
     /// startup. Unset: Qodalis Cli Admin with the Qodalis Solutions logo.
     /// </summary>
     public AdminBranding Branding { get; set; } = new();
 
     /// <summary>
     /// Where the host application signs users in, shown by the Console in external sign-in mode
-    /// (users plugin with an external auth adapter) and returned by <c>GET /api/v1/qcli/auth/mode</c>.
+    /// (users plugin with an external auth adapter) and returned by <c>GET /api/v1/qd/auth/mode</c>.
     /// An absolute <c>http(s)</c> URL or a root-relative path (<c>/sign-in</c>). Null: the Console
     /// tells users to sign in through the host application.
     /// </summary>
@@ -135,13 +127,13 @@ public class AdminConfig
     /// </summary>
     internal void ResolveFromEnvironment()
     {
-        var envUser = Environment.GetEnvironmentVariable("QCLI_ADMIN_USERNAME");
+        var envUser = Environment.GetEnvironmentVariable("QD_ADMIN_USERNAME");
         if (!string.IsNullOrEmpty(envUser)) Username = envUser;
 
-        var envPass = Environment.GetEnvironmentVariable("QCLI_ADMIN_PASSWORD");
+        var envPass = Environment.GetEnvironmentVariable("QD_ADMIN_PASSWORD");
         if (!string.IsNullOrEmpty(envPass)) Password = envPass;
 
-        var envSecret = Environment.GetEnvironmentVariable("QCLI_ADMIN_JWT_SECRET");
+        var envSecret = Environment.GetEnvironmentVariable("QD_ADMIN_JWT_SECRET");
         if (!string.IsNullOrEmpty(envSecret))
         {
             JwtSecret = envSecret;
@@ -157,7 +149,7 @@ public class AdminConfig
 
         if (Username == "admin" && Password == "admin")
         {
-            _logger.LogWarning("Using default admin credentials. Set QCLI_ADMIN_USERNAME and QCLI_ADMIN_PASSWORD environment variables.");
+            _logger.LogWarning("Using default admin credentials. Set QD_ADMIN_USERNAME and QD_ADMIN_PASSWORD environment variables.");
         }
     }
 

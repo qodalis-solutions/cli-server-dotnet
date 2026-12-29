@@ -1,21 +1,21 @@
-# Qodalis.Cli.Plugin.Reports
+# Qodalis.Server.Plugin.Reports
 
 Reports for a CLI server: define a report once (where the data comes from, its parameters, how it is shown), then view it, download it and send it on a schedule. Contract: `web-cli/docs/superpowers/specs/2026-12-19-reports-plugin-design.md`.
 
 ```csharp
-cli.AddReports(r => r
+qd.AddReports(r => r
     .AddDataSource("app.stats", (p, ctx) => Task.FromResult(ExecutedDataset.Of(["day", "n"], new object?[] { "2026-12-10", 3 })))
     .AddReport(definition)                 // a ReportDefinition: parameters, datasets, blocks
     .UseDelivery<MyDelivery>());           // scheduled runs with delivery { kind: "hook" }
 ```
 
 - **Data providers**: every dataset reads `{ provider, source, query? | model? }`. Built in: `data-explorer` (every data explorer source; the visual builder compiles for the source's dialect; only the `@names` a query uses are bound) and `code` (the handlers above; writing a report on one needs `reports:admin`). Add yours with `IReportDataProvider` in DI or `r.AddDataProvider(...)`.
-- **Other plugins' reports**: register an `ICliReportContributor` (Abstractions) in DI; the jobs, audit and users plugins ship theirs this way.
-- **API** `/api/v1/qcli/reports` (reports, preview, compile, import, providers, sources and schemas, runs, exports, links, schedules, favorites), signed files at `/api/qcli/reports/files/{token}` (anonymous), `reports` terminal commands (below), the MCP tools (below), a block in `GET /capabilities`.
-- **Storage**: in memory by default; `Qodalis.Cli.Plugin.Reports.EfCore` keeps reports, runs, schedules and favorites in a database. Exports beyond csv/json/html/svg: `Qodalis.Cli.Plugin.Reports.Xlsx` and `.Pdf` (PDF and PNG need Chromium).
+- **Other plugins' reports**: register an `IQdReportContributor` (Abstractions) in DI; the jobs, audit and users plugins ship theirs this way.
+- **API** `/api/v1/qd/reports` (reports, preview, compile, import, providers, sources and schemas, runs, exports, links, schedules, favorites), signed files at `/api/qd/reports/files/{token}` (anonymous), `reports` terminal commands (below), the MCP tools (below), a block in `GET /capabilities`.
+- **Storage**: in memory by default; `Qodalis.Server.Plugin.Reports.EfCore` keeps reports, runs, schedules and favorites in a database. Exports beyond csv/json/html/svg: `Qodalis.Server.Plugin.Reports.Xlsx` and `.Pdf` (PDF and PNG need Chromium).
 - **Schedules** run as jobs of the jobs plugin (`reports:schedule:<id>`, with the schedule's time zone) and deliver by the host's hook or by messaging (files attached when the provider takes them, else signed links).
 - **Settings**: `maxRows`, `timeoutSeconds`, `runRetentionDays`, `filesDir`, `linkSecret`, `publicBaseUrl`, and the [definition source settings](#definition-sources) (`definitionFiles`, `definitionDirectory`, `definitionUrls`, `definitionUrlToken`, `definitionMode`).
-- **Console page**: the package embeds the build of `@qodalis/console-module-reports` and the server serves its files at `/qcli/modules/reports/` (anonymous; the page's API enforces access). The page itself is part of the Qodalis Console, the admin SPA served by the admin plugin at `/qcli/admin` (Reports, in the Insights group, for callers holding `reports:read`); a server without the admin plugin, or a package built without the module, has no page.
+- **Console page**: the package embeds the build of `@qodalis/console-module-reports` and the server serves its files at `/qd/modules/reports/` (anonymous; the page's API enforces access). The page itself is part of the Qodalis Console, the admin SPA served by the admin plugin at `/qd/admin` (Reports, in the Insights group, for callers holding `reports:read`); a server without the admin plugin, or a package built without the module, has no page.
 
 - **Same results on every server**: the SQL the builder emits, the chart data, the parameter presets and the CSV bytes are pinned by the shared vectors `2026-12-19-reports-vectors.json`, which the Node, Python and .NET servers all run.
 - **Text blocks** use a copy of the messaging plugin's template renderer (`ReportsTemplate`), so messaging stays optional; a test keeps the copy identical.
@@ -51,7 +51,7 @@ With MCP enabled (`cli.AddMcp()`), 17 tools, each checked against the caller's p
 ## API and worker
 
 A host that keeps Chromium (and the background work) out of its API runs the plugin twice: in the API with `Background = false` and no
-`Qodalis.Cli.Plugin.Reports.Pdf`, in a worker with `Background = true` and the PDF exporter. Both use the same reports database, the same
+`Qodalis.Server.Plugin.Reports.Pdf`, in a worker with `Background = true` and the PDF exporter. Both use the same reports database, the same
 jobs plugin store and **the same files directory** (`FilesDir`: a shared volume, the worker writes the file and the API serves its link). A
 process that cannot do a piece of work hands it to one that can; without the jobs plugin nothing changes (schedules stay 409
 `jobs_unavailable`, a missing format stays 400 `format_unavailable`).
@@ -61,12 +61,12 @@ process that cannot do a piece of work hands it to one that can; without the job
   queue every 5 seconds (a hosted service) and takes the runs it can do; the claim is one atomic `UPDATE ... WHERE Status = 'queued'` (EF
   Core `ExecuteUpdate`, then the row is read back and is yours when `Worker` is you), so two workers never run one. A queued run nobody
   takes fails after 10 minutes (`no_worker`), a `running` one of a worker that stopped fails as `interrupted`. The EF Core store has the
-  `Worker` column of `QcliReportRuns` and the `QcliReportWorkers` table (migration `2` of the `qcli-reports` source; the store adds them to
+  `Worker` column of `QdReportRuns` and the `QdReportWorkers` table (migration `2` of the `qd-reports` source; the store adds them to
   tables of an earlier release on first use).
 - **The link secret** (`linkSecret`): when it is not set and the store is shared (the EF Core store), the secret lives in the store under the key
   `reports.linkSecret` (64 hex characters, inserted once, atomically), so the API and the worker sign and verify with the same key; a
   `link-secret` file of an earlier release in the state directory seeds it. The in-memory store keeps the state directory file.
-- **Which formats a worker has**: each background process with the jobs plugin writes a heartbeat row (`QcliReportWorkers`: its exporter
+- **Which formats a worker has**: each background process with the jobs plugin writes a heartbeat row (`QdReportWorkers`: its exporter
   formats and the time) at start and every minute and deletes it at shutdown; one younger than 3 minutes is alive. `/capabilities` →
   `reports.formats` (this process), `reports.queuedFormats` (format names only a live worker has; read every 30 seconds) and
   `reports.timeoutSeconds`.
@@ -94,8 +94,8 @@ the plugin compares it with the previous load (added, changed, removed) and vali
 Contract: `web-cli/docs/superpowers/specs/2026-12-20-report-definition-sources-design.md`.
 
 ```csharp
-cli.AddReports(r => r
-    // appsettings.json, environment variables, a secret store: Qcli:Reports:Definitions (the default section)
+qd.AddReports(r => r
+    // appsettings.json, environment variables, a secret store: Qd:Reports:Definitions (the default section)
     .AddDefinitionsFromConfiguration()                       // or .AddDefinitionsFromConfiguration(config.GetSection("MyReports"))
     // files by path or glob (*, **), relative to the content root; edits are picked up (debounced 500 ms)
     .AddDefinitionFiles(["reports/*.json", "shared/**/*.json"])
@@ -114,7 +114,7 @@ values are converted by the definition's schema (numbers and booleans where the 
 as `source.options` and a parameter's `default` by value shape: `true`/`false`, a number whose canonical text is the value, else text):
 
 ```json
-{ "Qcli": { "Reports": { "Definitions": { "sales": {
+{ "Qd": { "Reports": { "Definitions": { "sales": {
   "Id": "sales", "Title": "Sales", "Category": "Sales",
   "Parameters": [{ "Key": "range", "Label": "Period", "Type": "dateRange", "Default": "last-30-days" }],
   "Datasets": [{ "Id": "d", "Source": { "Provider": "data-explorer", "Source": "main", "Query": "SELECT day, total FROM sales WHERE day >= @range_from" },
@@ -123,9 +123,9 @@ as `source.options` and a parameter's `default` by value shape: `true`/`false`, 
 } } } } }
 ```
 
-**Environment variables** use `__` for the levels (`Qcli__Reports__Definitions__0__Id=sales`, `...__0__Datasets__0__Source__Provider=data-explorer`); the
+**Environment variables** use `__` for the levels (`Qd__Reports__Definitions__0__Id=sales`, `...__0__Datasets__0__Source__Provider=data-explorer`); the
 names of the schema match in any case. Anything with a lot of structure is easier as **one JSON text** (the exact form for a secret
-store or a single variable): `Qcli__Reports__Definitions__sales='{"id":"sales","title":"Sales",...}'` is parsed as is.
+store or a single variable): `Qd__Reports__Definitions__sales='{"id":"sales","title":"Sales",...}'` is parsed as is.
 
 **Files, URLs and embedded resources** hold one definition (an object), a list (an array), or the export's wrappers `{ "definition": {...} }`
 and `{ "definitions": [...] }`: the JSON of `reports definition <id>`, the Console's export and `reports import`. Unknown properties are
@@ -147,7 +147,7 @@ public sealed class MyStoreSource(IMyReportStore store) : IReportDefinitionSourc
 }
 ```
 
-Another plugin can also call `ICliReports.AddDefinitionSourceAsync(source)` on the running server: it is loaded at once (a fault is recorded on the source) and watched.
+Another plugin can also call `IQdReports.AddDefinitionSourceAsync(source)` on the running server: it is loaded at once (a fault is recorded on the source) and watched.
 
 A source registered in DI (`services.AddSingleton<IReportDefinitionSource, MyStoreSource>()`) is found by the plugin, so another plugin can add
 one without touching `AddReports`.
@@ -166,7 +166,7 @@ unreachable URL with no cached copy, or a source whose `LoadAsync` throws stops 
 reports. On a reload the source's previous set stays, the error is logged once per distinct message, shown in `GET /definition-sources`, raised as
 an attention item (`reports.source:<id>`, cleared by the next good load) and published as the event `reports:source-error`.
 
-**API, terminal, MCP.** `GET /api/v1/qcli/reports` items and `GET /reports/{id}` carry `originSource`, `originTitle` (the source's title, so readers without `reports:admin` see it) and `originDetail` (exports and duplicates leave them out; `?origin=` and the MCP `reports_list` argument `origin` take
+**API, terminal, MCP.** `GET /api/v1/qd/reports` items and `GET /reports/{id}` carry `originSource`, `originTitle` (the source's title, so readers without `reports:admin` see it) and `originDetail` (exports and duplicates leave them out; `?origin=` and the MCP `reports_list` argument `origin` take
 `code`, `ui` or a source id); `GET /reports/definition-sources` (`reports:admin`) lists `{ id, title, kind, mode, reports, lastLoadedAt, error? }` (the
 rows `code` and `plugins` first); `POST /reports/definition-sources/{id}/reload` loads one now (`422 source_error` when it fails, the previous reports stay;
 `409 not_reloadable` for `code` and `plugins`). `reports origins` lists the sources, `reports origins reload <id>` reloads one, MCP has `reports_origins`.

@@ -6,10 +6,10 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 // The shapes the Docker plugin answers with (contract section 4) and the mapping from the Engine API's JSON, as
-// cli-server-node's shapes.ts. Property order is the order of declaration (no inheritance: System.Text.Json would put
+// server-node's shapes.ts. Property order is the order of declaration (no inheritance: System.Text.Json would put
 // the derived class first); a value that is "undefined" in the Node shape is omitted when null, one that is `null`
 // there is always written.
 

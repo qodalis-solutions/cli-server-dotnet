@@ -1,18 +1,18 @@
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
 /// The job events published by the jobs API and MCP tools (<c>job:triggered</c>, <c>job:updated</c>,
-/// <c>job:runs-deleted</c>), so they reach clients whatever the <see cref="Abstractions.Jobs.ICliJobManager"/>. The
+/// <c>job:runs-deleted</c>), so they reach clients whatever the <see cref="Abstractions.Jobs.IQdJobManager"/>. The
 /// scheduler publishes the run and state events (<c>job:started</c>, <c>job:paused</c>, ...). Audience <c>jobs:read</c>.
 /// </summary>
-internal sealed class JobEvents(ICliEventBus? bus, string? actor)
+internal sealed class JobEvents(IQdEventBus? bus, string? actor)
 {
-    private readonly ICliEventBus? _bus = bus.ForSource(JobsEvents.Source);
+    private readonly IQdEventBus? _bus = bus.ForSource(JobsEvents.Source);
 
-    public static readonly CliEventAudience Audience = CliEventAudience.WithPermission(CliRoutePolicy.JobsRead);
+    public static readonly QdEventAudience Audience = QdEventAudience.WithPermission(QdRoutePolicy.JobsRead);
 
     public Task TriggeredAsync(string jobId) => PublishAsync("job:triggered", new() { ["jobId"] = jobId });
 

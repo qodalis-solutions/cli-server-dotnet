@@ -1,15 +1,15 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>Runs a step (the scripted executor of a test, or a type's <c>Execute</c>).</summary>
 public delegate Task<FlowStepResult> FlowStepExecutor(FlowStepContext context, CancellationToken ct);
@@ -19,7 +19,7 @@ public sealed class FlowEngineOptions
     public required IFlowsStore Store { get; init; }
     public required FlowStepRegistry Registry { get; init; }
     public required CompiledCache Compiled { get; init; }
-    public required ICliEventBus EventBus { get; init; }
+    public required IQdEventBus EventBus { get; init; }
 
     /// <summary>The clock of every time the engine reads or writes, and of the step timeouts and lease renewals.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
@@ -172,7 +172,7 @@ public sealed class FlowEngine
 
     private readonly FlowEngineOptions _options;
     private readonly IFlowsStore _store;
-    private readonly ICliEventBus _bus;
+    private readonly IQdEventBus _bus;
     private readonly TimeProvider _time;
     private readonly Dictionary<string, TaskCompletionSource<CompiledGraph?>> _compiling = new(StringComparer.Ordinal);
     private CompiledGraph? _empty;
@@ -630,7 +630,7 @@ public sealed class FlowEngine
         JsonObject? rendered = null;
         FlowContext? renderContext = null;
         StepFailure? failure = null;
-        var missing = step != null ? CliPermissionMatcher.Missing(w.Graph.Permissions, step.RequiredPermissions) : [];
+        var missing = step != null ? QdPermissionMatcher.Missing(w.Graph.Permissions, step.RequiredPermissions) : [];
         if (step == null || (scripted == null && !_options.Registry.IsAvailable(node.Type)) || execute == null)
         {
             var why = step?.UnavailableReason?.Invoke();
@@ -755,7 +755,7 @@ public sealed class FlowEngine
             IdempotencyKey = $"{w.Run.Id}:{node.Id}:{w.State.VisitsOf(node.Id)}",
             TimeoutMs = (int)Math.Min(node.Policy.TimeoutMs, int.MaxValue),
             // `Flow` says that a command or a tool this step runs acts as the flow (plugins that know flows, tasks among them, check its memberships and count one more level of depth)
-            Caller = new CliPrincipal(name, name, [.. w.Graph.Permissions]) { Flow = new CliPrincipalFlow(w.Run.FlowId, w.Run.FlowName, w.Run.Id, w.Run.Hops, w.Run.CorrelationId) },
+            Caller = new QdPrincipal(name, name, [.. w.Graph.Permissions]) { Flow = new QdPrincipalFlow(w.Run.FlowId, w.Run.FlowName, w.Run.Id, w.Run.Hops, w.Run.CorrelationId) },
             Logger = logger == null ? null : new MaskedStepLogger(logger, masker),
             Now = Now,
             Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
@@ -1249,7 +1249,7 @@ public sealed class FlowEngine
                 if (await RestrictedAsync(w)) error["message"] = "[hidden]";
                 data["error"] = error;
             }
-            await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), new CliEventPublishOptions(CorrelationId: w.Run.CorrelationId, Hops: w.Run.Hops));
+            await _bus.PublishAsync(type, data, QdEventAudience.WithPermission(FlowsPermissions.Read), new QdEventPublishOptions(CorrelationId: w.Run.CorrelationId, Hops: w.Run.Hops));
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

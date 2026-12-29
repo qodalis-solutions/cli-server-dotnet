@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Mcp;
+using Qodalis.Server.Mcp;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>
 /// The content MCP tools, results are the API's shapes as JSON: <c>content_articles_list</c>, <c>content_article_get</c>,

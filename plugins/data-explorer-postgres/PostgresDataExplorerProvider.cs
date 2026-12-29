@@ -6,9 +6,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Npgsql;
 using NpgsqlTypes;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Postgres;
+namespace Qodalis.Server.Plugin.DataExplorer.Postgres;
 
 /// <summary>
 /// Data explorer provider for PostgreSQL databases using Npgsql: queries, scripts, the object tree with schemas (describe,
@@ -23,7 +23,7 @@ public class PostgresDataExplorerProvider : IDataExplorerProvider
     public const int ExportChunkRows = 500;
 
     /// <summary>The name of the server-side cursor a capped read declares.</summary>
-    private const string Cursor = "qcli_cursor";
+    private const string Cursor = "qd_cursor";
 
     /// <summary>A table with at least this many estimated rows is not counted for a browse page: the estimate is its total.</summary>
     private const int EstimateFromRows = 10_000;
@@ -371,8 +371,8 @@ public class PostgresDataExplorerProvider : IDataExplorerProvider
         if (!Regex.IsMatch(head, @"^(select|values|table|with)\b|^\(", RegexOptions.IgnoreCase)) return false;
         // A cursor cannot hold a statement that changes data (a WITH with INSERT, UPDATE, DELETE or MERGE) or creates a table (SELECT ... INTO):
         // decided on the words of the text, so a string or a comment that says "into" does not keep a read off the cursor
-        var tokens = Qodalis.Cli.Services.DataExplorerPolicy.TokenizeSql(text, Qodalis.Cli.Services.DataExplorerPolicy.SqlReadingFor(DataExplorerDialect.Postgres));
-        return !tokens.Any(token => token.Kind == Qodalis.Cli.Services.DataExplorerPolicyParts.SqlTokenKind.Word && token.Value is "INTO" or "INSERT" or "UPDATE" or "DELETE" or "MERGE");
+        var tokens = Qodalis.Server.Services.DataExplorerPolicy.TokenizeSql(text, Qodalis.Server.Services.DataExplorerPolicy.SqlReadingFor(DataExplorerDialect.Postgres));
+        return !tokens.Any(token => token.Kind == Qodalis.Server.Services.DataExplorerPolicyParts.SqlTokenKind.Word && token.Value is "INTO" or "INSERT" or "UPDATE" or "DELETE" or "MERGE");
     }
 
     // ── Connection, transactions ────────────────────────────────────

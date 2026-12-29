@@ -5,24 +5,24 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Tasks.EfCore;
+namespace Qodalis.Server.Plugin.Tasks.EfCore;
 
 /// <summary>Options of the EF Core tasks store (<c>AddTasksEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreTasksStoreOptions : QcliTableNameOptions
+public sealed class EfCoreTasksStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the tasks tables on first use when they do not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddTasksEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQcliTasks()</c>). Set it explicitly to change that.
+    /// (<c>AddTasksEfCore&lt;THostContext&gt;()</c>), whose migrations create them (<c>modelBuilder.ApplyQdTasks()</c>). Set it explicitly to change that.
     /// </summary>
     public bool? EnsureCreated { get; set; }
 }
 
 /// <summary>
 /// <see cref="ITasksStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the plugin's <see cref="TasksDbContext"/>, or a host's
-/// <c>DbContext</c> whose model has the tasks entities (<see cref="TasksModelBuilderExtensions.ApplyQcliTasks"/>). Dates are ISO 8601 UTC text. Every write that touches
+/// <c>DbContext</c> whose model has the tasks entities (<see cref="TasksModelBuilderExtensions.ApplyQdTasks"/>). Dates are ISO 8601 UTC text. Every write that touches
 /// several rows is one transaction that takes its row locks first, in an order that cannot deadlock (<c>FOR UPDATE</c>, <c>UPDLOCK</c> on SQL Server): a status row,
 /// then the task rows, then the project row; a deadlock with another writer is retried. SQLite has one writer, so the store queues its writes in process.
 /// </summary>
@@ -78,11 +78,11 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>());
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>());
                     // The column a later version added (Comments.SourceRef) before the indexes that use it
                     if (lease.Db.Model.FindEntityType(typeof(TasksCommentEntity))?.GetTableName() is { } commentsTable)
-                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, commentsTable, [nameof(TasksCommentEntity.SourceRef)]);
-                    await QcliEfStoreSchema.EnsureIndexesAsync(lease.Db);
+                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, commentsTable, [nameof(TasksCommentEntity.SourceRef)]);
+                    await QdEfStoreSchema.EnsureIndexesAsync(lease.Db);
                     _initialized = true;
                 }
             }
@@ -311,7 +311,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             {
                 await l.Db.SaveChangesAsync();
             }
-            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
             {
                 throw new KeyTakenException(project.Key);
             }
@@ -618,7 +618,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             {
                 await l.Db.SaveChangesAsync();
             }
-            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
             {
                 // Two creates of one name at the same moment: the unique key (project, name) is the arbiter
                 throw new NameTakenException(label.Name);
@@ -636,7 +636,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             {
                 await l.Db.Set<TasksLabelEntity>().Where(x => x.Id == label.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, label.Name).SetProperty(x => x.Color, label.Color));
             }
-            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
             {
                 throw new NameTakenException(label.Name);
             }
@@ -778,7 +778,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
                 await db.SaveChangesAsync();
                 db.ChangeTracker.Clear();
             }
-            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
             {
                 db.ChangeTracker.Clear();
                 if (tx != null) await tx.RollbackToSavepointAsync(savepoint);
@@ -1216,7 +1216,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             await l.Db.SaveChangesAsync();
             return true;
         }
-        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (Exception e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             return false;
         }

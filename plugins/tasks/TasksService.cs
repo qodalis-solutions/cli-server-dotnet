@@ -4,14 +4,14 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Tasks;
-using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Tasks;
+using Qodalis.Server.Abstractions.Notifications;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>The settings of the plugin read live (a change in the Console applies without a restart).</summary>
 public sealed record TasksSettings
@@ -53,7 +53,7 @@ public sealed class TasksServiceOptions
     public int MyWorkTimeoutMs { get; init; } = 2000;
 
     /// <summary>The server's notifications (the Console's bell), read live; without them nobody is notified.</summary>
-    public Func<ICliNotifications?>? Notifications { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
 
     /// <summary>The tasks time zone (IANA): the calendar day for overdue, the due filters, My work and the daily reminders (default: the server's).</summary>
     public string? TimeZone { get; init; }
@@ -81,11 +81,11 @@ public sealed partial class TasksService
 
     private readonly ITasksStore _store;
     private readonly TasksServiceOptions _options;
-    private ICliEventBus? _bus;
+    private IQdEventBus? _bus;
     private readonly TasksNotifier _notifier;
 
     /// <summary>The server's cache, the namespace <c>tasks</c> (a private one: the Cache page lists the keys, never the answers; set when mounted).</summary>
-    public ICliCache? Cache { get; set; }
+    public IQdCache? Cache { get; set; }
 
     /// <summary>My work: the providers other plugins register.</summary>
     public MyWorkRegistry MyWork { get; }
@@ -104,7 +104,7 @@ public sealed partial class TasksService
 
     private IDisposable? _flowDeleted;
 
-    public void SetEventBus(ICliEventBus? bus)
+    public void SetEventBus(IQdEventBus? bus)
     {
         _bus = bus;
         _flowDeleted?.Dispose();
@@ -121,7 +121,7 @@ public sealed partial class TasksService
                 {
                     _options.Logger?.LogWarning("tasks: removing a deleted flow from the projects: {Message}", err.Message);
                 }
-            }, new CliEventSubscribeOptions { Title = "Removes a deleted flow from the members of the projects", System = true });
+            }, new QdEventSubscribeOptions { Title = "Removes a deleted flow from the members of the projects", System = true });
     }
 
     /// <summary>Stops listening (the server's shutdown).</summary>
@@ -381,7 +381,7 @@ public sealed partial class TasksService
     {
         var cache = Cache?.Local;
         if (cache == null) return await directory.UsersAsync();
-        return await cache.GetOrCreateAsync<List<DirectoryUser>>("directory:users", async () => [.. await directory.UsersAsync()], new CliCacheOptions { Ttl = DirectoryCacheSeconds, Tags = [DirectoryTag] });
+        return await cache.GetOrCreateAsync<List<DirectoryUser>>("directory:users", async () => [.. await directory.UsersAsync()], new QdCacheOptions { Ttl = DirectoryCacheSeconds, Tags = [DirectoryTag] });
     }
 
     private async Task<Dictionary<string, DirectoryUser>> UsersByIdAsync()
@@ -561,20 +561,20 @@ public sealed partial class TasksService
     }
 
     /// <summary>The accounts that may see a project: the audience of its events (everyone, on a server without a users plugin).</summary>
-    private async Task<CliEventAudience?> AudienceOfAsync(ProjectContext ctx)
+    private async Task<QdEventAudience?> AudienceOfAsync(ProjectContext ctx)
     {
         var directory = Directory();
         if (directory == null) return null;
         try
         {
             var users = await DirectoryUsersAsync(directory);
-            return CliEventAudience.Users(users.Where(u => !u.Disabled && TasksRules.CanSeeProject(ctx.Project.Private, ctx.Members, SubjectOf(u))).Select(u => u.Id));
+            return QdEventAudience.Users(users.Where(u => !u.Disabled && TasksRules.CanSeeProject(ctx.Project.Private, ctx.Members, SubjectOf(u))).Select(u => u.Id));
         }
         catch (Exception err)
         {
             // Never wider than known: a failing directory sends the event to nobody
             _options.Logger?.LogWarning("tasks: the audience of an event: {Message}", err.Message);
-            return CliEventAudience.Users([]);
+            return QdEventAudience.Users([]);
         }
     }
 
@@ -597,7 +597,7 @@ public sealed partial class TasksService
         {
             var audience = await AudienceOfAsync(ctx);
             // A step of a flow publishes one event deeper than its run and keeps the run's correlation id; flows started by it tell the chain by `hops`
-            var chain = access.Flow is { } flow ? new CliEventPublishOptions(CorrelationId: flow.CorrelationId, Hops: (flow.Hops ?? 0) + 1) : null;
+            var chain = access.Flow is { } flow ? new QdEventPublishOptions(CorrelationId: flow.CorrelationId, Hops: (flow.Hops ?? 0) + 1) : null;
             foreach (var data in items)
             {
                 var fields = new Dictionary<string, object?> { ["projectId"] = ctx.Project.Id, ["projectKey"] = ctx.Project.Key };

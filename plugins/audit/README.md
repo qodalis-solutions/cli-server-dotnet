@@ -1,33 +1,33 @@
-# Qodalis.Cli.Plugin.Audit
+# Qodalis.Server.Plugin.Audit
 
-The audit log of the Qodalis CLI Server: who did what, to whom or what, and when. It keeps the entries
-(`IAuditStore`), serves them at `/api/v1/qcli/audit` and is the Qodalis Console's **Audit** page and the CLI's `audit`
+The audit log of the Qodalis Server: who did what, to whom or what, and when. It keeps the entries
+(`IAuditStore`), serves them at `/api/v1/qd/audit` and is the Qodalis Console's **Audit** page and the CLI's `audit`
 command. The [users plugin](../users/README.md) adds it and records sign-ins, failed sign-ins, user, group, token and
 shell events; an application records its own changes in the same log.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Audit
+dotnet add package Qodalis.Server.Plugin.Audit
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.Audit.Extensions;
+using Qodalis.Server.Plugin.Audit.Extensions;
 
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
-        cli.AddUsers();   // adds the audit plugin too
-        cli.AddAudit();   // or on its own, without the users plugin
+        qd.AddUsers();   // adds the audit plugin too
+        qd.AddAudit();   // or on its own, without the users plugin
     });
 ```
 
 ## Recording your own changes
 
-Resolve `IAuditStore` (`Qodalis.Cli.Abstractions.Audit`) and log an entry:
+Resolve `IAuditStore` (`Qodalis.Server.Abstractions.Audit`) and log an entry:
 
 ```csharp
 await auditStore.LogAsync(new AuditEntry
@@ -47,8 +47,8 @@ e.g. `group:admins`), `Details`, `Metadata` (address, session) and the applicati
 
 | Endpoint | Permission | Description |
 |---|---|---|
-| `GET /api/v1/qcli/audit?event=&username=&actor=&from=&to=&limit=&offset=` | `audit:read` | Entries newest first; filters are exact and case-insensitive; `from`/`to` (ISO 8601 or epoch milliseconds) keep `from <= timestamp < to`; 100 entries without a `limit`, at most 1000 |
-| `DELETE /api/v1/qcli/audit` | `audit:clear` | Clears the log, then records `audit_cleared` with who did it |
+| `GET /api/v1/qd/audit?event=&username=&actor=&from=&to=&limit=&offset=` | `audit:read` | Entries newest first; filters are exact and case-insensitive; `from`/`to` (ISO 8601 or epoch milliseconds) keep `from <= timestamp < to`; 100 entries without a `limit`, at most 1000 |
+| `DELETE /api/v1/qd/audit` | `audit:clear` | Clears the log, then records `audit_cleared` with who did it |
 
 The permissions apply on a protected server (users plugin, `ProtectServer`). A store of your own receives the time
 range as `AuditQueryOptions.From`/`To`.
@@ -56,26 +56,26 @@ range as `AuditQueryOptions.From`/`To`.
 ## Events
 
 Every recorded entry, the users plugin's and the application's own alike, is published as `audit:recorded` on the
-server's event bus (`ICliEventBus`) and sent on the events WebSocket to sockets with `audit:read`: the entry as the API
+server's event bus (`IQdEventBus`) and sent on the events WebSocket to sockets with `audit:read`: the entry as the API
 returns it, flat, with its time as the event's `timestamp` (ISO 8601). The plugin wraps the registered store in
-`CliEventAuditStore` (`CliEventAuditStore.Unwrap(store)` returns yours); register your store before `AddCli` finishes
+`QdEventAuditStore` (`QdEventAuditStore.Unwrap(store)` returns yours); register your store before `AddQd` finishes
 (`SetAuditStore`, or in the service collection before `AddAudit`/`AddUsers`).
 
 ## Storage
 
 The default store keeps the latest 1000 entries in memory (failed sign-ins apart, at most 200, so a flood of them keeps
-the rest). Keep the log in a database with [Qodalis.Cli.Plugin.Audit.EfCore](../audit-efcore/README.md)
+the rest). Keep the log in a database with [Qodalis.Server.Plugin.Audit.EfCore](../audit-efcore/README.md)
 (`cli.AddEfCoreAuditStore(...)`), or implement `IAuditStore` and register it with `cli.SetAuditStore<T>()`.
 `IAuditStore.PruneAsync(before)` deletes old entries; run it on a schedule for a store that keeps everything.
 
 ## Console page
 
-The Qodalis Console's Audit page (`@qodalis/console-module-audit`, `audit:read`) comes with this package, with the command palette's audit search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/audit` outside the API; `cli.ConfigureConsoleModule("audit", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
+The Qodalis Console's Audit page (`@qodalis/console-module-audit`, `audit:read`) comes with this package, with the command palette's audit search. It is embedded in the package at build (from the sibling qodalis-console repo, else the npm package) and served at `/qd/modules/audit` outside the API; `cli.ConfigureConsoleModule("audit", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
 
 ## Terminal commands
 
 No server-side command: the web CLI plugin [`@qodalis/cli-users`](https://www.npmjs.com/package/@qodalis/cli-users)
-reads the log through `GET/DELETE /api/v1/qcli/audit`.
+reads the log through `GET/DELETE /api/v1/qd/audit`.
 
 | Command | Permission | Does |
 |---|---|---|
@@ -89,7 +89,7 @@ The package declares an entry point (`AuditPluginEntry`, plugin id `audit`), so 
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<AuditPluginEntry>(new { maxEntries = 5000 });
+qd.AddPlugin<AuditPluginEntry>(new { maxEntries = 5000 });
 ```
 
 Its settings (config provider `audit` unless noted; code options are their defaults, saved settings override them):

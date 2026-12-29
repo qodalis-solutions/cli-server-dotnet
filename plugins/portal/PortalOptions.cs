@@ -1,19 +1,19 @@
-namespace Qodalis.Cli.Plugin.Portal;
+namespace Qodalis.Server.Plugin.Portal;
 
-/// <summary>Options of the portal plugin (<c>cli.AddPortal(o => ...)</c>), validated when <c>UseQodalisPortal()</c> runs.</summary>
+/// <summary>Options of the portal plugin (<c>qd.AddPortal(o => ...)</c>), validated when <c>UseQodalisPortal()</c> runs.</summary>
 public sealed class PortalOptions
 {
     /// <summary>
     /// Keeps the <c>portal</c> config provider's changes (the branding) in this store (its own) instead of the server's
-    /// default one; the host's store for the provider's id (<c>cli.SetConfigStore(store, "portal")</c>) still wins.
+    /// default one; the host's store for the provider's id (<c>qd.SetConfigStore(store, "portal")</c>) still wins.
     /// </summary>
-    public Qodalis.Cli.Abstractions.Config.ICliConfigStore? ConfigStore { get; set; }
+    public Qodalis.Server.Abstractions.Config.IQdConfigStore? ConfigStore { get; set; }
 
     /// <summary>
     /// Where the site is mounted: starts with <c>/</c>, no trailing <c>/</c>; <c>/</c> itself mounts it at the root
-    /// (it then answers only its own paths, never the host's routes). Default <c>/qcli/portal</c>.
+    /// (it then answers only its own paths, never the host's routes). Default <c>/qd/portal</c>.
     /// </summary>
-    public string Path { get; set; } = "/qcli/portal";
+    public string Path { get; set; } = "/qd/portal";
 
     /// <summary>The portal's name (header, browser tab): 1-80 characters without control characters. Default <c>Documentation</c>.</summary>
     public string Name { get; set; } = "Documentation";
@@ -29,7 +29,7 @@ public sealed class PortalOptions
 
     /// <summary>
     /// A folder holding the built site (<c>index.html</c>, <c>assets/</c>), used instead of the npm package, the sibling
-    /// Console repo's <c>portal/dist</c> (<c>qodalis-console</c> or <c>cli-server-dashboard</c>) and the embedded copy. When set, only this folder is used.
+    /// Console repo's <c>portal/dist</c> (<c>qodalis-console</c>) and the embedded copy. When set, only this folder is used.
     /// </summary>
     public string? SitePath { get; set; }
 }

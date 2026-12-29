@@ -1,8 +1,8 @@
 using System.Text.Json;
 using MongoDB.Bson;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mongo;
+namespace Qodalis.Server.Plugin.DataExplorer.Mongo;
 
 /// <summary>The access report of the MongoDB provider: what <c>connectionStatus</c> says, shaped into the summary, roles, per-collection actions and grants.</summary>
 internal static class MongoAccess

@@ -1,15 +1,15 @@
-# Qodalis.Cli.Plugin.PublicApi
+# Qodalis.Server.Plugin.PublicApi
 
-Public API plugin for the Qodalis CLI Server. It turns the host's own routes into a public API:
+Public API plugin for the Qodalis Server. It turns the host's own routes into a public API:
 
 - **A guard** (`.RequirePublicApi("rates:read")`, `[RequirePublicApi("rates:read")]`) that accepts only `host` API
-  tokens (`qcli_pat_…`, created by the host with `IApiTokenManager`), checks a permission and the caller's quota.
+  tokens (`qd_pat_…`, created by the host with `IApiTokenManager`), checks a permission and the caller's quota.
 - **Quotas per account**: requests per UTC day and per UTC minute, summed over every token of the account (revoked
   ones included), with `X-RateLimit-*` headers.
-- **Usage per token and day**, shown as `usage` on the users plugin's token views (`GET /api/v1/qcli/tokens`, the
+- **Usage per token and day**, shown as `usage` on the users plugin's token views (`GET /api/v1/qd/tokens`, the
   Console) and through `IPublicApiUsage` for the host's own account pages.
-- **The public OpenAPI document** at `/qcli/api/openapi.json` (the host's `AddOpenApi("public")` document with the
-  bearer scheme and each route's permission) and **Swagger UI** at `/qcli/api/swagger`.
+- **The public OpenAPI document** at `/qd/api/openapi.json` (the host's `AddOpenApi("public")` document with the
+  bearer scheme and each route's permission) and **Swagger UI** at `/qd/api/swagger`.
 - **The portal's API section**: with the portal plugin, the API reference appears on the portal site.
 
 It needs the users plugin, which authenticates the tokens.
@@ -23,26 +23,26 @@ It needs the users plugin, which authenticates the tokens.
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.PublicApi
+dotnet add package Qodalis.Server.Plugin.PublicApi
 ```
 
 ## Quick start
 
 ```csharp
-using Qodalis.Cli.Plugin.PublicApi;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.PublicApi;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Extensions;
 
 builder.Services.AddOpenApi("public", o => o.ShouldInclude = d => d.GroupName == "public");
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
-        cli.AddPermissions(p => p.Group("Rates")
+        qd.AddPermissions(p => p.Group("Rates")
             .Add("rates:read", "Official exchange rates")
             .Add("banks:read", "Banks and their buy and sell rates"));
-        cli.AddUsers();
-        cli.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
+        qd.AddUsers();
+        qd.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
     });
 
 var app = builder.Build();
@@ -51,7 +51,7 @@ app.UseQodalisUsers();
 app.UseQodalisPublicApi(); // after UseRouting, before the endpoints
 app.MapControllers();
 
-app.MapGet("/v1/rates", (HttpContext ctx, RatesService rates) => rates.Today(ctx.GetQcliCaller()!.UserId))
+app.MapGet("/v1/rates", (HttpContext ctx, RatesService rates) => rates.Today(ctx.GetQdCaller()!.UserId))
     .RequirePublicApi("rates:read")
     .WithGroupName("public")
     .WithTags("Rates");
@@ -79,7 +79,7 @@ var created = await tokens.CreateAsync(userId, new ApiTokenCreateOptions
 
 | Option | Default | Description |
 |---|---|---|
-| `BasePath` | `/qcli/api` | Where `openapi.json` and `swagger` are served; starts with `/`, no trailing `/`, not `/` (else `ArgumentException("invalid public-api base path: <path>")`) |
+| `BasePath` | `/qd/api` | Where `openapi.json` and `swagger` are served; starts with `/`, no trailing `/`, not `/` (else `ArgumentException("invalid public-api base path: <path>")`) |
 | `DocumentName` | `public` | The `services.AddOpenApi(name)` document that is published |
 | `Title` | `API reference` | The API section's label on the portal (the document keeps its own `info.title`) |
 | `ServerUrl` | the request's `scheme://host[pathBase]` | The document's `servers` when the host's document has none. **Set it in production**: otherwise the request's `Host` header ends up in the published document |
@@ -108,7 +108,7 @@ Checks, in order; the first failure answers `{ "error": "<text>" }` and nothing 
 | 7 | the account's requests this minute ≥ `RequestsPerMinute` | 429 `too many requests: <n> per minute`, `Retry-After` = seconds to the next UTC minute |
 
 Otherwise the request is counted on its token's day and minute counters and the handler runs. The handler reads the
-caller with `HttpContext.GetQcliCaller()` (`QcliCaller(UserId, UserName, TokenId, Audience, Permissions)`) and, with
+caller with `HttpContext.GetQdCaller()` (`QdCaller(UserId, UserName, TokenId, Audience, Permissions)`) and, with
 the users plugin's `SetHostUser` (default), `HttpContext.User`.
 
 **Headers.** Every answer of a guarded route that passed the permission check (the handler's own answers and the 429s;
@@ -121,22 +121,22 @@ not sent when both are unlimited. A 429 has `X-RateLimit-Remaining: 0` and `Retr
 every public-api guard's permission on the endpoint before counting, so a request the stricter guard refuses (403
 `forbidden: missing permission <p>`) is not counted; the others only check their own permission.
 
-**With a users guard.** `RequirePublicApi` and the users plugin's guards (`.RequireQcliAuthorization(...)`,
-`[QcliAuthorize]`) can be combined on one endpoint, in either order (a route group's guard and its endpoint's, a
+**With a users guard.** `RequirePublicApi` and the users plugin's guards (`.RequireQdAuthorization(...)`,
+`[QdAuthorize]`) can be combined on one endpoint, in either order (a route group's guard and its endpoint's, a
 controller's and its action's):
 
 - The request is counted once, by the public-api guard, and only after every permission on the endpoint passed: the
   public-api guard checks the users guards' permissions too before counting (403 `forbidden: missing permission <p>`),
   so a request the users guard would refuse is not counted.
 - A request the public-api guard refuses carries no caller, even when a users guard admitted it first: the caller
-  (`GetQcliCaller()`) and the `HttpContext.User` that guard set are removed.
+  (`GetQdCaller()`) and the `HttpContext.User` that guard set are removed.
 - The public-api guard always requires a `host` token, whatever the users guard's `hostTokenOnly`.
 
 **Store failures.** When the usage store fails after the request was counted (a later increment or the account read
 throws), the counts already taken are taken back (best effort) and the request answers 500 `internal server error`.
 
-**Only `RequirePublicApi` routes are counted.** A route guarded with `.RequireQcliAuthorization(..., hostTokenOnly:
-true)` or `[QcliAuthorize(..., HostTokenOnly = true)]` accepts only host tokens and appears in the public document with
+**Only `RequirePublicApi` routes are counted.** A route guarded with `.RequireQdAuthorization(..., hostTokenOnly:
+true)` or `[QdAuthorize(..., HostTokenOnly = true)]` accepts only host tokens and appears in the public document with
 its permission, but has no quota and no usage. Use `RequirePublicApi` for every route that should be counted.
 
 Windows are fixed UTC days (`yyyy-MM-dd`) and minutes, whatever the server's time zone. Revoking a token and creating
@@ -147,7 +147,7 @@ a new one does not reset the quota: the account's count includes the revoked tok
 ```csharp
 public sealed class PlanQuotaResolver(AppDbContext db) : IPublicApiQuotaResolver
 {
-    public async ValueTask<PublicApiQuota> GetQuotaAsync(QcliCaller caller, CancellationToken ct)
+    public async ValueTask<PublicApiQuota> GetQuotaAsync(QdCaller caller, CancellationToken ct)
     {
         var plan = await db.Accounts.Where(a => a.UserId == caller.UserId).Select(a => a.Plan).SingleOrDefaultAsync(ct);
         return plan switch
@@ -165,7 +165,7 @@ public sealed class PlanQuotaResolver(AppDbContext db) : IPublicApiQuotaResolver
 
 ## Usage
 
-With the plugin added, every token view of the users plugin (`GET /api/v1/qcli/tokens`, `?all=true`,
+With the plugin added, every token view of the users plugin (`GET /api/v1/qd/tokens`, `?all=true`,
 `IApiTokenManager.ListAsync`) ends with:
 
 ```json
@@ -228,10 +228,10 @@ is not one of Swagger UI's static files answers 404 `{ "error": "not found" }`.
 
 The document is the host's `AddOpenApi(DocumentName)` document. The plugin adds, only where the host has not:
 
-- `components.securitySchemes.qcliToken` (HTTP bearer, format `qcli_pat`) and a top-level `security` on it;
+- `components.securitySchemes.qdToken` (HTTP bearer, format `qd_pat`) and a top-level `security` on it;
 - `servers` (`ServerUrl`, or the request's URL);
 - `x-required-permission` and `x-host-token-only: true` on each operation guarded by `RequirePublicApi` or by a users
-  guard (`[QcliAuthorize]`, `.RequireQcliAuthorization(...)`; `x-host-token-only` with `HostTokenOnly`).
+  guard (`[QdAuthorize]`, `.RequireQdAuthorization(...)`; `x-host-token-only` with `HostTokenOnly`).
   `x-required-permission` is always one string (the contract's shape, which the portal reads): with stacked guards
   that name different permissions (a route group's and its endpoint's), it is the most specific one, the endpoint's.
   Every one of them is still required; document the others in the operation's description if callers need them.
@@ -248,13 +248,13 @@ call services.AddOpenApi(\"public\")")`.
 ## Several processes
 
 The default store keeps the counters in memory: one process, lost on restart. To share them between processes (and
-keep usage across restarts), use [Qodalis.Cli.Plugin.PublicApi.EfCore](../public-api-efcore/README.md):
+keep usage across restarts), use [Qodalis.Server.Plugin.PublicApi.EfCore](../public-api-efcore/README.md):
 
 ```csharp
-cli.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
+qd.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
 ```
 
-User ids up to 128 characters (the `QcliApiUsage.UserId` column, as `QcliApiTokens.UserId`); the guard prunes old
+User ids up to 128 characters (the `QdApiUsage.UserId` column, as `QdApiTokens.UserId`); the guard prunes old
 counters at most once an hour with one delete over the table, which is fine at the table's size (31 days of rows per
 token).
 
@@ -271,15 +271,15 @@ routes of its own:
 
 ```csharp
 builder.Services.AddOpenApi("public", o => o.ShouldInclude = d => d.GroupName == "public");
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.WithoutCliRoutes();
-    cli.AddPermissions(p => p.Group("Rates").Add("rates:read", "Official exchange rates"));
-    cli.AddUsers(o => o.UseGuardOnly());
-    cli.AddEfCoreApiTokenStore(o => o.UseNpgsql(connectionString));
+    qd.WithoutQdRoutes();
+    qd.AddPermissions(p => p.Group("Rates").Add("rates:read", "Official exchange rates"));
+    qd.AddUsers(o => o.UseGuardOnly());
+    qd.AddEfCoreApiTokenStore(o => o.UseNpgsql(connectionString));
     // users and groups: the stores the main service uses (o.SetUserStore<...>(), o.SetGroupStore<...>())
-    cli.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
-    cli.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
+    qd.AddPublicApi(o => o.UseQuotaResolver<PlanQuotaResolver>());
+    qd.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
 });
 ```
 
@@ -290,12 +290,12 @@ the usage side: `IPublicApiUsage` and `usage` on the users plugin's token views,
 resolver. No guard, no OpenAPI document, no Swagger UI and no portal section (do not call `UseQodalisPublicApi()`):
 
 ```csharp
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddUsers();
-    cli.AddEfCoreApiTokenStore(o => o.UseNpgsql(connectionString));
-    cli.AddPublicApiUsage(o => o.UseQuotaResolver<PlanQuotaResolver>());
-    cli.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
+    qd.AddUsers();
+    qd.AddEfCoreApiTokenStore(o => o.UseNpgsql(connectionString));
+    qd.AddPublicApiUsage(o => o.UseQuotaResolver<PlanQuotaResolver>());
+    qd.AddEfCorePublicApiUsageStore(o => o.UseNpgsql(connectionString));
 });
 ```
 
@@ -314,7 +314,7 @@ The package declares an entry point (`PublicApiPluginEntry`, plugin id `public-a
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<PublicApiPluginEntry>(new { requestsPerDay = 1000 });
+qd.AddPlugin<PublicApiPluginEntry>(new { requestsPerDay = 1000 });
 ```
 
 Its settings (config provider `public-api` unless noted; code options are their defaults, saved settings override them):

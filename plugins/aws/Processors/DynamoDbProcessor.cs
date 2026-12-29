@@ -1,12 +1,12 @@
 using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "dynamodb tables" command to list all DynamoDB tables.
@@ -100,7 +100,7 @@ internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliOutputComman
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var tableName = CliValueHelpers.GetPositionalText(command);
+        var tableName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
             return AwsOutput.Error(output, "Table name is required. Usage: dynamodb describe <table-name>");
@@ -119,17 +119,17 @@ internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliOutputComman
                 ? string.Join(", ", table.KeySchema.Select(k => $"{k.AttributeName} ({k.KeyType?.Value})"))
                 : "(unknown)";
 
-            output.Heading(table.TableName ?? tableName, icon: CliIcons.Db);
+            output.Heading(table.TableName ?? tableName, icon: QdIcons.Db);
             output.KeyValue(
             [
                 new KeyValuePair<string, object?>("TableName", table.TableName ?? "(unknown)"),
-                new KeyValuePair<string, object?>("TableStatus", CliTyped.Status(table.TableStatus?.Value, AwsOutput.DynamoDbTableTones)),
-                new KeyValuePair<string, object?>("ItemCount", CliTyped.Number(table.ItemCount)),
-                new KeyValuePair<string, object?>("TableSizeBytes", CliTyped.Bytes(table.TableSizeBytes)),
+                new KeyValuePair<string, object?>("TableStatus", QdTyped.Status(table.TableStatus?.Value, AwsOutput.DynamoDbTableTones)),
+                new KeyValuePair<string, object?>("ItemCount", QdTyped.Number(table.ItemCount)),
+                new KeyValuePair<string, object?>("TableSizeBytes", QdTyped.Bytes(table.TableSizeBytes)),
                 new KeyValuePair<string, object?>("KeySchema", keySchema),
-                new KeyValuePair<string, object?>("CreationDateTime", CliTyped.DateTime(AwsOutput.Date(table.CreationDateTime))),
+                new KeyValuePair<string, object?>("CreationDateTime", QdTyped.DateTime(AwsOutput.Date(table.CreationDateTime))),
             ]);
-            output.Actions([new CliAction { Label = "Scan", Command = $"aws dynamodb scan {tableName}" }]);
+            output.Actions([new QdAction { Label = "Scan", Command = $"aws dynamodb scan {tableName}" }]);
             return 0;
         }
         catch (Exception ex)
@@ -176,7 +176,7 @@ internal class DynamoDbScanProcessor : CliCommandProcessor, ICliOutputCommandPro
     /// <summary>Output v2: a progress, then a json block of the items (unchanged).</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var tableName = CliValueHelpers.GetPositionalText(command);
+        var tableName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
             return AwsOutput.Error(output, "Table name is required. Usage: dynamodb scan <table-name>");
@@ -259,7 +259,7 @@ internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliOutputCommandPr
     /// <summary>Output v2: a progress, then a json block of the items (unchanged).</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var tableName = CliValueHelpers.GetPositionalText(command);
+        var tableName = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
             return AwsOutput.Error(output, "Table name is required. Usage: dynamodb query <table-name> --key <expression>");

@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Definitions;
+using Qodalis.Server.Security;
+using Qodalis.Server.Definitions;
 
-namespace Qodalis.Cli.Plugin.Jobs.Definitions;
+namespace Qodalis.Server.Plugin.Jobs.Definitions;
 
 /// <summary>The permissions of the definitions API (the job routes of core use <c>jobs:read</c> and <c>jobs:manage</c>).</summary>
 public static class JobsPermissions
 {
-    public const string Read = CliRoutePolicy.JobsRead, Manage = CliRoutePolicy.JobsManage, Edit = "jobs:edit";
+    public const string Read = QdRoutePolicy.JobsRead, Manage = QdRoutePolicy.JobsManage, Edit = "jobs:edit";
 }
 
 /// <summary>

@@ -1,11 +1,11 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
-using Qodalis.Cli.Abstractions.Reports;
+using Qodalis.Server.Abstractions.Reports;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
-/// <summary>What other code uses of the reports plugin (DI: <c>ICliReports</c>): add reports, data sources, providers and exporters, run a report.</summary>
-public interface ICliReports
+/// <summary>What other code uses of the reports plugin (DI: <c>IQdReports</c>): add reports, data sources, providers and exporters, run a report.</summary>
+public interface IQdReports
 {
     /// <summary>Adds (or replaces) a code report.</summary>
     void Add(ReportDefinition definition);
@@ -63,7 +63,7 @@ public sealed class ReportsOptions
     internal List<IReportDataProvider> Providers { get; } = [];
     internal List<IReportExporter> Exporters { get; } = [];
     internal Type? DeliveryType { get; set; }
-    internal ICliReportDelivery? DeliveryInstance { get; set; }
+    internal IQdReportDelivery? DeliveryInstance { get; set; }
     /// <summary>The server's data directory (files default under it).</summary>
     internal string? DataDir { get; set; }
 
@@ -104,8 +104,8 @@ public sealed class ReportsOptions
         return this;
     }
 
-    /// <summary>The same from the host's own configuration (<c>Qcli:Reports:Definitions</c> by default).</summary>
-    public ReportsOptions AddDefinitionsFromConfiguration(string sectionPath = "Qcli:Reports:Definitions", string? id = null, ReportDefinitionMode mode = ReportDefinitionMode.Code, bool failOnError = true)
+    /// <summary>The same from the host's own configuration (<c>Qd:Reports:Definitions</c> by default).</summary>
+    public ReportsOptions AddDefinitionsFromConfiguration(string sectionPath = "Qd:Reports:Definitions", string? id = null, ReportDefinitionMode mode = ReportDefinitionMode.Code, bool failOnError = true)
     {
         DefinitionSources.Add(new(_ => new ConfigurationDefinitionSource(CheckId(id, "configuration"), sp => sp.GetService(typeof(IConfiguration)) is IConfiguration c ? c.GetSection(sectionPath) : throw new InvalidOperationException("there is no IConfiguration in the host"), mode), failOnError));
         return this;
@@ -176,13 +176,13 @@ public sealed class ReportsOptions
     }
 
     /// <summary>The host's own delivery of scheduled runs (<c>delivery: { kind: "hook" }</c>), constructed through DI.</summary>
-    public ReportsOptions UseDelivery<T>() where T : class, ICliReportDelivery
+    public ReportsOptions UseDelivery<T>() where T : class, IQdReportDelivery
     {
         DeliveryType = typeof(T);
         return this;
     }
 
-    public ReportsOptions UseDelivery(ICliReportDelivery delivery)
+    public ReportsOptions UseDelivery(IQdReportDelivery delivery)
     {
         DeliveryInstance = delivery;
         return this;

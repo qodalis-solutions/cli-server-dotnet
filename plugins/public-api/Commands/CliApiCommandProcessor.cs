@@ -3,12 +3,12 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// <c>api</c> (= <c>api usage</c>), <c>api usage [--user &lt;name|id&gt;] [--days N] [--json]</c>: the public API usage
@@ -92,7 +92,7 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputComm
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("User", name),
-            new("Requests today", CliTyped.Number(usage.Today)),
+            new("Requests today", QdTyped.Number(usage.Today)),
             new("Quota", FormatQuota(usage.Quota)),
         });
         if (usage.Tokens.Count == 0)
@@ -160,7 +160,7 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputComm
             if (command.Args.TryGetValue("days", out var rawDays) && rawDays != null
                 && !(int.TryParse(rawDays.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out days) && days >= 1 && days <= UsageDays))
                 return ($"Error: --days must be a whole number from 1 to {UsageDays}", null);
-            var caller = services.GetService<IHttpContextAccessor>().GetCliPrincipal();
+            var caller = services.GetService<IHttpContextAccessor>().GetQdPrincipal();
             string userId, userName;
             if (!command.Args.TryGetValue("user", out var rawUser) || rawUser == null)
             {

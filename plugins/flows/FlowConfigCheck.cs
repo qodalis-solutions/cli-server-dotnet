@@ -1,9 +1,9 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The JSON Schema subset of contract section 7, as the validator and the engine check a node's config.</summary>
 public static class FlowConfigCheck

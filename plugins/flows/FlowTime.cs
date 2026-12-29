@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The one place flows write times as text: ISO 8601 UTC with milliseconds (<c>2026-12-24T10:00:00.000Z</c>), which sorts as text.</summary>
 public static class FlowTime

@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The rules of contract section 22.2 on the settings of a step: an expression that reads <c>secrets</c> is a bare reference (<c>secret_expression</c> otherwise), and only a step type

@@ -1,22 +1,22 @@
-# Qodalis.Cli.Plugin.FileSystem.Sqlite
+# Qodalis.Server.Plugin.FileSystem.Sqlite
 
-SQLite persistence provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet) file storage. Stores the virtual filesystem in a lightweight SQLite database file.
+SQLite persistence provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet) file storage. Stores the virtual filesystem in a lightweight SQLite database file.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.FileSystem.Sqlite
+dotnet add package Qodalis.Server.Plugin.FileSystem.Sqlite
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Plugin.FileSystem.Sqlite;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Plugin.FileSystem.Sqlite;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddFileSystem(o => o.UseSqlite("./data/files.db"));
+    qd.AddFileSystem(o => o.UseSqlite("./data/files.db"));
 });
 ```
 
@@ -24,17 +24,17 @@ Pass `":memory:"` for an in-memory SQLite database (no persistence across restar
 
 ## Table names (1.0.0-beta.30)
 
-The table is `QcliFiles` with PascalCase columns (`CreatedAt`, `ModifiedAt`, `ParentPath`; cli-server-dotnet#99, the
+The table is `QdFiles` with PascalCase columns (`CreatedAt`, `ModifiedAt`, `ParentPath`; server-dotnet#99, the
 same on the three servers). Its schema is versioned with the [databases plugin](../databases)'s runner (source
-`qcli-filesystem`, history in `QcliMigrations` next to it): the first start after an upgrade renames the `files` table
+`qd-filesystem`, history in `QdMigrations` next to it): the first start after an upgrade renames the `files` table
 of 1.0.0-beta.29 and older and its columns, keeping the files. `o.UseSqlite(path, s => s.LegacyTableNames = true)`
 keeps the old names; `TablePrefix` and `Tables["Files"]` set others. To show the schema in the Console:
 `d.AddDatabase("files", db => db.UseConnection(_ => provider.CreateMigrationConnection())).AddSource("files", provider.MigrationSource)`.
 
 ## Dependencies
 
-- `Qodalis.Cli.Plugin.FileSystem`
-- `Qodalis.Cli.Plugin.Databases`
+- `Qodalis.Server.Plugin.FileSystem`
+- `Qodalis.Server.Plugin.Databases`
 - `Microsoft.Data.Sqlite` 10.0
 
 ## Terminal commands
@@ -48,7 +48,7 @@ The package declares an entry point (`SqlitePluginEntry`, plugin id `filesystem-
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<SqlitePluginEntry>(new { readOnly = false });
+qd.AddPlugin<SqlitePluginEntry>(new { readOnly = false });
 ```
 
 Its settings (config provider `filesystem-sqlite` unless noted; code options are their defaults, saved settings override them):

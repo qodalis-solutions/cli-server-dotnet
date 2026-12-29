@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Demo.Processors;
+namespace Qodalis.Server.Demo.Processors;
 
 public class CliEchoCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -20,13 +20,13 @@ public class CliEchoCommandProcessor : CliCommandProcessor, ICliOutputCommandPro
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
     {
         // `echo "a" "b"` prints a b, as the browser's echo does
-        return Task.FromResult(CliValueHelpers.GetPositionalText(command));
+        return Task.FromResult(QdValueHelpers.GetPositionalText(command));
     }
 
     /// <summary>Output v2: one text, the positional text (empty when none).</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        output.Text(CliValueHelpers.GetPositionalText(command));
+        output.Text(QdValueHelpers.GetPositionalText(command));
         return Task.FromResult(0);
     }
 }

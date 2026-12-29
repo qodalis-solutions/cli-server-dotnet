@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>The content store in memory: the default (tests, the demo); nothing survives a restart.</summary>
 public sealed class InMemoryContentStore : IContentStore

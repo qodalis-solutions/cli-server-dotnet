@@ -1,25 +1,25 @@
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Permission string helpers. Permissions are <c>resource:action</c>; a <c>*</c> segment
 /// matches that level and everything below (<c>*</c>, <c>users:*</c>). Case-insensitive.
-/// Same semantics as <c>cliPermissionMatches</c> in <c>@qodalis/cli-core</c>.
+/// Same semantics as <c>qdPermissionMatches</c> in <c>@qodalis/cli-core</c>.
 /// </summary>
 public static class PermissionMatcher
 {
     public static bool Matches(string granted, string required) =>
-        Qodalis.Cli.Security.CliPermissionMatcher.Matches(granted, required);
+        Qodalis.Server.Security.QdPermissionMatcher.Matches(granted, required);
 
     public static bool HasPermission(IEnumerable<string>? granted, string required) =>
-        Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(granted, required);
+        Qodalis.Server.Security.QdPermissionMatcher.HasPermission(granted, required);
 
     /// <summary>Entries of <paramref name="target"/> not covered by <paramref name="granted"/>.</summary>
     public static List<string> Missing(IEnumerable<string>? granted, IEnumerable<string> target) =>
-        Qodalis.Cli.Security.CliPermissionMatcher.Missing(granted, target);
+        Qodalis.Server.Security.QdPermissionMatcher.Missing(granted, target);
 
     /// <summary>True when every permission of <paramref name="target"/> is matched by <paramref name="granted"/>.</summary>
     public static bool Covers(IEnumerable<string>? granted, IEnumerable<string> target) =>
-        Qodalis.Cli.Security.CliPermissionMatcher.Covers(granted, target);
+        Qodalis.Server.Security.QdPermissionMatcher.Covers(granted, target);
 
     /// <summary>Union of permission lists, de-duplicated case-insensitively, first-seen order.</summary>
     public static List<string> Merge(IEnumerable<IEnumerable<string>?> lists)

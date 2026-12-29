@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem;
+namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
 /// Represents detailed metadata for a file or directory.

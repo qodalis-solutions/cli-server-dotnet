@@ -4,12 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 // Shared pieces of the admin sub-commands' output (output v2), as the Node server's admin-output.ts
 public sealed partial class CliAdminCommandProcessor
@@ -42,7 +42,7 @@ public sealed partial class CliAdminCommandProcessor
 
     /// <summary>Whether the caller has <paramref name="permission"/> (anyone on a server without sign-in).</summary>
     private static bool CallerCan(IServiceProvider services, string permission) =>
-        services.GetService<IHttpContextAccessor>().GetCliPrincipal() is not { } principal || principal.Can(permission);
+        services.GetService<IHttpContextAccessor>().GetQdPrincipal() is not { } principal || principal.Can(permission);
 
     /// <summary>
     /// Asks <paramref name="message"/> (flag <c>yes</c>); <c>-y</c> and each of <paramref name="alsoYes"/> given on the
@@ -130,11 +130,11 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>The callout of a change that runs after a restart.</summary>
     private const string RestartTitle = "Restart required";
     private const string RestartText = "Restart the server to apply it: admin restart (or the Console).";
-    private static CliAction RestartAction => new() { Label = "Restart", Command = "admin restart" };
+    private static QdAction RestartAction => new() { Label = "Restart", Command = "admin restart" };
 
     /// <summary>Whether the server can restart itself (the <c>admin restart</c> command exists).</summary>
     private static bool CanRestart(IServiceProvider services) =>
-        services.GetService<Qodalis.Cli.Abstractions.Restart.ICliServerRestart>() != null;
+        services.GetService<Qodalis.Server.Abstractions.Restart.IQdServerRestart>() != null;
 
     /// <summary><c>source</c> as people read it: <c>marketplace</c> is the plugin store.</summary>
     private static string SourceText(string? source) =>
@@ -143,15 +143,15 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of the status of a plugin in the plugin store (search, info).</summary>
     private static readonly Dictionary<string, string> StoreStatusTones = new()
     {
-        ["installed"] = CliTones.Success,
-        ["update available"] = CliTones.Warning,
-        ["installable"] = CliTones.Info,
-        ["blocked"] = CliTones.Error,
-        ["in code"] = CliTones.Muted,
+        ["installed"] = QdTones.Success,
+        ["update available"] = QdTones.Warning,
+        ["installable"] = QdTones.Info,
+        ["blocked"] = QdTones.Error,
+        ["in code"] = QdTones.Muted,
     };
 
     /// <summary>Writes the actions when there are some.</summary>
-    private static void WriteActions(ICliOutput output, List<CliAction> actions)
+    private static void WriteActions(ICliOutput output, List<QdAction> actions)
     {
         if (actions.Count > 0) output.Actions(actions);
     }

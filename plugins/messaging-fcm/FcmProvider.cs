@@ -3,23 +3,23 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Messaging.Fcm.FcmPluginEntry), Id = "messaging-fcm", Order = 56)]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Messaging.Fcm.FcmPluginEntry), Id = "messaging-fcm", Order = 56)]
 
-namespace Qodalis.Cli.Plugin.Messaging.Fcm;
+namespace Qodalis.Server.Plugin.Messaging.Fcm;
 
 /// <summary>Registers the <c>fcm</c> provider type on the messaging plugin.</summary>
-public sealed class FcmPluginEntry : ICliPluginEntry
+public sealed class FcmPluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context) => context.Builder.AddMessagingFcm();
+    public void Register(QdPluginContext context) => context.Builder.AddMessagingFcm();
 }
 
-public static class CliBuilderFcmExtensions
+public static class QdBuilderFcmExtensions
 {
     /// <summary>Adds the <c>fcm</c> provider type (push) to the messaging plugin.</summary>
-    public static CliBuilder AddMessagingFcm(this CliBuilder builder)
+    public static QdBuilder AddMessagingFcm(this QdBuilder builder)
     {
         builder.AddInstalledPlugin(typeof(FcmProvider).Assembly);
         return builder.AddMessagingProviderType<FcmProviderType>();
@@ -29,7 +29,7 @@ public static class CliBuilderFcmExtensions
 public sealed record ServiceAccount(string ProjectId, string ClientEmail, string PrivateKey, string? TokenUri);
 
 /// <summary>Sends push notifications through Firebase Cloud Messaging (HTTP v1) with a service account's OAuth token, cached until it expires.</summary>
-public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps deps, string fcmBase = "https://fcm.googleapis.com") : ICliMessageProvider
+public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps deps, string fcmBase = "https://fcm.googleapis.com") : IQdMessageProvider
 {
     private const string Scope = "https://www.googleapis.com/auth/firebase.messaging";
 
@@ -212,7 +212,7 @@ public sealed class FcmProviderType : MessageProviderType
         new() { Key = "serviceAccount", Label = "Service account", Type = "text", Required = true, Secret = true, Description = "The JSON of the service account key, or the path of its file" },
     ];
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    public override IQdMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         // Settings reach here from the API: the key is JSON text, never a path (a path would read a file of the server on a caller's word). Code reads a file with FcmProvider.ReadServiceAccount.
         var text = (settings["serviceAccount"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Trim();

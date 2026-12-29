@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.Users;
+namespace Qodalis.Server.Plugin.Users;
 
 /// <summary>The accounts and groups of the users plugin as the flows plugin's tasks for people see them (<see cref="IFlowTaskDirectory"/>); the plugin does not reference this one.</summary>
 internal sealed class UsersFlowTaskDirectory(IUserStore users) : IFlowTaskDirectory

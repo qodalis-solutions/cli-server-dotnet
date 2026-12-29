@@ -1,11 +1,11 @@
-using Qodalis.Cli.Abstractions;
+using Qodalis.Server.Abstractions;
 
-namespace Qodalis.Cli.Plugin.Weather;
+namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
 /// CLI module that registers weather-related command processors.
 /// </summary>
-public class WeatherModule : Cli.CliModule
+public class WeatherModule : Server.CliModule
 {
     /// <inheritdoc />
     public override string Name => "weather";

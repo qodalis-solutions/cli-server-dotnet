@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.FileSystem.Json;
+namespace Qodalis.Server.Plugin.FileSystem.Json;
 
 /// <summary>
 /// File storage provider that persists the virtual filesystem as a JSON file on disk.

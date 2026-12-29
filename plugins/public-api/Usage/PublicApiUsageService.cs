@@ -1,11 +1,11 @@
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>An account's public API usage, for the host's own pages.</summary>
 public sealed class PublicApiAccountUsage
@@ -90,7 +90,7 @@ internal sealed class PublicApiUsageService : IPublicApiUsage, IApiTokenUsagePro
         if (user == null || user.Id != userId) throw UsersApiException.NotFound("user not found");
 
         var permissions = await services.GetRequiredService<AuthService>().GetEffectivePermissionsAsync(user);
-        var caller = new QcliCaller(user.Id, user.Name, null, null, permissions);
+        var caller = new QdCaller(user.Id, user.Name, null, null, permissions);
         var quota = await _options.ResolveQuotaAsync(caller, services, ct);
 
         var tokens = await services.GetRequiredService<IApiTokenStore>().GetTokensAsync(userId);

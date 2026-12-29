@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Records
@@ -688,18 +688,18 @@ public static class FlowSignals
     /// <summary>True when <paramref name="token"/> is parked for a signal at the node and visit and has no result yet.</summary>
     public static bool Delivers(JsonObject token, string nodeId, int visit) =>
         FlowModel.Text(token, "nodeId") == nodeId
-        && Qodalis.Cli.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
-        && Qodalis.Cli.Expressions.FlowExpression.IsBool(token["signal"], out var signal) && signal
+        && Qodalis.Server.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
+        && Qodalis.Server.Expressions.FlowExpression.IsBool(token["signal"], out var signal) && signal
         && token["result"] == null;
 
     /// <summary>True when <paramref name="token"/> is on the node and visit and has no result yet (parked or not).</summary>
     public static bool IsAt(JsonObject token, string nodeId, int visit) =>
         FlowModel.Text(token, "nodeId") == nodeId
-        && Qodalis.Cli.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
+        && Qodalis.Server.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
         && token["result"] == null;
 
     /// <summary>True when the token has <c>wait</c> (a timer or a subflow-less wait, not a signal): nothing to keep for it.</summary>
-    public static bool IsWaiting(JsonObject token) => Qodalis.Cli.Expressions.FlowExpression.IsBool(token["wait"], out var w) && w;
+    public static bool IsWaiting(JsonObject token) => Qodalis.Server.Expressions.FlowExpression.IsBool(token["wait"], out var w) && w;
 
     /// <summary>
     /// The park of a run: when <paramref name="state"/>'s token is parked for a signal (and has no result) and <paramref name="kept"/> (<c>[{ nodeId, visit, result }]</c>) holds a signal for its node
@@ -709,10 +709,10 @@ public static class FlowSignals
     {
         if (state["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject tok) return false;
         var nodeId = FlowModel.Text(tok, "nodeId") ?? "";
-        if (!Qodalis.Cli.Expressions.FlowExpression.IsNumber(tok["visit"], out var at) || !Delivers(tok, nodeId, (int)at)) return false;
+        if (!Qodalis.Server.Expressions.FlowExpression.IsNumber(tok["visit"], out var at) || !Delivers(tok, nodeId, (int)at)) return false;
         for (var i = 0; i < kept.Count; i++)
         {
-            if (kept[i] is not JsonObject k || FlowModel.Text(k, "nodeId") != nodeId || !Qodalis.Cli.Expressions.FlowExpression.IsNumber(k["visit"], out var kv) || (int)kv != (int)at) continue;
+            if (kept[i] is not JsonObject k || FlowModel.Text(k, "nodeId") != nodeId || !Qodalis.Server.Expressions.FlowExpression.IsNumber(k["visit"], out var kv) || (int)kv != (int)at) continue;
             tok["result"] = (k["result"] as JsonObject ?? new JsonObject()).DeepClone();
             kept.RemoveAt(i);
             return true;

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>Reads request bodies with the strict type checks of the API (a wrong type is a 400 naming the field).</summary>
 internal static class MessagingInputs

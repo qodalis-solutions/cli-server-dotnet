@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
 /// EF Core entity representing the persisted state of a registered job.

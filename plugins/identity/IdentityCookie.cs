@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>What the attempt cookie holds. <see cref="Exp"/> is epoch milliseconds.</summary>
 public sealed record IdentityAttempt(string State, string Verifier, string Provider, string ReturnTo, string Mode, string? UserId, long Exp);
@@ -12,20 +12,20 @@ public sealed record IdentityAttempt(string State, string Verifier, string Provi
 /// <summary>
 /// The cookie that carries one sign-in attempt from <c>/start</c> to <c>/callback</c>: <c>v1.</c> + base64url (no padding) of
 /// <c>iv (12 bytes) ‖ ciphertext ‖ GCM tag (16 bytes)</c>, AES-256-GCM of the UTF-8 JSON, the cookie's name as additional
-/// authenticated data, the key HKDF-SHA256 of the secret (empty salt, info <c>qcli-identity-cookie-v1</c>). Byte-compatible with
+/// authenticated data, the key HKDF-SHA256 of the secret (empty salt, info <c>qd-identity-cookie-v1</c>). Byte-compatible with
 /// the Node and Python servers.
 /// </summary>
 public static class IdentityCookie
 {
-    public const string Name = "qcli_identity";
-    public const string Path = "/api/v1/qcli/identity";
+    public const string Name = "qd_identity";
+    public const string Path = "/api/v1/qd/identity";
     public const int MaxAgeSeconds = 600;
-    public const string KeyInfo = "qcli-identity-cookie-v1";
+    public const string KeyInfo = "qd-identity-cookie-v1";
     public const string Version = "v1.";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>The AES-256 key: HKDF-SHA256 of the secret's UTF-8 bytes, empty salt, info <c>qcli-identity-cookie-v1</c>.</summary>
+    /// <summary>The AES-256 key: HKDF-SHA256 of the secret's UTF-8 bytes, empty salt, info <c>qd-identity-cookie-v1</c>.</summary>
     public static byte[] DeriveKey(byte[] secret) =>
         HKDF.DeriveKey(HashAlgorithmName.SHA256, secret, 32, salt: [], info: Encoding.ASCII.GetBytes(KeyInfo));
 
@@ -120,10 +120,10 @@ public static class IdentityCookie
         root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String && p.GetString() is { Length: > 0 } s ? s : null;
 
     /// <summary>Additional data of a link intent (<c>POST /link-intents</c>).</summary>
-    public const string IntentAad = "qcli_identity_intent";
+    public const string IntentAad = "qd_identity_intent";
 
     /// <summary>Additional data of a link confirmation code (the callback's redirect in link mode).</summary>
-    public const string LinkCodeAad = "qcli_identity_link";
+    public const string LinkCodeAad = "qd_identity_link";
 
     /// <summary>Seals a JSON object (the keys of <paramref name="values"/> in order, null values left out) for <paramref name="aad"/>.</summary>
     public static string SealObject(byte[] key, string aad, params (string Key, object? Value)[] values)

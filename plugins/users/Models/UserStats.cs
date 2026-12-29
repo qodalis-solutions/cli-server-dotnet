@@ -1,11 +1,11 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>What a store counts about its users (<see cref="Stores.IUserStore.CountUsersAsync"/>).</summary>
 public sealed record UserCounts(int Users, int Disabled, int ActiveLast7Days, int NeverSignedIn, int NewLast30Days, int MustChangePassword);
 
-/// <summary>The answer of <c>GET /api/v1/qcli/users/stats</c>.</summary>
+/// <summary>The answer of <c>GET /api/v1/qd/users/stats</c>.</summary>
 public sealed class UserStats
 {
     [JsonPropertyName("users")] public int Users { get; set; }

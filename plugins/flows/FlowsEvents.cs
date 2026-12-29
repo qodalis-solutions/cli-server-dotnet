@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Events;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Events;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>The events the flows plugin publishes (its event catalog entries; source <c>flows</c>).</summary>
 public static class FlowsEvents
@@ -11,13 +11,13 @@ public static class FlowsEvents
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 
-    public static void Declare(CliEventCatalogBuilder e)
+    public static void Declare(QdEventCatalogBuilder e)
     {
         const string group = "Flows";
-        var read = CliEventAudienceSpec.WithPermission(FlowsPermissions.Read);
-        var tasks = CliEventAudienceSpec.WithPermission(FlowsPermissions.Tasks);
-        var admin = CliEventAudienceSpec.WithPermission(FlowsPermissions.Admin);
-        var schema = CliEventPolicy.Fields("flowId", "name", "version", "runId", "status", "error", "taskId", "flowName", "nodeId", "title", "claimedBy", "outcome", "completedBy", "type", "revision", "source", "detail", "message", "startup", "reason", "actors");
+        var read = QdEventAudienceSpec.WithPermission(FlowsPermissions.Read);
+        var tasks = QdEventAudienceSpec.WithPermission(FlowsPermissions.Tasks);
+        var admin = QdEventAudienceSpec.WithPermission(FlowsPermissions.Admin);
+        var schema = QdEventPolicy.Fields("flowId", "name", "version", "runId", "status", "error", "taskId", "flowName", "nodeId", "title", "claimedBy", "outcome", "completedBy", "type", "revision", "source", "detail", "message", "startup", "reason", "actors");
         const string flow = """{"flowId":"f1","name":"big-orders"}""";
         e.Add("flow:created", "A flow was created or duplicated", group, audience: read, schema: schema, sample: Sample(flow))
             .Add("flow:updated", "A flow draft was saved or restored", group, audience: read, schema: schema, sample: Sample(flow))
@@ -44,8 +44,8 @@ public static class FlowsEvents
             .Add("flow:action-updated", "A custom action was changed", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
             .Add("flow:action-deleted", "A custom action was deleted", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
             // Every copy reads the custom actions again at once (contract 35.7); the 30 second check stays as the safety net. Never shown to a socket, never kept, not a flow trigger
-            .Add("flows:actions-changed", "A custom action was created, changed or deleted: every copy reads the actions again (the 30 second check stays as the safety net)", group, audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
-                schema: CliEventPolicy.Fields("name"), sample: Sample("""{"name":"create_ticket"}"""))
+            .Add("flows:actions-changed", "A custom action was created, changed or deleted: every copy reads the actions again (the 30 second check stays as the safety net)", group, audience: QdEventAudienceSpec.Internal, triggers: false, history: false,
+                schema: QdEventPolicy.Fields("name"), sample: Sample("""{"name":"create_ticket"}"""))
             .Add("flow:source-error", "A flow definition source failed to load", group, audience: admin, schema: schema,
                 sample: Sample("""{"source":"files","detail":"flows/a.flow.yaml","message":"line 3, column 1: bad key"}"""));
     }

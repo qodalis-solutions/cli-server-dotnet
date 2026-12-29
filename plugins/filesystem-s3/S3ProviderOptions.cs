@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.FileSystem.S3;
+namespace Qodalis.Server.Plugin.FileSystem.S3;
 
 /// <summary>
 /// Configuration options for the Amazon S3 file storage provider.

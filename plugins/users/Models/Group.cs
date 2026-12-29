@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// Represents a user group (role). Members receive the group's <see cref="Permissions"/>.

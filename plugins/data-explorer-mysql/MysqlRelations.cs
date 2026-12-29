@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mysql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mysql;
 
 /// <summary>One privilege statement, read from a line of <c>SHOW GRANTS</c>.</summary>
 /// <param name="Privileges">Lower-case privileges; <c>all privileges</c> stays as it is; column lists are cut off.</param>

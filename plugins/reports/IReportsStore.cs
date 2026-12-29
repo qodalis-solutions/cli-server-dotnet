@@ -1,6 +1,6 @@
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
-/// <summary>The reports plugin's storage: in memory (default) or a database's tables (<c>QcliReport*</c>, contract section 9).</summary>
+/// <summary>The reports plugin's storage: in memory (default) or a database's tables (<c>QdReport*</c>, contract section 9).</summary>
 public interface IReportsStore
 {
     /// <summary>Completes once the store is usable (the tables exist).</summary>

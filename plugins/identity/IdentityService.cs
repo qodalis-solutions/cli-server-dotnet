@@ -2,15 +2,15 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Plugin.Users;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Plugin.Users;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>An error with an HTTP status and a code: <c>{ "error": message, "code": code }</c>.</summary>
 public sealed class IdentityApiException(int status, string code, string message) : Exception(message)
@@ -53,12 +53,12 @@ public sealed class IdentityService
     private readonly IUserStore _userStore;
     private readonly UsersModuleOptions _usersOptions;
     private readonly IpRateLimiter _ip;
-    private readonly ICliIdentityStore _store;
+    private readonly IQdIdentityStore _store;
     private readonly IdentityOptions _options;
     private readonly Func<IdentitySettings> _settings;
     private readonly ILogger<IdentityService> _logger;
     private readonly TimeProvider _time;
-    private readonly List<ICliIdentityProvider> _providers = [];
+    private readonly List<IQdIdentityProvider> _providers = [];
     private readonly byte[] _key;
     private readonly IdentityRateLimiter _flowLimiter = new(FlowRateLimit);
     private readonly IdentityRateLimiter _intentLimiter = new(IntentRateLimit);
@@ -66,12 +66,12 @@ public sealed class IdentityService
     private readonly List<string> _allowedOrigins;
     private readonly string? _publicUrl;
     // The health list (contract 37): one entry per sign-in provider, identity:<provider id>, unknown until its first profile read
-    private readonly Qodalis.Cli.Abstractions.Health.ICliServiceHealth? _health;
-    private readonly ConcurrentDictionary<string, Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle> _healthHandles = new();
+    private readonly Qodalis.Server.Abstractions.Health.IQdServiceHealth? _health;
+    private readonly ConcurrentDictionary<string, Qodalis.Server.Abstractions.Health.QdPluginHealthHandle> _healthHandles = new();
 
     public IdentityService(AuthService auth, UsersService users, IUserStore userStore, UsersModuleOptions usersOptions, IpRateLimiter ip,
-        ICliIdentityStore store, IdentityOptions options, IdentitySettingsSource settings, IEnumerable<ICliIdentityProvider> providers,
-        ILogger<IdentityService> logger, TimeProvider? time = null, Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null)
+        IQdIdentityStore store, IdentityOptions options, IdentitySettingsSource settings, IEnumerable<IQdIdentityProvider> providers,
+        ILogger<IdentityService> logger, TimeProvider? time = null, Qodalis.Server.Abstractions.Health.IQdServiceHealth? health = null)
     {
         _health = health;
         _auth = auth;
@@ -102,20 +102,20 @@ public sealed class IdentityService
     // ------------------------------------------------------------ providers
 
     /// <summary>Checks a provider's id and title (called at registration and by the service).</summary>
-    public static void ValidateProvider(ICliIdentityProvider provider)
+    public static void ValidateProvider(IQdIdentityProvider provider)
     {
         if (provider == null || !IdentityProviders.IsValidId(provider.Id))
             throw new InvalidOperationException($"[identity] invalid provider id: {provider?.Id} (use ^[a-z][a-z0-9-]{{1,31}}$)");
         if (string.IsNullOrWhiteSpace(provider.Title)) throw new InvalidOperationException($"[identity] provider {provider.Id} needs a title");
     }
 
-    private void AddProvider(ICliIdentityProvider provider)
+    private void AddProvider(IQdIdentityProvider provider)
     {
         ValidateProvider(provider);
         if (_providers.Any(p => p.Id == provider.Id)) throw new InvalidOperationException($"[identity] provider already registered: {provider.Id}");
         _providers.Add(provider);
         if (_health != null)
-            _healthHandles[provider.Id] = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(_health, $"identity:{provider.Id}", $"Sign-in: {provider.Title}", $"{provider.Title} sign-in");
+            _healthHandles[provider.Id] = Qodalis.Server.Abstractions.Health.QdPluginHealth.Register(_health, $"identity:{provider.Id}", $"Sign-in: {provider.Title}", $"{provider.Title} sign-in");
     }
 
     /// <summary>Takes the providers out of the health list (the plugin stops).</summary>
@@ -126,15 +126,15 @@ public sealed class IdentityService
     }
 
     /// <summary>Every registered provider, in registration order.</summary>
-    public IReadOnlyList<ICliIdentityProvider> Registered() => [.. _providers];
+    public IReadOnlyList<IQdIdentityProvider> Registered() => [.. _providers];
 
     /// <summary>Configured and enabled.</summary>
-    public static bool IsUsable(ICliIdentityProvider provider) => provider.Configured() && provider.Enabled();
+    public static bool IsUsable(IQdIdentityProvider provider) => provider.Configured() && provider.Enabled();
 
     /// <summary>The usable provider with this id.</summary>
-    public ICliIdentityProvider? Usable(string? id) => id == null ? null : _providers.FirstOrDefault(p => p.Id == id && IsUsable(p));
+    public IQdIdentityProvider? Usable(string? id) => id == null ? null : _providers.FirstOrDefault(p => p.Id == id && IsUsable(p));
 
-    private static IdentityProviderView View(ICliIdentityProvider p) =>
+    private static IdentityProviderView View(IQdIdentityProvider p) =>
         new(p.Id, p.Title, p.Icon != null && IdentityProviders.KnownIcons.Contains(p.Icon) ? p.Icon : "key");
 
     /// <summary><c>GET /providers</c>.</summary>
@@ -333,13 +333,13 @@ public sealed class IdentityService
         }
         catch (Exception ex)
         {
-            _logger.LogError("[identity] {Provider}: the callback failed: {Message}: {Failure}", providerId, ex.Message, CliLogSafe.Failure(ex));
+            _logger.LogError("[identity] {Provider}: the callback failed: {Message}: {Failure}", providerId, ex.Message, QdLogSafe.Failure(ex));
             try { return await Failed(IdentityErrorCodes.ProviderError); }
             catch (Exception) { return new IdentityCallbackResult(IdentityReturnTo.WithQuery(returnTo, ("identityError", IdentityErrorCodes.ProviderError)), clearCookie); }
         }
     }
 
-    private async Task<IdentityCallbackResult> FinishLinkAsync(HttpContext http, ICliIdentityProvider provider, IdentityProfile profile, IdentityAttempt attempt,
+    private async Task<IdentityCallbackResult> FinishLinkAsync(HttpContext http, IQdIdentityProvider provider, IdentityProfile profile, IdentityAttempt attempt,
         string returnTo, string clearCookie, Func<string, User?, IdentityProfile?, Task<IdentityCallbackResult>> failed)
     {
         var user = attempt.UserId != null ? await GetUserAsync(attempt.UserId) : null;
@@ -403,7 +403,7 @@ public sealed class IdentityService
         return new IdentityLinkView(view.Id, view.Title, view.Icon, providerId, stored.Login, stored.Email, stored.CreatedAt, stored.LastUsedAt);
     }
 
-    private async Task<IdentityCallbackResult> FinishSignInAsync(HttpContext http, ICliIdentityProvider provider, IdentityProfile profile,
+    private async Task<IdentityCallbackResult> FinishSignInAsync(HttpContext http, IQdIdentityProvider provider, IdentityProfile profile,
         string returnTo, string clearCookie, Func<string, User?, IdentityProfile?, Task<IdentityCallbackResult>> failed)
     {
         var settings = _settings();
@@ -480,7 +480,7 @@ public sealed class IdentityService
     }
 
     /// <summary>A new user and its link, or the code of the refusal.</summary>
-    private async Task<(User? User, string? Refusal)> SignUpAsync(ICliIdentityProvider provider, IdentityProfile profile, IdentitySettings settings)
+    private async Task<(User? User, string? Refusal)> SignUpAsync(IQdIdentityProvider provider, IdentityProfile profile, IdentitySettings settings)
     {
         if (!settings.SignUp || _auth.Options.UsersReadOnly) return (null, IdentityErrorCodes.SignUpDisabled);
         if (settings.AllowedEmailDomains.Count > 0)
@@ -637,9 +637,9 @@ public sealed class IdentityService
 }
 
 /// <summary>Where the identity service reads its live settings (the <c>identity</c> config provider).</summary>
-public sealed class IdentitySettingsSource(CliStoredConfigProvider provider)
+public sealed class IdentitySettingsSource(QdStoredConfigProvider provider)
 {
-    public CliStoredConfigProvider Provider { get; } = provider;
+    public QdStoredConfigProvider Provider { get; } = provider;
     public IdentitySettings Read() => IdentitySettings.Read(Provider);
 }
 

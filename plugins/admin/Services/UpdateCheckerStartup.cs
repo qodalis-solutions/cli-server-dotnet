@@ -1,14 +1,14 @@
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Server.Abstractions.Events;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// Starts the update checker's periodic checks once the server started (after every hosted service, the jobs plugin's
 /// scheduler included), and drops the updates an install, update or removal applied (<c>server:plugins-changed</c>,
 /// <c>console:extensions-changed</c>) without asking the marketplace. Nothing when the marketplace is off.
 /// </summary>
-internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus? bus, IHostApplicationLifetime? lifetime) : IHostedService
+internal sealed class UpdateCheckerStartup(UpdateChecker? checker, IQdEventBus? bus, IHostApplicationLifetime? lifetime) : IHostedService
 {
     // The host may stop this service while it starts, or twice at once (WebApplicationFactory disposing a host): the
     // subscriptions are swapped out under the lock and disposed outside it, never enumerated while another call changes them
@@ -29,7 +29,7 @@ internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus?
                 {
                     checker.RefreshInstalled();
                     return Task.CompletedTask;
-                }, new CliEventSubscribeOptions { Title = "Checks the installed plugins for updates again", System = true }));
+                }, new QdEventSubscribeOptions { Title = "Checks the installed plugins for updates again", System = true }));
             }
         }
         lock (_lock)

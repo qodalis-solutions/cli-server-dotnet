@@ -1,16 +1,16 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugin.Jobs.Definitions;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Jobs.Definitions;
 
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
-/// <see cref="ICliJobDefinitionStore"/> in a database through EF Core, over the jobs plugin's <see cref="JobStorageDbContext"/> (tables <c>QcliJobDefinitions</c> and
-/// <c>QcliJobDefinitionVersions</c>, created on first use beside the job tables, or by the databases plugin's <c>qcli-jobs</c> source). Dates are ISO text and the definition JSON text; reads track
+/// <see cref="IQdJobDefinitionStore"/> in a database through EF Core, over the jobs plugin's <see cref="JobStorageDbContext"/> (tables <c>QdJobDefinitions</c> and
+/// <c>QdJobDefinitionVersions</c>, created on first use beside the job tables, or by the databases plugin's <c>qd-jobs</c> source). Dates are ISO text and the definition JSON text; reads track
 /// nothing and the revision check of an update is one conditional <c>ExecuteUpdate</c>, never a read-modify-write on the client.
 /// </summary>
-public sealed class EfCoreJobDefinitionStore : ICliJobDefinitionStore
+public sealed class EfCoreJobDefinitionStore : IQdJobDefinitionStore
 {
     private readonly IDbContextFactory<JobStorageDbContext> _dbFactory;
     private readonly IReadOnlyDictionary<string, string> _renames;
@@ -20,7 +20,7 @@ public sealed class EfCoreJobDefinitionStore : ICliJobDefinitionStore
 
     /// <param name="dbFactory">The factory of the jobs plugin's context.</param>
     /// <param name="renames">The previous release's tables to rename on first use (registered by <c>AddEfCoreJobStorage</c>): the first store to run adopts them before anything is created.</param>
-    public EfCoreJobDefinitionStore(IDbContextFactory<JobStorageDbContext> dbFactory, QcliEfStoreRenames<JobStorageDbContext>? renames = null)
+    public EfCoreJobDefinitionStore(IDbContextFactory<JobStorageDbContext> dbFactory, QdEfStoreRenames<JobStorageDbContext>? renames = null)
     {
         _dbFactory = dbFactory;
         _renames = renames?.Renames ?? new Dictionary<string, string>();
@@ -52,8 +52,8 @@ public sealed class EfCoreJobDefinitionStore : ICliJobDefinitionStore
                 {
                     if (!_initialized)
                     {
-                        await QcliEfStoreSchema.EnsureAsync(db, _renames, ct);
-                        await QcliEfStoreSchema.EnsureIndexesAsync(db, ct);
+                        await QdEfStoreSchema.EnsureAsync(db, _renames, ct);
+                        await QdEfStoreSchema.EnsureIndexesAsync(db, ct);
                         _initialized = true;
                     }
                 }
@@ -121,7 +121,7 @@ public sealed class EfCoreJobDefinitionStore : ICliJobDefinitionStore
             await tx.CommitAsync(ct);
             return true;
         }
-        catch (DbUpdateException e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        catch (DbUpdateException e) when (QdEfStoreSchema.IsUniqueViolation(e))
         {
             return false;
         }

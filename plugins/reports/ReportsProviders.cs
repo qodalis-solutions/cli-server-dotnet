@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>What a source offers a report builder.</summary>
 public sealed class ReportSourceCapabilities
@@ -86,14 +86,14 @@ public interface IReportDataProvider
 }
 
 /// <summary>Reads data through the data explorer service (<c>origin: reports</c>, the plugin's own access): every data explorer source.</summary>
-public sealed class DataExplorerReportProvider(Func<ICliDataExplorerService?> explorer) : IReportDataProvider
+public sealed class DataExplorerReportProvider(Func<IQdDataExplorerService?> explorer) : IReportDataProvider
 {
     public const string ProviderId = "data-explorer";
 
     public string Id => ProviderId;
     public string Title => "Data explorer";
 
-    private ICliDataExplorerService Require() => explorer() ?? throw ReportException.Of("source_forbidden", "the data explorer is not available on this server");
+    private IQdDataExplorerService Require() => explorer() ?? throw ReportException.Of("source_forbidden", "the data explorer is not available on this server");
 
     private static string LanguageOf(DataExplorerLanguage language) => language.ToString().ToLowerInvariant();
     private static string? DialectOf(DataExplorerDialect? dialect) => dialect?.ToString().ToLowerInvariant();
@@ -176,7 +176,7 @@ public sealed class DataExplorerReportProvider(Func<ICliDataExplorerService?> ex
             foreach (var name in SqlNames.ParameterNames(query))
                 if (request.Parameters.TryGetValue(name, out var v)) parameters[name] = v;
         }
-        var result = await de.ExecuteAsync(new CliDataExplorerRequest
+        var result = await de.ExecuteAsync(new QdDataExplorerRequest
         {
             Source = request.Source,
             Query = query,

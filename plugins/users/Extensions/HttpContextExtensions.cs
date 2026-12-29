@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Http;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
 
-namespace Qodalis.Cli.Plugin.Users.Extensions;
+namespace Qodalis.Server.Plugin.Users.Extensions;
 
 /// <summary>
 /// Extension methods for accessing the users plugin principal from HttpContext.

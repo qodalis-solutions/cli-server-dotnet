@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 public sealed partial class TasksService
 {
@@ -35,7 +35,7 @@ public sealed partial class TasksService
     }
 
     /// <summary>The caller as the tasks service sees them, or null when they hold no <c>tasks:use</c> (nothing is open to them).</summary>
-    private async Task<Access?> GuardSubjectAsync(CliPrincipal caller)
+    private async Task<Access?> GuardSubjectAsync(QdPrincipal caller)
     {
         try
         {
@@ -58,7 +58,7 @@ public sealed partial class TasksService
 
     private sealed class TasksFlowGuards(TasksService service) : IFlowGuards
     {
-        public async Task<bool> CanSeeRunDataAsync(CliPrincipal caller, FlowIdentity flow, CancellationToken cancellationToken = default)
+        public async Task<bool> CanSeeRunDataAsync(QdPrincipal caller, FlowIdentity flow, CancellationToken cancellationToken = default)
         {
             var admin = caller.Can(TasksNames.Admin);
             var projects = await service.FlowProjectsAsync(flow.Id);
@@ -76,11 +76,11 @@ public sealed partial class TasksService
             return value;
         }
 
-        public async Task<FlowGuardRefusal?> CanPublishAsync(CliPrincipal caller, FlowIdentity flow, IReadOnlyList<string> permissions, CancellationToken cancellationToken = default)
+        public async Task<FlowGuardRefusal?> CanPublishAsync(QdPrincipal caller, FlowIdentity flow, IReadOnlyList<string> permissions, CancellationToken cancellationToken = default)
         {
             var admin = caller.Can(TasksNames.Admin);
             var projects = await service.FlowProjectsAsync(flow.Id);
-            var grantsAdmin = CliPermissionMatcher.HasPermission(permissions, TasksNames.Admin);
+            var grantsAdmin = QdPermissionMatcher.HasPermission(permissions, TasksNames.Admin);
             if (projects.Count == 0 && !grantsAdmin) return null;
             var access = await service.GuardSubjectAsync(caller);
             var decision = FlowRules.PublishDecisionOf(admin, grantsAdmin,
@@ -93,7 +93,7 @@ public sealed partial class TasksService
             var output = new List<FlowGuardIssue>();
             var uses = definition.Nodes.Where(n => n.Type == "trigger.task" || n.Type.StartsWith("tasks.", StringComparison.Ordinal)).ToList();
             if (uses.Count == 0) return output;
-            if (!CliPermissionMatcher.HasPermission(definition.Permissions, TasksNames.Use))
+            if (!QdPermissionMatcher.HasPermission(definition.Permissions, TasksNames.Use))
                 output.Add(new FlowGuardIssue("tasks_use_missing", "the flow does not grant tasks:use: its task steps and trigger will fail", uses[0].Id, "permissions"));
             if (!string.IsNullOrEmpty(flow?.Id))
             {
@@ -178,7 +178,7 @@ public sealed partial class TasksService
     }
 
     /// <summary>
-    /// The cached My work counts go when an event a provider named in <see cref="Qodalis.Cli.Abstractions.Tasks.IMyWorkProvider.InvalidateOn"/> is published (the flows plugin: the events that open or
+    /// The cached My work counts go when an event a provider named in <see cref="Qodalis.Server.Abstractions.Tasks.IMyWorkProvider.InvalidateOn"/> is published (the flows plugin: the events that open or
     /// close an approval), on every copy. Called when a provider is registered or removed and when the cache is set.
     /// </summary>
     public void WatchProviders()

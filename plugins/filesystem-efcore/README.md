@@ -1,27 +1,27 @@
-# Qodalis.Cli.Plugin.FileSystem.EfCore
+# Qodalis.Server.Plugin.FileSystem.EfCore
 
-Entity Framework Core persistence provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet) file storage. Stores the virtual filesystem in any EF Core-compatible database (SQL Server, PostgreSQL, MySQL, SQLite, etc.).
+Entity Framework Core persistence provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet) file storage. Stores the virtual filesystem in any EF Core-compatible database (SQL Server, PostgreSQL, MySQL, SQLite, etc.).
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.FileSystem.EfCore
+dotnet add package Qodalis.Server.Plugin.FileSystem.EfCore
 ```
 
 ## Quick Start
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Plugin.FileSystem.EfCore;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Plugin.FileSystem.EfCore;
 
 var efOptions = new DbContextOptionsBuilder<FileStorageDbContext>()
     .UseSqlServer("Server=localhost;Database=MyDb;...")
     .Options;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddFileSystem(o => o.UseEfCore(efOptions));
+    qd.AddFileSystem(o => o.UseEfCore(efOptions));
 });
 ```
 
@@ -29,13 +29,13 @@ The `FileStorageDbContext` schema is created automatically on first use via `Dat
 
 ## Table names (1.0.0-beta.30)
 
-The table is `QcliFiles` (cli-server-dotnet#99). The first start after an upgrade renames the `files` table of
+The table is `QdFiles` (server-dotnet#99). The first start after an upgrade renames the `files` table of
 1.0.0-beta.29 and older, keeping the files; `o.UseEfCore(efOptions, t => t.LegacyTableNames = true)` keeps the old
 name, `TablePrefix`, `Tables["Files"]` and `Schema` set others.
 
 ## Dependencies
 
-- `Qodalis.Cli.Plugin.FileSystem`
+- `Qodalis.Server.Plugin.FileSystem`
 - `Microsoft.EntityFrameworkCore` 8.0
 - `Microsoft.EntityFrameworkCore.Relational` 8.0
 
@@ -50,8 +50,8 @@ The package declares an entry point (`FileSystemEfCorePluginEntry`, plugin id `f
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddConnection("files", "sqlite", settings: new JsonObject { ["file"] = "files.db" });
-cli.AddPlugin<FileSystemEfCorePluginEntry>(new { connection = "files" });
+qd.AddConnection("files", "sqlite", settings: new JsonObject { ["file"] = "files.db" });
+qd.AddPlugin<FileSystemEfCorePluginEntry>(new { connection = "files" });
 ```
 
 Its settings (config provider `filesystem-efcore` unless noted; code options are their defaults, saved settings override them):

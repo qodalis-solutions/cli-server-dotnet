@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// The users plugin's server events: <c>user:*</c> (<c>users:read</c>), <c>group:*</c> (<c>groups:read</c>),
@@ -21,13 +21,13 @@ public sealed class UsersEvents
     public const string SessionOpened = "session:opened";
     public const string SessionClosed = "session:closed";
 
-    private static readonly CliEventAudience UsersAudience = CliEventAudience.WithPermission(UsersPermissions.UsersRead);
-    private static readonly CliEventAudience GroupsAudience = CliEventAudience.WithPermission(UsersPermissions.GroupsRead);
-    private static readonly CliEventAudience SessionsAudience = CliEventAudience.WithPermission(UsersPermissions.SessionsRead);
+    private static readonly QdEventAudience UsersAudience = QdEventAudience.WithPermission(UsersPermissions.UsersRead);
+    private static readonly QdEventAudience GroupsAudience = QdEventAudience.WithPermission(UsersPermissions.GroupsRead);
+    private static readonly QdEventAudience SessionsAudience = QdEventAudience.WithPermission(UsersPermissions.SessionsRead);
 
-    private readonly ICliEventBus? _bus;
+    private readonly IQdEventBus? _bus;
 
-    public UsersEvents(ICliEventBus? bus)
+    public UsersEvents(IQdEventBus? bus)
     {
         _bus = bus.ForSource(UsersEventDeclarations.Source);
     }
@@ -43,7 +43,7 @@ public sealed class UsersEvents
     /// <summary><c>token:created</c> or <c>token:revoked</c>, to <c>tokens:read</c> and the token's owner.</summary>
     public Task TokenAsync(string type, ApiToken token, string? actor) =>
         PublishAsync(type, new() { ["tokenId"] = token.Id, ["name"] = token.Name, ["userId"] = token.UserId },
-            CliEventAudience.User(token.UserId), actor);
+            QdEventAudience.User(token.UserId), actor);
 
     /// <summary><c>session:opened</c> or <c>session:closed</c> (sign-out, expiry, revocation).</summary>
     public Task SessionAsync(string type, Session session, string? actor = null) =>
@@ -53,9 +53,9 @@ public sealed class UsersEvents
     /// <summary><c>session-kicked</c>: the user's own sockets are told that a session was revoked (declared <c>{user:true}</c>, so only that user sees it).</summary>
     public Task SessionKickedAsync(string userId, string sessionId, string reason) =>
         PublishAsync("session-kicked", new() { ["data"] = new Dictionary<string, object?> { ["sessionId"] = sessionId, ["userId"] = userId, ["reason"] = reason } },
-            CliEventAudience.User(userId), null);
+            QdEventAudience.User(userId), null);
 
-    private Task PublishAsync(string type, Dictionary<string, object?> data, CliEventAudience audience, string? actor)
+    private Task PublishAsync(string type, Dictionary<string, object?> data, QdEventAudience audience, string? actor)
     {
         if (_bus == null) return Task.CompletedTask;
         if (actor != null) data["actor"] = actor;

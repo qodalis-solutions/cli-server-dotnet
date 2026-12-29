@@ -3,17 +3,17 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.DataExplorer;
-using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.Flows;
 
-namespace Qodalis.Cli.Plugin.Databases;
+namespace Qodalis.Server.Plugin.Databases;
 
 /// <summary>
 /// The flow step <c>databases.query</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the databases plugin does not reference flows): runs one statement on
 /// a database of the plugin (its connection) with named parameters (<c>@name</c>, bound, never spliced into the text). One statement per call. Reads need
 /// <c>databases:query</c> and run in a read-only transaction where the database has one (<see cref="RunReadOnlyAsync"/>); <c>write: true</c> needs <c>databases:migrate</c> besides.
 /// </summary>
-public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : IFlowStepProvider
+public sealed partial class DatabasesFlowSteps(Func<QdDatabases> databases) : IFlowStepProvider
 {
     public const int DefaultMaxRows = 100;
     public const int MaxRows = 1000;
@@ -43,7 +43,7 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["connection"] = new JsonObject { ["type"] = "string", ["title"] = "Database", ["description"] = "The database (its name); empty: the default SQL connection", ["format"] = "database-connection", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("connections", @params: new Dictionary<string, string> { ["kind"] = "sql" }) },
+                ["connection"] = new JsonObject { ["type"] = "string", ["title"] = "Database", ["description"] = "The database (its name); empty: the default SQL connection", ["format"] = "database-connection", ["choices"] = Qodalis.Server.Abstractions.Flows.FlowSchemaChoices.Of("connections", @params: new Dictionary<string, string> { ["kind"] = "sql" }) },
                 ["sql"] = new JsonObject { ["type"] = "string", ["title"] = "SQL", ["format"] = "multiline", ["verbatim"] = true, ["description"] = "One statement; @name marks a parameter. Not a template: values go in `parameters`, never into the text" },
                 ["parameters"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "Values by name, bound to @name (templates are rendered first)" },
                 ["maxRows"] = new JsonObject { ["type"] = "integer", ["title"] = "Most rows", ["description"] = $"Rows kept (default {DefaultMaxRows}, at most {MaxRows})", ["default"] = DefaultMaxRows },
@@ -74,17 +74,17 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
     /// MySQL (<c>START TRANSACTION READ ONLY</c>), <c>PRAGMA query_only</c> on SQLite (restored afterwards). SQL Server has no such mode: there the keyword check is the only
     /// guard (give the connection a login that can only read).
     /// </summary>
-    public static async Task<List<Dictionary<string, object?>>> RunReadOnlyAsync(CliSqlSession session, string sql, object?[] values)
+    public static async Task<List<Dictionary<string, object?>>> RunReadOnlyAsync(QdSqlSession session, string sql, object?[] values)
     {
         switch (session.Dialect)
         {
-            case CliSqlDialects.Postgres:
-            case CliSqlDialects.MySql:
-                await session.ExecuteAsync(session.Dialect == CliSqlDialects.Postgres ? "BEGIN READ ONLY" : "START TRANSACTION READ ONLY");
+            case QdSqlDialects.Postgres:
+            case QdSqlDialects.MySql:
+                await session.ExecuteAsync(session.Dialect == QdSqlDialects.Postgres ? "BEGIN READ ONLY" : "START TRANSACTION READ ONLY");
                 try
                 {
                     // PostgreSQL gets the statement as one batch command: the server accepts exactly one statement, whatever the text holds
-                    return session.Dialect == CliSqlDialects.Postgres ? await session.QuerySingleStatementAsync(sql, values) : await session.QueryAsync(sql, values);
+                    return session.Dialect == QdSqlDialects.Postgres ? await session.QuerySingleStatementAsync(sql, values) : await session.QueryAsync(sql, values);
                 }
                 finally
                 {
@@ -97,7 +97,7 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
                         // the connection is closed after the step either way
                     }
                 }
-            case CliSqlDialects.Sqlite:
+            case QdSqlDialects.Sqlite:
             {
                 var before = (await session.QueryAsync("PRAGMA query_only")).FirstOrDefault()?["query_only"];
                 await session.ExecuteAsync("PRAGMA query_only = 1");
@@ -158,7 +158,7 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
         var limit = DefaultMaxRows;
         if (c["maxRows"] != null)
         {
-            if (!Qodalis.Cli.Expressions.FlowExpression.IsNumber(c["maxRows"], out var n) && !double.TryParse(Text(c["maxRows"]), NumberStyles.Float, CultureInfo.InvariantCulture, out n)) n = double.NaN;
+            if (!Qodalis.Server.Expressions.FlowExpression.IsNumber(c["maxRows"], out var n) && !double.TryParse(Text(c["maxRows"]), NumberStyles.Float, CultureInfo.InvariantCulture, out n)) n = double.NaN;
             if (double.IsNaN(n) || n != Math.Floor(n) || n < 1 || n > MaxRows) throw new FlowStepException("config_error", $"maxRows is from 1 to {MaxRows}");
             limit = (int)n;
         }

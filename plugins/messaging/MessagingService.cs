@@ -6,18 +6,18 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Health;
 
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>
 /// The delivery log, templates, providers and suppressions: the logic behind the API, the commands, the MCP tools and the worker.
-/// <c>ICliMessaging.SendAsync</c> validates, renders, checks suppression and the rate limit and queues; <see cref="TickAsync"/>
+/// <c>IQdMessaging.SendAsync</c> validates, renders, checks suppression and the rate limit and queues; <see cref="TickAsync"/>
 /// (the worker, every 2 s) delivers with retries, backoff and failover. See the other partial files for the admin operations.
 /// </summary>
-public sealed partial class MessagingService : ICliMessaging, IDisposable
+public sealed partial class MessagingService : IQdMessaging, IDisposable
 {
     /// <summary>Delays before the retries on one provider; after the last one the next provider is tried.</summary>
     public static readonly int[] BackoffSeconds = [30, 120, 600, 1800, 7200];
@@ -29,7 +29,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private sealed class ProviderEntry
     {
-        public required ICliMessageProvider Provider { get; init; }
+        public required IQdMessageProvider Provider { get; init; }
         public required int Priority { get; set; }
         public required bool ReadOnly { get; init; }
         public required IReadOnlyList<string> Channels { get; init; }
@@ -43,6 +43,10 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     private readonly Lazy<HttpClient> _http;
     private readonly IServiceProvider _services;
     private readonly ILogger? _logger;
+    // FROZEN (spec 2026-12-29-qd-rename-design): the HKDF info of the key that encrypts the stored provider secrets, the
+    // same bytes in the three servers. Renaming it makes every stored provider secret unreadable. Never change.
+    private static readonly byte[] FrozenKeyInfo = "qcli-messaging"u8.ToArray();
+
     private readonly byte[] _key;
     private readonly string _signSecret;
     private readonly SemaphoreSlim _tickGate = new(1, 1);
@@ -59,7 +63,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         _logger = logger;
         Time = time;
         _signSecret = string.IsNullOrEmpty(options.Secret) ? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) : options.Secret;
-        _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(_signSecret), 32, info: "qcli-messaging"u8.ToArray());
+        _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(_signSecret), 32, info: FrozenKeyInfo);
         _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) });
         _deps = new ProviderDeps { Http = HttpProxyClient(), Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)), Time = time, Logger = logger, Capture = CaptureAsync };
         foreach (var type in MessagingBuiltinProviders.Types) _providerTypes[type.Type] = type;
@@ -117,11 +121,11 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private void PublishStatus(MessageRecord message)
     {
-        if (_services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
+        if (_services.GetService<IQdEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
         try
         {
             _ = bus.PublishAsync("messaging:status", new { id = message.Id, channel = message.Channel, status = message.Status },
-                CliEventAudience.WithPermission(MessagingPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
+                QdEventAudience.WithPermission(MessagingPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
         }
         catch (Exception ex)
         {
@@ -221,7 +225,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     public IReadOnlyList<MessageProviderType> ProviderTypes => [.. _providerTypes.Values.OrderBy(t => t.Type, StringComparer.Ordinal)];
 
     /// <summary>Registers a provider instance made in code (read-only in the Console); <paramref name="priority"/> orders the failover (lower first).</summary>
-    public void AddProvider(ICliMessageProvider provider, int priority = 100)
+    public void AddProvider(IQdMessageProvider provider, int priority = 100)
     {
         _providers[provider.Id] = new ProviderEntry { Provider = provider, Priority = priority, ReadOnly = true, Channels = provider.Channels };
         SyncHealth();
@@ -229,7 +233,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     // ---------------------------------------------------------------- the health list (contract 37)
 
-    private readonly Dictionary<string, CliPluginHealthHandle> _healthHandles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, QdPluginHealthHandle> _healthHandles = new(StringComparer.Ordinal);
     private readonly object _healthLock = new();
     private bool _healthOn;
 
@@ -239,7 +243,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         lock (_healthLock)
         {
             if (!_healthOn) return;
-            var health = _services.GetService<ICliServiceHealth>();
+            var health = _services.GetService<IQdServiceHealth>();
             var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var (id, entry) in _providers)
                 if (entry.Provider.Type is not ("console" or "capture")) wanted[id] = entry.Provider.Type;
@@ -250,7 +254,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
                     _healthHandles.Remove(id);
                 }
             foreach (var (id, type) in wanted)
-                if (!_healthHandles.ContainsKey(id)) _healthHandles[id] = CliPluginHealth.Register(health, $"messaging:{id}", $"Messaging: {id}", $"{type} provider");
+                if (!_healthHandles.ContainsKey(id)) _healthHandles[id] = QdPluginHealth.Register(health, $"messaging:{id}", $"Messaging: {id}", $"{type} provider");
         }
     }
 
@@ -265,7 +269,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         }
     }
 
-    private CliPluginHealthHandle? HealthOf(string providerId)
+    private QdPluginHealthHandle? HealthOf(string providerId)
     {
         lock (_healthLock) return _healthHandles.GetValueOrDefault(providerId);
     }
@@ -280,7 +284,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         SyncHealth();
         await Store.RequeueStuckAsync(Now - StuckAfter, Now, ct);
         // A provider changed on another copy: read the providers again now (contract 35.7); the one-minute reload stays as the safety net
-        _providersChanged ??= _services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source)?.Subscribe(MessagingEvents.ProvidersChangedEvent, async (_, _) =>
+        _providersChanged ??= _services.GetService<IQdEventBus>().ForSource(MessagingEvents.Source)?.Subscribe(MessagingEvents.ProvidersChangedEvent, async (_, _) =>
         {
             try
             {
@@ -290,7 +294,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             {
                 _logger?.LogWarning("messaging: reloading the providers failed: {Message}", ex.Message);
             }
-        }, new CliEventSubscribeOptions { Title = "Reloads the stored providers", System = true });
+        }, new QdEventSubscribeOptions { Title = "Reloads the stored providers", System = true });
     }
 
     private IDisposable? _providersChanged;
@@ -298,10 +302,10 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     /// <summary>Tells every copy to read the providers again at once (contract 35.7); the one-minute reload is the safety net when this fails.</summary>
     internal void ProvidersChanged(string id)
     {
-        if (_services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
+        if (_services.GetService<IQdEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
         try
         {
-            _ = bus.PublishAsync(MessagingEvents.ProvidersChangedEvent, new Dictionary<string, object?> { ["id"] = id }, new CliEventAudience(Internal: true))
+            _ = bus.PublishAsync(MessagingEvents.ProvidersChangedEvent, new Dictionary<string, object?> { ["id"] = id }, new QdEventAudience(Internal: true))
                 .ContinueWith(_ => { }, TaskScheduler.Default);
         }
         catch (Exception ex)
@@ -978,11 +982,11 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return Convert.FromBase64String(s + new string('=', (4 - s.Length % 4) % 4));
     }
 
-    /// <summary>A signed link that unsubscribes the address from marketing messages (<c>GET/POST /api/qcli/messaging/unsubscribe?t=</c>).</summary>
+    /// <summary>A signed link that unsubscribes the address from marketing messages (<c>GET/POST /api/qd/messaging/unsubscribe?t=</c>).</summary>
     public string UnsubscribeUrl(string channel, string address)
     {
         var payload = Base64Url(Encoding.UTF8.GetBytes($"{channel}\n{address}"));
-        return $"{(Options.PublicUrl ?? "").TrimEnd('/')}/api/qcli/messaging/unsubscribe?t={payload}.{Sign(payload)}";
+        return $"{(Options.PublicUrl ?? "").TrimEnd('/')}/api/qd/messaging/unsubscribe?t={payload}.{Sign(payload)}";
     }
 
     /// <summary>Checks a signed unsubscribe token without doing anything; any malformed token is a 400, never an error.</summary>

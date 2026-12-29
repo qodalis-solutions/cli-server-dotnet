@@ -1,23 +1,23 @@
-# Qodalis.Cli.Plugin.Jobs
+# Qodalis.Server.Plugin.Jobs
 
-Background job scheduling plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Provides cron and interval-based job scheduling, execution history, retry policies, and a REST API for management.
+Background job scheduling plugin for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Provides cron and interval-based job scheduling, execution history, retry policies, and a REST API for management.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Jobs
+dotnet add package Qodalis.Server.Plugin.Jobs
 ```
 
 ## Quick Start
 
-1. Implement `ICliJob`:
+1. Implement `IQdJob`:
 
 ```csharp
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-public class HealthCheckJob : ICliJob
+public class HealthCheckJob : IQdJob
 {
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         context.Logger.Info("Running health check...");
         // your logic here
@@ -26,14 +26,14 @@ public class HealthCheckJob : ICliJob
 }
 ```
 
-2. Register the job via `CliBuilder`:
+2. Register the job via `QdBuilder`:
 
 ```csharp
 builder.Services
     .AddControllers()
-    .AddCli(cli =>
+    .AddQd(cli =>
     {
-        cli.AddJob<HealthCheckJob>(o =>
+        qd.AddJob<HealthCheckJob>(o =>
         {
             o.Name = "health-check";
             o.Description = "Periodic health check";
@@ -41,7 +41,7 @@ builder.Services
         });
 
         // Or register an instance directly:
-        cli.AddJob(new HealthCheckJob(), o =>
+        qd.AddJob(new HealthCheckJob(), o =>
         {
             o.Name = "health-check";
             o.Schedule = "*/5 * * * *"; // cron expression
@@ -49,11 +49,11 @@ builder.Services
     });
 ```
 
-The plugin automatically registers the `CliJobScheduler` as a hosted service and mounts the REST controller at `/api/v1/qcli/jobs`.
+The plugin automatically registers the `QdJobScheduler` as a hosted service and mounts the REST controller at `/api/v1/qd/jobs`.
 
 ### Inside a job
 
-`ICliJobExecutionContext` gives a run:
+`IQdJobExecutionContext` gives a run:
 
 - `Logger`: the run's log lines (`Info`, `Warning`, ...), kept with the execution.
 - `Properties`: the run's own values, saved with the execution and returned by the API, e.g. `context.Properties["items"] = 32`. Values must serialize to JSON.
@@ -61,9 +61,9 @@ The plugin automatically registers the `CliJobScheduler` as a hosted service and
 - `Discard()`: leaves a completed run out of the history, for a frequent job whose run found nothing to do. Failed runs are always kept.
 
 ```csharp
-public class SyncOrdersJob : ICliJob
+public class SyncOrdersJob : IQdJob
 {
-    public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
     {
         var orders = context.Services.GetRequiredService<IOrderSync>();
         var synced = await orders.SyncAsync(cancellationToken);
@@ -77,7 +77,7 @@ public class SyncOrdersJob : ICliJob
 }
 ```
 
-To run a job from your own code (e.g. when something happened), resolve `ICliJobScheduler` and call `TriggerAsync(id)`; `Jobs` lists the registrations with their status.
+To run a job from your own code (e.g. when something happened), resolve `IQdJobScheduler` and call `TriggerAsync(id)`; `Jobs` lists the registrations with their status.
 
 ## Configuration Options
 
@@ -87,7 +87,7 @@ To run a job from your own code (e.g. when something happened), resolve `ICliJob
 | `Name` | `string?` | Class name | Job display name |
 | `Description` | `string?` | Name | Human-readable description |
 | `Group` | `string?` | `null` | Logical grouping |
-| `Tags` | `IReadOnlyList<string>` | `[]` | Free-form labels to filter jobs by (`country:ro`, `bank`): each 1-64 characters without commas, at most 20, trimmed, duplicates (ignoring case) dropped (`CliJobTags`). Job info always carries `tags`; a custom `ICliJobManager` fills `CliJobInfo.Tags` |
+| `Tags` | `IReadOnlyList<string>` | `[]` | Free-form labels to filter jobs by (`country:ro`, `bank`): each 1-64 characters without commas, at most 20, trimmed, duplicates (ignoring case) dropped (`QdJobTags`). Job info always carries `tags`; a custom `IQdJobManager` fills `QdJobInfo.Tags` |
 | `Schedule` | `string?` | `null` | Cron expression (5-field) |
 | `TimeZone` | `string?` | `null` | IANA time zone the cron `Schedule` is evaluated in (`Europe/Chisinau`; see [Time zone of a cron schedule](#time-zone-of-a-cron-schedule)); `null`: UTC |
 | `Interval` | `TimeSpan?` | `null` | Fixed interval between runs; across restarts the next run is the last run plus the interval |
@@ -124,7 +124,7 @@ queued run. `cancel` cancels every running run of the job and drops a queued one
 the schedule. A run cancelled that way ends `cancelled` (`job:cancelled`), also when the job has a `Timeout`; only a
 real timeout ends `timedout` (`job:timed_out`).
 
-Job info (`GET /jobs`, `GET /jobs/{id}`, `jobs_list`, `jobs_get`, `CliJobInfo`) carries `tags`, `maxConcurrentRuns`,
+Job info (`GET /jobs`, `GET /jobs/{id}`, `jobs_list`, `jobs_get`, `QdJobInfo`) carries `tags`, `maxConcurrentRuns`,
 `runningExecutionIds` (the attempts executing now, oldest first; empty when idle; a run waiting for its retry keeps
 its slot but has no entry), `activeRuns` (the runs holding a concurrency slot now: executing attempts, runs between
 attempts, in a retry delay or saving their last attempt, and runs not yet in their first attempt; a queued run is not
@@ -150,7 +150,7 @@ fired, so a tick that fires a few milliseconds early never runs an occurrence tw
 Every run is kept until something deletes it. Set limits and the plugin prunes the history itself (off by default):
 
 ```csharp
-cli.ConfigureJobs(o =>
+qd.ConfigureJobs(o =>
 {
     o.History.MaxAge = TimeSpan.FromDays(30);         // delete runs older than this
     o.History.MaxRunsPerJob = 500;                    // keep at most this many runs per job (newest kept)
@@ -180,8 +180,8 @@ Or from configuration (code wins; `ConfigureJobs` works before or after `AddJob`
   history:
 
   ```csharp
-  cli.AddJob<FetchRatesJob>(o => { o.Interval = TimeSpan.FromMinutes(30); o.History.MaxRunsPerJob = 50; });
-  cli.AddJob<MonthlyReportJob>(o => { o.Schedule = "0 0 1 * *"; o.History.KeepAll = true; });
+  qd.AddJob<FetchRatesJob>(o => { o.Interval = TimeSpan.FromMinutes(30); o.History.MaxRunsPerJob = 50; });
+  qd.AddJob<MonthlyReportJob>(o => { o.Schedule = "0 0 1 * *"; o.History.KeepAll = true; });
   ```
 
 With a limit set (globally or on a job), the system job `jobs:prune-history` (group `system`, tag `system`) prunes
@@ -196,15 +196,15 @@ for the job (durations in milliseconds), or `null` when none apply:
 ```
 
 A `keepAll` job reports every limit as `null` with `overridden` and `keepAll` true. Pruning runs in the process that
-hosts the scheduler, whatever job manager the API uses. A custom `ICliJobManager` reports the same field with
-`job.History.Resolve(global)` (`CliJobHistoryOptions.Resolve` in the abstractions), where `global` is the
-`JobHistoryRetention` its scheduler applies (`ICliJobScheduler.GetHistoryRetention(registration)` in a process that
+hosts the scheduler, whatever job manager the API uses. A custom `IQdJobManager` reports the same field with
+`job.History.Resolve(global)` (`QdJobHistoryOptions.Resolve` in the abstractions), where `global` is the
+`JobHistoryRetention` its scheduler applies (`IQdJobScheduler.GetHistoryRetention(registration)` in a process that
 hosts this plugin's scheduler).
 
 The `jobs` [config provider](../../README.md#config-providers) (section `history`) changes the global limits at runtime
 (`maxAge`, `maxRunsPerJob`, `failedMaxAge`, `failedMaxRunsPerJob`; `pruneInterval` is read-only): the next
 `jobs:prune-history` run applies them, and the job is registered when a first limit is set
-(`CliJobScheduler.SetHistoryDefaults`). Its changes are kept in the server's default config store unless the plugin
+(`QdJobScheduler.SetHistoryDefaults`). Its changes are kept in the server's default config store unless the plugin
 gets its own, `cli.ConfigureJobs(o => o.ConfigStore = store)`; the host's store for the id
 (`cli.SetConfigStore(store, "jobs")`, e.g. `cli.AddEfCoreConfigStore(..., providerId: "jobs")`) still wins.
 
@@ -218,7 +218,7 @@ schedule in one process only.
 
 ## REST API
 
-All endpoints are mounted at `/api/v1/qcli/jobs`.
+All endpoints are mounted at `/api/v1/qd/jobs`.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -253,11 +253,11 @@ job name), backed by the same job manager as the REST API.
 
 A custom job manager deletes runs by implementing `DeleteExecutionAsync`; `DeleteExecutionsAsync` then pages through
 the history and deletes each finished run (override it to delete in one query). Without it the delete endpoints answer
-`501`. The default scheduler deletes through `ICliJobStorageProvider.DeleteExecutionAsync` (in-memory and EF Core).
+`501`. The default scheduler deletes through `IQdJobStorageProvider.DeleteExecutionAsync` (in-memory and EF Core).
 
 ## Events
 
-Job changes are published on the server's event bus (`ICliEventBus`) and sent on the events WebSocket to sockets with
+Job changes are published on the server's event bus (`IQdEventBus`) and sent on the events WebSocket to sockets with
 `jobs:read`, as flat messages (`{ "type": "job:completed", "timestamp": "…", "jobId": "…", "executionId": "…", "duration": 1520 }`):
 
 | Type | Fields | Published by |
@@ -272,15 +272,15 @@ Job changes are published on the server's event bus (`ICliEventBus`) and sent on
 
 `job:triggered`, `job:updated` and `job:runs-deleted` are published by the API layer, so a custom job manager (see
 below) gets them without publishing anything. A manager whose jobs run elsewhere can publish its own run events through
-`ICliEventBus` with `CliEventAudience.WithPermission("jobs:read")`.
+`IQdEventBus` with `QdEventAudience.WithPermission("jobs:read")`.
 
 ## Custom Storage
 
-By default, execution history is stored in memory. Use [Qodalis.Cli.Plugin.Jobs.EfCore](../jobs-efcore/README.md) for a
-database, or provide your own `ICliJobStorageProvider`:
+By default, execution history is stored in memory. Use [Qodalis.Server.Plugin.Jobs.EfCore](../jobs-efcore/README.md) for a
+database, or provide your own `IQdJobStorageProvider`:
 
 ```csharp
-cli.SetJobStorageProvider(new MyDatabaseStorageProvider());
+qd.SetJobStorageProvider(new MyDatabaseStorageProvider());
 ```
 
 Besides saving and reading executions and states, a store may implement `QueryExecutionsAsync` (executions across
@@ -300,22 +300,22 @@ logs through it. The in-memory store keeps the logs in its lists.
 
 ## Jobs that run elsewhere
 
-The REST API, the MCP tools and the Console's jobs page work on an `ICliJobManager`. The default one runs the
+The REST API, the MCP tools and the Console's jobs page work on an `IQdJobManager`. The default one runs the
 jobs registered with `AddJob` in this process. When the host's jobs run somewhere else (a worker service, a queue,
-its own scheduler), implement `ICliJobManager` over them and register it; the CLI and the Console then list and
+its own scheduler), implement `IQdJobManager` over them and register it; the CLI and the Console then list and
 control those jobs:
 
 ```csharp
-cli.SetJobManager<MyJobManager>();   // scoped: it may use the request's services
+qd.SetJobManager<MyJobManager>();   // scoped: it may use the request's services
 ```
 
 Implement `GetJobsAsync`, `TriggerAsync`, `PauseAsync`, `ResumeAsync`, `GetExecutionsAsync` and
 `GetExecutionAsync` (`QueryExecutionsAsync` defaults to merging `GetExecutionsAsync` per job). Map
-`MaxConcurrentRuns`, `RunningExecutionIds`, `ActiveRuns` (runs holding a slot, including those between attempts) and `Queued` on `CliJobInfo` when your jobs have them, and implement
+`MaxConcurrentRuns`, `RunningExecutionIds`, `ActiveRuns` (runs holding a slot, including those between attempts) and `Queued` on `QdJobInfo` when your jobs have them, and implement
 `TriggerWithOutcomeAsync` to report a queued trigger (the default calls `TriggerAsync` and reports a started run); the defaults (1, empty,
 0, false) suit a manager without the option, and with `RunningExecutionIds` empty the API reports `CurrentExecutionId`
 as the one running run, and with `ActiveRuns` 0 it reports at least the count of running ids. `StopAsync`, `CancelAsync` and `UpdateAsync` default to `NotSupportedException` (501); set
-`CliJobInfo.Actions` so clients hide what a job does not offer. Throw `KeyNotFoundException` for an unknown job
+`QdJobInfo.Actions` so clients hide what a job does not offer. Throw `KeyNotFoundException` for an unknown job
 (404) and `InvalidOperationException` when the job's state refuses the action (409).
 
 ## Runtime job definitions
@@ -324,7 +324,7 @@ Jobs that are data, not code (spec section 17 of the flows design): a definition
 `enabled`, one of `schedule` (cron, with `timeZone`), `interval` (at least `10s`) or `onEvent` (with a `filter` while the flows plugin is installed), `permissions`
 (what the job may do: it runs as `job:<name>`), `params`, `run`, `retry`, `timeout` (default `5m`, at most `24h`), `overlap`, `notifyOnFailure`, `group` and `tags`.
 `run.type` is `command`, `http`, `flow` or any action of the flows registry (`messaging.send`, with its settings under `with`); every text of `run` is a template over
-`params`, `job`, `run`, `event` (an `onEvent` job) and `secrets` (with the flows plugin). `JobDefinitionModel` (`Qodalis.Cli.Plugin.Jobs.Definitions`) holds the keys,
+`params`, `job`, `run`, `event` (an `onEvent` job) and `secrets` (with the flows plugin). `JobDefinitionModel` (`Qodalis.Server.Plugin.Jobs.Definitions`) holds the keys,
 `Canonicalize` and `Validate(definition, RunKindContext)`; the flows registry is passed in as the `IRunActionRegistry` of the context, so this package does not
 reference the flows package.
 
@@ -334,11 +334,11 @@ a column and a code (`unknown_key`, `invalid_field`, `missing_field`, `yaml_synt
 
 ### Service, API, commands and MCP tools
 
-`JobDefinitionsService` keeps the definitions in `ICliJobDefinitionStore` (memory, `<dataDir>/jobs/definitions.json`, or the database of `AddEfCoreJobStorage`) and registers every enabled one on the scheduler as `def:<name>`
-(origin `ui`, or `file` for a job file; the list and detail answers of `/api/v1/qcli/jobs` carry `origin`, `kind` and `definitionVersion`). A job runs as `job:<name>` with the permissions of its definition.
+`JobDefinitionsService` keeps the definitions in `IQdJobDefinitionStore` (memory, `<dataDir>/jobs/definitions.json`, or the database of `AddEfCoreJobStorage`) and registers every enabled one on the scheduler as `def:<name>`
+(origin `ui`, or `file` for a job file; the list and detail answers of `/api/v1/qd/jobs` carry `origin`, `kind` and `definitionVersion`). A job runs as `job:<name>` with the permissions of its definition.
 `run.type` `flow` and any action step need the flows plugin (the seam is `IRunActionHost` in the abstractions); without it only `command` and `http` exist.
 
-| Method | Endpoint (`/api/v1/qcli/jobs/definitions`) | Permission |
+| Method | Endpoint (`/api/v1/qd/jobs/definitions`) | Permission |
 |---|---|---|
 | GET | `/schema` (ETag, 304), `/`, `/{id}`, `/{id}/versions`, `/{id}/versions/{n}` | `jobs:read` |
 | POST | `/yaml/check`, `/yaml` (export) | `jobs:read` |
@@ -346,7 +346,7 @@ a column and a code (`unknown_key`, `invalid_field`, `missing_field`, `yaml_synt
 | PUT, DELETE | `/{id}` (PUT with `expectedRevision`) | `jobs:edit` |
 | POST | `/{id}/test` (`{ params }`) | `jobs:manage` |
 
-**Parameters on a trigger.** A job declares `params` (the shared parameter list: a runtime job in its definition, a code job through `ICliJob.Params`). A trigger gives the values (`POST /{id}/trigger` with `{ "params": { ... } }`, `jobs trigger <job> --params '{"name":"Ana"}'`, MCP `jobs_trigger` with `params`, `ICliJobScheduler.TriggerWithOutcomeAsync(id, values)`): they are checked against the list (`ParameterValuesException`, `invalid_input`, naming the field; a job without parameters takes none), the defaults fill the rest, the run's context has them as `ICliJobExecutionContext.Params`, and a runtime job's templates read them as `params.<name>`. The run records them in its `properties.params`. A scheduled, interval or event run, and a trigger without values, run with the defaults. A run queued by the `Queue` policy keeps the values of the last trigger that joined it. The jobs list and detail answers carry the declared `params`.
+**Parameters on a trigger.** A job declares `params` (the shared parameter list: a runtime job in its definition, a code job through `IQdJob.Params`). A trigger gives the values (`POST /{id}/trigger` with `{ "params": { ... } }`, `jobs trigger <job> --params '{"name":"Ana"}'`, MCP `jobs_trigger` with `params`, `IQdJobScheduler.TriggerWithOutcomeAsync(id, values)`): they are checked against the list (`ParameterValuesException`, `invalid_input`, naming the field; a job without parameters takes none), the defaults fill the rest, the run's context has them as `IQdJobExecutionContext.Params`, and a runtime job's templates read them as `params.<name>`. The run records them in its `properties.params`. A scheduled, interval or event run, and a trigger without values, run with the defaults. A run queued by the `Queue` policy keeps the values of the last trigger that joined it. The jobs list and detail answers carry the declared `params`.
 
 **The flow step `jobs.trigger`** (shared with the flows plugin; needs `jobs:manage`): settings `job` (id or name), `params` (the values; templates are rendered by the flow) and `wait` (default false). It answers `{ runId }` (`{ runId: null, queued: true }` while a queued run has not started; with `wait` it follows the queued run). With `wait` the step ends when the run does with `{ runId, status: "completed" }` and fails with `step_error` (`the job <name> failed: <error>`, the output `{ runId, status }` stays readable on an error branch) when the job does not complete or does not finish within the node's timeout (default five minutes); wrong `params` are `config_error`.
 
@@ -369,7 +369,7 @@ and is always read-only (there is no `definitionMode` for jobs); a changed file 
 
 ## Console page
 
-The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)). The page also lists and edits the jobs defined at runtime (kind, when it runs, a Code view of the YAML, Test run with the job's `params`, Versions): it reads the definitions API, shows "New job", "Edit" and "Delete" only to accounts that hold `jobs:edit`, and a trigger form is built from the job's declared `params`. None of this changes the page's registration.
+The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console repo, else the npm package) and served at `/qd/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)). The page also lists and edits the jobs defined at runtime (kind, when it runs, a Code view of the YAML, Test run with the job's `params`, Versions): it reads the definitions API, shows "New job", "Edit" and "Delete" only to accounts that hold `jobs:edit`, and a trigger form is built from the job's declared `params`. None of this changes the page's registration.
 
 ## Terminal commands
 
@@ -401,7 +401,7 @@ The package declares an entry point (`JobsPluginEntry`, plugin id `jobs`), so it
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<JobsPluginEntry>();
+qd.AddPlugin<JobsPluginEntry>();
 ```
 
 Its settings (config provider `jobs` unless noted; code options are their defaults, saved settings override them):

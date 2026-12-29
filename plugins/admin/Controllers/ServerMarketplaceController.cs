@@ -5,14 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Admin.Controllers;
+namespace Qodalis.Server.Plugin.Admin.Controllers;
 
 /// <summary>
-/// Server plugins from the marketplace (<c>/api/v1/qcli/server/marketplace</c>): reading needs <c>admin:access</c>,
+/// Server plugins from the marketplace (<c>/api/v1/qd/server/marketplace</c>): reading needs <c>admin:access</c>,
 /// installing, updating and removing <c>plugins:install</c>. Every change takes effect after a restart: 202 with
 /// <c>restartRequired</c>. 404 when the marketplace is off.
 /// <list type="bullet">
@@ -27,7 +27,7 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// </list>
 /// </summary>
 [ApiController]
-[Route("api/v1/qcli/server/marketplace")]
+[Route("api/v1/qd/server/marketplace")]
 public class ServerMarketplaceController(IServiceProvider services, ILogger<ServerMarketplaceController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -59,7 +59,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("[qcli-admin] server plugin store request failed: {Failure}", CliLogSafe.Failure(ex));
+            logger.LogError("[qd-admin] server plugin store request failed: {Failure}", QdLogSafe.Failure(ex));
             return Error(500, "internal server error");
         }
     }
@@ -68,10 +68,10 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     private ConsoleMarketplaceActor? Installer(out IActionResult? denied)
     {
         denied = null;
-        if (HttpContext.GetCliPrincipal() is { } principal)
+        if (HttpContext.GetQdPrincipal() is { } principal)
         {
-            if (principal.Can(CliRoutePolicy.PluginsInstall)) return new ConsoleMarketplaceActor(principal.UserId, principal.UserName);
-            denied = Error(403, $"forbidden: missing permission {CliRoutePolicy.PluginsInstall}");
+            if (principal.Can(QdRoutePolicy.PluginsInstall)) return new ConsoleMarketplaceActor(principal.UserId, principal.UserName);
+            denied = Error(403, $"forbidden: missing permission {QdRoutePolicy.PluginsInstall}");
             return null;
         }
         var user = HttpContext.Items["AdminUser"] as ClaimsPrincipal;

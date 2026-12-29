@@ -1,12 +1,12 @@
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>Where a browser may be sent back to after a sign-in: the rules of <c>returnTo</c> and the redirect URLs (contract 12.14, 12.15, A5, decision 36).</summary>
 public static partial class IdentityReturnTo
 {
     /// <summary>Where a sign-in returns to when the caller says nothing: the Console.</summary>
-    public const string Default = "/qcli/admin/";
+    public const string Default = "/qd/admin/";
     private const int MaxLength = 2048;
 
     // control characters, space, DEL and backslash

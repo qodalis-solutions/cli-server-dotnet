@@ -1,19 +1,19 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using static Qodalis.Cli.Plugin.Docker.DockerCommandSupport;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using static Qodalis.Server.Plugin.Docker.DockerCommandSupport;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// ps, inspect, logs, stats, the container actions, rm and exec (cli-server-node's commands.ts).
+// ps, inspect, logs, stats, the container actions, rm and exec (server-node's commands.ts).
 
 internal static class DockerTables
 {
     /// <summary>The container table of <c>docker ps</c> and <c>docker stacks show</c>.</summary>
     public static void WriteContainers(ICliOutput output, List<DockerContainer> containers, bool withStack)
     {
-        var columns = new List<CliColumn>
+        var columns = new List<QdColumn>
         {
             Col.Text("Name"), Col.Text("Image"), Col.Status("State", ContainerStateTones), Col.Text("Status"), Col.Status("Health", HealthTones), Col.Text("Ports"),
         };
@@ -23,7 +23,7 @@ internal static class DockerTables
                 ? new object?[] { c.Name, c.Image, c.State, c.Status, c.Health ?? "", PortsText(c.Ports), c.Stack ?? "" }
                 : new object?[] { c.Name, c.Image, c.State, c.Status, c.Health ?? "", PortsText(c.Ports) }).ToList(),
             columns,
-            new CliTableOptions { RowCommand = row => $"docker inspect {((object?[])row)[0]}" });
+            new QdTableOptions { RowCommand = row => $"docker inspect {((object?[])row)[0]}" });
     }
 
     /// <summary>One line per item: a success <c>&lt;name&gt;: &lt;verb&gt;</c> or an error <c>Error: &lt;name&gt;: &lt;message&gt;</c>; the exit code.</summary>
@@ -36,7 +36,7 @@ internal static class DockerTables
             {
                 output.Success(await run(reference));
             }
-            catch (Exception ex) when (ex is not (OperationCanceledException or CliPromptUnavailableException or CliSessionUnavailableException))
+            catch (Exception ex) when (ex is not (OperationCanceledException or QdPromptUnavailableException or QdSessionUnavailableException))
             {
                 code = 1;
                 output.Error($"Error: {reference}: {ex.Message}");
@@ -86,20 +86,20 @@ internal sealed class InspectProcessor : DockerProcessor
             new("Name", c.Name),
             new("ID", c.ShortId),
             new("Image", c.Image),
-            new("State", CliTyped.Status(c.State, ContainerStateTones)),
+            new("State", QdTyped.Status(c.State, ContainerStateTones)),
             new("Status", c.Status),
-            new("Health", CliTyped.Status(c.Health ?? "", HealthTones)),
-            new("Created", new CliTyped(c.CreatedAt, CliColumnTypes.DateTime)),
-            new("Started", new CliTyped(c.StartedAt, CliColumnTypes.DateTime)),
-            new("Finished", new CliTyped(c.FinishedAt, CliColumnTypes.DateTime)),
-            new("Exit code", CliTyped.Number(c.ExitCode)),
+            new("Health", QdTyped.Status(c.Health ?? "", HealthTones)),
+            new("Created", new QdTyped(c.CreatedAt, QdColumnTypes.DateTime)),
+            new("Started", new QdTyped(c.StartedAt, QdColumnTypes.DateTime)),
+            new("Finished", new QdTyped(c.FinishedAt, QdColumnTypes.DateTime)),
+            new("Exit code", QdTyped.Number(c.ExitCode)),
             new("Restart policy", c.RestartPolicy),
-            new("Restarts", CliTyped.Number(c.RestartCount)),
+            new("Restarts", QdTyped.Number(c.RestartCount)),
             new("Command", string.Join(' ', c.Command)),
             new("Stack", c.Stack ?? ""),
             new("Service", c.Service ?? ""),
             new("Platform", c.Platform),
-            new("Protected", CliTyped.Bool(c.Protected)),
+            new("Protected", QdTyped.Bool(c.Protected)),
         }));
         output.Panel("Ports", p =>
         {
@@ -210,7 +210,7 @@ internal sealed class StatsProcessor : DockerProcessor
         AcceptsRawInput = true;
     }
 
-    private static readonly CliColumn[] Columns =
+    private static readonly QdColumn[] Columns =
     [
         Col.Text("Name"), Col.Number("CPU (%)", "cpu"), Col.Bytes("Memory"), Col.Bytes("Limit"), Col.Number("Memory (%)", "memoryPercent"),
         Col.Bytes("Net in"), Col.Bytes("Net out"), Col.Bytes("Block read"), Col.Bytes("Block write"), Col.Number("PIDs", "pids"),
@@ -232,7 +232,7 @@ internal sealed class StatsProcessor : DockerProcessor
             return 0;
         }
         var watch = Flag(command, "watch", "w");
-        output.Table(Rows(first.Stats), Columns, watch ? new CliTableOptions { Id = "docker-stats" } : null);
+        output.Table(Rows(first.Stats), Columns, watch ? new QdTableOptions { Id = "docker-stats" } : null);
         if (!watch) return 0;
         if (command.Interactive != true) return Fail(output, "--watch needs a streaming terminal");
         try
@@ -240,7 +240,7 @@ internal sealed class StatsProcessor : DockerProcessor
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
-                output.Table(Rows((await Once()).Stats), Columns, new CliTableOptions { Id = "docker-stats" });
+                output.Table(Rows((await Once()).Stats), Columns, new QdTableOptions { Id = "docker-stats" });
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -362,7 +362,7 @@ internal sealed class ExecProcessor : DockerProcessor
     /// </summary>
     private static ExecInvocation ParseExec(CliProcessCommand command)
     {
-        var tokens = CliValueHelpers.SplitShellWords(command.RawCommand ?? "");
+        var tokens = QdValueHelpers.SplitShellWords(command.RawCommand ?? "");
         var start = tokens.IndexOf("exec");
         if (start < 0) return FromParsedArgs(command);
         var result = new ExecInvocation();
@@ -430,7 +430,7 @@ internal sealed class ExecProcessor : DockerProcessor
     /// when the output was cut at 1 MB. The exit code of the command is the exit code of this one. The command is the
     /// words after the container; one quoted word with spaces is split like a shell line. Without a command, or with
     /// <c>-it</c> / <c>-i</c> / <c>-t</c> / <c>--interactive</c> / <c>--tty</c>, it ends with a <c>session</c> block (path
-    /// <c>/ws/v1/qcli/docker/exec</c>, params <c>host</c>, <c>container</c> (the name), <c>cmd</c> (the command words as a
+    /// <c>/ws/v1/qd/docker/exec</c>, params <c>host</c>, <c>container</c> (the name), <c>cmd</c> (the command words as a
     /// shell line, when given), <c>user</c> (when given), title the container's name) after the rules passed; a request
     /// that cannot open sessions gets the executor's error.
     /// </summary>
@@ -439,7 +439,7 @@ internal sealed class ExecProcessor : DockerProcessor
         var inv = ParseExec(command);
         var (interactive, reference, user) = (inv.Interactive, inv.Reference, inv.User);
         // one quoted word is a command line, as in the non-interactive form
-        var words = inv.Words.Count == 1 && inv.Words[0].Any(char.IsWhiteSpace) ? CliValueHelpers.SplitShellWords(inv.Words[0]) : inv.Words;
+        var words = inv.Words.Count == 1 && inv.Words[0].Any(char.IsWhiteSpace) ? QdValueHelpers.SplitShellWords(inv.Words[0]) : inv.Words;
         if (string.IsNullOrEmpty(reference)) return Fail(output, "usage: docker exec [options] <container> [command...]");
         if (interactive || words.Count == 0)
         {

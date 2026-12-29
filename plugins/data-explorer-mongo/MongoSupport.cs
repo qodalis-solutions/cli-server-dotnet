@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using MongoDB.Bson;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mongo;
+namespace Qodalis.Server.Plugin.DataExplorer.Mongo;
 
 /// <summary>
 /// The pieces of the MongoDB provider that need no connection: turning parsed query data into driver values, the driver's values

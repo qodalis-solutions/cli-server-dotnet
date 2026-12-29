@@ -1,20 +1,20 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.FileSystem.EfCore.FileSystemEfCorePluginEntry), Id = "filesystem-efcore")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.FileSystem.EfCore.FileSystemEfCorePluginEntry), Id = "filesystem-efcore")]
 
-namespace Qodalis.Cli.Plugin.FileSystem.EfCore;
+namespace Qodalis.Server.Plugin.FileSystem.EfCore;
 
 /// <summary>
-/// The file storage in a database from the Console (or <c>cli.AddPlugin&lt;FileSystemEfCorePluginEntry&gt;(new { connection = "a connection, or none for its SQLite file" })</c>):
+/// The file storage in a database from the Console (or <c>qd.AddPlugin&lt;FileSystemEfCorePluginEntry&gt;(new { connection = "a connection, or none for its SQLite file" })</c>):
 /// the filesystem API over files kept through EF Core, read-only unless <c>readOnly</c> is turned off. The dialect,
 /// connection (a secret) and table prefix are kept in <c>plugin-settings.json</c> and read while the server starts;
 /// a connection that does not exist, or has no EF Core dialect, makes it <c>needs-configuration</c>. Refused when the storage is already set.
 /// </summary>
-public sealed class FileSystemEfCorePluginEntry : ICliPluginEntry
+public sealed class FileSystemEfCorePluginEntry : IQdPluginEntry
 {
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
         if (context.Builder.HasFileStorage) throw new InvalidOperationException("the filesystem storage is already set by the host or another plugin");
         var (settings, configure, tables) = context.EfStore("Filesystem (database)", "Files kept in a database", "files.db",

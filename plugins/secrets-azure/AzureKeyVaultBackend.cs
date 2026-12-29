@@ -3,10 +3,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Secrets;
 
-namespace Qodalis.Cli.Plugin.Secrets.Azure;
+namespace Qodalis.Server.Plugin.Secrets.Azure;
 
 /// <summary>
 /// Azure Key Vault secrets as an external backend of the secrets vault (spec 1b.8). Plain HTTPS calls with <see cref="HttpClient"/>; the token is an
@@ -14,7 +14,7 @@ namespace Qodalis.Cli.Plugin.Secrets.Azure;
 /// only letters, digits and <c>-</c>, so a folder separator (default <c>--</c>) stands for <c>/</c>: the secret <c>prod--db</c> appears as <c>prod/db</c>.
 /// Messages never hold a client secret or a token.
 /// </summary>
-public sealed class AzureKeyVaultBackend : ICliSecretBackend
+public sealed class AzureKeyVaultBackend : IQdSecretBackend
 {
     public const string BackendId = "azure-key-vault";
 
@@ -26,10 +26,10 @@ public sealed class AzureKeyVaultBackend : ICliSecretBackend
     public string Id => BackendId;
     public string Title => "Azure Key Vault";
     public string? Description => "The secrets of an Azure Key Vault, read with an app registration (client credentials)";
-    public IReadOnlyList<CliConfigSettingDefinition> Settings { get; } = SettingDefinitions();
-    public CliSecretBackendCapabilities Capabilities => new(true, true, true);
+    public IReadOnlyList<QdConfigSettingDefinition> Settings { get; } = SettingDefinitions();
+    public QdSecretBackendCapabilities Capabilities => new(true, true, true);
 
-    public static List<CliConfigSettingDefinition> SettingDefinitions() =>
+    public static List<QdConfigSettingDefinition> SettingDefinitions() =>
     [
         new() { Key = "vaultUrl", Label = "Vault URL", Description = "The address of the Key Vault (https://<name>.vault.azure.net)", Type = "string", Default = "", Validation = new() { Required = true, Max = 300 }, Placeholder = "https://my-vault.vault.azure.net", Endpoint = true },
         new() { Key = "tenantId", Label = "Tenant id", Description = "The Microsoft Entra tenant of the app registration", Type = "string", Default = "", Validation = new() { Required = true, Max = 100 }, Placeholder = "00000000-0000-0000-0000-000000000000" },
@@ -40,7 +40,7 @@ public sealed class AzureKeyVaultBackend : ICliSecretBackend
         new() { Key = "scope", Label = "Token scope", Description = "The scope of the token (https://vault.azure.net/.default; another for sovereign clouds)", Type = "string", Default = "https://vault.azure.net/.default", Validation = new() { Max = 300 }, Advanced = true, Group = "advanced" },
     ];
 
-    public ICliSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, CliSecretBackendContext context) =>
+    public IQdSecretBackendClient Connect(IReadOnlyDictionary<string, JsonNode?> settings, QdSecretBackendContext context) =>
         new AzureClient(AzureConfig.Of(settings), context, _now);
 }
 
@@ -80,7 +80,7 @@ internal sealed class AzureConfig
     }
 }
 
-internal sealed class AzureClient : ICliSecretBackendClient
+internal sealed class AzureClient : IQdSecretBackendClient
 {
     private const string ApiVersion = "7.4";
     private const int MaxSecrets = 5000;
@@ -89,7 +89,7 @@ internal sealed class AzureClient : ICliSecretBackendClient
     private const int MaxPages = 200;
 
     private readonly AzureConfig _config;
-    private readonly CliSecretBackendContext _context;
+    private readonly QdSecretBackendContext _context;
     private readonly Func<long> _now;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _signing = new(1, 1);
@@ -97,7 +97,7 @@ internal sealed class AzureClient : ICliSecretBackendClient
     private long _tokenFrom;
     private double _tokenFor;
 
-    public AzureClient(AzureConfig config, CliSecretBackendContext context, Func<long> now)
+    public AzureClient(AzureConfig config, QdSecretBackendContext context, Func<long> now)
     {
         _config = config;
         _context = context;
@@ -240,16 +240,16 @@ internal sealed class AzureClient : ICliSecretBackendClient
 
     private static readonly JsonSerializerOptions PlainJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public async Task<CliSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
+    public async Task<QdSecretBackendHealth> HealthAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             await CallAsync(HttpMethod.Get, "/secrets", new() { ["maxresults"] = "1" }, ct: cancellationToken).ConfigureAwait(false);
-            return new CliSecretBackendHealth(true);
+            return new QdSecretBackendHealth(true);
         }
         catch (InvalidOperationException e)
         {
-            return new CliSecretBackendHealth(false, Scrub(e.Message));
+            return new QdSecretBackendHealth(false, Scrub(e.Message));
         }
     }
 
@@ -260,7 +260,7 @@ internal sealed class AzureClient : ICliSecretBackendClient
         return next;
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendItem>> ListAsync(string prefix, CancellationToken cancellationToken = default)
     {
         var names = new List<string>();
         Uri? next = null;
@@ -282,7 +282,7 @@ internal sealed class AzureClient : ICliSecretBackendClient
             if (r.Json["nextLink"] is not JsonValue nl || !nl.TryGetValue<string>(out var link) || link == "") break;
             next = NextLink(link);
         }
-        var items = new CliSecretBackendItem?[names.Count];
+        var items = new QdSecretBackendItem?[names.Count];
         var at = -1;
         async Task Worker()
         {
@@ -293,9 +293,9 @@ internal sealed class AzureClient : ICliSecretBackendClient
         return items.Where(i => i != null).Select(i => i!).ToList();
     }
 
-    public Task<CliSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
+    public Task<QdSecretBackendItem?> GetAsync(string name, CancellationToken cancellationToken = default) => ReadAsync(name, null, cancellationToken);
 
-    private async Task<CliSecretBackendItem?> ReadAsync(string name, string? versionId, CancellationToken ct)
+    private async Task<QdSecretBackendItem?> ReadAsync(string name, string? versionId, CancellationToken ct)
     {
         var r = await CallAsync(HttpMethod.Get, $"/secrets/{Uri.EscapeDataString(VaultName(name))}{(versionId != null ? "/" + Uri.EscapeDataString(versionId) : "")}", ct: ct).ConfigureAwait(false);
         if (r.Status == 404 || r.Json["value"] is not JsonValue v || !v.TryGetValue<string>(out _)) return null;
@@ -311,11 +311,11 @@ internal sealed class AzureClient : ICliSecretBackendClient
         _ => v.ToJsonString(),
     };
 
-    private static CliSecretBackendItem Item(string name, JsonObject j)
+    private static QdSecretBackendItem Item(string name, JsonObject j)
     {
         var attr = j["attributes"] as JsonObject;
-        if (attr?["enabled"] is JsonValue en && en.TryGetValue<bool>(out var enabled) && !enabled) return new CliSecretBackendItem { Name = name, Type = "text", Value = "" };
-        var item = new CliSecretBackendItem { Name = name };
+        if (attr?["enabled"] is JsonValue en && en.TryGetValue<bool>(out var enabled) && !enabled) return new QdSecretBackendItem { Name = name, Type = "text", Value = "" };
+        var item = new QdSecretBackendItem { Name = name };
         if (attr?["created"] is JsonValue c && c.TryGetValue<double>(out var created)) item.CreatedAt = Iso(created);
         if (attr?["updated"] is JsonValue u && u.TryGetValue<double>(out var updated)) item.UpdatedAt = Iso(updated);
         if (attr?["exp"] is JsonValue x && x.TryGetValue<double>(out var exp)) item.ExpiresAt = Iso(exp);
@@ -342,7 +342,7 @@ internal sealed class AzureClient : ICliSecretBackendClient
         return item;
     }
 
-    public async Task PutAsync(string name, CliSecretBackendItem item, CancellationToken cancellationToken = default)
+    public async Task PutAsync(string name, QdSecretBackendItem item, CancellationToken cancellationToken = default)
     {
         if (_context.ReadOnly) throw new NotSupportedException("this mount is read-only");
         var json = item.Type != "text" && item.Fields != null;
@@ -360,13 +360,13 @@ internal sealed class AzureClient : ICliSecretBackendClient
         return r.Status != 404;
     }
 
-    public async Task<IReadOnlyList<CliSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<QdSecretBackendVersion>> VersionsAsync(string name, CancellationToken cancellationToken = default)
     {
         var all = await VersionListAsync(name, cancellationToken).ConfigureAwait(false);
-        return all.Select((v, i) => new CliSecretBackendVersion(i + 1, v.CreatedAt, null, i == all.Count - 1 ? true : null)).ToList();
+        return all.Select((v, i) => new QdSecretBackendVersion(i + 1, v.CreatedAt, null, i == all.Count - 1 ? true : null)).ToList();
     }
 
-    public async Task<CliSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default)
+    public async Task<QdSecretBackendItem?> GetVersionAsync(string name, long version, CancellationToken cancellationToken = default)
     {
         var all = await VersionListAsync(name, cancellationToken).ConfigureAwait(false);
         return version >= 1 && version <= all.Count ? await ReadAsync(name, all[(int)version - 1].Id, cancellationToken).ConfigureAwait(false) : null;

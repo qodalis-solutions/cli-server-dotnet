@@ -2,21 +2,21 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Extensions;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Users.Middleware;
+namespace Qodalis.Server.Plugin.Users.Middleware;
 
 /// <summary>
 /// Authenticates users-plugin routes and — with <see cref="UsersModuleOptions.ProtectServer"/> —
-/// every CLI server route and WebSocket (see <see cref="CliRoutePolicy"/>). Sets a
-/// <see cref="UsersAuthContext"/> and a core <see cref="CliPrincipal"/> on success.
+/// every CLI server route and WebSocket (see <see cref="QdRoutePolicy"/>). Sets a
+/// <see cref="UsersAuthContext"/> and a core <see cref="QdPrincipal"/> on success.
 /// <list type="bullet">
-/// <item>HTTP: <c>Authorization: Bearer</c> session token or API token (<c>qcli_pat_…</c>), or the external adapter.</item>
+/// <item>HTTP: <c>Authorization: Bearer</c> session token or API token (<c>qd_pat_…</c>), or the external adapter.</item>
 /// <item>WebSocket: single-use <c>?ticket=</c> from <c>POST /sessions/ws-ticket</c> (bearer tokens are never
 /// accepted in query strings); in adapter mode the adapter may authenticate the upgrade directly
 /// (a present Origin must then be allowed or same-origin).</item>
@@ -32,7 +32,7 @@ public class UsersAuthMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<UsersAuthMiddleware> _logger;
 
-    private const string Base = "/api/v1/qcli";
+    private const string Base = "/api/v1/qd";
     private const string SessionsPath = Base + "/sessions";
 
     private static readonly string[] UsersPrefixes =
@@ -58,29 +58,29 @@ public class UsersAuthMiddleware
         var method = context.Request.Method;
 
         // MCP: the Origin check (403) and the method check (405) run before authentication.
-        if (await Qodalis.Cli.Mcp.CliMcpGate.TryRejectAsync(context)) return;
+        if (await Qodalis.Server.Mcp.QdMcpGate.TryRejectAsync(context)) return;
         var options = context.RequestServices.GetRequiredService<UsersModuleOptions>();
-        var serverOptions = context.RequestServices.GetService<CliServerOptions>() ?? new CliServerOptions();
+        var serverOptions = context.RequestServices.GetService<QdServerOptions>() ?? new QdServerOptions();
 
         var isUsersRoute = IsUsersRoute(path);
-        var rule = CliRoutePolicy.Resolve(method, path, serverOptions.RoutePermissions);
+        var rule = QdRoutePolicy.Resolve(method, path, serverOptions.RoutePermissions);
         // C1: with the users plugin the shell always needs a users session, even without ProtectServer.
-        var isShellSocket = rule.IsWebSocket && rule.Permission == CliRoutePolicy.ShellExecute;
-        // A plugin's socket (CliBuilder.AddSocket) answers like the shell: the failure is recorded and the endpoint accepts the
+        var isShellSocket = rule.IsWebSocket && rule.Permission == QdRoutePolicy.ShellExecute;
+        // A plugin's socket (QdBuilder.AddSocket) answers like the shell: the failure is recorded and the endpoint accepts the
         // upgrade and closes it with a readable code (4401/4403), its permission checked there. A server that is not protected
         // only attaches the identity of a ticket the request carries.
         var isPluginSocket = rule.IsWebSocket && serverOptions.PluginSockets.ContainsKey(path);
         var closesWithCode = isShellSocket || isPluginSocket;
         // The events socket needs a ticket whenever there is a sign-in at all: an unprotected server attaches the identity of the ticket it carries
-        var isEventsSocket = rule.IsWebSocket && path is "/ws/v1/qcli/events" or "/ws/qcli/events" or "/ws/v2/qcli/events";
+        var isEventsSocket = rule.IsWebSocket && path is "/ws/v1/qd/events" or "/ws/qd/events" or "/ws/v2/qd/events";
         // Host tokens never reach a non-public CLI route (users routes included), protected server or not; anonymous
-        // and cli-token requests are unaffected. Only qcli_pat_ bearers are looked up, in the token store alone.
+        // and cli-token requests are unaffected. Only qd_pat_ bearers are looked up, in the token store alone.
         // Where the request is authenticated next, an expired host token is left to it (401, as any expired token).
-        var authenticates = isUsersRoute || isShellSocket || (options.ProtectServer && rule.IsCliRoute)
+        var authenticates = isUsersRoute || isShellSocket || (options.ProtectServer && rule.IsQdRoute)
             || ((isPluginSocket || isEventsSocket) && !string.IsNullOrEmpty(context.Request.Query["ticket"].FirstOrDefault()));
-        if (rule.IsCliRoute && !rule.IsPublic && await IsHostTokenAsync(context, path, exceptExpired: authenticates))
+        if (rule.IsQdRoute && !rule.IsPublic && await IsHostTokenAsync(context, path, exceptExpired: authenticates))
         {
-            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
+            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseQdRoutesMessage);
             return;
         }
 
@@ -179,10 +179,10 @@ public class UsersAuthMiddleware
             return;
         }
 
-        // Host tokens belong to the host's own guarded routes ([QcliAuthorize]), never to the CLI's.
+        // Host tokens belong to the host's own guarded routes ([QdAuthorize]), never to the CLI's.
         if (auth.IsHostToken)
         {
-            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
+            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseQdRoutesMessage);
             return;
         }
 
@@ -196,7 +196,7 @@ public class UsersAuthMiddleware
         // Only a protected server applies it (R3: an unprotected one behaves as if the option were unset).
         var serverAccess = options.ProtectServer && options.ServerAccessPermission is { Length: > 0 } accessPermission ? auth.HasServerAccess(accessPermission) : (bool?)null;
         var lacksServerAccess = serverAccess == false;
-        if (serverAccess != null) context.Items[CliServerAccess.ItemKey] = serverAccess.Value;
+        if (serverAccess != null) context.Items[QdServerAccess.ItemKey] = serverAccess.Value;
         if (lacksServerAccess && !await IsSelfServiceAsync(context, method, path, auth.User, serverOptions))
         {
             // events/logs upgrades: a bare 403 (no body); the shell and plugin sockets close with 4403 instead (FailAsync)
@@ -205,7 +205,7 @@ public class UsersAuthMiddleware
                 context.Response.StatusCode = 403;
                 return;
             }
-            await FailAsync(context, closesWithCode, 403, CliServerAccess.Message, CliServerAccess.Code);
+            await FailAsync(context, closesWithCode, 403, QdServerAccess.Message, QdServerAccess.Code);
             return;
         }
 
@@ -223,14 +223,14 @@ public class UsersAuthMiddleware
         }
 
         context.SetUsersAuth(auth);
-        var principal = auth.ToCliPrincipal();
+        var principal = auth.ToQdPrincipal();
         // Lets a shell opened by an adapter user be re-validated through the adapter later.
         if (rule.IsWebSocket && auth.ExternalRequest != null)
             authService.BindExternalRequest(principal, auth.ExternalRequest);
-        context.SetCliPrincipal(principal);
+        context.SetQdPrincipal(principal);
         // Host code (e.g. a host processor's services) reads HttpContext.User; keep a user the host already set.
         if (options.SetHostUser && context.User.Identity?.IsAuthenticated != true)
-            context.User = CliHostUser.Create(principal, auth.User.Email, auth.ApiToken);
+            context.User = QdHostUser.Create(principal, auth.User.Email, auth.ApiToken);
         await _next(context);
     }
 
@@ -250,10 +250,10 @@ public class UsersAuthMiddleware
             // R4: an account without server access is anonymous on a public route
             if (options.ProtectServer && options.ServerAccessPermission is { Length: > 0 } access && !auth.HasServerAccess(access)) return;
             context.SetUsersAuth(auth);
-            var principal = auth.ToCliPrincipal();
-            context.SetCliPrincipal(principal);
+            var principal = auth.ToQdPrincipal();
+            context.SetQdPrincipal(principal);
             if (options.SetHostUser && context.User.Identity?.IsAuthenticated != true)
-                context.User = CliHostUser.Create(principal, auth.User.Email, auth.ApiToken);
+                context.User = QdHostUser.Create(principal, auth.User.Email, auth.ApiToken);
         }
         catch (Exception ex) when (ex is UsersApiException)
         {
@@ -273,7 +273,7 @@ public class UsersAuthMiddleware
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning("Host-token check skipped for {Path}: the API token store failed: {Failure}", path, CliLogSafe.Failure(ex));
+            _logger.LogWarning("Host-token check skipped for {Path}: the API token store failed: {Failure}", path, QdLogSafe.Failure(ex));
             return false;
         }
     }
@@ -286,7 +286,7 @@ public class UsersAuthMiddleware
     {
         if (isShellSocket)
         {
-            context.Items[CliAuthFailure.ItemKey] = new CliAuthFailure(status, message);
+            context.Items[QdAuthFailure.ItemKey] = new QdAuthFailure(status, message);
             await _next(context);
             return;
         }
@@ -313,14 +313,14 @@ public class UsersAuthMiddleware
     private static bool IsStateChanging(string method) =>
         HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method) || HttpMethods.IsPatch(method);
 
-    private static bool IsAuthMe(string method, string path) => CliServerAccess.IsAuthMe(method, path);
+    private static bool IsAuthMe(string method, string path) => QdServerAccess.IsAuthMe(method, path);
 
     /// <summary>
     /// Routes an account without server access may still use: <c>GET auth/me</c>, sign-out, its own password change, its own
-    /// API tokens and the routes registered with <c>CliBuilder.AddSelfServiceRoute</c> (the identity plugin's own-account
+    /// API tokens and the routes registered with <c>QdBuilder.AddSelfServiceRoute</c> (the identity plugin's own-account
     /// routes among them).
     /// </summary>
-    internal static async Task<bool> IsSelfServiceAsync(HttpContext context, string method, string path, User user, CliServerOptions serverOptions)
+    internal static async Task<bool> IsSelfServiceAsync(HttpContext context, string method, string path, User user, QdServerOptions serverOptions)
     {
         var trimmed = path.TrimEnd('/');
         if (IsAuthMe(method, trimmed)) return true;
@@ -372,8 +372,8 @@ public class UsersAuthMiddleware
     }
 
     /// <summary>
-    /// Segment-aware prefix match: "/api/v1/qcli/users" matches "/api/v1/qcli/users"
-    /// and "/api/v1/qcli/users/..." but not "/api/v1/qcli/users-something".
+    /// Segment-aware prefix match: "/api/v1/qd/users" matches "/api/v1/qd/users"
+    /// and "/api/v1/qd/users/..." but not "/api/v1/qd/users-something".
     /// </summary>
     private static bool IsUsersRoute(string path)
     {

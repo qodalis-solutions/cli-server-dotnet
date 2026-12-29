@@ -1,12 +1,12 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Text;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Parameters;
-using ParameterList = Qodalis.Cli.Parameters.Parameters;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Parameters;
+using ParameterList = Qodalis.Server.Parameters.Parameters;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What the validator needs from the host.</summary>
 public interface IFlowValidationContext
@@ -344,7 +344,7 @@ public static class FlowValidator
             var required = new List<string>(step.RequiredPermissions);
             if (type == "action.command" && FlowExpression.IsString(config["command"], out var command) && command.Trim().Length > 0 && !command.Contains("{{", StringComparison.Ordinal))
                 required.AddRange(context.CommandPermissions(command));
-            var missing = CliPermissionMatcher.Missing(granted, required.Distinct(StringComparer.Ordinal));
+            var missing = QdPermissionMatcher.Missing(granted, required.Distinct(StringComparer.Ordinal));
             if (missing.Count > 0) output.Add(Problem("missing_permission", $"the flow must grant {string.Join(", ", missing)} for {id}", id, field: "permissions"));
         }
 

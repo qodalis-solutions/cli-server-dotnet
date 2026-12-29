@@ -1,8 +1,8 @@
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 // Dates are ISO 8601 UTC text (2026-12-24T10:00:00.000Z) on every provider; the definition is JSON text.
 
-/// <summary>A row of <c>QcliJobDefinitions</c>: a runtime job's current definition with its revision (the optimistic-lock counter) and version.</summary>
+/// <summary>A row of <c>QdJobDefinitions</c>: a runtime job's current definition with its revision (the optimistic-lock counter) and version.</summary>
 internal class JobDefinitionEntity
 {
     public string Name { get; set; } = "";
@@ -15,7 +15,7 @@ internal class JobDefinitionEntity
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>A row of <c>QcliJobDefinitionVersions</c>: a saved version of a definition, never changed.</summary>
+/// <summary>A row of <c>QdJobDefinitionVersions</c>: a saved version of a definition, never changed.</summary>
 internal class JobDefinitionVersionEntity
 {
     public string Name { get; set; } = "";

@@ -1,0 +1,5 @@
+# Strings that keep their bytes for ever (spec: "Strings that feed cryptography are frozen"). Named constants with a
+# comment, allow-listed in scripts/check-names.allow.
+src/Qodalis.Server/Secrets/QdSecretCrypto.cs   qcli-secret-key:<name>        AAD of a wrapped data key (every stored secret)
+src/Qodalis.Server/Secrets/QdSecretCrypto.cs   qcli-secret:<name>:<version>  AAD of a sealed secret value
+plugins/messaging/MessagingService.cs          qcli-messaging                HKDF info of the key that encrypts stored provider secrets

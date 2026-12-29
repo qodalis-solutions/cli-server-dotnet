@@ -10,9 +10,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
-// A small client of the Docker Engine API over plain HTTP, as cli-server-node's engine.ts: unix sockets, TCP and TLS.
+// A small client of the Docker Engine API over plain HTTP, as server-node's engine.ts: unix sockets, TCP and TLS.
 // It speaks the unversioned paths (the engine uses its own latest API), buffers answers with a timeout, streams the
 // long ones (logs, pulls, events, exec) and hijacks the connection for an interactive exec. A hand-rolled client over
 // SocketsHttpHandler (its ConnectCallback opens the unix socket or the TLS connection) instead of Docker.DotNet: the
@@ -314,7 +314,7 @@ public sealed class DockerEngine : IDockerEngine
     public string Name { get; }
 
     /// <summary>The health entry of this host (<c>docker:&lt;host&gt;</c>): ok when the engine answered (any status), failing when it could not be reached (contract 37).</summary>
-    internal Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? Reach { get; set; }
+    internal Qodalis.Server.Abstractions.Health.QdPluginHealthHandle? Reach { get; set; }
 
     public string Display => _endpoint.Display;
     public bool IsUnixSocket => _endpoint.SocketPath != null;
@@ -352,7 +352,7 @@ public sealed class DockerEngine : IDockerEngine
         public volatile bool ConnectStarted, Connected;
     }
 
-    private static readonly HttpRequestOptionsKey<Attempt> AttemptKey = new("qcli.docker.attempt");
+    private static readonly HttpRequestOptionsKey<Attempt> AttemptKey = new("qd.docker.attempt");
 
     /// <summary>
     /// The error of a request that could not complete. The health entry fails only when the host could not be reached: a refused or failed connection. A timeout or a cancellation

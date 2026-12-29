@@ -1,25 +1,25 @@
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Plugins;
 
-namespace Qodalis.Cli.Plugin.Admin.Controllers;
+namespace Qodalis.Server.Plugin.Admin.Controllers;
 
 /// <summary>
 /// Admin controller for listing and toggling registered CLI plugin modules.
 /// </summary>
 [ApiController]
-[Route("api/v1/qcli/plugins")]
+[Route("api/v1/qd/plugins")]
 public class PluginsController : ControllerBase
 {
     private readonly ModuleRegistry _moduleRegistry;
-    private readonly CliInstalledPlugins _installedPlugins;
+    private readonly QdInstalledPlugins _installedPlugins;
     private readonly IServiceProvider? _services;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PluginsController"/> class.
     /// </summary>
-    public PluginsController(ModuleRegistry moduleRegistry, CliInstalledPlugins installedPlugins)
+    public PluginsController(ModuleRegistry moduleRegistry, QdInstalledPlugins installedPlugins)
     {
         _moduleRegistry = moduleRegistry;
         _installedPlugins = installedPlugins;
@@ -30,7 +30,7 @@ public class PluginsController : ControllerBase
     /// plugins' states, for the dependencies).
     /// </summary>
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
-    public PluginsController(ModuleRegistry moduleRegistry, CliInstalledPlugins installedPlugins, IServiceProvider services)
+    public PluginsController(ModuleRegistry moduleRegistry, QdInstalledPlugins installedPlugins, IServiceProvider services)
         : this(moduleRegistry, installedPlugins)
     {
         _services = services;
@@ -39,8 +39,8 @@ public class PluginsController : ControllerBase
     private static readonly System.Text.Json.JsonSerializerOptions RelaxedJson =
         new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private IReadOnlyList<CliServerPluginState> States() =>
-        (_services?.GetService(typeof(CliServerPlugins)) as CliServerPlugins)?.States() ?? [];
+    private IReadOnlyList<QdServerPluginState> States() =>
+        (_services?.GetService(typeof(QdServerPlugins)) as QdServerPlugins)?.States() ?? [];
 
     /// <summary>
     /// Lists the installed server plugin packages (users, admin, jobs, storage providers, ...) with their versions; each

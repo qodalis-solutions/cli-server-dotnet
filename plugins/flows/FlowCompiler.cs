@@ -1,7 +1,7 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>A node's policy with its defaults applied (durations in milliseconds).</summary>
 public sealed record CompiledPolicy(int Retries, long RetryDelayMs, string RetryStrategy, long TimeoutMs, string OnError);

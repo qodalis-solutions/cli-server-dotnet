@@ -1,32 +1,32 @@
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Config;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Extensions;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugins;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugins;
 
-[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Docker.DockerPluginEntry), Id = "docker")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Docker.DockerPluginEntry), Id = "docker")]
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>
-/// The entry point of the Docker plugin (<c>cli.AddPlugin&lt;DockerPluginEntry&gt;(new { endpoint = "unix:///var/run/docker.sock" })</c>,
+/// The entry point of the Docker plugin (<c>qd.AddPlugin&lt;DockerPluginEntry&gt;(new { endpoint = "unix:///var/run/docker.sock" })</c>,
 /// or installed from the Plugin store): containers, images, compose stacks, volumes and networks of Docker hosts (the
-/// Engine API), in the Console's Docker page, the terminal (<c>docker</c>), over MCP and at <c>/api/v1/qcli/docker</c>,
+/// Engine API), in the Console's Docker page, the terminal (<c>docker</c>), over MCP and at <c>/api/v1/qd/docker</c>,
 /// with an interactive exec WebSocket. The settings (config provider <c>docker</c>) are read on every call; without an
 /// <c>endpoint</c> the plugin is <c>needs-configuration</c> and serves no host: the socket is root-equivalent, so the
 /// host says which one to use.
 /// </summary>
-public sealed class DockerPluginEntry : ICliPluginEntry
+public sealed class DockerPluginEntry : IQdPluginEntry
 {
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigSettingDefinition> Settings => DockerSettingsReader.Definitions;
+    public static IReadOnlyList<Qodalis.Server.Abstractions.Config.QdConfigSettingDefinition> Settings => DockerSettingsReader.Definitions;
 
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
-        var settings = context.Settings(new CliPluginSettingsOptions
+        var settings = context.Settings(new QdPluginSettingsOptions
         {
             Title = "Docker", Description = "The Docker hosts the plugin manages", Settings = [.. Settings],
         });
@@ -39,7 +39,7 @@ public sealed class DockerPluginEntry : ICliPluginEntry
     }
 }
 
-/// <summary>The Docker plugin's options (<c>cli.AddDocker(o =&gt; …)</c>).</summary>
+/// <summary>The Docker plugin's options (<c>qd.AddDocker(o =&gt; …)</c>).</summary>
 public sealed class DockerPluginOptions
 {
     /// <summary>The settings, read on every call (default: none, so no host).</summary>
@@ -74,7 +74,7 @@ public sealed class DockerPluginOptions
     /// <summary>The server's environment variables as the compose CLI may be given them (default: the process's; tests give each server its own).</summary>
     public Func<string, string?>? Environment { get; set; }
 
-    /// <summary>The plugin's own data folder (<c>context.DataDir</c>, <c>&lt;dataDir&gt;/plugin-data/docker</c>): the private compose files live under <c>tmp/</c> there (default <c>&lt;temp&gt;/qcli-docker</c>).</summary>
+    /// <summary>The plugin's own data folder (<c>context.DataDir</c>, <c>&lt;dataDir&gt;/plugin-data/docker</c>): the private compose files live under <c>tmp/</c> there (default <c>&lt;temp&gt;/qd-docker</c>).</summary>
     public string? DataDir { get; set; }
 
     /// <summary>The server's data folder (<c>context.ServerDataDir</c>): a <c>bindMounts</c> entry that covers it is ignored and logged.</summary>
@@ -85,7 +85,7 @@ public sealed class DockerPluginOptions
 }
 
 /// <summary>When the server starts: the events socket personalises <c>docker:operation</c> per socket and the stats sampler starts; when it stops, the sampler stops and the compose processes are killed.</summary>
-internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.ICliEventSocketManager? sockets) : Microsoft.Extensions.Hosting.IHostedService
+internal sealed class DockerStartup(DockerService docker, Qodalis.Server.Services.IQdEventSocketManager? sockets) : Microsoft.Extensions.Hosting.IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -106,7 +106,7 @@ internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.I
 /// <summary>The Qodalis Console's Docker page (<c>@qodalis/console-module-docker</c>) with its card on the Overview.</summary>
 public static class DockerConsolePage
 {
-    public static readonly CliConsoleModule Module = new()
+    public static readonly QdConsoleModule Module = new()
     {
         Id = "docker",
         Title = "Docker",
@@ -119,13 +119,13 @@ public static class DockerConsolePage
 }
 
 /// <summary>Registers the Docker plugin.</summary>
-public static class CliBuilderDockerExtensions
+public static class QdBuilderDockerExtensions
 {
     /// <summary>
-    /// Adds the Docker plugin: the <c>docker</c> commands, the API at <c>/api/v1/qcli/docker</c>, the MCP tools, the exec
+    /// Adds the Docker plugin: the <c>docker</c> commands, the API at <c>/api/v1/qd/docker</c>, the MCP tools, the exec
     /// socket and the Console's Docker page when the package carries its build. Once per builder.
     /// </summary>
-    public static CliBuilder AddDocker(this CliBuilder builder, Action<DockerPluginOptions>? configure = null)
+    public static QdBuilder AddDocker(this QdBuilder builder, Action<DockerPluginOptions>? configure = null)
     {
         if (builder.Services.Any(d => d.ServiceType == typeof(DockerService))) return builder;
         var options = new DockerPluginOptions();
@@ -144,20 +144,20 @@ public static class CliBuilderDockerExtensions
         builder.AddRoutePermission($"{DockerController.Prefix}/admin", DockerPermissions.Admin, DockerPermissions.Admin);
 
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton(sp => new DockerService(options, sp, sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Docker")));
+        builder.Services.AddSingleton(sp => new DockerService(options, sp, sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Docker")));
         // The flow step docker.container, collected by the flows plugin when it is mounted (this plugin does not reference it)
-        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new DockerFlowSteps(() => sp.GetRequiredService<DockerService>()));
+        builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new DockerFlowSteps(() => sp.GetRequiredService<DockerService>()));
         builder.AddProcessor<DockerCommands>();
         // The lists the settings forms pick from. docker.hosts: the hosts that are set up (the endpoint is shown, never a certificate path); docker.containers: the
         // containers of a host (param host), stopped ones too, without the hidden ones; a host that is unknown or unreachable is an empty list, not an error
         builder.AddChoiceProvider("docker.hosts", request =>
         {
-            if (builder.RuntimeServices?.GetService<DockerService>() is not { } docker) return Task.FromResult<IReadOnlyList<CliConfigChoice>>([]);
-            IReadOnlyList<CliConfigChoice> list = [.. docker.Hosts.Configs()
+            if (builder.RuntimeServices?.GetService<DockerService>() is not { } docker) return Task.FromResult<IReadOnlyList<QdConfigChoice>>([]);
+            IReadOnlyList<QdConfigChoice> list = [.. docker.Hosts.Configs()
                 .OrderBy(h => h.Key == DockerService.LocalHost ? 0 : 1).ThenBy(h => h.Key, StringComparer.Ordinal)
-                .Select(h => new CliConfigChoice { Value = h.Key, Description = h.Value.Endpoint, Badge = h.Key == DockerService.LocalHost ? "default" : null })];
+                .Select(h => new QdConfigChoice { Value = h.Key, Description = h.Value.Endpoint, Badge = h.Key == DockerService.LocalHost ? "default" : null })];
             return Task.FromResult(list);
-        }, new CliChoiceProviderOptions { Permission = [DockerPermissions.Read, "config:read"], Replace = true });
+        }, new QdChoiceProviderOptions { Permission = [DockerPermissions.Read, "config:read"], Replace = true });
         builder.AddChoiceProvider("docker.containers", async request =>
         {
             if (builder.RuntimeServices?.GetService<DockerService>() is not { } docker) return [];
@@ -165,7 +165,7 @@ public static class CliBuilderDockerExtensions
             {
                 var host = request.Params.TryGetValue("host", out var h) && !string.IsNullOrWhiteSpace(h) ? h : null;
                 var containers = await docker.ListContainersAsync(host);
-                return containers.Containers.Select(c => new CliConfigChoice
+                return containers.Containers.Select(c => new QdConfigChoice
                 {
                     Value = c.Name.TrimStart('/'),
                     Description = string.IsNullOrEmpty(c.Image) ? c.State : $"{c.Image} · {c.State}",
@@ -175,12 +175,12 @@ public static class CliBuilderDockerExtensions
             {
                 return [];
             }
-        }, new CliChoiceProviderOptions { Permission = [DockerPermissions.Read], Replace = true });
+        }, new QdChoiceProviderOptions { Permission = [DockerPermissions.Read], Replace = true });
         builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
         // only docker:admin sees the log and message of a compose operation in the docker:operation event; stopping the server kills the compose processes
-        builder.Services.AddHostedService(sp => new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(), [sp.GetRequiredService<DockerService>().FolderChecksRegistration()]));
-        builder.Services.AddHostedService(sp => new DockerStartup(sp.GetRequiredService<DockerService>(), sp.GetService<Qodalis.Cli.Services.ICliEventSocketManager>()));
+        builder.Services.AddHostedService(sp => new Qodalis.Server.Cache.QdLocalCacheRegistrar(sp.GetService<Qodalis.Server.Abstractions.Cache.IQdCache>(), [sp.GetRequiredService<DockerService>().FolderChecksRegistration()]));
+        builder.Services.AddHostedService(sp => new DockerStartup(sp.GetRequiredService<DockerService>(), sp.GetService<Qodalis.Server.Services.IQdEventSocketManager>()));
         builder.AddApplicationPart(assembly);
         // The Console's Docker page, when the package carries its build
         builder.AddConsoleModule(DockerConsolePage.Module, assembly);

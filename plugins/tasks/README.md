@@ -1,17 +1,17 @@
-# Qodalis.Cli.Plugin.Tasks
+# Qodalis.Server.Plugin.Tasks
 
 Tasks for the Qodalis CLI server: projects with a board, a workflow of statuses, labels, members and roles, and tasks with
 a readable reference (`RB-42`), assignees, priority, dates, subtasks, comments with mentions, an activity log and
 watchers. Plugins can add their own kinds to a person's **My work** list (see Other plugins). HTTP API at
-`/api/v1/qcli/tasks`; the Console page (module `tasks`, group Operations, permission `tasks:use`, widget slot `menu`: the Console loads the module's menu badge, the count of `GET /my-work/count`) is built from `@qodalis/console-module-tasks` and served by the server at `/qcli/modules/tasks`: the package embeds the page's build when the npm package is installed at build time (`build/Qcli.ConsoleModules.targets`, like the flows page), `cli.ConfigureConsoleModule("tasks", files)` points the server at another build and `t.SetConsolePage(false)` leaves the page out.
+`/api/v1/qd/tasks`; the Console page (module `tasks`, group Operations, permission `tasks:use`, widget slot `menu`: the Console loads the module's menu badge, the count of `GET /my-work/count`) is built from `@qodalis/console-module-tasks` and served by the server at `/qd/modules/tasks`: the package embeds the page's build when the npm package is installed at build time (`build/Qd.ConsoleModules.targets`, like the flows page), `cli.ConfigureConsoleModule("tasks", files)` points the server at another build and `t.SetConsolePage(false)` leaves the page out.
 
 ## Install
 
 ```csharp
-services.AddControllers().AddCli(cli =>
+services.AddControllers().AddQd(cli =>
 {
-    cli.AddTasks();                                     // in memory (a notice in "Needs attention" says so)
-    cli.AddTasksEfCore(o => o.UseSqlite("Data Source=tasks.db"));   // Qodalis.Cli.Plugin.Tasks.EfCore: a database
+    qd.AddTasks();                                     // in memory (a notice in "Needs attention" says so)
+    qd.AddTasksEfCore(o => o.UseSqlite("Data Source=tasks.db"));   // Qodalis.Server.Plugin.Tasks.EfCore: a database
 });
 ```
 
@@ -19,7 +19,7 @@ Or as a plugin entry (`cli.AddPlugin<TasksPluginEntry>()`, with `TasksEfCorePlug
 is who, groups, names for assignees and mentions); add the jobs plugin to run the daily cleanup (`tasks.cleanup`) and the due reminders
 (`tasks.reminders`) as jobs, otherwise a daily timer does the cleanup and there are **no due reminders** (see Notifications). The days of the plugin are the
 calendar days of its **time zone** (setting `timeZone`, `t.SetTimeZone("Europe/Chisinau")`; default: the zone of the server): see Due dates. Without
-`Qodalis.Cli.Plugin.Tasks.EfCore` the tasks are kept in memory and lost on a restart.
+`Qodalis.Server.Plugin.Tasks.EfCore` the tasks are kept in memory and lost on a restart.
 
 ## Permissions
 
@@ -42,7 +42,7 @@ anyway, can ask.
 
 ## Routes
 
-All under `/api/v1/qcli/tasks`. Lists are `{ items, total }` with `page`/`size` (default 20, at most 100).
+All under `/api/v1/qd/tasks`. Lists are `{ items, total }` with `page`/`size` (default 20, at most 100).
 
 | Route | Needs | What |
 |---|---|---|
@@ -212,17 +212,17 @@ a project the caller cannot); a refusal is an error result with the route's body
 four reads are annotated `readOnlyHint: true`; the four writes are not, so the server's read-only switch (the MCP read-only option) hides and refuses them. Schemas carry the limits (title 300, description and comment 50000, 20 assignees, 10
 labels, page size 1-100). People, labels and the status are written by name; `tasks_update` takes `expectedVersion` to fail with a
 conflict when someone changed the task meanwhile, and `tasks_move` takes `before` / `after` for a place in the column.
-`tasks_projects` lists each project's statuses and labels, the names a write takes. A tool reads like the routes: `tasks_get` does not read the caller's mentions. A date is `YYYY-MM-DD`, an ISO date-time (its date part counts), `today`, `tomorrow`, a weekday or `+3d`, counted in the tasks time zone. The `todo` commands are **not** offered as MCP tools next to these (the server's commands provider skips a command whose `ExposeToMcp` is `false`), so there is no delete over MCP. A scoped API token (`qcli_pat_…`) that lacks `tasks:use` is refused by every tool, though its owner holds it.
+`tasks_projects` lists each project's statuses and labels, the names a write takes. A tool reads like the routes: `tasks_get` does not read the caller's mentions. A date is `YYYY-MM-DD`, an ISO date-time (its date part counts), `today`, `tomorrow`, a weekday or `+3d`, counted in the tasks time zone. The `todo` commands are **not** offered as MCP tools next to these (the server's commands provider skips a command whose `ExposeToMcp` is `false`), so there is no delete over MCP. A scoped API token (`qd_pat_…`) that lacks `tasks:use` is refused by every tool, though its owner holds it.
 
 ## Other plugins
 
 `TasksService.MyWork.Register(provider)` on the shared service `tasks` (`context.Provide("tasks", ...)`, or `TasksService` from the container) adds kinds to **My work** and to its count. A provider that takes longer than 2 seconds
 (or fails) is named in `unavailable` and the rest still answers. A provider may name `InvalidateOn`, event types that change its counts:
-the cached My work counts are dropped when one is published. The provider contract (`IMyWorkProvider`, `MyWorkItem`, `MyWorkUser`, `ITasksMyWork`) is in `Qodalis.Cli.Abstractions` (namespace `Qodalis.Cli.Abstractions.Tasks`), so a plugin registers one without referencing this package.
+the cached My work counts are dropped when one is published. The provider contract (`IMyWorkProvider`, `MyWorkItem`, `MyWorkUser`, `ITasksMyWork`) is in `Qodalis.Server.Abstractions` (namespace `Qodalis.Server.Abstractions.Tasks`), so a plugin registers one without referencing this package.
 
 ## Flows
 
-With the flows plugin mounted (in either order; neither references the other: the contract types are in `Qodalis.Cli.Abstractions`) the plugin adds steps and a trigger to flows, and flows adds
+With the flows plugin mounted (in either order; neither references the other: the contract types are in `Qodalis.Server.Abstractions`) the plugin adds steps and a trigger to flows, and flows adds
 **Approvals** to My work. Without the other plugin nothing is registered and nothing changes.
 
 - **A flow acts as itself.** A step is a caller of kind `flow`: it holds the permissions the flow was granted (without `tasks:use` it fails
@@ -230,7 +230,7 @@ With the flows plugin mounted (in either order; neither references the other: th
   `viewer`, `member` or `admin`; a public project is not open to it, `tasks:admin` granted to the flow is). A viewer flow reads and waits, it does not
   write; a project the flow cannot see is 404 `not_found`. A project admin adds a flow in the members list (`PUT /projects/{key}/members`
   with `{ kind: 'flow', subjectId: <flow id>, role }`; the answer names it); adding one needs the flow to exist and the person to hold `flows:read`
-  (a flow already in the list stays when someone else saves it), the picker is `GET /api/v1/qcli/flows?q=` (flows the person may read), and a
+  (a flow already in the list stays when someone else saves it), the picker is `GET /api/v1/qd/flows?q=` (flows the person may read), and a
   project keeps at least one admin that is a person or a group. A deleted flow is removed from every project (`flow:deleted`).
 - **What shows.** Reporter, comment author and the actor of the history read `Flow: <name>` (the id kept is `flow:<flowId>`; a flow that no
   longer exists reads `Flow: (deleted)`). A task made by a step has `source: flows` (a body's own `source` is ignored) and a `sourceRef`: `tasks.create` sets `<runId>:<nodeId>:<visit>` (a retry of the step answers the existing task), while a task created by a command or tool that a step runs gets `<runId>` and is never deduplicated (two `todo add` in a run make two tasks),
@@ -269,7 +269,7 @@ With the flows plugin mounted (in either order; neither references the other: th
 
 ### Everything a run does to tasks acts as the flow
 
-Commands (`todo ...`) and MCP tools that a step of a run executes use the flow as the caller (`CliPrincipal.Flow`): its memberships, `Flow: <name>`, and one more level of event depth, like the `tasks.*` steps. A call a flow makes over HTTP (`action.http`) with a token is that token's account and is not tracked as the flow.
+Commands (`todo ...`) and MCP tools that a step of a run executes use the flow as the caller (`QdPrincipal.Flow`): its memberships, `Flow: <name>`, and one more level of event depth, like the `tasks.*` steps. A call a flow makes over HTTP (`action.http`) with a token is that token's account and is not tracked as the flow.
 
 A flow creates at most `flowTasksPerRun` (100) tasks in a run and `flowTasksPerHour` (1,000) in an hour (0 = no limit; settings of the plugin); the next `tasks.create` fails with `limit_reached` (429). A retried step makes its task and its comment once (`sourceRef` `<runId>:<nodeId>:<visit>`; the EF Core store has migration 3: `Comments.SourceRef` and the indexes `(Source, SourceRef)`, `(TaskId, SourceRef)` and `(Kind, SubjectId)`).
 
@@ -279,7 +279,7 @@ Per-person notification preferences (the server has none yet) and translated not
 
 ## .NET notes
 
-- The package is `Qodalis.Cli.Plugin.Tasks` (ids `tasks` and, for the database, `tasks-efcore`); the entry is ordered after the users, jobs and databases plugins (order 65).
+- The package is `Qodalis.Server.Plugin.Tasks` (ids `tasks` and, for the database, `tasks-efcore`); the entry is ordered after the users, jobs and databases plugins (order 65).
 - The cache namespace `tasks` is **private**: the Cache page lists its keys and sizes, never the cached lists, which hold titles of private projects.
 - A command or tool names people and labels the same way the routes do; `TasksActions` is the one place that turns what a person types into what the service takes.
 

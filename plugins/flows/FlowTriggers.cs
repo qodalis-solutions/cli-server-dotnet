@@ -1,4 +1,4 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
@@ -6,14 +6,14 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Health;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Health;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>A trigger type a plugin added (<see cref="FlowStepType.EventTrigger"/>) and the config of the flow's trigger node: the type's <c>Accept</c> decides what starts a run.</summary>
 public sealed record PluginTrigger(FlowStepType Step, JsonObject Config);
@@ -139,7 +139,7 @@ public sealed class FlowTriggerIndex
 public sealed class FlowTriggersOptions
 {
     public required IFlowsStore Store { get; init; }
-    public required ICliEventBus EventBus { get; init; }
+    public required IQdEventBus EventBus { get; init; }
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
     public FlowTriggerIndex? Index { get; init; }
 
@@ -150,10 +150,10 @@ public sealed class FlowTriggersOptions
     public Func<string, FlowStepType?>? StepType { get; init; }
 
     /// <summary>The event catalog: what a type's audience says about the flows that may be started by it (contract 3A.1).</summary>
-    public Func<ICliEventCatalog?>? Catalog { get; init; }
+    public Func<IQdEventCatalog?>? Catalog { get; init; }
 
     /// <summary>The jobs plugin's registry; without it schedule triggers are unavailable.</summary>
-    public ICliJobRegistry? Jobs { get; init; }
+    public IQdJobRegistry? Jobs { get; init; }
 
     public ILogger? Logger { get; init; }
 
@@ -164,7 +164,7 @@ public sealed class FlowTriggersOptions
     public Action? Wake { get; init; }
 
     /// <summary>Tells the events subscribers service what an event did to a flow (contract 27.1): <c>Started</c> after its run is stored, <c>Failed</c> when it could not be.</summary>
-    public Action<string, CliEventSubscriberOutcome>? Count { get; init; }
+    public Action<string, QdEventSubscriberOutcome>? Count { get; init; }
 
     public int MaxPending { get; init; } = FlowTriggers.MaxPendingStarts;
     public int BatchSize { get; init; } = FlowTriggers.InsertBatchSize;
@@ -194,7 +194,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 
     public static string ScheduleJobId(string flowId) => $"flows:{flowId}";
 
-    private sealed record PendingStart(string FlowId, FlowRunRecord Run, EventTriggerEntry? AcceptBy = null, CliEvent? Event = null)
+    private sealed record PendingStart(string FlowId, FlowRunRecord Run, EventTriggerEntry? AcceptBy = null, QdEvent? Event = null)
     {
         /// <summary>The run as it will be stored: a plugin trigger's <c>Accept</c> gives it its input.</summary>
         public FlowRunRecord Run { get; set; } = Run;
@@ -281,8 +281,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         {
             if (!_stopped && e.Source == FlowsEvents.Source && LocalChangeEvents.Contains(e.Type)) _ = SyncAsync();
             return Task.CompletedTask;
-        }, new CliEventSubscribeOptions { Title = "Keeps the trigger index up to date when a flow changes", System = true });
-        _subscription = view.SubscribeBatch("*", OnEventsAsync, CliEventGroupDeclarations.Apply(Group, new CliEventSubscribeOptions { Group = Group, MaxBatch = InsertBatchSize }));
+        }, new QdEventSubscribeOptions { Title = "Keeps the trigger index up to date when a flow changes", System = true });
+        _subscription = view.SubscribeBatch("*", OnEventsAsync, QdEventGroupDeclarations.Apply(Group, new QdEventSubscribeOptions { Group = Group, MaxBatch = InsertBatchSize }));
         _checkTimer = _time.CreateTimer(_ => OnCheckTimer(), null, _options.IndexCheck, _options.IndexCheck);
         _writer = Task.Run(() => WriterLoopAsync(_cts.Token));
     }
@@ -496,7 +496,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     /// The batch handler of the group <c>flows.triggers</c>: matches each event against the index, queues the starts and returns when they are stored. A failure of the store
     /// throws, so the transport delivers the batch again; the dedup key of a run makes the repeat start nothing twice (contract 21.4).
     /// </summary>
-    private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
+    private async Task OnEventsAsync(IReadOnlyList<QdEvent> events, CancellationToken ct)
     {
         // A handler that is stopping throws, so the group delivers the batch again; returning would acknowledge events nobody acted on
         if (_stopped) throw new OperationCanceledException("the flow triggers are stopping");
@@ -508,8 +508,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             if (matches.Count == 0) continue;
             var declared = catalog?.Find(e.Type);
             // A type that never starts automation (triggers: false, a single user's) starts nothing
-            if (declared != null && (!CliEventPolicy.Triggers(declared) || !CliEventPolicy.TriggerRequirement(declared).Ok)) continue;
-            var need = CliEventPolicy.TriggerRequirement(declared).Permission;
+            if (declared != null && (!QdEventPolicy.Triggers(declared) || !QdEventPolicy.TriggerRequirement(declared).Ok)) continue;
+            var need = QdEventPolicy.TriggerRequirement(declared).Permission;
             JsonObject? json = null;
             foreach (var trigger in matches)
             {
@@ -554,7 +554,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     private async Task<bool> HoldsAsync(FlowTriggerRow row, string permission, string type, CancellationToken ct)
     {
         var held = await PermissionsOfAsync(row.Id, row.PublishedVersion, ct);
-        if (CliPermissionMatcher.HasPermission(held, permission)) return true;
+        if (QdPermissionMatcher.HasPermission(held, permission)) return true;
         Interlocked.Increment(ref _dropped);
         if (_skippedLogged.TryAdd($"{row.Id}:{type}", Minute)) _options.Logger?.LogWarning("flows: {Name} is not started by {Type}: the event carries data only {Permission} may read, add it to the flow's permissions", row.Name, type, permission);
         return false;
@@ -576,14 +576,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     }
 
     /// <summary><c>{ event, data, id, timestamp, source }</c>: what a filter reads and what the run's trigger keeps.</summary>
-    internal static JsonObject EventJson(CliEvent e)
+    internal static JsonObject EventJson(QdEvent e)
     {
         var data = FlowExpression.WholeNumbers(JsonSerializer.SerializeToNode(e.Data, DataJson)) as JsonObject ?? new JsonObject();
         return new JsonObject { ["event"] = e.Type, ["data"] = data, ["id"] = e.Id, ["timestamp"] = EventTime(e.Timestamp), ["source"] = e.Source };
     }
 
     /// <summary>The synchronous, pure test a plugin's trigger type gives (<see cref="FlowEventTriggerSpec.Matches"/>); a trigger without one, and a prefilter that throws, decide as "no".</summary>
-    private static bool PassesPrefilter(EventTriggerEntry trigger, CliEvent e)
+    private static bool PassesPrefilter(EventTriggerEntry trigger, QdEvent e)
     {
         if (trigger.Plugin?.Step.EventTrigger?.Matches is not { } prefilter) return true;
         try
@@ -596,7 +596,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         }
     }
 
-    private PendingStart? Consider(EventTriggerEntry trigger, CliEvent e, ref JsonObject? json)
+    private PendingStart? Consider(EventTriggerEntry trigger, QdEvent e, ref JsonObject? json)
     {
         // A flow never starts from its own run events
         if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return null;
@@ -721,7 +721,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         }
     }
 
-    private void Refuse(FlowTriggerRow trigger, CliEvent e, int maxHops = MaxTriggerHops)
+    private void Refuse(FlowTriggerRow trigger, QdEvent e, int maxHops = MaxTriggerHops)
     {
         Interlocked.Increment(ref _dropped);
         var minute = Minute;
@@ -751,11 +751,11 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     }
 
     /// <summary>One "needs attention" item per flow that dropped starts in the last hour, one per unusable trigger.</summary>
-    public IReadOnlyList<CliAttentionItem> AttentionItems()
+    public IReadOnlyList<QdAttentionItem> AttentionItems()
     {
         var now = _time.GetUtcNow();
         var minute = now.ToUnixTimeMilliseconds() / 60_000;
-        var items = new List<CliAttentionItem>();
+        var items = new List<QdAttentionItem>();
         lock (_gate)
         {
             foreach (var flowId in _drops.Keys.ToList())
@@ -772,25 +772,25 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                     _drops.Remove(flowId);
                     continue;
                 }
-                items.Add(new CliAttentionItem
+                items.Add(new QdAttentionItem
                 {
-                    Id = $"flows.dropped:{flowId}", Level = CliAttentionLevels.Warning, Source = "flows",
+                    Id = $"flows.dropped:{flowId}", Level = QdAttentionLevels.Warning, Source = "flows",
                     Title = $"{entry.Name} dropped {total.ToString("N0", CultureInfo.InvariantCulture)} starts in the last hour",
                     Detail = "Its queue limit (maxQueued), its overlap setting or the start queue was full", Count = total, Time = now, Path = $"/flows/{Uri.EscapeDataString(entry.Name)}",
                 });
             }
         }
         foreach (var (flowId, entry) in Index.BadFilters)
-            items.Add(new CliAttentionItem
+            items.Add(new QdAttentionItem
             {
-                Id = $"flows.filter:{flowId}", Level = CliAttentionLevels.Error, Source = "flows", Title = $"{entry.Name}: the trigger filter does not parse",
+                Id = $"flows.filter:{flowId}", Level = QdAttentionLevels.Error, Source = "flows", Title = $"{entry.Name}: the trigger filter does not parse",
                 Detail = $"{entry.Message}. The trigger is switched off until the filter is fixed.", Path = $"/flows/{Uri.EscapeDataString(entry.Name)}",
             });
         if (_options.Jobs == null)
             foreach (var row in Index.ScheduleRows())
-                items.Add(new CliAttentionItem
+                items.Add(new QdAttentionItem
                 {
-                    Id = $"flows.schedule:{row.Id}", Level = CliAttentionLevels.Warning, Source = "flows", Title = $"{row.Name}: its schedule trigger is not running",
+                    Id = $"flows.schedule:{row.Id}", Level = QdAttentionLevels.Warning, Source = "flows", Title = $"{row.Name}: its schedule trigger is not running",
                     Detail = "The jobs plugin is not installed, so schedule triggers are unavailable", Path = $"/flows/{Uri.EscapeDataString(row.Name)}",
                 });
         return items;
@@ -835,7 +835,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 try
                 {
                     if (accepted.Count > 0) await _store.InsertRunsAsync([.. accepted.Select(s => s.Run)], ct);
-                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
+                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, QdEventSubscriberOutcome.Started);
                     await ClearErrorsAsync(accepted.Select(s => s.FlowId).Distinct());
                     foreach (var start in accepted) start.Done.TrySetResult();
                 }
@@ -843,7 +843,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 {
                     // Not dropped: the group delivers the events again and the dedup key makes the repeat harmless
                     Warn($"inserting {accepted.Count} runs", ex);
-                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
+                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, QdEventSubscriberOutcome.Failed);
                     foreach (var start in accepted) start.Done.TrySetException(ex);
                 }
                 await RefreshCountsAsync(flowIds);
@@ -889,7 +889,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Warn($"reading the permissions of {start.Run.FlowName}", ex);
-                _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
+                _options.Count?.Invoke(start.FlowId, QdEventSubscriberOutcome.Failed);
                 start.Done.TrySetException(ex);
                 continue;
             }
@@ -978,10 +978,10 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         }
     }
 
-    private void TriggerFailed(EventTriggerEntry entry, CliEvent e, Exception ex)
+    private void TriggerFailed(EventTriggerEntry entry, QdEvent e, Exception ex)
     {
         _ = RecordErrorAsync(entry.Id, ex.Message, "error");
-        _options.Count?.Invoke(entry.Id, CliEventSubscriberOutcome.Failed);
+        _options.Count?.Invoke(entry.Id, QdEventSubscriberOutcome.Failed);
         if (_skippedLogged.TryAdd($"accept:{entry.Id}:{ex.Message}", Minute)) _options.Logger?.LogWarning("flows: the trigger of {Name} on {Type} failed: {Message}", entry.Name, e.Type, ex.Message);
     }
 
@@ -999,9 +999,9 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 
     // ------------------------------------------------------------------ schedules
 
-    private sealed class ScheduleJob(FlowTriggers owner, string flowId, string name) : ICliJob
+    private sealed class ScheduleJob(FlowTriggers owner, string flowId, string name) : IQdJob
     {
-        public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+        public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
         {
             var runId = await owner.FireAsync(flowId, cancellationToken);
             if (runId != null) context.Properties["runId"] = runId;
@@ -1030,7 +1030,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             {
                 // The registry has no update: a changed cron, time zone or name is a new registration under the same id
                 if (current != null && jobs.IsRegistered(id)) jobs.Unregister(id);
-                jobs.Register(new ScheduleJob(this, row.Id, row.Name), new CliJobOptions
+                jobs.Register(new ScheduleJob(this, row.Id, row.Name), new QdJobOptions
                 {
                     Id = id, Name = $"Flows: {row.Name}", Description = $"Runs the flow {row.Name} ({cron})", Group = "flows", Tags = ["flows", $"flow:{row.Name}"],
                     Schedule = cron, TimeZone = string.IsNullOrEmpty(timeZone) ? null : timeZone, MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = true,
@@ -1091,23 +1091,23 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 }
 
 /// <summary>"Needs attention" from the triggers: starts dropped in the last hour, trigger filters that do not parse, schedule triggers without the jobs plugin.</summary>
-internal sealed class FlowsAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+internal sealed class FlowsAttentionProvider(IServiceProvider services) : IQdAttentionProvider
 {
     public string Source => "flows";
 
-    public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<QdAttentionItem>> GetAsync(CancellationToken cancellationToken)
     {
-        var items = new List<CliAttentionItem>();
+        var items = new List<QdAttentionItem>();
         // The memory store: flows and runs are lost on a restart
         if ((services.GetService(typeof(IFlowsStore)) as IFlowsStore)?.Kind == "memory")
-            items.Add(new CliAttentionItem
+            items.Add(new QdAttentionItem
             {
-                Id = "flows.memory", Level = CliAttentionLevels.Warning, Source = "flows", Title = "Flows are kept in memory and are lost on restart",
+                Id = "flows.memory", Level = QdAttentionLevels.Warning, Source = "flows", Title = "Flows are kept in memory and are lost on restart",
                 Detail = "Add the flows-efcore plugin (or a store) to keep flows and their runs.",
             });
         items.AddRange((services.GetService(typeof(FlowTriggers)) as FlowTriggers)?.AttentionItems() ?? []);
         // Definition sources that failed their last load
         items.AddRange((services.GetService(typeof(FlowSources)) as FlowSources)?.Attention() ?? []);
-        return Task.FromResult<IReadOnlyList<CliAttentionItem>>(items);
+        return Task.FromResult<IReadOnlyList<QdAttentionItem>>(items);
     }
 }

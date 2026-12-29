@@ -1,7 +1,7 @@
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>The answer of an export or run-now handed to a worker (HTTP 202; contract section 18).</summary>
 public sealed class QueuedWork
@@ -183,10 +183,10 @@ public sealed partial class ReportsService
 
     private async Task PublishAsync(string type, object data, string? userId)
     {
-        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
+        if ((_services.GetService(typeof(IQdEventBus)) as IQdEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
-            await bus.PublishAsync(type, data, userId == null ? null : CliEventAudience.User(userId));
+            await bus.PublishAsync(type, data, userId == null ? null : QdEventAudience.User(userId));
         }
         catch (Exception ex)
         {
@@ -333,7 +333,7 @@ public sealed partial class ReportsService
         var jobId = ScheduleJobId(scheduleId);
         bool known;
         lock (_jobsGate) known = _jobs.ContainsKey(scheduleId);
-        if (known && _services.GetService(typeof(ICliJobManager)) is ICliJobManager manager)
+        if (known && _services.GetService(typeof(IQdJobManager)) is IQdJobManager manager)
         {
             _handedRuns[scheduleId] = runId;
             try

@@ -1,22 +1,22 @@
 using System.Data.Common;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Connections;
-using Qodalis.Cli.Connections;
-using Qodalis.Cli.Plugins;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Connections;
+using Qodalis.Server.Connections;
+using Qodalis.Server.Plugins;
+using Qodalis.Server.Secrets;
 
-[assembly: Qodalis.Cli.Plugins.CliPlugin(typeof(Qodalis.Cli.Plugin.Databases.DatabasesPluginEntry), Id = "databases", Order = CliPluginOrder.Core)]
+[assembly: Qodalis.Server.Plugins.QdPlugin(typeof(Qodalis.Server.Plugin.Databases.DatabasesPluginEntry), Id = "databases", Order = QdPluginOrder.Core)]
 
-namespace Qodalis.Cli.Plugin.Databases;
+namespace Qodalis.Server.Plugin.Databases;
 
 /// <summary>
-/// The databases plugin from the Console (or <c>cli.AddPlugin&lt;DatabasesPluginEntry&gt;()</c>): the server's SQL connections, shown with their size, load, largest tables and
-/// migrations on the Console, in the terminal (<c>databases</c>), over MCP and at <c>/api/v1/qcli/databases</c>. Every SQL connection of the server (postgres, mysql, mssql,
-/// sqlite) is a database: <see cref="CliDatabases.Database"/> opens it on first use with the ADO.NET driver of its dialect (the host's package, or the dialect's driver plugin:
+/// The databases plugin from the Console (or <c>qd.AddPlugin&lt;DatabasesPluginEntry&gt;()</c>): the server's SQL connections, shown with their size, load, largest tables and
+/// migrations on the Console, in the terminal (<c>databases</c>), over MCP and at <c>/api/v1/qd/databases</c>. Every SQL connection of the server (postgres, mysql, mssql,
+/// sqlite) is a database: <see cref="QdDatabases.Database"/> opens it on first use with the ADO.NET driver of its dialect (the host's package, or the dialect's driver plugin:
 /// database-postgres, database-mssql) and keeps it until the connection changes. The setting <c>connection</c> is the database the migrations folder and "apply on startup"
-/// apply to (empty: the default <c>sql</c> connection). Databases added in code (<c>cli.AddDatabases</c>) are listed as opaque connections. Loads at order Core, before the plugins
+/// apply to (empty: the default <c>sql</c> connection). Databases added in code (<c>qd.AddDatabases</c>) are listed as opaque connections. Loads at order Core, before the plugins
 /// that keep their data in it. The settings are kept in <c>plugin-settings.json</c> and read while the server starts. A host that adds databases in code and sets no connection
 /// starts all the same.
 /// <para>
@@ -25,31 +25,31 @@ namespace Qodalis.Cli.Plugin.Databases;
 /// plugin, else <c>needs-configuration</c>); the upgrade step then turns them into a connection and the <c>connection</c> setting.
 /// </para>
 /// </summary>
-public sealed class DatabasesPluginEntry : ICliPluginEntry
+public sealed class DatabasesPluginEntry : IQdPluginEntry
 {
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
         new()
         {
             Key = "connection", Label = "Database",
             Description = "The database the migrations folder and \"apply on startup\" apply to; empty: the default SQL connection",
-            Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
-            Connection = new CliConfigConnectionDeclaration
+            Type = QdConfigEntryTypes.Connection, RequiresRestart = true,
+            Connection = new QdConfigConnectionDeclaration
             {
                 Kind = "sql", Optional = true, NoneLabel = "None (no migration target)",
-                Legacy = new CliConnectionLegacy { From = "connectionString", TypeFrom = "dialect", TypeDefault = "postgres", NameFrom = "name", NameDefault = "main" },
+                Legacy = new QdConnectionLegacy { From = "connectionString", TypeFrom = "dialect", TypeDefault = "postgres", NameFrom = "name", NameDefault = "main" },
             },
         },
         new()
         {
             Key = "migrationsFolder", Label = "Migrations folder", Description = "NNNN_name.up.sql / .down.sql files (relative: the plugin data folder); empty: none",
-            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+            Type = QdConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new QdConfigValidation { Max = 500 },
         },
         new()
         {
             Key = "applyOnStartup", Label = "Apply on startup", Description = "Pending migrations run when the server starts",
-            Type = CliConfigEntryTypes.Boolean, Default = false, RequiresRestart = true,
+            Type = QdConfigEntryTypes.Boolean, Default = false, RequiresRestart = true,
         },
     ];
 
@@ -64,31 +64,31 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
     /// never carries the password or the connection string.
     /// </summary>
     /// <param name="dialect">postgres, mysql, mssql or sqlite.</param>
-    /// <param name="create">How the driver's connection is made (default: <see cref="CliDbConnections.Create"/>); a test passes its own.</param>
-    public static CliConnectionTester SqlConnectionTester(string dialect, Func<string, string, DbConnection>? create = null)
+    /// <param name="create">How the driver's connection is made (default: <see cref="QdDbConnections.Create"/>); a test passes its own.</param>
+    public static QdConnectionTester SqlConnectionTester(string dialect, Func<string, string, DbConnection>? create = null)
     {
-        create ??= CliDbConnections.Create;
+        create ??= QdDbConnections.Create;
         return async resolved =>
         {
             var secrets = SecretValuesOf(resolved);
-            string Scrub(string? text) => CliLogSafe.Scrub(CliConnectionTesting.ScrubMessage(text, secrets));
+            string Scrub(string? text) => QdLogSafe.Scrub(QdConnectionTesting.ScrubMessage(text, secrets));
             DbConnection connection;
             try
             {
                 connection = create(dialect, resolved.ConnectionString ?? "");
             }
-            catch (CliDriverMissingException missing)
+            catch (QdDriverMissingException missing)
             {
-                return new CliConnectionTestOutcome(false, $"the {missing.Package} package is not installed");
+                return new QdConnectionTestOutcome(false, $"the {missing.Package} package is not installed");
             }
             catch (Exception ex)
             {
-                return new CliConnectionTestOutcome(false, Scrub(CliConnectionTesting.DescribeConnectionError(ex, CliConnectionTesting.TargetOf(resolved), 10)));
+                return new QdConnectionTestOutcome(false, Scrub(QdConnectionTesting.DescribeConnectionError(ex, QdConnectionTesting.TargetOf(resolved), 10)));
             }
             await using (connection)
             {
                 if (string.IsNullOrEmpty(resolved.ConnectionString))
-                    return new CliConnectionTestOutcome(false, "this connection has no connection string to open");
+                    return new QdConnectionTestOutcome(false, "this connection has no connection string to open");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 try
                 {
@@ -96,14 +96,14 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
                     await Scalar(connection, "SELECT 1", timeout.Token);
                     var version = await Scalar(connection, VersionQueries[dialect], timeout.Token);
                     var line = version?.Split('\n')[0].Trim();
-                    return new CliConnectionTestOutcome(true, ServerVersion: string.IsNullOrEmpty(line) ? null : line[..Math.Min(line.Length, 200)]);
+                    return new QdConnectionTestOutcome(true, ServerVersion: string.IsNullOrEmpty(line) ? null : line[..Math.Min(line.Length, 200)]);
                 }
                 catch (Exception ex)
                 {
                     // The driver's own error can be empty (a refused connection to localhost): when the host does not answer, say that
-                    var reason = await CliConnectionTesting.PreflightAsync(resolved)
-                        ?? CliConnectionTesting.DescribeConnectionError(ex, CliConnectionTesting.TargetOf(resolved), 10);
-                    return new CliConnectionTestOutcome(false, Scrub(reason));
+                    var reason = await QdConnectionTesting.PreflightAsync(resolved)
+                        ?? QdConnectionTesting.DescribeConnectionError(ex, QdConnectionTesting.TargetOf(resolved), 10);
+                    return new QdConnectionTestOutcome(false, Scrub(reason));
                 }
             }
         };
@@ -118,7 +118,7 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
     }
 
     /// <summary>The connection's own secrets: the connection string and the fields that hold a password, key or token.</summary>
-    private static List<string> SecretValuesOf(CliResolvedConnection resolved)
+    private static List<string> SecretValuesOf(QdResolvedConnection resolved)
     {
         var values = new List<string>();
         if (!string.IsNullOrEmpty(resolved.ConnectionString)) values.Add(resolved.ConnectionString);
@@ -130,14 +130,14 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
         return values;
     }
 
-    public void Register(CliPluginContext context)
+    public void Register(QdPluginContext context)
     {
-        var settings = context.BootSettings(new CliPluginSettingsOptions
+        var settings = context.BootSettings(new QdPluginSettingsOptions
         {
             Title = "Databases", Description = "The database the databases plugin migrates", Settings = [.. Settings],
         });
-        foreach (var dialect in CliDbConnections.Dialects) context.Builder.AddConnectionTester(dialect, SqlConnectionTester(dialect));
-        var state = CliDatabasesExtensions.StateOf(context.Builder);
+        foreach (var dialect in QdDbConnections.Dialects) context.Builder.AddConnectionTester(dialect, SqlConnectionTester(dialect));
+        var state = QdDatabasesExtensions.StateOf(context.Builder);
         state.Connections = context.Connections;
 
         var folder = settings.Text("migrationsFolder");
@@ -162,16 +162,16 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
             path = Path.IsPathRooted(folder) ? folder : Path.Combine(context.DataDir, folder);
             Directory.CreateDirectory(path);
         }
-        state.Target = new CliDatabasesTarget(() => explicitName.Length > 0 ? explicitName : context.Connections.ForSetting("connection")?.Name, path, apply);
+        state.Target = new QdDatabasesTarget(() => explicitName.Length > 0 ? explicitName : context.Connections.ForSetting("connection")?.Name, path, apply);
     }
 
-    /// <summary>The single database of the old settings: its own connection string, else the one of the dialect's driver plugin (installed before it: <see cref="CliPluginOrder.Driver"/>).</summary>
-    private static void RegisterOldDatabase(CliPluginContext context, string folder, bool apply, string name, string dialect, string connection)
+    /// <summary>The single database of the old settings: its own connection string, else the one of the dialect's driver plugin (installed before it: <see cref="QdPluginOrder.Driver"/>).</summary>
+    private static void RegisterOldDatabase(QdPluginContext context, string folder, bool apply, string name, string dialect, string connection)
     {
         if (connection.Length == 0) connection = context.Builder.DatabaseDrivers.ConnectionString(dialect) ?? "";
         if (connection.Length == 0)
         {
-            context.NeedsConfiguration(CliDatabaseDrivers.MissingConnection(dialect));
+            context.NeedsConfiguration(QdDatabaseDrivers.MissingConnection(dialect));
             return;
         }
         if (dialect == "sqlite" && !connection.Contains('='))
@@ -180,7 +180,7 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
         {
             b.AddDatabase(name, db =>
             {
-                db.UseConnection(_ => CliDbConnections.Create(dialect, connection));
+                db.UseConnection(_ => QdDbConnections.Create(dialect, connection));
                 if (apply) db.ApplyMigrationsOnStartup();
             });
             // The upgrade turns it into a stored connection of this name: it is not listed as a connection of its own

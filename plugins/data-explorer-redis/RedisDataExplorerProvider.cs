@@ -1,8 +1,8 @@
 using System.Globalization;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Redis;
+namespace Qodalis.Server.Plugin.DataExplorer.Redis;
 
 /// <summary>
 /// Data explorer provider for Redis using StackExchange.Redis. Parses raw Redis commands and returns tabular results; the workbench

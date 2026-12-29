@@ -1,0 +1,155 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The ~9,700 tests run in one process, a few hundred at once, each building servers whose reflection (MVC, EF Core) allocates and whose objects live until the
+         test ends. With workstation GC (the default) a single-threaded collection ran about every 9 MB of allocation, 20-120 ms each: 45% of a run was spent paused,
+         and tests with a real-time bound stalled. Server GC marks on every core and collects far less often: 2-4%.
+         (Written as a runtime option: the ServerGarbageCollector property did not reach this project's runtimeconfig.json.) -->
+    <RuntimeHostConfigurationOption Include="System.GC.Server" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.13" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
+    <PackageReference Include="AWSSDK.S3" Version="3.7.305.23" />
+    <PackageReference Include="Moq" Version="4.20.70" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.4.13" />
+    <PackageReference Include="MySqlConnector" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.7" />
+    <!-- SqlClient 6.1.7 pulls System.Security.Cryptography.Pkcs 9.0.11 (GHSA-2fmv-rv2c-59x7, GHSA-846f-f764-76mx) -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fixture files (docs pages, a stand-in portal site) read from the output directory -->
+    <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Docker plugin's fixtures (a copy of server-node/plugins/docker/fixtures) for the fake Engine API, in docker-fixtures/ -->
+    <None Include="..\..\plugins\docker\fixtures\**\*" Link="docker-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The content plugin's recorded RSS and Atom feeds (never the network), in content-fixtures/ -->
+    <None Include="content-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="messaging-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The identity plugin's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-23-identity-vectors.json, run by every server), in identity-fixtures/ -->
+    <None Include="identity-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The data explorer's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-26-data-explorer-vectors.json, run by every server), in data-explorer-fixtures/ -->
+    <None Include="data-explorer-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The connections and secrets shared vectors (a byte copy of server-node src/__tests__/fixtures/2026-12-28-connections-and-secrets-vectors.json, never edited), in connections-and-secrets-fixtures/ -->
+    <None Include="connections-and-secrets-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Report definitions embedded in this assembly (the embedded definition source's test) -->
+    <EmbeddedResource Include="reports-embedded\*.report.json" LogicalName="reports-embedded.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="flows-vectors\*.json" LogicalName="flows-vectors.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="events-vectors\*.json" LogicalName="events-vectors.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="tasks-vectors\*.json" LogicalName="tasks-vectors.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="flows-vectors\examples\*.yaml" LogicalName="flows-vectors.examples.%(Filename)%(Extension)" />
+    <!-- The weather plugin's fixtures (shared with server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
+    <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Qodalis.Server\Qodalis.Server.csproj" />
+    <ProjectReference Include="..\..\src\Qodalis.Server.Abstractions\Qodalis.Server.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Qodalis.Server.Demo\Qodalis.Server.Demo.csproj" />
+    <ProjectReference Include="..\..\plugins\weather\Qodalis.Server.Plugin.Weather.csproj" />
+    <ProjectReference Include="..\..\plugins\docker\Qodalis.Server.Plugin.Docker.csproj" />
+    <ProjectReference Include="..\..\plugins\filesystem\Qodalis.Server.Plugin.FileSystem.csproj" />
+    <ProjectReference Include="..\..\plugins\filesystem-json\Qodalis.Server.Plugin.FileSystem.Json.csproj" />
+    <ProjectReference Include="..\..\plugins\filesystem-sqlite\Qodalis.Server.Plugin.FileSystem.Sqlite.csproj" />
+    <ProjectReference Include="..\..\plugins\filesystem-efcore\Qodalis.Server.Plugin.FileSystem.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\config-efcore\Qodalis.Server.Plugin.Config.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\config-redis\Qodalis.Server.Plugin.Config.Redis.csproj" />
+    <ProjectReference Include="..\..\plugins\filesystem-s3\Qodalis.Server.Plugin.FileSystem.S3.csproj" />
+    <ProjectReference Include="..\..\plugins\jobs\Qodalis.Server.Plugin.Jobs.csproj" />
+    <ProjectReference Include="..\..\plugins\jobs-efcore\Qodalis.Server.Plugin.Jobs.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\audit-efcore\Qodalis.Server.Plugin.Audit.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\users-efcore\Qodalis.Server.Plugin.Users.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\audit\Qodalis.Server.Plugin.Audit.csproj" />
+    <ProjectReference Include="..\..\plugins\logs-seq\Qodalis.Server.Plugin.Logs.Seq.csproj" />
+    <ProjectReference Include="..\..\plugins\admin\Qodalis.Server.Plugin.Admin.csproj" />
+    <ProjectReference Include="..\..\plugins\users\Qodalis.Server.Plugin.Users.csproj" />
+    <ProjectReference Include="..\..\plugins\public-api\Qodalis.Server.Plugin.PublicApi.csproj" />
+    <ProjectReference Include="..\..\plugins\public-api-efcore\Qodalis.Server.Plugin.PublicApi.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\databases\Qodalis.Server.Plugin.Databases.csproj" />
+    <ProjectReference Include="..\..\plugins\databases-efcore\Qodalis.Server.Plugin.Databases.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\docs\Qodalis.Server.Plugin.Docs.csproj" />
+    <ProjectReference Include="..\..\plugins\portal\Qodalis.Server.Plugin.Portal.csproj" />
+    <ProjectReference Include="..\..\plugins\content\Qodalis.Server.Plugin.Content.csproj" />
+    <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Server.Plugin.Content.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\flows\Qodalis.Server.Plugin.Flows.csproj" />
+    <ProjectReference Include="..\..\plugins\flows-efcore\Qodalis.Server.Plugin.Flows.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\tasks-efcore\Qodalis.Server.Plugin.Tasks.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\tasks\Qodalis.Server.Plugin.Tasks.csproj" />
+    <ProjectReference Include="..\..\plugins\events-efcore\Qodalis.Server.Plugin.Events.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\events-rabbitmq\Qodalis.Server.Plugin.Events.RabbitMq.csproj" />
+    <ProjectReference Include="..\..\plugins\cache-redis\Qodalis.Server.Plugin.Cache.Redis.csproj" />
+    <ProjectReference Include="..\..\plugins\reports\Qodalis.Server.Plugin.Reports.csproj" />
+    <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Server.Plugin.Reports.Xlsx.csproj" />
+    <ProjectReference Include="..\..\plugins\identity\Qodalis.Server.Plugin.Identity.csproj" />
+    <ProjectReference Include="..\..\plugins\identity-github\Qodalis.Server.Plugin.Identity.GitHub.csproj" />
+    <ProjectReference Include="..\..\plugins\secrets-hashicorp\Qodalis.Server.Plugin.Secrets.HashiCorp.csproj" />
+    <ProjectReference Include="..\..\plugins\secrets-aws\Qodalis.Server.Plugin.Secrets.Aws.csproj" />
+    <ProjectReference Include="..\..\plugins\secrets-azure\Qodalis.Server.Plugin.Secrets.Azure.csproj" />
+    <ProjectReference Include="..\..\plugins\reports-pdf\Qodalis.Server.Plugin.Reports.Pdf.csproj" />
+    <ProjectReference Include="..\..\plugins\reports-efcore\Qodalis.Server.Plugin.Reports.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-efcore\Qodalis.Server.Plugin.DataExplorer.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging\Qodalis.Server.Plugin.Messaging.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-efcore\Qodalis.Server.Plugin.Messaging.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-smtp\Qodalis.Server.Plugin.Messaging.Smtp.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-resend\Qodalis.Server.Plugin.Messaging.Resend.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-fcm\Qodalis.Server.Plugin.Messaging.Fcm.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-telegram\Qodalis.Server.Plugin.Messaging.Telegram.csproj" />
+    <!-- The demo server, for its smoke test (an alias: Qodalis.Server.Demo has a Program too) -->
+    <ProjectReference Include="..\..\demo\Demo.csproj" Aliases="demo" />
+    <ProjectReference Include="..\..\plugins\data-explorer-sql\Qodalis.Server.Plugin.DataExplorer.Sql.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-postgres\Qodalis.Server.Plugin.DataExplorer.Postgres.csproj" />
+    <!-- The rest of the official plugins with an entry: their declared dependencies and load order (OfficialPluginDependenciesTests);
+         the database drivers built, not referenced (their providers must stay out of the host: PluginEntriesTests) -->
+    <ProjectReference Include="..\..\plugins\data-explorer-elasticsearch\Qodalis.Server.Plugin.DataExplorer.Elasticsearch.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-mongo\Qodalis.Server.Plugin.DataExplorer.Mongo.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-mssql\Qodalis.Server.Plugin.DataExplorer.Mssql.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-mysql\Qodalis.Server.Plugin.DataExplorer.Mysql.csproj" />
+    <ProjectReference Include="..\..\plugins\data-explorer-redis\Qodalis.Server.Plugin.DataExplorer.Redis.csproj" />
+    <ProjectReference Include="..\..\plugins\database-postgres\Qodalis.Server.Plugin.Database.Postgres.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" OutputItemType="BuiltPlugin" />
+    <ProjectReference Include="..\..\plugins\database-mssql\Qodalis.Server.Plugin.Database.SqlServer.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" OutputItemType="BuiltPlugin" />
+    <ProjectReference Include="..\..\plugins\aws\Qodalis.Server.Plugin.Aws.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The server plugin fixture: built, not referenced (kept out of the tests' dependencies), copied to server-plugin-fixture/ -->
+    <ProjectReference Include="..\fixtures-server-plugin\Qodalis.Server.Plugin.TestFixture.csproj" ReferenceOutputAssembly="false" OutputItemType="ServerPluginFixture" />
+  </ItemGroup>
+  <!-- Where the build really put the built-not-referenced plugins (database drivers), whatever the artifacts path or output layout: MSBuild's own TargetPath of each
+       project reference (OutputItemType), written into this assembly as AssemblyMetadata "BuiltPlugin:<name>" (OfficialPluginDependenciesTests) -->
+  <Target Name="BuiltPluginLocations" BeforeTargets="GetAssemblyAttributes;CreateGeneratedAssemblyInfoInputsCacheFile" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>BuiltPlugin:%(BuiltPlugin.Filename)</_Parameter1>
+        <_Parameter2>%(BuiltPlugin.FullPath)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyServerPluginFixture" AfterTargets="Build">
+    <Copy SourceFiles="@(ServerPluginFixture)" DestinationFolder="$(OutDir)server-plugin-fixture" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.13" />
+  </ItemGroup>
+
+</Project>

@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>The projects and tasks in memory: lost on a restart (development, tests). Every operation runs under one lock, so each write is atomic.</summary>
 public sealed class InMemoryTasksStore : ITasksStore

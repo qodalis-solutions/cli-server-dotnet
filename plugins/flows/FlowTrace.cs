@@ -2,9 +2,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What a debug run was started with, and what the debugger changed since (kept in the run's state as <c>debug</c>): contract 23.3.</summary>
 internal sealed class FlowDebugState

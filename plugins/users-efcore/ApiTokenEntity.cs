@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Users.EfCore;
+namespace Qodalis.Server.Plugin.Users.EfCore;
 
 /// <summary>A row of the <c>api_tokens</c> table: an API token without the token itself (its SHA-256 only).</summary>
 public class ApiTokenEntity

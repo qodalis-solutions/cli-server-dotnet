@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 /// <summary>A template that does not compile: <see cref="Position"/> is the 0-based index of the <c>{{</c> of the offending tag.</summary>
 public sealed class TemplateSyntaxException(string message, int position) : Exception($"{message} (at {position})")

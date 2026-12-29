@@ -1,7 +1,7 @@
 using System.Net;
 using Microsoft.Playwright;
 
-namespace Qodalis.Cli.Plugin.Reports.Pdf;
+namespace Qodalis.Server.Plugin.Reports.Pdf;
 
 /// <summary>
 /// <c>pdf</c>: the HTML export printed by Chromium (page size, orientation, a header with the title, a footer with the run

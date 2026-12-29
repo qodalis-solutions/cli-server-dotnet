@@ -2,9 +2,9 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Microsoft.Data.SqlClient;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mssql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mssql;
 
 /// <summary>
 /// Data explorer provider for Microsoft SQL Server databases using Microsoft.Data.SqlClient: queries, scripts, the object tree (describe,
@@ -376,21 +376,21 @@ public class MssqlDataExplorerProvider : IDataExplorerProvider
     /// </summary>
     internal static bool IsSingleSelect(string text)
     {
-        var tokens = Qodalis.Cli.Services.DataExplorerPolicy.TokenizeSql(text, Qodalis.Cli.Services.DataExplorerPolicy.SqlReadingFor(DataExplorerDialect.Mssql));
+        var tokens = Qodalis.Server.Services.DataExplorerPolicy.TokenizeSql(text, Qodalis.Server.Services.DataExplorerPolicy.SqlReadingFor(DataExplorerDialect.Mssql));
         var depth = 0;
         var cases = 0;
         var first = true;
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
-            if (token.Kind == Qodalis.Cli.Services.DataExplorerPolicyParts.SqlTokenKind.Punct)
+            if (token.Kind == Qodalis.Server.Services.DataExplorerPolicyParts.SqlTokenKind.Punct)
             {
                 if (token.Value == "(") depth++;
                 else if (token.Value == ")") depth = Math.Max(0, depth - 1);
                 else if (token.Value == ";" && depth == 0 && i < tokens.Count - 1) return false;
                 continue;
             }
-            if (token.Kind != Qodalis.Cli.Services.DataExplorerPolicyParts.SqlTokenKind.Word)
+            if (token.Kind != Qodalis.Server.Services.DataExplorerPolicyParts.SqlTokenKind.Word)
             {
                 if (first) return false;
                 continue;
@@ -410,9 +410,9 @@ public class MssqlDataExplorerProvider : IDataExplorerProvider
                 cases--;
                 continue;
             }
-            if (Qodalis.Cli.Services.DataExplorerPolicy.IsFunctionWord(token.Value) && i + 1 < tokens.Count && tokens[i + 1].Value == "(") continue;
+            if (Qodalis.Server.Services.DataExplorerPolicy.IsFunctionWord(token.Value) && i + 1 < tokens.Count && tokens[i + 1].Value == "(") continue;
             if (token.Value == "FETCH" && i + 1 < tokens.Count && tokens[i + 1].Value == "NEXT") continue;
-            if (Qodalis.Cli.Services.DataExplorerPolicy.IsTsqlStatementStarter(token.Value)) return false;
+            if (Qodalis.Server.Services.DataExplorerPolicy.IsTsqlStatementStarter(token.Value)) return false;
         }
         return !first;
     }

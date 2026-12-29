@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Messaging;
+namespace Qodalis.Server.Plugin.Messaging;
 
 /// <summary>The in-memory <see cref="IMessagingStore"/> (the default; lost on a restart): a lock-protected set of dictionaries.</summary>
 public sealed class InMemoryMessagingStore : IMessagingStore

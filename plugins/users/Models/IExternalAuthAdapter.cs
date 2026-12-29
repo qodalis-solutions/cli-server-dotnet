@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Http;
 
-namespace Qodalis.Cli.Plugin.Users.Models;
+namespace Qodalis.Server.Plugin.Users.Models;
 
 /// <summary>
 /// Adapter interface that bridges host-application authentication (e.g. ASP.NET Identity,

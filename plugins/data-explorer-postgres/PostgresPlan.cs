@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Postgres;
+namespace Qodalis.Server.Plugin.DataExplorer.Postgres;
 
 /// <summary>Turns the answer of PostgreSQL's <c>EXPLAIN (FORMAT JSON)</c> into a plan tree.</summary>
 internal static class PostgresPlan

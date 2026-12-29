@@ -3,11 +3,11 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Appearance;
-using Qodalis.Cli.Portal;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Appearance;
+using Qodalis.Server.Portal;
 
-namespace Qodalis.Cli.Plugin.Portal;
+namespace Qodalis.Server.Plugin.Portal;
 
 /// <summary>The rules of the portal's options, shared by <c>UseQodalisPortal</c> and the <c>portal</c> config provider.</summary>
 internal static partial class PortalValidation
@@ -97,14 +97,14 @@ public sealed class PortalState
 
     private readonly PortalOptions _options;
     private readonly Lazy<PortalSite?> _site;
-    private readonly IReadOnlyList<CliPortalSection> _sections;
+    private readonly IReadOnlyList<QdPortalSection> _sections;
     private readonly object _lock = new();
     private PortalBranding _branding;
 
     public PortalState(PortalOptions options, IServiceProvider services)
     {
         _options = options;
-        _sections = services.GetServices<CliPortalSection>().ToList();
+        _sections = services.GetServices<QdPortalSection>().ToList();
         var contentRoot = services.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory();
         _site = new Lazy<PortalSite?>(() => PortalSiteResolver.Resolve(options.SitePath, contentRoot));
         Defaults = new PortalBranding(options.Name, options.LogoUrl, ModeName(options.Theme?.Mode ?? PortalThemeMode.System),
@@ -129,11 +129,11 @@ public sealed class PortalState
     public string Path => _options.Path;
 
     /// <summary>The <c>portal</c> config provider.</summary>
-    public ICliConfigProvider ConfigProvider { get; }
+    public IQdConfigProvider ConfigProvider { get; }
 
     internal PortalSite? Site => _site.Value;
 
-    internal IReadOnlyList<CliPortalSection> Sections => _sections;
+    internal IReadOnlyList<QdPortalSection> Sections => _sections;
 
     private static string ModeName(PortalThemeMode mode) => mode.ToString().ToLowerInvariant();
 
@@ -153,7 +153,7 @@ public sealed class PortalState
     /// options' values are the defaults and every change is in the next <c>/portal.json</c>. Where the portal is mounted,
     /// whether its site was found and its sections are read-only (<c>site</c>).
     /// </summary>
-    private CliStoredConfigProvider CreateConfigProvider() => new(new CliStoredConfigProviderOptions
+    private QdStoredConfigProvider CreateConfigProvider() => new(new QdStoredConfigProviderOptions
     {
         Id = "portal",
         Title = "Portal",
@@ -171,8 +171,8 @@ public sealed class PortalState
                     new()
                     {
                         Key = "name", Label = "Name", Description = "The site name, in the header and the page title",
-                        Type = CliConfigEntryTypes.String, Default = Defaults.Name,
-                        Validation = new CliConfigValidation { Min = 1, Max = PortalValidation.MaxNameLength },
+                        Type = QdConfigEntryTypes.String, Default = Defaults.Name,
+                        Validation = new QdConfigValidation { Min = 1, Max = PortalValidation.MaxNameLength },
                         Validate = v => PortalValidation.IsValidName(AsString(v)) ? null : PortalValidation.NameError,
                         Apply = v => Update(b => b with { Name = AsString(v) ?? Defaults.Name }),
                     },
@@ -180,23 +180,23 @@ public sealed class PortalState
                     {
                         Key = "logoUrl", Label = "Logo",
                         Description = "An http(s) URL, a root-relative path or a base64 data:image URL; '' for none",
-                        Type = CliConfigEntryTypes.String, Default = Defaults.Logo,
-                        Validation = new CliConfigValidation { Max = PortalValidation.MaxLogoLength },
+                        Type = QdConfigEntryTypes.String, Default = Defaults.Logo,
+                        Validation = new QdConfigValidation { Max = PortalValidation.MaxLogoLength },
                         Validate = v => AsString(v) is { } s && (s.Length == 0 || PortalValidation.IsValidLogo(s)) ? null : PortalValidation.LogoError,
                         Apply = v => Update(b => b with { Logo = AsString(v) is { Length: > 0 } s ? s : null }),
                     },
                     new()
                     {
                         Key = "themeMode", Label = "Theme", Description = "The colour scheme the site opens in",
-                        Type = CliConfigEntryTypes.Enum, Default = Defaults.ThemeMode,
-                        Validation = new CliConfigValidation { Options = [.. ThemeModes] },
+                        Type = QdConfigEntryTypes.Enum, Default = Defaults.ThemeMode,
+                        Validation = new QdConfigValidation { Options = [.. ThemeModes] },
                         Apply = v => Update(b => b with { ThemeMode = AsString(v) is { } m && ThemeModes.Contains(m) ? m : Defaults.ThemeMode }),
                     },
                     new()
                     {
                         Key = "footerLinks", Label = "Footer links",
                         Description = $"At most {PortalValidation.MaxFooterLinks} links: [{{ \"label\": \"Terms\", \"url\": \"https://example.com/terms\" }}], url http(s) or root-relative",
-                        Type = CliConfigEntryTypes.Json, Default = LinksJson(Defaults.FooterLinks),
+                        Type = QdConfigEntryTypes.Json, Default = LinksJson(Defaults.FooterLinks),
                         Validate = PortalValidation.FooterLinksError,
                         Apply = v => Update(b => b with
                         {
@@ -214,18 +214,18 @@ public sealed class PortalState
                 [
                     new()
                     {
-                        Key = "path", Label = "Path", Description = "Where the portal is mounted", Type = CliConfigEntryTypes.String,
+                        Key = "path", Label = "Path", Description = "Where the portal is mounted", Type = QdConfigEntryTypes.String,
                         Mutable = false, RequiresRestart = true, Value = () => _options.Path,
                     },
                     new()
                     {
                         Key = "siteFound", Label = "Site found", Description = "Whether the portal site was found (without it nothing is served)",
-                        Type = CliConfigEntryTypes.Boolean, Mutable = false, RequiresRestart = true, Value = () => Site != null,
+                        Type = QdConfigEntryTypes.Boolean, Mutable = false, RequiresRestart = true, Value = () => Site != null,
                     },
                     new()
                     {
                         Key = "sections", Label = "Sections", Description = "The sections published: docs (guides), api (API reference)",
-                        Type = CliConfigEntryTypes.StringList, Mutable = false, RequiresRestart = true,
+                        Type = QdConfigEntryTypes.StringList, Mutable = false, RequiresRestart = true,
                         Value = () => new JsonArray(_sections.Select(s => (JsonNode)JsonValue.Create(s.Kind)!).ToArray()),
                     },
                 ],
@@ -254,8 +254,8 @@ public sealed class PortalState
             },
             ["footerLinks"] = LinksJson(branding.FooterLinks),
         };
-        var docs = _sections.FirstOrDefault(s => s.Kind == CliPortalSection.Docs);
-        var api = _sections.FirstOrDefault(s => s.Kind == CliPortalSection.Api);
+        var docs = _sections.FirstOrDefault(s => s.Kind == QdPortalSection.Docs);
+        var api = _sections.FirstOrDefault(s => s.Kind == QdPortalSection.Api);
         if (docs == null) json["docs"] = null;
         else
         {
@@ -285,7 +285,7 @@ public sealed class PortalState
         return json;
     }
 
-    private static int? PageCount(CliPortalSection docs)
+    private static int? PageCount(QdPortalSection docs)
     {
         try
         {
@@ -303,7 +303,7 @@ public sealed class PortalState
         if (colours == null) return json;
         foreach (var (token, value) in colours.Entries())
         {
-            if (value != null && CliColor.IsValid(value)) json[token] = value.Trim();
+            if (value != null && QdColor.IsValid(value)) json[token] = value.Trim();
         }
         return json;
     }
@@ -330,7 +330,7 @@ public sealed class PortalState
         if (colours == null) return;
         foreach (var (token, value) in colours.Entries())
         {
-            if (value != null && !CliColor.IsValid(value)) throw new ArgumentException($"invalid portal colour {scheme}.{token}: {value}");
+            if (value != null && !QdColor.IsValid(value)) throw new ArgumentException($"invalid portal colour {scheme}.{token}: {value}");
         }
     }
 }

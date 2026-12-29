@@ -1,14 +1,14 @@
 using System.Globalization;
 using Amazon.ECS;
 using Amazon.ECS.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 using Task = System.Threading.Tasks.Task;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "ecs clusters" command to list all ECS clusters with their status and task counts.
@@ -119,7 +119,7 @@ internal class EcsServicesProcessor : CliCommandProcessor, ICliOutputCommandProc
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var cluster = CliValueHelpers.GetPositionalText(command);
+        var cluster = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(cluster))
             return AwsOutput.Error(output, "Cluster name or ARN is required. Usage: ecs services <cluster>");
@@ -157,7 +157,7 @@ internal class EcsServicesProcessor : CliCommandProcessor, ICliOutputCommandProc
                     s.PendingCount.ToString(CultureInfo.InvariantCulture),
                 }).ToList());
             if (AwsOutput.Format(command) == "table")
-                output.Actions([new CliAction { Label = "Tasks", Command = $"aws ecs tasks {cluster}" }]);
+                output.Actions([new QdAction { Label = "Tasks", Command = $"aws ecs tasks {cluster}" }]);
             return 0;
         }
         catch (Exception ex)
@@ -202,7 +202,7 @@ internal class EcsTasksProcessor : CliCommandProcessor, ICliOutputCommandProcess
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var cluster = CliValueHelpers.GetPositionalText(command);
+        var cluster = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(cluster))
             return AwsOutput.Error(output, "Cluster name or ARN is required. Usage: ecs tasks <cluster>");

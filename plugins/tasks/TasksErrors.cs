@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// An error of the tasks API: <see cref="Status"/> is the HTTP status, <see cref="Code"/> the <c>error</c> of the answer (<c>{ error, message, field? }</c>),

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>A calendar day of a time zone (month 1-12, weekday 0 = Sunday).</summary>
 public readonly record struct LocalDay(int Year, int Month, int Day, int Weekday);

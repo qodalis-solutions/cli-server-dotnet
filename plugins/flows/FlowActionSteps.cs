@@ -1,15 +1,15 @@
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Expressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Actions;
-using Qodalis.Cli.Abstractions.Commands;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Actions;
+using Qodalis.Server.Abstractions.Commands;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>What <c>action.http</c> sends its requests through: the shared action's dependencies, and the plugin setting <c>httpAllowedHosts</c> (empty: any public host).</summary>
 public sealed class FlowHttpDeps
@@ -31,22 +31,22 @@ public sealed class FlowStepDeps
 
     public FlowHttpDeps? Http { get; init; }
 
-    public ICliEventBus? EventBus { get; init; }
+    public IQdEventBus? EventBus { get; init; }
 
     /// <summary>A declared event type gets its entry's permission as the audience.</summary>
-    public ICliEventCatalog? Catalog { get; init; }
+    public IQdEventCatalog? Catalog { get; init; }
 
     /// <summary>The notifications service, asked at every use (the type follows it as it comes and goes).</summary>
-    public Func<ICliNotifications?>? Notifications { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
 
     /// <summary>The view of the cache namespace <c>flows.steps</c> that keeps step results (the <c>cache</c> option of <c>action.http</c> and <c>action.command</c>); null: the option is ignored.</summary>
-    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
+    public Func<Qodalis.Server.Abstractions.Cache.IQdCache?>? StepCache { get; init; }
 
     /// <summary>The key the step cache's entry keys are keyed with (contract 39); null: the <c>cache</c> option is ignored.</summary>
     public Func<Task<byte[]?>>? StepCacheKey { get; init; }
 
     /// <summary>The server's cache service for the <c>cache.invalidate</c> step; the type is unavailable without it.</summary>
-    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? CacheService { get; init; }
+    public Func<Qodalis.Server.Abstractions.Cache.IQdCache?>? CacheService { get; init; }
 
     /// <summary>The plugin option <c>cacheNamespaces</c>.</summary>
     public Func<IReadOnlyList<string>>? CacheNamespaces { get; init; }
@@ -71,13 +71,13 @@ public static class FlowActionSteps
     {
         var command = Text(ctx.Config["command"]);
         // The executor refuses too, but with a text; the step names the missing permissions as the error they are
-        var missing = CliPermissionMatcher.Missing(ctx.Caller.Permissions, executor.RequiredPermissions(command));
+        var missing = QdPermissionMatcher.Missing(ctx.Caller.Permissions, executor.RequiredPermissions(command));
         if (missing.Count > 0) throw new FlowStepException("permission_denied", $"the flow does not grant {string.Join(", ", missing)}, which the command needs");
         var result = await CommandAction.RunAsync(executor, new CommandActionInput { Commands = [command] }, ctx.Caller, ct);
         var output = new JsonObject
         {
             ["exitCode"] = result.ExitCode,
-            ["outputs"] = JsonSerializer.SerializeToNode<IReadOnlyList<Qodalis.Cli.Models.CliServerOutput>>(result.Outputs, Web),
+            ["outputs"] = JsonSerializer.SerializeToNode<IReadOnlyList<Qodalis.Server.Models.CliServerOutput>>(result.Outputs, Web),
             ["text"] = result.Text,
         };
         if (result.ExitCode != 0)
@@ -109,7 +109,7 @@ public static class FlowActionSteps
             var result = await HttpAction.RunAsync(deps.Action, input, ct);
             return FlowStepResult.Next("out", HttpOutput(result));
         }
-        catch (CliActionException ex)
+        catch (QdActionException ex)
         {
             throw new FlowStepException(ex.Code, ex.Message, ex.Output is HttpActionResult answer ? HttpOutput(answer) : ex.Output == null ? null : JsonSerializer.SerializeToNode(ex.Output, Web));
         }
@@ -125,7 +125,7 @@ public static class FlowActionSteps
     }
 
     /// <summary><c>action.publishEvent</c>: publishes an event in the run's chain (its correlation id, the trigger event as cause, one hop deeper).</summary>
-    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> PublishEvent(ICliEventBus bus, ICliEventCatalog? catalog) => async (ctx, ct) =>
+    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> PublishEvent(IQdEventBus bus, IQdEventCatalog? catalog) => async (ctx, ct) =>
     {
         var type = Text(ctx.Config["event"]);
         if (!EventType.IsMatch(type)) throw new FlowStepException("config_error", $"event must be a type such as namespace:name, not \"{type}\"");
@@ -141,15 +141,15 @@ public static class FlowActionSteps
         // A job that runs the action is the source jobs, a flow is flows; the run's id is the correlation id either way
         var source = trigger != null && FlowExpression.IsString(trigger["kind"], out var triggerKind) && triggerKind == "job" ? "jobs" : FlowsEvents.Source;
         // The server's time, whatever a data field named timestamp says; and a refusal fails the step instead of answering with an id that was never published
-        var problem = CliEventPolicy.LimitProblem(type, JsonSerializer.SerializeToNode(data) as JsonObject, eventId, source);
+        var problem = QdEventPolicy.LimitProblem(type, JsonSerializer.SerializeToNode(data) as JsonObject, eventId, source);
         if (problem != null) throw new FlowStepException("invalid_event", problem);
         // `delaySeconds` (a number, 0 to 7 days) becomes the absolute time the event is due; the publish then waits in the scheduled events store (contract 28.1)
         var rawDelay = ctx.Config["delaySeconds"];
         if (rawDelay is JsonValue textDelay && textDelay.TryGetValue<string>(out var delayText))
             rawDelay = string.IsNullOrWhiteSpace(delayText) ? null : double.TryParse(delayText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? JsonValue.Create(parsed) : rawDelay;
-        var delay = CliScheduledEvents.ResolveDelay(null, rawDelay, DateTimeOffset.UtcNow);
+        var delay = QdScheduledEvents.ResolveDelay(null, rawDelay, DateTimeOffset.UtcNow);
         if (!delay.Ok) throw new FlowStepException("config_error", delay.Message!);
-        var options = new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1, ServerTime: true, NotBefore: delay.NotBefore);
+        var options = new QdEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1, ServerTime: true, NotBefore: delay.NotBefore);
         if (delay.NotBefore == null)
             await bus.PublishAsync(type, data, null, options, ct);
         else
@@ -159,18 +159,18 @@ public static class FlowActionSteps
             {
                 await bus.PublishCheckedAsync(type, data, null, options, ct);
             }
-            catch (CliEventScheduleException ex)
+            catch (QdEventScheduleException ex)
             {
                 throw new FlowStepException(ex.Code, ex.Message);
             }
         }
         var output = new JsonObject { ["id"] = eventId };
-        if (delay.NotBefore is { } due) output["notBefore"] = CliScheduledEvents.Iso(due);
+        if (delay.NotBefore is { } due) output["notBefore"] = QdScheduledEvents.Iso(due);
         return FlowStepResult.Next("out", output);
     };
 
     /// <summary><c>action.notify</c>: a system notification with the key <c>flows:&lt;flowId&gt;:&lt;nodeId&gt;</c>, so a second run updates it instead of adding one.</summary>
-    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Notify(Func<ICliNotifications?> notifications) => (ctx, _) =>
+    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Notify(Func<IQdNotifications?> notifications) => (ctx, _) =>
     {
         // A failure is a faulted task like the other steps', not an exception thrown while the step is started
         try
@@ -183,18 +183,18 @@ public static class FlowActionSteps
         }
     };
 
-    private static FlowStepResult NotifyNow(Func<ICliNotifications?> notifications, FlowStepContext ctx)
+    private static FlowStepResult NotifyNow(Func<IQdNotifications?> notifications, FlowStepContext ctx)
     {
         if (notifications() is not { } service) throw new FlowStepException("step_unavailable", "the server has no notifications service");
         var c = ctx.Config;
         var key = $"flows:{ctx.Flow.Id}:{ctx.NodeId}";
         try
         {
-            service.Notify(new CliNotificationInput
+            service.Notify(new QdNotificationInput
             {
                 Key = key,
                 Kind = "flows.notify",
-                Severity = NonEmpty(c["severity"]) ?? CliNotificationSeverities.Info,
+                Severity = NonEmpty(c["severity"]) ?? QdNotificationSeverities.Info,
                 Title = Text(c["title"]),
                 Message = Text(c["message"]),
                 Link = NonEmpty(c["link"]),

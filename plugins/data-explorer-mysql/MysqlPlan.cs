@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mysql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mysql;
 
 /// <summary>
 /// Turns the answer of MySQL's <c>EXPLAIN FORMAT=JSON</c> into a plan tree. MariaDB answers another shape; a shape this reader

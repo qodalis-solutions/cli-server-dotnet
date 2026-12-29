@@ -1,16 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Authorization;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
-/// <summary>Options of the public-api plugin (<c>cli.AddPublicApi(o => ...)</c>).</summary>
+/// <summary>Options of the public-api plugin (<c>qd.AddPublicApi(o => ...)</c>).</summary>
 public sealed class PublicApiOptions : PublicApiUsageOptions
 {
     /// <summary>
     /// Where the OpenAPI document (<c>&lt;base&gt;/openapi.json</c>) and Swagger UI (<c>&lt;base&gt;/swagger</c>) are
-    /// served. Starts with <c>/</c>, no trailing <c>/</c>, not <c>/</c> itself. Default <c>/qcli/api</c>.
+    /// served. Starts with <c>/</c>, no trailing <c>/</c>, not <c>/</c> itself. Default <c>/qd/api</c>.
     /// </summary>
-    public string BasePath { get; set; } = "/qcli/api";
+    public string BasePath { get; set; } = "/qd/api";
 
     /// <summary>The named document of <c>services.AddOpenApi(name)</c> that is published. Default <c>public</c>.</summary>
     public string DocumentName { get; set; } = "public";
@@ -31,8 +31,8 @@ public sealed class PublicApiOptions : PublicApiUsageOptions
         return this;
     }
 
-    /// <inheritdoc cref="PublicApiUsageOptions.UseQuotaResolver(Func{QcliCaller, IServiceProvider, CancellationToken, ValueTask{PublicApiQuota}})"/>
-    public new PublicApiOptions UseQuotaResolver(Func<QcliCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>> resolver)
+    /// <inheritdoc cref="PublicApiUsageOptions.UseQuotaResolver(Func{QdCaller, IServiceProvider, CancellationToken, ValueTask{PublicApiQuota}})"/>
+    public new PublicApiOptions UseQuotaResolver(Func<QdCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>> resolver)
     {
         base.UseQuotaResolver(resolver);
         return this;
@@ -60,12 +60,12 @@ public sealed class PublicApiOptions : PublicApiUsageOptions
 
 /// <summary>
 /// The quota resolver and the usage store: what the usage service (<see cref="IPublicApiUsage"/>, the <c>usage</c> of
-/// token views) needs. <c>cli.AddPublicApiUsage(o => ...)</c> takes these alone, for an application that shows usage but
+/// token views) needs. <c>qd.AddPublicApiUsage(o => ...)</c> takes these alone, for an application that shows usage but
 /// serves no public routes; <see cref="PublicApiOptions"/> adds the guard's and the document's options.
 /// </summary>
 public class PublicApiUsageOptions
 {
-    internal Func<QcliCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>>? QuotaResolver { get; private set; }
+    internal Func<QdCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>>? QuotaResolver { get; private set; }
     internal Type? QuotaResolverType { get; private set; }
     internal Func<IServiceProvider, IPublicApiUsageStore>? UsageStoreFactory { get; private set; }
 
@@ -81,7 +81,7 @@ public class PublicApiUsageOptions
     }
 
     /// <summary>Resolves quotas with <paramref name="resolver"/>; the service provider is the request's.</summary>
-    public PublicApiUsageOptions UseQuotaResolver(Func<QcliCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>> resolver)
+    public PublicApiUsageOptions UseQuotaResolver(Func<QdCaller, IServiceProvider, CancellationToken, ValueTask<PublicApiQuota>> resolver)
     {
         ArgumentNullException.ThrowIfNull(resolver);
         QuotaResolver = resolver;
@@ -105,7 +105,7 @@ public class PublicApiUsageOptions
     }
 
     /// <summary>The caller's quota from the configured resolver; <see cref="PublicApiQuota.Unlimited"/> without one.</summary>
-    internal async ValueTask<PublicApiQuota> ResolveQuotaAsync(QcliCaller caller, IServiceProvider services, CancellationToken ct)
+    internal async ValueTask<PublicApiQuota> ResolveQuotaAsync(QdCaller caller, IServiceProvider services, CancellationToken ct)
     {
         if (QuotaResolver != null) return await QuotaResolver(caller, services, ct) ?? PublicApiQuota.Unlimited;
         if (QuotaResolverType != null)

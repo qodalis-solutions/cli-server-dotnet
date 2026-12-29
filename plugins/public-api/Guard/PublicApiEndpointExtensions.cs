@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Plugin.Users.Authorization;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Authorization;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// Endpoint filter for minimal APIs, added only by <see cref="PublicApiEndpointExtensions.RequirePublicApi{TBuilder}"/>
@@ -33,7 +33,7 @@ public static class PublicApiEndpointExtensions
     /// <summary>
     /// Guards the endpoint (or every endpoint of a route group) as a public API route: only <c>host</c> tokens, with
     /// <paramref name="permission"/> when given, within the caller's quota; the caller is available through
-    /// <c>HttpContext.GetQcliCaller()</c> once every check passed. Adds <see cref="PublicApiEndpointMetadata"/> (host token
+    /// <c>HttpContext.GetQdCaller()</c> once every check passed. Adds <see cref="PublicApiEndpointMetadata"/> (host token
     /// only) for the stacked-guard checks and the public OpenAPI document. Stacked guards (a route group and its endpoint) count the request once and every
     /// permission is checked before it is counted.
     /// <code>app.MapGet("/v1/rates", ...).RequirePublicApi("rates:read");</code>
@@ -45,7 +45,7 @@ public static class PublicApiEndpointExtensions
 }
 
 /// <summary>The metadata <see cref="PublicApiEndpointExtensions.RequirePublicApi{TBuilder}"/> adds: a host-token-only guard.</summary>
-public sealed record PublicApiEndpointMetadata(string? Permission) : IQcliAuthorizeMetadata
+public sealed record PublicApiEndpointMetadata(string? Permission) : IQdAuthorizeMetadata
 {
     /// <summary>Always true: only <c>host</c> tokens reach a public API route.</summary>
     public bool HostTokenOnly => true;

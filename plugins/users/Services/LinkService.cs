@@ -3,10 +3,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Plugin.Users.Models;
 
-namespace Qodalis.Cli.Plugin.Users.Services;
+namespace Qodalis.Server.Plugin.Users.Services;
 
 /// <summary>
 /// Link requests in memory: a terminal (<c>server add</c> in the web CLI) asks to be linked and a signed-in
@@ -28,7 +28,7 @@ public sealed partial class LinkService
     public const int CreateRateLimit = 10;
 
     /// <summary>The approval page of the Qodalis Console.</summary>
-    public const string DefaultApprovalUrl = "/qcli/admin/link";
+    public const string DefaultApprovalUrl = "/qd/admin/link";
 
     public const string NotFoundMessage = "link request not found or expired";
 

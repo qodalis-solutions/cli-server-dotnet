@@ -1,9 +1,9 @@
 using System.Data;
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Sql;
+namespace Qodalis.Server.Plugin.DataExplorer.Sql;
 
 /// <summary>
 /// Data explorer provider for SQLite databases using Microsoft.Data.Sqlite: queries, scripts, the object tree

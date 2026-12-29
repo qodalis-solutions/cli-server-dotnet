@@ -1,11 +1,11 @@
 using System.Globalization;
 using Amazon.IdentityManagement;
 using Amazon.IdentityManagement.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "iam users" command to list all IAM users.

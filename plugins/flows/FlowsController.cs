@@ -6,10 +6,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Formatters;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>Answers a <see cref="FlowsException"/> with its status and <c>{ error, message, field?, ...details }</c>.</summary>
 internal sealed class FlowsErrorsAttribute : ExceptionFilterAttribute
@@ -91,7 +91,7 @@ public sealed class FlowYamlSchemaCache
 }
 
 /// <summary>
-/// The flows API (<c>/api/v1/qcli/flows</c>): thin over <see cref="FlowsService"/>, which makes every decision (permissions, limits, errors). The
+/// The flows API (<c>/api/v1/qd/flows</c>): thin over <see cref="FlowsService"/>, which makes every decision (permissions, limits, errors). The
 /// gate is <c>flows:read</c>; the service checks <c>edit</c>, <c>publish</c> and <c>run</c> per action. A caller without a sign-in (a server
 /// without authentication) is the system, who may do everything.
 /// </summary>
@@ -101,7 +101,7 @@ public sealed class FlowYamlSchemaCache
 [FlowsJson]
 public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowTasksService tasks, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema, FlowWebhooks hooks) : ControllerBase
 {
-    public const string Prefix = "/api/v1/qcli/flows";
+    public const string Prefix = "/api/v1/qd/flows";
 
     /// <summary>The most a body takes (2 MB, as Node's <c>json({ limit: '2mb' })</c>).</summary>
     public const int BodyLimit = 2 * 1024 * 1024;
@@ -109,7 +109,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     /// <summary>The most the YAML routes take (256 KB).</summary>
     public const int YamlBodyLimit = 256 * 1024;
 
-    private CliPrincipal Caller => HttpContext.GetCliPrincipal() ?? FlowsService.SystemCaller;
+    private QdPrincipal Caller => HttpContext.GetQdPrincipal() ?? FlowsService.SystemCaller;
 
     private FlowQuery Query() => new()
     {
@@ -153,7 +153,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
 
     private static bool Flag(string? value) => value is "true" or "1";
 
-    private bool NotModified(string etag) => Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag));
+    private bool NotModified(string etag) => Qodalis.Server.Http.QdHttpCacheExtensions.IsNotModified(Request, new Qodalis.Server.Abstractions.Http.QdValidators(etag));
 
     // ---------------------------------------------------------------- the step catalog
 
@@ -163,7 +163,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     {
         var (text, etag) = catalog.Get(flows.StepCatalog(Caller));
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
+        Response.Headers.CacheControl = Qodalis.Server.Abstractions.Http.QdCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }
@@ -176,7 +176,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     {
         var (text, etag) = schema.Get(flows.YamlSchema(Caller));
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
+        Response.Headers.CacheControl = Qodalis.Server.Abstractions.Http.QdCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }

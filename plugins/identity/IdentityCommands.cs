@@ -1,13 +1,13 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>The <c>identity</c> terminal command: <c>providers</c>, <c>links [--user &lt;name&gt;]</c>, <c>unlink &lt;provider&gt; [--user &lt;name&gt;]</c>.</summary>
 public sealed class IdentityCommands : IdentityProcessor
@@ -19,7 +19,7 @@ public sealed class IdentityCommands : IdentityProcessor
         Processors = [new IdentityProviders_(service, services), new IdentityLinks(service, services), new IdentityUnlink(service, services)];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal? caller, CancellationToken ct) =>
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal? caller, CancellationToken ct) =>
         new IdentityProviders_(Service, Services).HandleOutputAsync(command, output, ct);
 }
 
@@ -39,13 +39,13 @@ public abstract class IdentityProcessor : CliCommandProcessor, ICliOutputCommand
     public override string Command { get; set; }
     public override string Description { get; set; }
 
-    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal? caller, CancellationToken ct);
+    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal? caller, CancellationToken ct);
 
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
         try
         {
-            return await RunAsync(command, output, Services.GetService<IHttpContextAccessor>().GetCliPrincipal(), cancellationToken);
+            return await RunAsync(command, output, Services.GetService<IHttpContextAccessor>().GetQdPrincipal(), cancellationToken);
         }
         catch (IdentityApiException ex)
         {
@@ -74,7 +74,7 @@ public abstract class IdentityProcessor : CliCommandProcessor, ICliOutputCommand
     /// The user the command is about: <c>--user</c>, else the signed-in caller. Another user needs the permission (and, to change them, the users routes'
     /// "can act on" rule). Without a caller everything is allowed only on an unprotected server (decided from the configuration).
     /// </summary>
-    protected async Task<(string Id, string Name, bool Own)?> SubjectAsync(CliProcessCommand command, CliPrincipal? caller, string permission, ICliOutput output, bool changes = false)
+    protected async Task<(string Id, string Name, bool Own)?> SubjectAsync(CliProcessCommand command, QdPrincipal? caller, string permission, ICliOutput output, bool changes = false)
     {
         var named = Text(command, "user")?.Trim() ?? "";
         if (named.Length == 0 || (caller != null && (named == caller.UserName || named == caller.UserId)))
@@ -113,7 +113,7 @@ internal sealed class IdentityProviders_ : IdentityProcessor
 {
     public IdentityProviders_(IdentityService service, IServiceProvider services) : base(service, services, "providers", "Lists the sign-in providers: id, title, configured, enabled") => Parameters = [];
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal? caller, CancellationToken ct)
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal? caller, CancellationToken ct)
     {
         var providers = Service.Registered();
         if (providers.Count == 0)
@@ -135,7 +135,7 @@ internal sealed class IdentityLinks : IdentityProcessor
         Examples = [new CliCommandExample("identity links", "Your linked sign-in accounts")];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal? caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal? caller, CancellationToken ct)
     {
         if (await SubjectAsync(command, caller, UsersPermissions.UsersRead, output) is not { } who) return 1;
         var view = await Service.LinksViewAsync(who.Id);
@@ -161,9 +161,9 @@ internal sealed class IdentityUnlink : IdentityProcessor
         Examples = [new CliCommandExample("identity unlink github", "Stop signing in with GitHub")];
     }
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal? caller, CancellationToken ct)
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, QdPrincipal? caller, CancellationToken ct)
     {
-        var provider = CliValueHelpers.GetPositionals(command).FirstOrDefault();
+        var provider = QdValueHelpers.GetPositionals(command).FirstOrDefault();
         if (string.IsNullOrEmpty(provider)) return Fail(output, "name the provider: identity unlink <provider>");
         if (await SubjectAsync(command, caller, UsersPermissions.UsersUpdate, output, changes: true) is not { } who) return 1;
         // Removing your own sign-in method is a session only: an API token never changes sign-in methods

@@ -1,20 +1,20 @@
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>
-/// The permission catalog (<see cref="ICliPermissionCatalog"/>) for the permission pickers:
+/// The permission catalog (<see cref="IQdPermissionCatalog"/>) for the permission pickers:
 /// <c>GET /permissions</c> — the entries the caller holds (a scoped token: its scope);
 /// <c>?all=true</c> with <c>users:read</c> — every entry.
 /// </summary>
-[Route("api/v1/qcli/permissions")]
+[Route("api/v1/qd/permissions")]
 public class PermissionsController : UsersControllerBase
 {
-    private readonly ICliPermissionCatalog _catalog;
+    private readonly IQdPermissionCatalog _catalog;
 
-    public PermissionsController(ICliPermissionCatalog catalog)
+    public PermissionsController(IQdPermissionCatalog catalog)
     {
         _catalog = catalog;
     }

@@ -3,11 +3,11 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Audit.EfCore;
+namespace Qodalis.Server.Plugin.Audit.EfCore;
 
 /// <summary>
 /// Entity Framework Core implementation of <see cref="IAuditStore"/>: keeps the audit log in a relational database,
@@ -26,7 +26,7 @@ public class EfCoreAuditStore : IAuditStore
     /// </summary>
     /// <param name="dbFactory">The DbContext factory for creating database contexts.</param>
     /// <param name="renames">The previous release's table to rename on first use (registered by <c>AddEfCoreAuditStore</c>).</param>
-    public EfCoreAuditStore(IDbContextFactory<AuditStorageDbContext> dbFactory, QcliEfStoreRenames<AuditStorageDbContext>? renames = null)
+    public EfCoreAuditStore(IDbContextFactory<AuditStorageDbContext> dbFactory, QdEfStoreRenames<AuditStorageDbContext>? renames = null)
     {
         _dbFactory = dbFactory;
         _renames = renames?.Renames ?? new Dictionary<string, string>();
@@ -204,7 +204,7 @@ public class EfCoreAuditStore : IAuditStore
     /// whose other tables make <c>EnsureCreated</c> do nothing). A table the host created in its migrations is kept.
     /// </summary>
     private Task EnsureTableAsync(AuditStorageDbContext db, CancellationToken cancellationToken) =>
-        QcliEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
+        QdEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
 
     private static AuditEntry ToEntry(AuditEntryEntity entity) => new()
     {

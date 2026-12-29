@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
 
-namespace Qodalis.Cli.Plugin.Users.Controllers;
+namespace Qodalis.Server.Plugin.Users.Controllers;
 
 /// <summary>
 /// Link requests (<c>server add</c> in the web CLI, through the browser):
@@ -18,7 +18,7 @@ namespace Qodalis.Cli.Plugin.Users.Controllers;
 /// <item><c>POST /link/code/{userCode}/deny</c> → 204</item>
 /// </list>
 /// </summary>
-[Route("api/v1/qcli/link")]
+[Route("api/v1/qd/link")]
 public class LinkController : UsersControllerBase
 {
     private readonly LinkService _links;

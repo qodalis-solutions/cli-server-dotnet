@@ -1,15 +1,15 @@
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Reports;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Reports;
 
-namespace Qodalis.Cli.Plugin.Audit;
+namespace Qodalis.Server.Plugin.Audit;
 
 /// <summary>The report the audit plugin ships ("Actions per user and day"); the reports plugin adds it when it is mounted.</summary>
-internal sealed class AuditReports(IAuditStore store) : ICliReportContributor
+internal sealed class AuditReports(IAuditStore store) : IQdReportContributor
 {
     private const int MaxEntries = 100_000;
 
-    public void AddReports(ICliReportsRegistrar reports)
+    public void AddReports(IQdReportsRegistrar reports)
     {
         reports.AddDataSource("audit.actions-per-user", async (p, ct) =>
         {
@@ -23,7 +23,7 @@ internal sealed class AuditReports(IAuditStore store) : ICliReportContributor
             var rows = entries.GroupBy(e => (Day: DateTimeOffset.FromUnixTimeMilliseconds(e.Timestamp).UtcDateTime.ToString("yyyy-MM-dd"), User: e.Actor ?? e.Username ?? ""))
                 .OrderBy(g => g.Key.Day, StringComparer.Ordinal).ThenBy(g => g.Key.User, StringComparer.Ordinal)
                 .Select(g => new object?[] { g.Key.Day, g.Key.User, g.Count() }).ToList();
-            return new CliReportRows(["day", "user", "actions"], rows);
+            return new QdReportRows(["day", "user", "actions"], rows);
         });
         reports.AddReport(JsonNode.Parse("""
         {

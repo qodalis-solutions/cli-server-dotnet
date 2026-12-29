@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Threading.Channels;
 
-namespace Qodalis.Cli.Plugin.Logs.Seq;
+namespace Qodalis.Server.Plugin.Logs.Seq;
 
 /// <summary>
 /// Sends log events to Seq's <c>/ingest/clef</c> in batches from a background loop. Logging never waits for Seq and

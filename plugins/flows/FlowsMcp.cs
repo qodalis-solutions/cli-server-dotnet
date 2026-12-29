@@ -1,12 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Mcp;
-using Qodalis.Cli.Plugin.Flows.Yaml;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Plugin.Flows.Yaml;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The flows MCP tools, with the permissions of the API: the reads need <c>flows:read</c>, <c>flows_save_draft</c> <c>flows:edit</c>,
@@ -37,7 +37,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
         return McpToolResult.Ok(text ?? structured.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), structured);
     }
 
-    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, CliPrincipal, CancellationToken, Task<McpToolResult>> fn) =>
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, QdPrincipal, CancellationToken, Task<McpToolResult>> fn) =>
         async (args, context, ct) =>
         {
             try

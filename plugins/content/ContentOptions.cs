@@ -1,18 +1,18 @@
 using Microsoft.AspNetCore.Http;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Content;
+namespace Qodalis.Server.Plugin.Content;
 
 /// <summary>A site user who comments, as the host's commenter hook identifies them.</summary>
 public sealed record ContentCommenter(string UserId, string Name);
 
 /// <summary>Who calls a public comment route: a commenter from the hook, or the CLI principal (without the hook).</summary>
-public sealed record ContentCaller(string UserId, string UserName, CliPrincipal? Principal = null)
+public sealed record ContentCaller(string UserId, string UserName, QdPrincipal? Principal = null)
 {
-    public static ContentCaller? Of(CliPrincipal? principal) => principal == null ? null : new(principal.UserId, principal.UserName, principal);
+    public static ContentCaller? Of(QdPrincipal? principal) => principal == null ? null : new(principal.UserId, principal.UserName, principal);
 }
 
-/// <summary>The options of the content plugin (<c>cli.AddContent(c =&gt; c.PublicBaseUrl(...).AddSource(...))</c>).</summary>
+/// <summary>The options of the content plugin (<c>qd.AddContent(c =&gt; c.PublicBaseUrl(...).AddSource(...))</c>).</summary>
 public sealed class ContentOptions
 {
     /// <summary>
@@ -29,7 +29,7 @@ public sealed class ContentOptions
 
     /// <summary>
     /// The public URL of the API (<c>https://api.example.com</c>, behind a proxy for example): the feeds' <c>self</c> links are
-    /// <c>&lt;it&gt;/api/qcli/content/public/feed.xml</c>. Empty: taken from the request.
+    /// <c>&lt;it&gt;/api/qd/content/public/feed.xml</c>. Empty: taken from the request.
     /// </summary>
     public string? PublicApiBaseUrl { get; set; }
 

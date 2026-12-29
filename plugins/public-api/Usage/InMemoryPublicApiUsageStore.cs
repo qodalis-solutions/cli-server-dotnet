@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.PublicApi;
+namespace Qodalis.Server.Plugin.PublicApi;
 
 /// <summary>
 /// The default usage store: counters in memory, one process only, lost on restart. Use the EF Core store when several

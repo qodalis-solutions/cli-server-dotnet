@@ -5,11 +5,11 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Expressions;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Expressions;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>
 /// The <c>cache: { key, ttlSeconds }</c> option of <c>action.http</c> (GET) and <c>action.command</c> (contract 35.6): a hit skips the call and answers the stored output with
@@ -237,7 +237,7 @@ public static class FlowStepCache
     public static string Tag(string flowId) => $"flow:{flowId}";
 
     /// <summary>Wraps an executor with the <c>cache</c> option. <paramref name="cache"/> is the view of <see cref="Namespace"/>; null (no cache service): the step just runs. <paramref name="secretKey"/> is the key the entry keys are keyed with; null or a failure: the step runs uncached.</summary>
-    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Wrap(Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> execute, Func<ICliCache?> cache, FlowStepCacheKind kind, Func<Task<byte[]?>> secretKey) => async (ctx, ct) =>
+    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Wrap(Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> execute, Func<IQdCache?> cache, FlowStepCacheKind kind, Func<Task<byte[]?>> secretKey) => async (ctx, ct) =>
     {
         if (ctx.Config["cache"] is not JsonObject spec || cache() is not { } store) return await execute(ctx, ct);
         var key = FlowExpression.IsString(spec["key"], out var text) ? text : null;
@@ -293,7 +293,7 @@ public static class FlowStepCache
                     // Not stored: thrown out of the factory, the result travels in `own`
                     if (!Storable(own)) throw new StepResultNotStored();
                     return ((FlowStepNext)own).Output!;
-                }, new CliCacheOptions { Ttl = ttl, Tags = [Tag(ctx.Flow.Id)], LockSeconds = waitSeconds, FactoryTimeout = waitSeconds + 5 }, ct);
+                }, new QdCacheOptions { Ttl = ttl, Tags = [Tag(ctx.Flow.Id)], LockSeconds = waitSeconds, FactoryTimeout = waitSeconds + 5 }, ct);
                 return called ? own! : HitOutput(value);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || called)
@@ -358,7 +358,7 @@ public static class FlowCacheInvalidateStep
 
     /// <param name="cache">The server's cache as plugins get it; null: the step is unavailable.</param>
     /// <param name="namespaces">The plugin option <c>cacheNamespaces</c>.</param>
-    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Create(Func<ICliCache?> cache, Func<IReadOnlyList<string>> namespaces) => async (ctx, ct) =>
+    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Create(Func<IQdCache?> cache, Func<IReadOnlyList<string>> namespaces) => async (ctx, ct) =>
     {
         var ns = FlowExpression.IsString(ctx.Config["namespace"], out var text) ? text : "";
         // Checked again here: the definition may predate a change of the option

@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.Tasks;
+using Qodalis.Server.Abstractions.Tasks;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>
 /// The flow behind a step that acts (spec section 19): <see cref="RunId"/> and <see cref="Key"/> (<c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>, the step's idempotency key) become the
@@ -28,10 +28,10 @@ public sealed class TasksCaller
     public static TasksCaller System { get; } = new() { UserName = "system" };
 
     /// <summary>The caller of a principal (a request's, a terminal command's, an MCP call's): the user, a flow (a command or a tool that a step runs), or without one the system.</summary>
-    public static TasksCaller Of(Qodalis.Cli.Security.CliPrincipal? principal, bool ignoreFlow = false)
+    public static TasksCaller Of(Qodalis.Server.Security.QdPrincipal? principal, bool ignoreFlow = false)
     {
         if (principal == null) return System;
-        var can = (string permission) => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(principal.Permissions, permission);
+        var can = (string permission) => Qodalis.Server.Security.QdPermissionMatcher.HasPermission(principal.Permissions, permission);
         // A command or a tool that a step of a flow runs: the flow is the caller (its memberships, "Flow: <name>", one level deeper), not an account
         if (!ignoreFlow && principal.Flow is { } f)
             return new TasksCaller { UserName = $"flow:{f.Name}", Permissions = principal.Permissions, Can = can, Flow = new TasksCallerFlow(f.Id, f.Name, f.RunId, f.Hops, f.CorrelationId) };

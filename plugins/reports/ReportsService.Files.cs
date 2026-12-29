@@ -2,11 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 
-namespace Qodalis.Cli.Plugin.Reports;
+namespace Qodalis.Server.Plugin.Reports;
 
 public sealed partial class ReportsService
 {
-    public const string FilesPrefix = "/api/qcli/reports/files";
+    public const string FilesPrefix = "/api/qd/reports/files";
 
     private static readonly Dictionary<string, string> ContentTypes = new()
     {
@@ -258,7 +258,7 @@ public sealed partial class ReportsService
         return (file.Name, file.Bytes);
     }
 
-    /// <summary>Verifies a token of <c>GET /api/qcli/reports/files/{token}</c> and returns the file.</summary>
+    /// <summary>Verifies a token of <c>GET /api/qd/reports/files/{token}</c> and returns the file.</summary>
     public async Task<ExportedFile> FileByTokenAsync(string token, CancellationToken ct = default)
     {
         static ReportException Bad() => ReportException.Of("not_found", "this link is not valid");

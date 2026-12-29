@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Server.Plugin.Flows.Yaml;
 
 /// <summary>
 /// <c>GET /flows/schema</c>: the JSON Schema (draft 2020-12) of one flow document, built from the step registry as it is now (contract section 8).

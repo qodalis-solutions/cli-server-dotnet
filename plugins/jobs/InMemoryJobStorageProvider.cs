@@ -1,15 +1,15 @@
-using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Jobs;
 
-namespace Qodalis.Cli.Plugin.Jobs;
+namespace Qodalis.Server.Plugin.Jobs;
 
 /// <summary>
-/// Thread-safe in-memory implementation of <see cref="ICliJobStorageProvider"/>.
+/// Thread-safe in-memory implementation of <see cref="IQdJobStorageProvider"/>.
 /// Suitable for development and testing; data is lost on application restart. Lists return the executions with
 /// their logs (they are in memory already; see <see cref="JobExecutionQuery.IncludeLogs"/>).
 /// Like a database store it keeps copies: a run is saved as it was when <see cref="SaveExecutionAsync"/> was called
 /// (the scheduler goes on changing its own object until it saves the finished run) and every read returns a copy.
 /// </summary>
-public class InMemoryJobStorageProvider : ICliJobStorageProvider
+public class InMemoryJobStorageProvider : IQdJobStorageProvider
 {
     private readonly List<JobExecution> _executions = [];
     private readonly Dictionary<string, JobState> _states = new();

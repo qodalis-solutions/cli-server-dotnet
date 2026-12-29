@@ -9,14 +9,14 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Config;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Security;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Models;
+using Qodalis.Server.Security;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>
 /// The admin plugin's marketplace (<see cref="AdminConfig.Marketplace"/>): Console plugins and server plugins; on by
@@ -41,9 +41,8 @@ public class ConsoleMarketplaceOptions
 
     /// <summary>
     /// Where installed Console plugins are kept (default <c>&lt;data dir&gt;/console-plugins</c>: the server's data
-    /// directory, <c>ConfigureServerPlugins(o =&gt; o.DataDir = ...)</c>, else <c>QCLI_DATA_DIR</c>, else <c>qcli-data</c>
-    /// in the working directory; a <c>dashboard-plugins</c> folder left by an older version is moved there at start).
-    /// Used as given when set, even a folder named <c>dashboard-plugins</c>.
+    /// directory, <c>ConfigureServerPlugins(o =&gt; o.DataDir = ...)</c>, else <c>QD_DATA_DIR</c>, else <c>qd-data</c>
+    /// in the working directory). Used as given when set.
     /// </summary>
     public string? Dir { get; set; }
 
@@ -82,12 +81,6 @@ public class ConsoleMarketplaceOptions
         if (!Regex.IsMatch((NuGetFeed ?? string.Empty).Trim(), @"^https?://[^/\s]+", RegexOptions.IgnoreCase))
             throw new ArgumentException($"invalid NuGet feed: {NuGetFeed}", nameof(NuGetFeed));
     }
-}
-
-/// <summary>The old name of <see cref="ConsoleMarketplaceOptions"/> (it derives from it).</summary>
-[Obsolete("Use ConsoleMarketplaceOptions.")]
-public sealed class DashboardMarketplaceOptions : ConsoleMarketplaceOptions
-{
 }
 
 /// <summary>
@@ -134,7 +127,7 @@ public sealed class InstalledConsolePluginRecord
     [JsonPropertyName("name")] public required string Name { get; init; }
     [JsonPropertyName("version")] public required string Version { get; init; }
 
-    /// <summary>The Console extension's id (its page: <c>/x/&lt;id&gt;</c>, its files: <c>/qcli/modules/&lt;id&gt;/</c>).</summary>
+    /// <summary>The Console extension's id (its page: <c>/x/&lt;id&gt;</c>, its files: <c>/qd/modules/&lt;id&gt;/</c>).</summary>
     [JsonPropertyName("id")] public required string Id { get; init; }
 
     [JsonPropertyName("title")] public required string Title { get; init; }
@@ -229,7 +222,7 @@ public sealed class ConsolePluginSetting
 
     [JsonPropertyName("validation")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public CliConfigValidation? Validation { get; init; }
+    public QdConfigValidation? Validation { get; init; }
 
     [JsonPropertyName("value")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -258,7 +251,7 @@ public sealed class ConsolePluginInfo
 /// marketplace understands; records of kind <c>console</c> count too), installs, updates and removes
 /// plugins (bundles from jsDelivr then unpkg, checked against the marketplace's sha384 before anything is stored),
 /// keeps them in <c>&lt;dir&gt;/&lt;name&gt;/&lt;version&gt;/</c> with <c>&lt;dir&gt;/installed.json</c> (written
-/// atomically), registers each as a Console extension and serves its files at <c>/qcli/modules/&lt;id&gt;/</c>.
+/// atomically), registers each as a Console extension and serves its files at <c>/qd/modules/&lt;id&gt;/</c>.
 /// Changes run one at a time.
 /// </summary>
 public sealed partial class ConsoleMarketplace : IDisposable
@@ -267,31 +260,24 @@ public sealed partial class ConsoleMarketplace : IDisposable
     public const int ConsoleApiVersion = 1;
 
     /// <summary>The public API of the marketplace, below its URL.</summary>
-    public const string MarketplaceApiPath = "/api/v1/qcli/marketplace";
+    public const string MarketplaceApiPath = "/api/v1/qd/marketplace";
 
     /// <summary>
-    /// Published when a plugin is installed, updated or removed (audience <c>admin:access</c>), followed at once by
-    /// <see cref="LegacyExtensionsChangedEvent"/> with the same payload (Consoles of the old version listen to that one).
+    /// Published when a plugin is installed, updated or removed (audience <c>admin:access</c>).
     /// </summary>
     public const string ExtensionsChangedEvent = "console:extensions-changed";
-
-    /// <summary>The old name of <see cref="ExtensionsChangedEvent"/>, still published right after it.</summary>
-    public const string LegacyExtensionsChangedEvent = "dashboard:extensions-changed";
 
     /// <summary>The most bytes one file of a Console plugin may have.</summary>
     public const long MaxFileBytes = 5 * 1024 * 1024;
 
     /// <summary>Where the plugins' files are served.</summary>
-    public const string ModulesPrefix = "/qcli/modules";
+    public const string ModulesPrefix = "/qd/modules";
 
     /// <summary>Below the content root.</summary>
-    public static readonly string DefaultDir = System.IO.Path.Combine("qcli-data", "console-plugins");
+    public static readonly string DefaultDir = System.IO.Path.Combine("qd-data", "console-plugins");
 
     /// <summary>The folder of the Console plugins in the server's data directory.</summary>
     public const string ConsolePluginsDirName = "console-plugins";
-
-    /// <summary>Its old name: a folder of that name left by an older version is moved to <see cref="ConsolePluginsDirName"/> at start.</summary>
-    public const string LegacyConsolePluginsDirName = "dashboard-plugins";
 
     /// <summary>jsDelivr, then unpkg.</summary>
     public static readonly IReadOnlyList<string> DefaultCdns = ["https://cdn.jsdelivr.net/npm", "https://unpkg.com"];
@@ -304,10 +290,10 @@ public sealed partial class ConsoleMarketplace : IDisposable
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly CliConsoleExtensions _extensions;
-    private readonly Func<IReadOnlyList<CliInstalledPlugin>> _serverPlugins;
+    private readonly QdConsoleExtensions _extensions;
+    private readonly Func<IReadOnlyList<QdInstalledPlugin>> _serverPlugins;
     private readonly Func<IAuditStore?> _audit;
-    private readonly Func<ICliEventBus?> _bus;
+    private readonly Func<IQdEventBus?> _bus;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly HttpClient _http;
@@ -320,10 +306,10 @@ public sealed partial class ConsoleMarketplace : IDisposable
     public ConsoleMarketplace(
         ConsoleMarketplaceOptions options,
         string contentRoot,
-        CliConsoleExtensions extensions,
-        Func<IReadOnlyList<CliInstalledPlugin>> serverPlugins,
+        QdConsoleExtensions extensions,
+        Func<IReadOnlyList<QdInstalledPlugin>> serverPlugins,
         Func<IAuditStore?>? audit = null,
-        Func<ICliEventBus?>? bus = null,
+        Func<IQdEventBus?>? bus = null,
         ILogger? logger = null,
         TimeProvider? time = null,
         string? dataDir = null)
@@ -335,7 +321,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         _logger = logger ?? NullLogger.Instance;
         // The server's data directory unless the host names the folder (used as given); the old folder name is moved
         Dir = System.IO.Path.GetFullPath(options.Dir
-            ?? ResolvePluginsDir(dataDir ?? System.IO.Path.Combine(contentRoot, "qcli-data"), _logger));
+            ?? ResolvePluginsDir(dataDir ?? System.IO.Path.Combine(contentRoot, "qd-data"), _logger));
         FolderHint = options.Dir != null ? PluginsFolder.MarketplaceDirHint : PluginsFolder.DataDirHint;
         _extensions = extensions;
         _serverPlugins = serverPlugins;
@@ -350,36 +336,16 @@ public sealed partial class ConsoleMarketplace : IDisposable
     }
 
     /// <summary>
-    /// The Console plugins folder in <paramref name="dataDir"/>: <c>console-plugins</c>. When only the old
-    /// <c>dashboard-plugins</c> exists (a data directory of an older version) it is renamed to the new name (one log
-    /// line); when both exist the new one is used and the old one left alone; nothing is created. A rename that fails
-    /// is logged as a warning and the old folder is used where it is, so the installed plugins stay loaded.
+    /// The Console plugins folder in <paramref name="dataDir"/>: <c>console-plugins</c>; nothing is created.
     /// </summary>
-    public static string ResolvePluginsDir(string dataDir, ILogger? logger = null)
-    {
-        logger ??= NullLogger.Instance;
-        var current = System.IO.Path.GetFullPath(System.IO.Path.Combine(dataDir, ConsolePluginsDirName));
-        var legacy = System.IO.Path.GetFullPath(System.IO.Path.Combine(dataDir, LegacyConsolePluginsDirName));
-        if (Directory.Exists(current) || !Directory.Exists(legacy)) return current;
-        try
-        {
-            Directory.Move(legacy, current);
-            logger.LogInformation("[qcli-admin] moved the Console plugins folder {Old} to {New}", legacy, current);
-            return current;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning("[qcli-admin] could not move the Console plugins folder {Old} to {New}, using it where it is: {Error}",
-                legacy, current, ex.Message);
-            return legacy;
-        }
-    }
+    public static string ResolvePluginsDir(string dataDir, ILogger? logger = null) =>
+        System.IO.Path.GetFullPath(System.IO.Path.Combine(dataDir, ConsolePluginsDirName));
 
     /// <summary>False when the host turned the marketplace off.</summary>
     public bool Enabled { get; }
 
     /// <summary>
-    /// The <c>console-plugins</c> config provider (also found under its old id <c>dashboard-plugins</c>): a section per
+    /// The <c>console-plugins</c> config provider: a section per
     /// installed plugin with settings (registered by the admin plugin when the marketplace is on).
     /// </summary>
     public ConsolePluginsConfigProvider Config { get; } = new();
@@ -396,15 +362,13 @@ public sealed partial class ConsoleMarketplace : IDisposable
     public string FolderHint { get; }
 
     /// <summary>
-    /// <c>GET /</c>: the marketplace, the install policy and the Console API this server runs (<c>consoleApi</c>, and
-    /// <c>dashboardApi</c> with the same value for Consoles of the old version).
+    /// <c>GET /</c>: the marketplace, the install policy and the Console API this server runs (<c>consoleApi</c>).
     /// </summary>
     public JsonObject Info() => new()
     {
         ["marketplaceUrl"] = Url,
         ["install"] = Install,
         ["consoleApi"] = ConsoleApiVersion,
-        ["dashboardApi"] = ConsoleApiVersion,
     };
 
     /// <summary>True when <paramref name="id"/> is the page of an installed marketplace plugin.</summary>
@@ -424,18 +388,15 @@ public sealed partial class ConsoleMarketplace : IDisposable
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z")]
     private static partial Regex ExtensionId();
 
-    [GeneratedRegex(@"^@qodalis/(?:console-module-|cli-dashboard-module-)([a-z0-9][a-z0-9-]{0,39})\z")]
+    [GeneratedRegex(@"^@qodalis/console-module-([a-z0-9][a-z0-9-]{0,39})\z")]
     private static partial Regex OfficialModule();
 
     /// <summary>The npm prefix of the official Console modules: <c>@qodalis/console-module-</c>.</summary>
     public const string ModulePackagePrefix = "@qodalis/console-module-";
 
-    /// <summary>Their old prefix, <c>@qodalis/cli-dashboard-module-</c>: recognised everywhere the new one is.</summary>
-    public const string LegacyModulePackagePrefix = "@qodalis/cli-dashboard-module-";
-
     /// <summary>
-    /// The id of an official Console module from its package name, under either name
-    /// (<c>@qodalis/console-module-jobs</c>, <c>@qodalis/cli-dashboard-module-jobs</c> -&gt; <c>jobs</c>); null otherwise.
+    /// The id of an official Console module from its package name
+    /// (<c>@qodalis/console-module-jobs</c> -&gt; <c>jobs</c>); null otherwise.
     /// </summary>
     public static string? OfficialModuleId(string? name)
     {
@@ -444,10 +405,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         return match.Success ? match.Groups[1].Value : null;
     }
 
-    /// <summary>The package names of an official module, the new one first: <c>[@qodalis/console-module-&lt;id&gt;, @qodalis/cli-dashboard-module-&lt;id&gt;]</c>.</summary>
-    public static IReadOnlyList<string> ModulePackageNames(string id) => [ModulePackagePrefix + id, LegacyModulePackagePrefix + id];
-
-    /// <summary>True for the same plugin: equal names, or the same official module under its two names.</summary>
+    /// <summary>True for the same plugin: equal names, or the same official module.</summary>
     public static bool SamePlugin(string? a, string? b) =>
         a != null && b != null && (a == b || (OfficialModuleId(a) is { } id && id == OfficialModuleId(b)));
 
@@ -475,10 +433,10 @@ public sealed partial class ConsoleMarketplace : IDisposable
     }
 
     /// <summary>
-    /// The Console extension id of a package: an official module (<c>@qodalis/console-module-&lt;id&gt;</c> or
-    /// <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>) -&gt; <c>&lt;id&gt;</c>, else the extension's own id, else the
-    /// package's own name (scope dropped, the <c>console-module-</c> / <c>console-plugin-</c> prefix, then
-    /// <c>cli-dashboard-</c> with <c>module-</c>/<c>plugin-</c>, dropped, other characters as <c>-</c>, at most 40). Null
+    /// The Console extension id of a package: an official module (<c>@qodalis/console-module-&lt;id&gt;</c>)
+    /// -&gt; <c>&lt;id&gt;</c>, else the extension's own id, else the
+    /// package's own name (scope dropped, the <c>console-module-</c> / <c>console-plugin-</c> prefix dropped,
+    /// other characters as <c>-</c>, at most 40). Null
     /// when nothing fits.
     /// </summary>
     public static string? PluginId(string name, string? extensionId = null)
@@ -488,7 +446,6 @@ public sealed partial class ConsoleMarketplace : IDisposable
         if (extensionId != null && ExtensionId().IsMatch(extensionId)) return extensionId;
         var tail = name.Split('/')[^1];
         tail = Regex.Replace(tail, "^console-(?:module|plugin)-", "");
-        tail = Regex.Replace(tail, "^cli-dashboard-(?:module-|plugin-)?", "");
         tail = Regex.Replace(tail, "[^a-z0-9-]+", "-").TrimStart('-');
         if (tail.Length > 40) tail = tail[..40];
         tail = tail.TrimEnd('-');
@@ -817,11 +774,10 @@ public sealed partial class ConsoleMarketplace : IDisposable
 
     /// <summary>
     /// The page the host adds in code for the package <paramref name="name"/>: one whose <c>package</c> is it, else (a
-    /// page without one) the page of an official module's id (<c>@qodalis/console-module-&lt;id&gt;</c>, or the old
-    /// <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>; a page built from either name matches both). Marketplace installs
+    /// page without one) the page of an official module's id (<c>@qodalis/console-module-&lt;id&gt;</c>). Marketplace installs
     /// are not code.
     /// </summary>
-    public CliConsoleExtension? AddedInCode(string? name, string? extensionId = null)
+    public QdConsoleExtension? AddedInCode(string? name, string? extensionId = null)
     {
         if (name == null) return null;
         var pages = _extensions.All.Where(e => !HasExtension(e.Id)).ToList();
@@ -915,11 +871,6 @@ public sealed partial class ConsoleMarketplace : IDisposable
     /// downloaded). Stored values whose key the new version still has and whose value it still accepts are kept, the
     /// others deleted (<c>ConfigDropped</c>). Unchanged when it already is that version (the values are applied all the
     /// same). The page keeps its id.
-    /// <para>
-    /// An official module installed under its old name (<c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>) is updated to the
-    /// marketplace's entry under the new name (<c>@qodalis/console-module-&lt;id&gt;</c>, which lists the old one in
-    /// <c>aliases</c>), also at the same version: the new package replaces the old record and folder, the page keeps its id.
-    /// </para>
     /// </summary>
     public Task<ConsolePluginUpdate> UpdatePluginAsync(string? name, string? version, ConsoleMarketplaceActor actor,
         JsonNode? config = null, CancellationToken cancellationToken = default) =>
@@ -1087,11 +1038,11 @@ public sealed partial class ConsoleMarketplace : IDisposable
         if (InstanceId?.Invoke() is { Length: > 0 } origin) data["origin"] = origin;
         try
         {
-            await bus.PublishAsync(CliConfigConstants.ChangedEvent, data, CliEventAudience.WithPermission(CliConfigPermissions.Read));
+            await bus.PublishAsync(QdConfigConstants.ChangedEvent, data, QdEventAudience.WithPermission(QdConfigPermissions.Read));
         }
         catch (Exception ex)
         {
-            _logger.LogError("[qcli-admin] publishing a Console plugin's settings change failed: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogError("[qd-admin] publishing a Console plugin's settings change failed: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 
@@ -1111,7 +1062,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, Dir, FolderHint) != null)
         {
-            _logger.LogError("[qcli-admin] Console plugin store: the plugins folder cannot be written: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogError("[qd-admin] Console plugin store: the plugins folder cannot be written: {Failure}", QdLogSafe.Failure(ex));
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, Dir, FolderHint)!);
         }
         finally
@@ -1267,7 +1218,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
 
         var prefix = $"{ModulesPrefix}/{record.Id}";
         var css = record.Files.Any(f => f.File == "extension.css") ? Hash("extension.css") : null;
-        CliConsoleExtension Page(string? icon) => new()
+        QdConsoleExtension Page(string? icon) => new()
         {
             Id = record.Id,
             Title = record.Title,
@@ -1348,21 +1299,19 @@ public sealed partial class ConsoleMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError("[qcli-admin] audit of a Console plugin change failed: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("[qd-admin] audit of a Console plugin change failed: {Failure}", QdLogSafe.Failure(ex));
             }
         }
         if (_bus() is { } bus)
         {
             try
             {
-                // The new event, then its old name with the same payload (Consoles of the old version listen to that one)
-                var audience = CliEventAudience.WithPermission(CliRoutePolicy.AdminAccess);
+                var audience = QdEventAudience.WithPermission(QdRoutePolicy.AdminAccess);
                 await bus.PublishAsync(ExtensionsChangedEvent, data, audience);
-                await bus.PublishAsync(LegacyExtensionsChangedEvent, new Dictionary<string, object?>(data), audience);
             }
             catch (Exception ex)
             {
-                _logger.LogError("[qcli-admin] publishing a Console plugin change failed: {Failure}", CliLogSafe.Failure(ex));
+                _logger.LogError("[qd-admin] publishing a Console plugin change failed: {Failure}", QdLogSafe.Failure(ex));
             }
         }
     }
@@ -1385,7 +1334,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException)
         {
-            _logger.LogWarning("[qcli-admin] {File} is not readable JSON, no Console plugins loaded: {Error}", file, ex.Message);
+            _logger.LogWarning("[qd-admin] {File} is not readable JSON, no Console plugins loaded: {Error}", file, ex.Message);
             return;
         }
         if (records == null) return;
@@ -1416,7 +1365,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
                 {
                     // Installed before the server added the same page in code (a server plugin installed since serves it):
                     // the server's page is used, and this copy removed so it is not left listed nowhere and kept on disk
-                    _logger.LogWarning("[qcli-admin] Console plugin {Name}@{Version} removed: the server adds its page ({Id}) in code{Version2}",
+                    _logger.LogWarning("[qd-admin] Console plugin {Name}@{Version} removed: the server adds its page ({Id}) in code{Version2}",
                         name, version, id, code.Version != null ? $" ({code.Version})" : string.Empty);
                     superseded.Add((name!, version!));
                     continue;
@@ -1430,7 +1379,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
                 }
                 catch (ConsolePluginConfigException ex)
                 {
-                    _logger.LogWarning("[qcli-admin] the settings of Console plugin {Name}@{Version} are invalid, loaded without them: {Error}",
+                    _logger.LogWarning("[qd-admin] the settings of Console plugin {Name}@{Version} are invalid, loaded without them: {Error}",
                         name, version, ex.Message);
                 }
                 Register(new InstalledConsolePluginRecord
@@ -1454,7 +1403,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
             }
             catch (Exception ex) when (ex is InvalidDataException or ConsoleMarketplaceException or InvalidOperationException or ArgumentException or IOException)
             {
-                _logger.LogWarning("[qcli-admin] Console plugin {Name}@{Version} not loaded: {Error}", name, version, ex.Message);
+                _logger.LogWarning("[qd-admin] Console plugin {Name}@{Version} not loaded: {Error}", name, version, ex.Message);
             }
         }
         if (superseded.Count == 0) return;
@@ -1470,14 +1419,14 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning("[qcli-admin] could not remove superseded Console plugins: {Error}", ex.Message);
+            _logger.LogWarning("[qd-admin] could not remove superseded Console plugins: {Error}", ex.Message);
         }
     }
 
     private static string Cut(string text) => text.Length > 40 ? text[..40] : text;
 
     /// <summary>
-    /// Serves the installed plugins' files below <c>/qcli/modules</c> (<c>/&lt;id&gt;/extension.js</c>,
+    /// Serves the installed plugins' files below <c>/qd/modules</c> (<c>/&lt;id&gt;/extension.js</c>,
     /// <c>/&lt;id&gt;/extension.css</c>) with an ETag, to anyone; false for anything else.
     /// </summary>
     public async Task<bool> TryServeAsync(HttpContext context)
@@ -1506,9 +1455,9 @@ public sealed partial class ConsoleMarketplace : IDisposable
         // The file is asked for with its content hash (?v=): immutable only when v is the hash of the file this copy serves. During a rolling update
         // one copy can get the URL of the new build and hold the old file: that answer must not be kept for a year
         var current = Convert.ToHexStringLower(SHA256.HashData(bytes))[..12];
-        response.Headers.CacheControl = request.Query["v"].ToString() == current ? Qodalis.Cli.Abstractions.Http.CliCacheControl.Immutable : "no-cache";
+        response.Headers.CacheControl = request.Query["v"].ToString() == current ? Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable : "no-cache";
         response.Headers.ETag = etag;
-        if (Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag)))
+        if (Qodalis.Server.Http.QdHttpCacheExtensions.IsNotModified(request, new Qodalis.Server.Abstractions.Http.QdValidators(etag)))
         {
             response.StatusCode = StatusCodes.Status304NotModified;
             return true;

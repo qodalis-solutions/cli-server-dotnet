@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>The error of a rank that is malformed or a pair that is not in order.</summary>
 public sealed class TasksRankException(string message) : Exception(message);

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
-namespace Qodalis.Cli.Plugin.Reports.Xlsx;
+namespace Qodalis.Server.Plugin.Reports.Xlsx;
 
 /// <summary>The few value helpers of the exporter (the reports package keeps its own internal).</summary>
 internal static class Js

@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.DataExplorer;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.Mssql;
+namespace Qodalis.Server.Plugin.DataExplorer.Mssql;
 
 /// <summary>
 /// Turns the XML plan SQL Server answers under <c>SET SHOWPLAN_XML ON</c> into a plan tree. Only the <c>RelOp</c> elements (the operators)

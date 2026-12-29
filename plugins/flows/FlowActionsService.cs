@@ -1,12 +1,12 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Abstractions.Audit;
-using Qodalis.Cli.Abstractions.Events;
-using Qodalis.Cli.Abstractions.Flows;
-using Qodalis.Cli.Expressions;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Flows;
+using Qodalis.Server.Expressions;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 /// <summary>A custom action as the API answers it.</summary>
 public sealed record FlowActionView
@@ -60,7 +60,7 @@ public sealed class FlowActionsServiceOptions
 {
     public required IFlowsStore Store { get; init; }
     public required FlowStepRegistry Registry { get; init; }
-    public required ICliEventBus EventBus { get; init; }
+    public required IQdEventBus EventBus { get; init; }
     public required FlowActionStepDeps Steps { get; init; }
     public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
     public FlowSecretResolver? Secrets { get; init; }
@@ -71,7 +71,7 @@ public sealed class FlowActionsServiceOptions
     public Action? OnChanged { get; init; }
 
     /// <summary>Whether the saver may start a flow by hand (the flows service's <c>MayRunAsync</c>; null: no such flow). An action of kind flow is checked when it is saved.</summary>
-    public Func<CliPrincipal, string, CancellationToken, Task<bool?>>? MayRun { get; init; }
+    public Func<QdPrincipal, string, CancellationToken, Task<bool?>>? MayRun { get; init; }
 }
 
 /// <summary>
@@ -86,7 +86,7 @@ public sealed class FlowActionsService : IAsyncDisposable
     private readonly FlowActionsServiceOptions _options;
     private readonly IFlowsStore _store;
     private readonly FlowStepRegistry _registry;
-    private readonly ICliEventBus _bus;
+    private readonly IQdEventBus _bus;
     private readonly TimeProvider _time;
     private readonly Dictionary<string, JsonObject> _code = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _loaded = new(StringComparer.Ordinal);
@@ -133,7 +133,7 @@ public sealed class FlowActionsService : IAsyncDisposable
             {
                 _options.Logger?.LogWarning("flows: refreshing actions: {Message}", ex.Message);
             }
-        }, new CliEventSubscribeOptions { Title = "Reloads the custom actions", System = true });
+        }, new QdEventSubscribeOptions { Title = "Reloads the custom actions", System = true });
         var every = refresh ?? RefreshEvery;
         if (every > TimeSpan.Zero && _loop == null)
         {
@@ -234,14 +234,14 @@ public sealed class FlowActionsService : IAsyncDisposable
 
     private string Now() => FlowTime.Iso(_time.GetUtcNow());
 
-    private static void Require(CliPrincipal caller, string permission)
+    private static void Require(QdPrincipal caller, string permission)
     {
         if (!caller.Can(permission)) throw FlowsException.Forbidden(permission);
     }
 
-    private static string Actor(CliPrincipal caller) => caller.UserName;
+    private static string Actor(QdPrincipal caller) => caller.UserName;
 
-    private async Task AuditAsync(string evt, CliPrincipal caller, string target, string details, Dictionary<string, object?>? properties, CancellationToken ct)
+    private async Task AuditAsync(string evt, QdPrincipal caller, string target, string details, Dictionary<string, object?>? properties, CancellationToken ct)
     {
         if (_options.Audit == null) return;
         try
@@ -261,12 +261,12 @@ public sealed class FlowActionsService : IAsyncDisposable
 
     private async Task EmitAsync(string type, Dictionary<string, object?> data, CancellationToken ct)
     {
-        await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
+        await _bus.PublishAsync(type, data, QdEventAudience.WithPermission(FlowsPermissions.Read), ct);
         if (!type.StartsWith("flow:action-", StringComparison.Ordinal)) return;
         try
         {
             // Every copy reads the actions again at once (contract 35.7); a failed publish leaves it to the 30 second check
-            await _bus.PublishAsync(ActionsChangedEvent, new Dictionary<string, object?> { ["name"] = data.GetValueOrDefault("name") }, new CliEventAudience(Internal: true), ct);
+            await _bus.PublishAsync(ActionsChangedEvent, new Dictionary<string, object?> { ["name"] = data.GetValueOrDefault("name") }, new QdEventAudience(Internal: true), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -314,7 +314,7 @@ public sealed class FlowActionsService : IAsyncDisposable
 
     // ------------------------------------------------------------------ API
 
-    public async Task<FlowPage<FlowActionView>> ListAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowActionView>> ListAsync(QdPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         query ??= new FlowQuery();
@@ -329,34 +329,34 @@ public sealed class FlowActionsService : IAsyncDisposable
         return new FlowPage<FlowActionView>([.. all.Skip(paging.Skip).Take(paging.Size)], all.Count);
     }
 
-    public async Task<FlowActionView> GetAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    public async Task<FlowActionView> GetAsync(QdPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         return (await FindAsync(idOrName, ct)).View;
     }
 
-    public Task<IReadOnlyList<FlowIssue>> ValidateAsync(CliPrincipal caller, FlowActionRequest body)
+    public Task<IReadOnlyList<FlowIssue>> ValidateAsync(QdPrincipal caller, FlowActionRequest body)
     {
         Require(caller, FlowsPermissions.Read);
         return Task.FromResult<IReadOnlyList<FlowIssue>>(FlowActionModel.Validate(body.Definition));
     }
 
     /// <summary>Whoever saves an action holds every permission it lists: editing an action never does more than its editor may.</summary>
-    private static void CheckPermissions(CliPrincipal caller, JsonObject def)
+    private static void CheckPermissions(QdPrincipal caller, JsonObject def)
     {
-        var lacking = FlowActionModel.PermissionsOf(def).Where(p => !CliPermissionMatcher.HasPermission(caller.Permissions, p)).ToList();
+        var lacking = FlowActionModel.PermissionsOf(def).Where(p => !QdPermissionMatcher.HasPermission(caller.Permissions, p)).ToList();
         if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
     }
 
     /// <summary>An action of kind flow starts its flow as the flow's caller: the saver must be allowed to start it themselves.</summary>
-    private async Task CheckRunnerAsync(CliPrincipal caller, JsonObject def, CancellationToken ct)
+    private async Task CheckRunnerAsync(QdPrincipal caller, JsonObject def, CancellationToken ct)
     {
         var run = def["run"] as JsonObject;
         if (FlowExpression.ToText(run?["type"]) != "flow" || !FlowExpression.IsString(run?["flow"], out var flow) || flow.Length == 0 || flow.Contains("{{", StringComparison.Ordinal)) return;
         if (_options.MayRun != null && await _options.MayRun(caller, flow, ct) == false) throw FlowsException.RunnerEscalation(flow);
     }
 
-    public async Task<FlowActionView> CreateAsync(CliPrincipal caller, FlowActionRequest body, CancellationToken ct = default)
+    public async Task<FlowActionView> CreateAsync(QdPrincipal caller, FlowActionRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
@@ -393,7 +393,7 @@ public sealed class FlowActionsService : IAsyncDisposable
         return StoredView(record);
     }
 
-    public async Task<FlowActionView> UpdateAsync(CliPrincipal caller, string idOrName, FlowActionRequest body, CancellationToken ct = default)
+    public async Task<FlowActionView> UpdateAsync(QdPrincipal caller, string idOrName, FlowActionRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var (current, stored) = await FindAsync(idOrName, ct);
@@ -428,7 +428,7 @@ public sealed class FlowActionsService : IAsyncDisposable
         return StoredView(saved);
     }
 
-    public async Task RemoveAsync(CliPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
+    public async Task RemoveAsync(QdPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var (current, stored) = await FindAsync(idOrName, ct);
@@ -479,7 +479,7 @@ public sealed class FlowActionsService : IAsyncDisposable
     /// Runs the action once as the caller (not stored): needs <c>flows:run</c> and the permissions of the action's kind (403 <c>permission_denied</c> before running).
     /// A problem with the input is <c>status: failed</c> with <c>config_error</c>.
     /// </summary>
-    public async Task<FlowActionTestResult> TestAsync(CliPrincipal caller, string idOrName, JsonNode? input, CancellationToken ct = default)
+    public async Task<FlowActionTestResult> TestAsync(QdPrincipal caller, string idOrName, JsonNode? input, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Run);
         var (found, _) = await FindAsync(idOrName, ct);
@@ -506,7 +506,7 @@ public sealed class FlowActionsService : IAsyncDisposable
             Context = new FlowContext { Trigger = null, Run = new FlowRunRef($"test:{found.Name}", Guid.NewGuid().ToString()), Flow = flow },
             IdempotencyKey = $"test:{found.Name}:{Guid.NewGuid()}",
             TimeoutMs = (int)TestTimeout.TotalMilliseconds,
-            Caller = new CliPrincipal(caller.UserId ?? name, name, [.. caller.Permissions]),
+            Caller = new QdPrincipal(caller.UserId ?? name, name, [.. caller.Permissions]),
             Now = () => _time.GetUtcNow(),
             Flow = flow,
             RunId = $"test:{found.Name}",
@@ -538,7 +538,7 @@ public sealed class FlowActionsService : IAsyncDisposable
 /// <summary>The flows service as the <c>flow</c> kind of a custom action uses it: it starts as the flow's identity, and follows and cancels as the system.</summary>
 internal sealed class FlowActionFlows(FlowsService flows) : IFlowActionFlows
 {
-    public Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct, bool openRunnersOnly = false) =>
+    public Task<string> StartAsync(string flow, JsonObject input, QdPrincipal caller, CancellationToken ct, bool openRunnersOnly = false) =>
         flows.StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, caller, checkedAtSave: true, ct: ct, openRunnersOnly: openRunnersOnly);
 
     public async Task<FlowActionRunOutcome> WaitAsync(string runId, CancellationToken ct)

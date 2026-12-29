@@ -4,7 +4,7 @@ using Amazon;
 using Amazon.S3;
 using Amazon.S3.Model;
 
-namespace Qodalis.Cli.Plugin.FileSystem.S3;
+namespace Qodalis.Server.Plugin.FileSystem.S3;
 
 /// <summary>
 /// File storage provider backed by Amazon S3 or any S3-compatible object store.

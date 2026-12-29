@@ -1,22 +1,22 @@
-# Qodalis.Cli.Plugin.FileSystem.S3
+# Qodalis.Server.Plugin.FileSystem.S3
 
-Amazon S3 storage provider for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet) file storage. Stores files and directories in an S3 bucket, with support for S3-compatible services like MinIO and LocalStack.
+Amazon S3 storage provider for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet) file storage. Stores files and directories in an S3 bucket, with support for S3-compatible services like MinIO and LocalStack.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.FileSystem.S3
+dotnet add package Qodalis.Server.Plugin.FileSystem.S3
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.FileSystem;
-using Qodalis.Cli.Plugin.FileSystem.S3;
+using Qodalis.Server.Plugin.FileSystem;
+using Qodalis.Server.Plugin.FileSystem.S3;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddFileSystem(o => o.UseS3(s3 =>
+    qd.AddFileSystem(o => o.UseS3(s3 =>
     {
         s3.Bucket = "my-bucket";
         s3.Region = "us-east-1";
@@ -39,7 +39,7 @@ When `ServiceURL` is set, path-style addressing is automatically enabled for com
 
 ## Dependencies
 
-- `Qodalis.Cli.Plugin.FileSystem`
+- `Qodalis.Server.Plugin.FileSystem`
 - `AWSSDK.S3`
 
 ## Terminal commands
@@ -53,7 +53,7 @@ The package declares an entry point (`S3PluginEntry`, plugin id `filesystem-s3`)
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<S3PluginEntry>(new { bucket = "files" });
+qd.AddPlugin<S3PluginEntry>(new { bucket = "files" });
 ```
 
 Its settings (config provider `filesystem-s3` unless noted; code options are their defaults, saved settings override them):

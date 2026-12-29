@@ -1,7 +1,7 @@
-namespace Qodalis.Cli.Plugin.Identity;
+namespace Qodalis.Server.Plugin.Identity;
 
 /// <summary>The default store: links live in memory and are lost on a restart.</summary>
-public sealed class InMemoryIdentityStore : ICliIdentityStore
+public sealed class InMemoryIdentityStore : IQdIdentityStore
 {
     private readonly object _lock = new();
     private readonly Dictionary<string, IdentityLink> _links = [];

@@ -1,21 +1,21 @@
-# Qodalis.Cli.Plugin.Aws
+# Qodalis.Server.Plugin.Aws
 
-AWS cloud resource management plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Provides commands for managing S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, and ECS resources directly from the CLI.
+AWS cloud resource management plugin for [Qodalis Server (.NET)](https://github.com/qodalis-solutions/server-dotnet). Provides commands for managing S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, and ECS resources directly from the CLI.
 
 ## Install
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Aws
+dotnet add package Qodalis.Server.Plugin.Aws
 ```
 
 ## Quick Start
 
 ```csharp
-using Qodalis.Cli.Plugin.Aws;
+using Qodalis.Server.Plugin.Aws;
 
-builder.Services.AddControllers().AddCli(cli =>
+builder.Services.AddControllers().AddQd(cli =>
 {
-    cli.AddModule(new AwsModule());
+    qd.AddModule(new AwsModule());
 });
 ```
 
@@ -198,7 +198,7 @@ The package declares an entry point (`AwsPluginEntry`, plugin id `aws`), so it c
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<AwsPluginEntry>(new { region = "eu-north-1" });
+qd.AddPlugin<AwsPluginEntry>(new { region = "eu-north-1" });
 ```
 
 Its settings (config provider `aws` unless noted; code options are their defaults, saved settings override them):

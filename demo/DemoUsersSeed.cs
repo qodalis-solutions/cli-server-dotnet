@@ -1,8 +1,8 @@
-using Qodalis.Cli.Plugin.Users.Models;
-using Qodalis.Cli.Plugin.Users.Services;
-using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Server.Plugin.Users.Models;
+using Qodalis.Server.Plugin.Users.Services;
+using Qodalis.Server.Plugin.Users.Stores;
 
-namespace Qodalis.Cli.Demo;
+namespace Qodalis.Server.Demo;
 
 /// <summary>
 /// The people of the example flows' tasks: the groups <c>finance</c> and <c>it</c>, and the users <c>ann</c> (finance) and <c>bob</c> (it), both with the
@@ -16,7 +16,7 @@ public sealed class DemoUsersSeed(UsersBootstrapService bootstrap, IUserStore us
     /// </summary>
     public static string IdOf(string name)
     {
-        var h = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"qcli-demo-user:{name.ToLowerInvariant()}"))).ToLowerInvariant();
+        var h = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"qd-demo-user:{name.ToLowerInvariant()}"))).ToLowerInvariant();
         return $"{h[..8]}-{h[8..12]}-{h[12..16]}-{h[16..20]}-{h[20..32]}";
     }
 

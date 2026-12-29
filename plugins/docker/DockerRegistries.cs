@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Docker;
+namespace Qodalis.Server.Plugin.Docker;
 
 /// <summary>A login as it is kept.</summary>
 public sealed record RegistryEntry(string Server, string Username, string Password, string AddedBy, string AddedAt, string UpdatedAt)
@@ -18,7 +18,7 @@ public sealed record RegistryEntry(string Server, string Username, string Passwo
 }
 
 /// <summary>
-/// Registry logins (section 14.1; cli-server-node's registries.ts): the normalized server names, the limits, the store in the plugin's data
+/// Registry logins (section 14.1; server-node's registries.ts): the normalized server names, the limits, the store in the plugin's data
 /// folder (<c>registries.json</c>, 0600, written through a temporary file and a rename) and the two ways a login reaches the engine or the
 /// compose CLI (the <c>X-Registry-Auth</c> header of a pull, the <c>config.json</c> of <c>DOCKER_CONFIG</c>). The password lives only in the
 /// store, in those two places and in the memory of the request that checks it: it is never answered, logged, audited or put in an error text.

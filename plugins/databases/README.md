@@ -1,4 +1,4 @@
-# Qodalis.Cli.Plugin.Databases
+# Qodalis.Server.Plugin.Databases
 
 The Qodalis CLI server's relational databases (PostgreSQL, MySQL/MariaDB, SQL Server, SQLite): their size,
 connections, load and largest tables, and their migrations, which are versioned schema changes applied under a lock,
@@ -7,13 +7,13 @@ web terminal (`databases`), MCP and the API. The same plugin exists on the Node 
 tables and commands.
 
 ```bash
-dotnet add package Qodalis.Cli.Plugin.Databases
+dotnet add package Qodalis.Server.Plugin.Databases
 ```
 
 ## Use
 
 ```csharp
-builder.Services.AddControllers().AddCli(cli => cli
+builder.Services.AddControllers().AddQd(cli => cli
     .AddDatabases(d => d
         .AddDatabase("main", db => db
             .UseConnection(_ => new NpgsqlConnection(connectionString))
@@ -26,12 +26,12 @@ or Microsoft.Data.Sqlite. The plugin needs none of the drivers itself. A databas
 stats only. `ApplyMigrationsOnStartup()` applies what is pending before the server takes requests; a failure stops
 startup with the error.
 
-A host on EF Core uses [`Qodalis.Cli.Plugin.Databases.EfCore`](../databases-efcore): its `DbContext`'s migrations
+A host on EF Core uses [`Qodalis.Server.Plugin.Databases.EfCore`](../databases-efcore): its `DbContext`'s migrations
 in the same plugin, in place of `Database.MigrateAsync()`.
 
 ## Stats
 
-`GET /api/v1/qcli/databases/{db}/stats` (and `databases stats <db>`, MCP `databases_stats`) reads:
+`GET /api/v1/qd/databases/{db}/stats` (and `databases stats <db>`, MCP `databases_stats`) reads:
 
 | | PostgreSQL | MySQL / MariaDB | SQL Server | SQLite |
 |---|---|---|---|---|
@@ -44,17 +44,17 @@ in the same plugin, in place of `Database.MigrateAsync()`.
 
 Counters run since the server started; the Console samples them while the page is open and charts their rates.
 Each group is read on its own: one the database user may not read (e.g. SQL Server without `VIEW SERVER STATE`) is
-left out and listed in `unavailable` with the error. The list (`GET /api/v1/qcli/databases`) carries each database's
+left out and listed in `unavailable` with the error. The list (`GET /api/v1/qd/databases`) carries each database's
 size as `sizeBytes`.
 
 ## Migrations
 
 - **A folder of SQL files**: `0001_create_users.up.sql`, with an optional `0001_create_users.down.sql` to roll it back.
-  A file starting with `-- qcli:no-transaction` runs outside a transaction (e.g. `CREATE INDEX CONCURRENTLY`). On SQL
+  A file starting with `-- qd:no-transaction` runs outside a transaction (e.g. `CREATE INDEX CONCURRENTLY`). On SQL
   Server, `GO` lines separate batches.
-- **Code**: `d.AddMigrations("main", "billing", [new CliMigration { Id = "1", Name = "create invoices", Up = "CREATE TABLE …", Down = CliMigrationStep.FromSql("DROP TABLE …") }])`.
-  A step is SQL, SQL per dialect (`CliMigrationStep.FromSql(new Dictionary<string, string> { ["postgres"] = "…", ["sqlite"] = "…" })`)
-  or code given the session (`CliMigrationStep.FromCode(db => db.ExecuteAsync("…", arg))`). This is how plugins ship
+- **Code**: `d.AddMigrations("main", "billing", [new QdMigration { Id = "1", Name = "create invoices", Up = "CREATE TABLE …", Down = QdMigrationStep.FromSql("DROP TABLE …") }])`.
+  A step is SQL, SQL per dialect (`QdMigrationStep.FromSql(new Dictionary<string, string> { ["postgres"] = "…", ["sqlite"] = "…" })`)
+  or code given the session (`QdMigrationStep.FromCode(db => db.ExecuteAsync("…", arg))`). This is how plugins ship
   their schema.
 
 A database can have several sources; they apply in the order they were added, and `AddDatabases` can be called again
@@ -64,8 +64,8 @@ failing MySQL migration may leave a table behind).
 
 ## Status, runs and safety
 
-- `QcliMigrations` holds the applied migrations (source, id, name, checksum, applied at/by, duration) and
-  `QcliMigrationRuns` every run (direction, target, trigger, who, start/end, status, error, what it applied). The
+- `QdMigrations` holds the applied migrations (source, id, name, checksum, applied at/by, duration) and
+  `QdMigrationRuns` every run (direction, target, trigger, who, start/end, status, error, what it applied). The
   names follow the plugin table names (`TablePrefix`, `Schema`, `Tables` on the database's options).
 - A migration is `applied`, `pending`, `changed` (its SQL differs from what was applied), `missing` (applied, no longer
   in its source) or `failed` (the last run stopped at it). Runs are refused while one is `changed` or `missing`, unless
@@ -79,14 +79,14 @@ failing MySQL migration may leave a table behind).
 
 | | |
 |---|---|
-| `GET /api/v1/qcli/databases` | databases: size, applied, pending, problems, last run |
-| `GET /api/v1/qcli/databases/{db}` | one database, as in the list |
-| `GET /api/v1/qcli/databases/{db}/stats` | size, connections, load counters, cache hit ratio, largest tables |
-| `GET /api/v1/qcli/databases/{db}/migrations` | its migrations and their status |
-| `GET /api/v1/qcli/databases/{db}/migrations/runs?page=&size=` | run history, newest first |
-| `GET /api/v1/qcli/databases/{db}/migrations/sql?direction=up\|down&to=` | the SQL a run would execute (dry run) |
-| `POST /api/v1/qcli/databases/{db}/migrations/up` `{ to?, force? }` | apply pending migrations |
-| `POST /api/v1/qcli/databases/{db}/migrations/down` `{ to }` | roll back to `to` (kept; `base` for everything) |
+| `GET /api/v1/qd/databases` | databases: size, applied, pending, problems, last run |
+| `GET /api/v1/qd/databases/{db}` | one database, as in the list |
+| `GET /api/v1/qd/databases/{db}/stats` | size, connections, load counters, cache hit ratio, largest tables |
+| `GET /api/v1/qd/databases/{db}/migrations` | its migrations and their status |
+| `GET /api/v1/qd/databases/{db}/migrations/runs?page=&size=` | run history, newest first |
+| `GET /api/v1/qd/databases/{db}/migrations/sql?direction=up\|down&to=` | the SQL a run would execute (dry run) |
+| `POST /api/v1/qd/databases/{db}/migrations/up` `{ to?, force? }` | apply pending migrations |
+| `POST /api/v1/qd/databases/{db}/migrations/down` `{ to }` | roll back to `to` (kept; `base` for everything) |
 
 Permissions on a protected server: `databases:read` for reading, `databases:migrate` for up and down, and `databases:query` (new with the flows plugin: "Run read-only queries on a connection"), which no route or command here checks: it is the permission a flow lists to use the [flow step](#flow-step) `databases.query` (all three in the
 permission catalog; the `admin` group holds them through `*`, other groups only when given them). Terminal: see [Terminal commands](#terminal-commands). With `cli.AddMcp()`: `databases_list`,
@@ -124,22 +124,22 @@ Every database is listed in the server's health list at start as `databases:<nam
 The admin console shows a Databases page (group Data, `databases:read`): the databases with their size, and for each
 one its stats (size, connections, load over time, largest tables), its migrations by status and the runs, and, with
 `databases:migrate`, Apply pending / Migrate to here / Roll back to here with the SQL each run executes. It is
-`@qodalis/console-module-databases`, embedded in the package at build (from the sibling `cli-server-dashboard`
-repo, else the npm package), served at `/qcli/databases` and registered as a Console extension by `AddDatabases`,
+`@qodalis/console-module-databases`, embedded in the package at build (from the sibling `qodalis-console`
+repo, else the npm package), served at `/qd/databases` and registered as a Console extension by `AddDatabases`,
 with its cards on the Console's Overview (`Widgets = ["overview"]`); nothing else to call.
 `cli.ConfigureConsoleModule("databases", files)` serves another build, `null` leaves the page out.
 
 ## Helpers for store authors
 
-`CliSqlSchema`: `TableExistsAsync`, `ColumnExistsAsync`, `RenameTableAsync`, `RenameColumnAsync` and
+`QdSqlSchema`: `TableExistsAsync`, `ColumnExistsAsync`, `RenameTableAsync`, `RenameColumnAsync` and
 `AdoptLegacyTableAsync(db, legacy, table, columns)` (renames a previous release's table and its columns to the new
-names, keeping the data) work on every dialect. `CliMigrationRunner` runs a store's own source without the plugin
-(`new CliMigrationDatabaseOptions { Connection = … }.WithSource(source)`), as filesystem-sqlite does.
+names, keeping the data) work on every dialect. `QdMigrationRunner` runs a store's own source without the plugin
+(`new QdMigrationDatabaseOptions { Connection = … }.WithSource(source)`), as filesystem-sqlite does.
 
 ## Tests
 
 `MigrationsRunnerTests` (runner and stats) run on SQLite, and on PostgreSQL, MySQL and SQL Server when
-`QCLI_TEST_POSTGRES_CS`, `QCLI_TEST_MYSQL_CS` and `QCLI_TEST_MSSQL_CS` hold ADO.NET connection strings to databases
+`QD_TEST_POSTGRES_CS`, `QD_TEST_MYSQL_CS` and `QD_TEST_MSSQL_CS` hold ADO.NET connection strings to databases
 the tests may write to.
 
 ## Install from the Console or in code
@@ -148,12 +148,12 @@ The package declares an entry point (`DatabasesPluginEntry`, plugin id `database
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<DatabasesPluginEntry>(new { connection = "main", migrationsFolder = "migrations", applyOnStartup = true });
+qd.AddPlugin<DatabasesPluginEntry>(new { connection = "main", migrationsFolder = "migrations", applyOnStartup = true });
 ```
 
 Every SQL connection of the server (postgres, mysql, mssql, sqlite: the Console's Connections page, `connections`, `builder.AddConnection`) is a database:
-`CliDatabases.Database(name)` opens it on first use with the driver of its dialect and keeps it until the connection is changed or deleted;
-`Database()` without a name is the default `sql` connection. The list (`GET /api/v1/qcli/databases`, `databases`) shows every SQL connection by name; one nobody
+`QdDatabases.Database(name)` opens it on first use with the driver of its dialect and keeps it until the connection is changed or deleted;
+`Database()` without a name is the default `sql` connection. The list (`GET /api/v1/qd/databases`, `databases`) shows every SQL connection by name; one nobody
 opened yet carries `opened: false` and no counts. A database added in code (`cli.AddDatabases(d => d.AddDatabase(...))`) is listed as an opaque `sql` connection
 of its dialect (origin `code`, no fields); one whose name is a stored connection's is not (a warning says so). The plugin tests the four types itself ("Test" on the
 connection): a missing driver is reported first, then it opens the connection and reads the server's version; failures are described in a sentence and never carry

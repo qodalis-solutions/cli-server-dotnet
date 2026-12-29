@@ -1,4 +1,4 @@
-namespace Qodalis.Cli.Plugin.Tasks;
+namespace Qodalis.Server.Plugin.Tasks;
 
 /// <summary>A page: 1-based <see cref="Page"/> of <see cref="Size"/> rows.</summary>
 public readonly record struct TasksPageRequest(int Page, int Size)

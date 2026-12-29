@@ -1,27 +1,27 @@
 using Microsoft.EntityFrameworkCore;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Content.EfCore;
+namespace Qodalis.Server.Plugin.Content.EfCore;
 
 /// <summary>The content plugin's own EF Core context (<c>AddContentEfCore(o =&gt; o.UseNpgsql(...))</c>).</summary>
 public class ContentDbContext : DbContext
 {
-    private readonly QcliEfTables _tables;
+    private readonly QdEfTables _tables;
 
     public ContentDbContext(DbContextOptions<ContentDbContext> options) : base(options)
     {
-        _tables = QcliEfTables.Of(options);
+        _tables = QdEfTables.Of(options);
     }
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyQcliContent(_tables.Table, _tables.Schema, ContentModelBuilderExtensions.CaseSensitiveCollationFor(Database.ProviderName));
+        modelBuilder.ApplyQdContent(_tables.Table, _tables.Schema, ContentModelBuilderExtensions.CaseSensitiveCollationFor(Database.ProviderName));
 }
 
 /// <summary>The content tables as part of another model: a host such as RateBell maps them into its own <c>DbContext</c> and creates them in its own EF migrations.</summary>
 public static class ContentModelBuilderExtensions
 {
-    /// <summary>Base names of the tables (<c>QcliContentArticles</c>, … with the default prefix).</summary>
+    /// <summary>Base names of the tables (<c>QdContentArticles</c>, … with the default prefix).</summary>
     public const string Articles = "ContentArticles", Slugs = "ContentSlugs", Categories = "ContentCategories", ArticleCategories = "ContentArticleCategories",
         Tags = "ContentTags", Terms = "ContentTerms", Revisions = "ContentRevisions", Sources = "ContentSources", Comments = "ContentComments",
         Reports = "ContentReports", Settings = "ContentSettings";
@@ -68,20 +68,20 @@ public static class ContentModelBuilderExtensions
         [Articles, Slugs, Categories, ArticleCategories, Tags, Terms, Revisions, Sources, Comments, Reports, Settings];
 
     /// <summary>
-    /// Adds the content tables (<c>QcliContentArticles</c>, <c>QcliContentSlugs</c>, … unless <paramref name="table"/> names them) to
+    /// Adds the content tables (<c>QdContentArticles</c>, <c>QdContentSlugs</c>, … unless <paramref name="table"/> names them) to
     /// <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the store the same names
     /// (<c>AddContentEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
-    /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
+    /// <param name="table">Base name → table name (default <c>Qd</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
     /// <param name="caseSensitiveCollation">
     /// The collation of the slug and source URL columns, which are compared case-sensitively (<c>null</c>: the database's, right on PostgreSQL and
     /// SQLite; see <see cref="CaseSensitiveCollationFor"/> for SQL Server and MySQL).
     /// </param>
-    public static ModelBuilder ApplyQcliContent(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? caseSensitiveCollation = null)
+    public static ModelBuilder ApplyQdContent(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? caseSensitiveCollation = null)
     {
-        string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
         caseSensitiveCollation ??= DetectCollation(modelBuilder);
 
         modelBuilder.Entity<ContentArticleEntity>(e =>

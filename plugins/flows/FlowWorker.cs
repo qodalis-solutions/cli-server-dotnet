@@ -1,9 +1,9 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Server.Plugin.Flows;
 
 public sealed class FlowWorkerOptions
 {
@@ -280,5 +280,5 @@ public sealed class FlowWorker : BackgroundService
     }
 
     private void LogError(Exception error, string? runId = null) =>
-        _options.Logger?.LogError("flows: {Subject} failed: {Failure}", runId != null ? $"run {runId}" : "the worker", CliLogSafe.Failure(error));
+        _options.Logger?.LogError("flows: {Subject} failed: {Failure}", runId != null ? $"run {runId}" : "the worker", QdLogSafe.Failure(error));
 }

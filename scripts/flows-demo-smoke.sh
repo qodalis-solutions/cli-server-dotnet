@@ -11,7 +11,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 DATA=$(mktemp -d)
 LOG="$DATA/server.log"
 BASE="http://127.0.0.1:$PORT"
-API="$BASE/api/v1/qcli"
+API="$BASE/api/v1/qd"
 PID=""
 FAILS=0
 cleanup() {
@@ -35,7 +35,7 @@ cp -R demo/docs demo/reports demo/flows demo/Jobs "$DATA"/ 2>/dev/null
 (cd "$DATA" && exec dotnet "$DLL" --urls "$BASE" --environment Production) >"$LOG" 2>&1 &
 PID=$!
 for _ in $(seq 1 240); do
-  curl -sf "$BASE/api/v1/qcli/version" >/dev/null 2>&1 && break
+  curl -sf "$BASE/api/v1/qd/version" >/dev/null 2>&1 && break
   kill -0 "$PID" 2>/dev/null || { echo "the server exited:"; tail -30 "$LOG"; exit 1; }
   sleep 0.5
 done

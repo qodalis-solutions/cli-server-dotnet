@@ -3,16 +3,16 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Plugin.Databases.EfCore;
 
-namespace Qodalis.Cli.Plugin.Jobs.EfCore;
+namespace Qodalis.Server.Plugin.Jobs.EfCore;
 
 /// <summary>
-/// Entity Framework Core implementation of <see cref="ICliJobStorageProvider"/> that persists
+/// Entity Framework Core implementation of <see cref="IQdJobStorageProvider"/> that persists
 /// job executions and state to a relational database.
 /// </summary>
-public class EfCoreJobStorageProvider : ICliJobStorageProvider
+public class EfCoreJobStorageProvider : IQdJobStorageProvider
 {
     private readonly IDbContextFactory<JobStorageDbContext> _dbFactory;
     private readonly IReadOnlyDictionary<string, string> _renames;
@@ -24,7 +24,7 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
     /// </summary>
     /// <param name="dbFactory">The DbContext factory for creating database contexts.</param>
     /// <param name="renames">The previous release's tables to rename on first use (registered by <c>AddEfCoreJobStorage</c>).</param>
-    public EfCoreJobStorageProvider(IDbContextFactory<JobStorageDbContext> dbFactory, QcliEfStoreRenames<JobStorageDbContext>? renames = null)
+    public EfCoreJobStorageProvider(IDbContextFactory<JobStorageDbContext> dbFactory, QdEfStoreRenames<JobStorageDbContext>? renames = null)
     {
         _dbFactory = dbFactory;
         _renames = renames?.Renames ?? new Dictionary<string, string>();
@@ -61,10 +61,10 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
     /// </summary>
     private async Task EnsureTablesAsync(JobStorageDbContext db, CancellationToken cancellationToken)
     {
-        await QcliEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
+        await QdEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
         await AddMissingColumnsAsync(db, cancellationToken);
-        // The StartedAt indexes (cli-server-dotnet#96) on tables of an earlier version
-        await QcliEfStoreSchema.EnsureIndexesAsync(db, cancellationToken);
+        // The StartedAt indexes (server-dotnet#96) on tables of an earlier version
+        await QdEfStoreSchema.EnsureIndexesAsync(db, cancellationToken);
     }
 
     /// <summary>

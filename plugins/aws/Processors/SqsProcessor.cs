@@ -1,11 +1,11 @@
 using Amazon.SQS;
 using Amazon.SQS.Model;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Aws.Services;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Aws.Services;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.Aws.Processors;
+namespace Qodalis.Server.Plugin.Aws.Processors;
 
 /// <summary>
 /// Handles the "sqs list" command to list all SQS queue URLs.
@@ -102,7 +102,7 @@ internal class SqsSendProcessor : CliCommandProcessor, ICliOutputCommandProcesso
     /// <summary>Output v2: a progress, then a success text with the MessageId. Not destructive: no confirm.</summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var queueUrl = CliValueHelpers.GetPositionalText(command);
+        var queueUrl = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
             return AwsOutput.Error(output, "Queue URL is required. Usage: sqs send <queue-url> --message <body>");
@@ -167,7 +167,7 @@ internal class SqsReceiveProcessor : CliCommandProcessor, ICliOutputCommandProce
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var queueUrl = CliValueHelpers.GetPositionalText(command);
+        var queueUrl = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
             return AwsOutput.Error(output, "Queue URL is required. Usage: sqs receive <queue-url>");
@@ -244,7 +244,7 @@ internal class SqsPurgeProcessor : CliCommandProcessor, ICliOutputCommandProcess
     /// </summary>
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var queueUrl = CliValueHelpers.GetPositionalText(command);
+        var queueUrl = QdValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
             return AwsOutput.Error(output, "Queue URL is required. Usage: sqs purge <queue-url>");

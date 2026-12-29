@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Server.Abstractions.Config;
 using StackExchange.Redis;
 
-namespace Qodalis.Cli.Plugin.Config.Redis;
+namespace Qodalis.Server.Plugin.Config.Redis;
 
 /// <summary>The Redis commands <see cref="RedisConfigStore"/> uses; <see cref="RedisConfigClient"/> runs them on StackExchange.Redis.</summary>
 public interface IRedisConfigClient
@@ -26,7 +26,7 @@ public interface IRedisConfigClient
     Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) => throw new NotSupportedException("this Redis client runs scripts with one key only");
 
     /// <summary>Contacts Redis and throws when it does not answer; a client without a ping reads a key instead.</summary>
-    Task PingAsync(CancellationToken cancellationToken = default) => HashGetAllAsync("qcli:config:~ping");
+    Task PingAsync(CancellationToken cancellationToken = default) => HashGetAllAsync("qd:config:~ping");
 }
 
 /// <summary>Options of <see cref="RedisConfigStore"/>: a <see cref="Url"/>, a shared <see cref="Connection"/> or a <see cref="Client"/>.</summary>
@@ -48,7 +48,7 @@ public sealed class RedisConfigStoreOptions
     /// <summary>The commands as another client runs them (tests, a custom client); wins over <see cref="Url"/> and <see cref="Connection"/>.</summary>
     public IRedisConfigClient? Client { get; set; }
 
-    /// <summary>Prepended to every key (default <c>qcli:config:</c>): <c>qcli:config:&lt;provider&gt;:&lt;section&gt;</c>.</summary>
+    /// <summary>Prepended to every key (default <c>qd:config:</c>): <c>qd:config:&lt;provider&gt;:&lt;section&gt;</c>.</summary>
     public string KeyPrefix { get; set; } = RedisConfigStore.DefaultKeyPrefix;
 
     /// <summary>Expire a section this many seconds after its last change (default none: kept until deleted).</summary>
@@ -63,20 +63,20 @@ public sealed class RedisConfigStoreOptions
 
 /// <summary>
 /// Keeps writable config settings in Redis (source <c>database</c>, kind <c>redis</c>): one hash per provider section
-/// (<c>qcli:config:&lt;provider&gt;:&lt;section&gt;</c>) with the fields <c>values</c> (JSON), <c>version</c> and
+/// (<c>qd:config:&lt;provider&gt;:&lt;section&gt;</c>) with the fields <c>values</c> (JSON), <c>version</c> and
 /// <c>updatedAt</c>. A write reads the section, applies the changes and stores them with a Lua script
 /// (<see cref="WriteScript"/>) that checks the version first, so servers sharing the Redis never lose a change: a stale
-/// expected version is refused (<see cref="CliConfigConflictException"/>, 409), a write without one is retried.
+/// expected version is refused (<see cref="QdConfigConflictException"/>, 409), a write without one is retried.
 /// Use it for every provider, or for some only, next to other stores:
 /// <code>
-/// cli.SetConfigStore(new JsonFileConfigStore("qcli-config.json"));                     // the default store
-/// cli.AddRedisConfigStore(o =&gt; o.Url = "redis://cache:6379/0", providerId: "jobs");   // jobs in Redis
+/// qd.SetConfigStore(new JsonFileConfigStore("qd-config.json"));                     // the default store
+/// qd.AddRedisConfigStore(o =&gt; o.Url = "redis://cache:6379/0", providerId: "jobs");   // jobs in Redis
 /// </code>
 /// </summary>
-public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDisposable
+public sealed class RedisConfigStore : IQdConfigStore, IAsyncDisposable, IDisposable
 {
     /// <summary>The key prefix when none is given.</summary>
-    public const string DefaultKeyPrefix = "qcli:config:";
+    public const string DefaultKeyPrefix = "qd:config:";
 
     /// <summary>
     /// The atomic write: sets the section's values and the next version only when the stored version is still the one
@@ -135,15 +135,15 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
     /// <summary>Prepended to every key.</summary>
     public string KeyPrefix { get; }
 
-    public string Source => CliConfigSources.Database;
+    public string Source => QdConfigSources.Database;
 
-    /// <summary><c>cache:6379/0, prefix qcli:config</c>: host, port, database and key prefix; never the password or user.</summary>
-    public CliConfigStoreDescription? Describe()
+    /// <summary><c>cache:6379/0, prefix qd:config</c>: host, port, database and key prefix; never the password or user.</summary>
+    public QdConfigStoreDescription? Describe()
     {
         var prefix = KeyPrefix.TrimEnd(':');
-        return new CliConfigStoreDescription
+        return new QdConfigStoreDescription
         {
-            Kind = CliConfigStoreKinds.Redis,
+            Kind = QdConfigStoreKinds.Redis,
             Title = "Redis",
             Detail = $"{Client.Where}{(prefix.Length > 0 ? $", prefix {prefix}" : "")}",
             Persistent = true,
@@ -170,7 +170,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
         _ => ex.Message.Split('\n')[0],
     };
 
-    /// <summary>Runs a store call; a Redis that does not answer is a <see cref="CliConfigStoreUnavailableException"/> (HTTP 503 <c>store_unavailable</c>).</summary>
+    /// <summary>Runs a store call; a Redis that does not answer is a <see cref="QdConfigStoreUnavailableException"/> (HTTP 503 <c>store_unavailable</c>).</summary>
     private static async Task<T> Reaching<T>(Func<Task<T>> call, CancellationToken ct)
     {
         try
@@ -179,7 +179,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
         }
         catch (Exception ex) when (NotAnswered(ex, ct))
         {
-            throw new CliConfigStoreUnavailableException($"the settings store (Redis) cannot be reached: {Reason(ex)}", ex);
+            throw new QdConfigStoreUnavailableException($"the settings store (Redis) cannot be reached: {Reason(ex)}", ex);
         }
     }
 
@@ -189,7 +189,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
     /// <summary>The section's key: <c>&lt;prefix&gt;&lt;provider&gt;:&lt;section&gt;</c>.</summary>
     public string KeyOf(string provider, string section) => $"{KeyPrefix}{provider}:{section}";
 
-    public async Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default) =>
+    public async Task<QdConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default) =>
         Parse(await Reaching(() => Client.HashGetAllAsync(KeyOf(provider, section)), cancellationToken));
 
     public async Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
@@ -209,7 +209,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
         return items.Select(i => (long?)i ?? 0L).ToList();
     }
 
-    public async Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
+    public async Task<QdConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
         long? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         var key = KeyOf(provider, section);
@@ -218,9 +218,9 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
             cancellationToken.ThrowIfCancellationRequested();
             var current = await ReadAsync(provider, section, cancellationToken);
             if (expectedVersion != null && expectedVersion != current.Version)
-                throw new CliConfigConflictException(current.Version.ToString(CultureInfo.InvariantCulture));
-            var values = CliConfigStoreHelpers.ApplyChanges(current.Values, changes);
-            var json = new CliConfigStoredSection(values, 0).ValuesToJson().ToJsonString();
+                throw new QdConfigConflictException(current.Version.ToString(CultureInfo.InvariantCulture));
+            var values = QdConfigStoreHelpers.ApplyChanges(current.Values, changes);
+            var json = new QdConfigStoredSection(values, 0).ValuesToJson().ToJsonString();
             var reply = await Reaching(() => Client.EvaluateAsync(WriteScript, key,
             [
                 current.Version,
@@ -229,9 +229,9 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
                 _ttlSeconds,
             ]), cancellationToken);
             var (ok, version) = ReadReply(reply);
-            if (ok == 1) return new CliConfigStoredSection(values, version).Clone();
+            if (ok == 1) return new QdConfigStoredSection(values, version).Clone();
             // Another write came first
-            if (expectedVersion != null) throw new CliConfigConflictException(version.ToString(CultureInfo.InvariantCulture));
+            if (expectedVersion != null) throw new QdConfigConflictException(version.ToString(CultureInfo.InvariantCulture));
             if (attempt >= _maxRetries)
                 throw new InvalidOperationException($"config section {provider}.{section}: too many concurrent writes");
         }
@@ -255,20 +255,20 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
     }
 
     /// <summary>A section from its hash: empty at version 0 when missing; unreadable values or versions read as empty / 0.</summary>
-    private static CliConfigStoredSection Parse(IReadOnlyDictionary<string, string>? hash)
+    private static QdConfigStoredSection Parse(IReadOnlyDictionary<string, string>? hash)
     {
-        if (hash == null || hash.Count == 0) return CliConfigStoredSection.Empty;
+        if (hash == null || hash.Count == 0) return QdConfigStoredSection.Empty;
         Dictionary<string, JsonNode?> values;
         try
         {
-            values = CliConfigStoredSection.ValuesFromJson(hash.TryGetValue("values", out var text) ? JsonNode.Parse(text) : null);
+            values = QdConfigStoredSection.ValuesFromJson(hash.TryGetValue("values", out var text) ? JsonNode.Parse(text) : null);
         }
         catch (JsonException)
         {
             values = new Dictionary<string, JsonNode?>();
         }
         var version = hash.TryGetValue("version", out var v) && long.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
-        return new CliConfigStoredSection(values, version);
+        return new QdConfigStoredSection(values, version);
     }
 
     /// <summary>Ends the connection the store opened from a URL; a connection or client given to it is left open.</summary>

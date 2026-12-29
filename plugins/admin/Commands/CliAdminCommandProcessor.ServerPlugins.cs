@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Models;
-using Qodalis.Cli.Plugin.Admin.Services;
-using Qodalis.Cli.Plugins;
-using Qodalis.Cli.Security;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Models;
+using Qodalis.Server.Plugin.Admin.Services;
+using Qodalis.Server.Plugins;
+using Qodalis.Server.Security;
 
-namespace Qodalis.Cli.Plugin.Admin.Commands;
+namespace Qodalis.Server.Plugin.Admin.Commands;
 
 // admin plugins search|info|installed|install|update|remove: server plugins from the plugin store (NuGet packages loaded at the next start)
 public sealed partial class CliAdminCommandProcessor
@@ -37,7 +37,7 @@ public sealed partial class CliAdminCommandProcessor
     };
 
     /// <summary>After a change: the restart callout and action, or the line saying none is needed.</summary>
-    private static void WriteRestart(ICliOutput output, InstalledServerPlugin r, List<CliAction> actions, bool canRestart)
+    private static void WriteRestart(ICliOutput output, InstalledServerPlugin r, List<QdAction> actions, bool canRestart)
     {
         if (r.RestartRequired == true)
         {
@@ -74,14 +74,14 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of the plan's actions.</summary>
     private static readonly Dictionary<string, string> PlanActionTones = new()
     {
-        ["install"] = CliTones.Info,
-        ["update"] = CliTones.Info,
-        ["remove"] = CliTones.Warning,
-        ["keep"] = CliTones.Success,
-        ["capability"] = CliTones.Muted,
-        ["optional"] = CliTones.Muted,
-        ["requires it"] = CliTones.Warning,
-        ["conflict"] = CliTones.Error,
+        ["install"] = QdTones.Info,
+        ["update"] = QdTones.Info,
+        ["remove"] = QdTones.Warning,
+        ["keep"] = QdTones.Success,
+        ["capability"] = QdTones.Muted,
+        ["optional"] = QdTones.Muted,
+        ["requires it"] = QdTones.Warning,
+        ["conflict"] = QdTones.Error,
     };
 
     /// <summary>The plan as a table Plugin, Action (status), Version, From, Detail: the plugin first, then what comes with it.</summary>
@@ -115,7 +115,7 @@ public sealed partial class CliAdminCommandProcessor
 
     /// <summary>The installed version of a plugin from the plugin store (the From column of an update).</summary>
     private static string? InstalledVersion(IServiceProvider services, string name) =>
-        services.GetService<CliServerPlugins>()?.Records().FirstOrDefault(r => r.Name == name)?.Version;
+        services.GetService<QdServerPlugins>()?.Records().FirstOrDefault(r => r.Name == name)?.Version;
 
     /// <summary>
     /// The plan before a change: <c>Plan</c> null when it cannot be read (the change itself then says why). With
@@ -178,7 +178,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var query = string.Join(' ', CliValueHelpers.GetPositionals(command));
+            var query = string.Join(' ', QdValueHelpers.GetPositionals(command));
             var platform = command.Args.TryGetValue("platform", out var raw) && raw != null ? raw.ToString() : null;
             var result = await marketplace.SearchAsync(query, pageSize: 50, platform: platform, cancellationToken: cancellationToken);
             if (Flag(command, "json"))
@@ -213,7 +213,7 @@ public sealed partial class CliAdminCommandProcessor
             [
                 Col.Text("Plugin"), Col.Text("Package"), Col.Text("Version"), Col.Tags("Platforms"), Col.Text("Publisher"), Col.Bool("Verified"),
                 Col.Status("Status", StoreStatusTones), Col.Text("Detail"),
-            ], new CliTableOptions { RowCommand = row => $"admin plugins info {((object?[])row)[0]}" });
+            ], new QdTableOptions { RowCommand = row => $"admin plugins info {((object?[])row)[0]}" });
             var total = result["total"] is JsonValue t && t.TryGetValue<int>(out var n) ? n : items.Count;
             if (total > items.Count) output.Info($"{items.Count} of {total} shown");
             return 0;
@@ -238,7 +238,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => StoreCall(output, async () =>
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one plugin: admin plugins info <name>");
@@ -255,7 +255,7 @@ public sealed partial class CliAdminCommandProcessor
             var platformInfo = p["platform"] as JsonObject;
             var publisher = p["publisher"] as JsonObject;
             var installed = p["installed"] as JsonObject;
-            output.Heading(Str(p, "title") ?? name, icon: CliIcons.Plug);
+            output.Heading(Str(p, "title") ?? name, icon: QdIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Plugin", name),
@@ -264,12 +264,12 @@ public sealed partial class CliAdminCommandProcessor
                 Entry("Installed", installed != null
                     ? $"{Str(installed, "version") ?? "unknown version"}{(Str(installed, "source") == "code" ? " (added in code)" : "")}"
                     : "no"),
-                Entry("Status", CliTyped.Status(status, StoreStatusTones)),
+                Entry("Status", QdTyped.Status(status, StoreStatusTones)),
             };
             if (detail.Length > 0) entries.Add(Entry("Detail", detail));
             entries.Add(Entry("Publisher", Str(publisher, "name") ?? "-"));
-            entries.Add(Entry("Verified", CliTyped.Bool(BoolOf(publisher?["verified"]))));
-            entries.Add(Entry("Platforms", CliTyped.Tags(PlatformsOf(p))));
+            entries.Add(Entry("Verified", QdTyped.Bool(BoolOf(publisher?["verified"]))));
+            entries.Add(Entry("Platforms", QdTyped.Tags(PlatformsOf(p))));
             if (Str(p, "description") is { Length: > 0 } description) entries.Add(Entry("Description", description));
             output.KeyValue(entries);
             var versions = (p["versions"] as JsonArray)?.OfType<JsonObject>()
@@ -287,13 +287,13 @@ public sealed partial class CliAdminCommandProcessor
                     Str(v, "blockedReason") ?? "",
                 }), [Col.Text("Version"), Col.DateTime("Published"), Col.Code("Server"), Col.Text("Requires"), Col.Bool("Allowed"), Col.Text("Reason")]);
             }
-            var actions = new List<CliAction>();
-            if (installed == null && BoolOf(p["allowed"])) actions.Add(new CliAction { Label = "Install", Command = $"admin plugins install {name}" });
+            var actions = new List<QdAction>();
+            if (installed == null && BoolOf(p["allowed"])) actions.Add(new QdAction { Label = "Install", Command = $"admin plugins install {name}" });
             if (installed != null && Str(installed, "source") == "marketplace")
             {
-                if (BoolOf(p["updateAvailable"])) actions.Add(new CliAction { Label = "Update", Command = $"admin plugins update {name}" });
-                actions.Add(new CliAction { Label = "Show", Command = $"admin plugins show {name}" });
-                actions.Add(new CliAction { Label = "Remove", Command = $"admin plugins remove {name}", Tone = CliTones.Error });
+                if (BoolOf(p["updateAvailable"])) actions.Add(new QdAction { Label = "Update", Command = $"admin plugins update {name}" });
+                actions.Add(new QdAction { Label = "Show", Command = $"admin plugins show {name}" });
+                actions.Add(new QdAction { Label = "Remove", Command = $"admin plugins remove {name}", Tone = QdTones.Error });
             }
             WriteActions(output, actions);
             return 0;
@@ -337,13 +337,13 @@ public sealed partial class CliAdminCommandProcessor
             [
                 Col.Text("Plugin"), Col.Text("Package"), Col.Text("Version"), Col.Bool("Update"),
                 Col.Status("Status", PluginStatusTones), Col.Text("Error"), Col.DateTime("Installed"), Col.Text("By"),
-            ], new CliTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
+            ], new QdTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
             var actions = plugins.Where(p => p.UpdateAvailable == true)
-                .Select(p => new CliAction { Label = $"Update {p.Name}", Command = $"admin plugins update {p.Name}" }).ToList();
+                .Select(p => new QdAction { Label = $"Update {p.Name}", Command = $"admin plugins update {p.Name}" }).ToList();
             foreach (var p in plugins.Where(x => x.Status == "needs-configuration"))
             {
                 output.Callout("warning", NeedsConfigurationText(p.Name, p.Settings, p.Missing), title: $"{p.Name} needs configuration");
-                if (p.Settings != null) actions.Add(new CliAction { Label = $"Configure {p.Name}", Command = $"config get {p.Settings}" });
+                if (p.Settings != null) actions.Add(new QdAction { Label = $"Configure {p.Name}", Command = $"config get {p.Settings}" });
             }
             var waiting = plugins.Where(p => p.Status is "pending" or "removed").ToList();
             if (waiting.Count > 0)
@@ -363,7 +363,7 @@ public sealed partial class CliAdminCommandProcessor
             "Installs a server plugin from the plugin store (this server's package, the newest compatible version or name@version) with the plugins it requires; runs after a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.PluginsInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             new CliCommandParameterDescriptor
@@ -389,7 +389,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one plugin: admin plugins install <name>[@version]");
@@ -432,7 +432,7 @@ public sealed partial class CliAdminCommandProcessor
             }
             WriteWithIt(output, r!);
             if (noDeps && r!.Requires is { Count: > 0 }) output.Info($"Not installed with it (--no-deps): {string.Join(", ", r.Requires.Keys)}.");
-            var actions = new List<CliAction>();
+            var actions = new List<QdAction>();
             WriteRestart(output, r!, actions, CanRestart(services));
             WriteActions(output, actions);
             return 0;
@@ -446,7 +446,7 @@ public sealed partial class CliAdminCommandProcessor
             "Updates an installed server plugin to the newest compatible version (or name@version) with what it requires; refused when installed plugins need the current version, unless --force; runs after a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.PluginsInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ForceParam("Update it"), DryRunParam, YesParam("Update"), JsonParam];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
         [
@@ -461,7 +461,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one plugin: admin plugins update <name>[@version]");
@@ -495,7 +495,7 @@ public sealed partial class CliAdminCommandProcessor
             }
             if (r!.Changed == false) return 0;
             WriteWithIt(output, r);
-            var actions = new List<CliAction>();
+            var actions = new List<QdAction>();
             WriteRestart(output, r, actions, CanRestart(services));
             WriteActions(output, actions);
             return 0;
@@ -510,7 +510,7 @@ public sealed partial class CliAdminCommandProcessor
             "Removes a server plugin installed from the plugin store after a confirm (--yes skips it; refused while installed plugins require it, unless --force); it runs until a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [QdRoutePolicy.PluginsInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
             [ForceParam("Remove it (and do not ask)"), DryRunParam, YesParam("Remove"), JsonParam];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
@@ -527,7 +527,7 @@ public sealed partial class CliAdminCommandProcessor
         /// </summary>
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var words = CliValueHelpers.GetPositionals(command);
+            var words = QdValueHelpers.GetPositionals(command);
             if (words.Count != 1)
             {
                 output.Error("Error: name one plugin: admin plugins remove <name>");
@@ -555,7 +555,7 @@ public sealed partial class CliAdminCommandProcessor
                     return 0;
                 }
                 output.Success($"Removed {r.Name} ({r.Package}@{r.Version}).");
-                var actions = new List<CliAction>();
+                var actions = new List<QdAction>();
                 WriteRestart(output, r, actions, CanRestart(services));
                 WriteActions(output, actions);
                 return 0;

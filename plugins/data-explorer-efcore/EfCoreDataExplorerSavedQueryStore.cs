@@ -1,18 +1,18 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Qodalis.Cli.Abstractions.Helpers;
-using Qodalis.Cli.Plugin.Databases.EfCore;
-using Qodalis.Cli.Services;
+using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases.EfCore;
+using Qodalis.Server.Services;
 
-namespace Qodalis.Cli.Plugin.DataExplorer.EfCore;
+namespace Qodalis.Server.Plugin.DataExplorer.EfCore;
 
 /// <summary>Options of the EF Core saved query store (<c>AddDataExplorerEfCore(..., o =&gt; ...)</c>).</summary>
-public sealed class EfCoreDataExplorerStoreOptions : QcliTableNameOptions
+public sealed class EfCoreDataExplorerStoreOptions : QdTableNameOptions
 {
     /// <summary>
     /// Creates the table on first use when it does not exist. On for the plugin's own context; off for the host's
-    /// (<c>AddDataExplorerEfCore&lt;THostContext&gt;()</c>), whose migrations create it (<c>modelBuilder.ApplyQcliDataExplorer()</c>).
+    /// (<c>AddDataExplorerEfCore&lt;THostContext&gt;()</c>), whose migrations create it (<c>modelBuilder.ApplyQdDataExplorer()</c>).
     /// Set it explicitly to change that.
     /// </summary>
     public bool? EnsureCreated { get; set; }
@@ -21,7 +21,7 @@ public sealed class EfCoreDataExplorerStoreOptions : QcliTableNameOptions
 /// <summary>
 /// <see cref="IDataExplorerSavedQueryStore"/> in a database through EF Core, over <typeparamref name="TContext"/>: the
 /// plugin's <see cref="DataExplorerDbContext"/>, or a host's <c>DbContext</c> whose model has the table
-/// (<see cref="DataExplorerModelBuilderExtensions.ApplyQcliDataExplorer"/>). Dates are ISO 8601 UTC text, the parameters
+/// (<see cref="DataExplorerModelBuilderExtensions.ApplyQdDataExplorer"/>). Dates are ISO 8601 UTC text, the parameters
 /// are JSON text. An update is <c>UPDATE ... WHERE Id = @id AND Version = @expected</c>, so of several updates with the
 /// same version exactly one wins and a lost race is a conflict, never an overwrite.
 /// </summary>
@@ -77,7 +77,7 @@ public sealed class EfCoreDataExplorerSavedQueryStore<TContext> : IDataExplorerS
             {
                 if (!_initialized)
                 {
-                    await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
                     _initialized = true;
                 }
             }

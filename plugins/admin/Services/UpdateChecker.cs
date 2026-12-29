@@ -3,12 +3,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Qodalis.Cli.Abstractions.Cache;
-using Qodalis.Cli.Abstractions.Jobs;
-using Qodalis.Cli.Abstractions.Notifications;
-using Qodalis.Cli.Secrets;
+using Qodalis.Server.Abstractions.Cache;
+using Qodalis.Server.Abstractions.Jobs;
+using Qodalis.Server.Abstractions.Notifications;
+using Qodalis.Server.Secrets;
 
-namespace Qodalis.Cli.Plugin.Admin.Services;
+namespace Qodalis.Server.Plugin.Admin.Services;
 
 /// <summary>The periodic check for updates (<c>AddAdmin(o =&gt; o.UpdateChecks...)</c>); "Check now" works either way.</summary>
 public sealed class AdminUpdateCheckOptions
@@ -42,21 +42,13 @@ public sealed class UpdateCheckerSources
     /// <summary>The Console plugins installed from the marketplace (name, version).</summary>
     public Func<IEnumerable<(string Name, string Version)>>? ConsoleInstalled { get; init; }
 
-    /// <summary>The old name of <see cref="ConsoleSearch"/>.</summary>
-    [Obsolete("Use UpdateCheckerSources.ConsoleSearch.")]
-    public Func<int, int, CancellationToken, Task<JsonObject>>? DashboardSearch { get => ConsoleSearch; init => ConsoleSearch = value; }
-
-    /// <summary>The old name of <see cref="ConsoleInstalled"/>.</summary>
-    [Obsolete("Use UpdateCheckerSources.ConsoleInstalled.")]
-    public Func<IEnumerable<(string Name, string Version)>>? DashboardInstalled { get => ConsoleInstalled; init => ConsoleInstalled = value; }
-
     /// <summary>A page of the server marketplace's annotated list for this platform (<c>ServerPluginMarketplace.SearchAsync</c>); null when it is off.</summary>
     public Func<int, int, CancellationToken, Task<JsonObject>>? ServerSearch { get; init; }
 
     /// <summary>The server plugins installed from the marketplace (name, version).</summary>
     public Func<IEnumerable<(string Name, string Version)>>? ServerInstalled { get; init; }
 
-    /// <summary>The running server's version (the <c>Qodalis.Cli</c> package).</summary>
+    /// <summary>The running server's version (the <c>Qodalis.Server</c> package).</summary>
     public required Func<string?> ServerVersion { get; init; }
 
     /// <summary>The NuGet flat container the server package's newest version is read from.</summary>
@@ -68,19 +60,19 @@ public sealed class UpdateCheckerSources
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(15);
 
     /// <summary>Where the updates are published as notifications.</summary>
-    public Func<ICliNotifications?>? Notifications { get; init; }
+    public Func<IQdNotifications?>? Notifications { get; init; }
 
     /// <summary>The jobs plugin's registry when it is mounted (read when the checks start).</summary>
-    public Func<ICliJobRegistry?>? Jobs { get; init; }
+    public Func<IQdJobRegistry?>? Jobs { get; init; }
 
     /// <summary>
     /// The cache the last result is kept in, the namespace <c>admin</c> (key <c>updates</c>, twice the interval): one copy checks, the others read (contract 35.5).
     /// Without one the result is kept in this object.
     /// </summary>
-    public Func<ICliCache?>? Cache { get; init; }
+    public Func<IQdCache?>? Cache { get; init; }
 
     /// <summary>The server's health list (contract 37): <c>plugin-store</c> and <c>nuget-registry</c> are ok after a check that read them, failing after one that could not.</summary>
-    public Func<Qodalis.Cli.Abstractions.Health.ICliServiceHealth?>? Health { get; init; }
+    public Func<Qodalis.Server.Abstractions.Health.IQdServiceHealth?>? Health { get; init; }
 
     /// <summary>The Plugin store's URL, the description of its health entry (null: no entry, the store is off).</summary>
     public string? StoreUrl { get; init; }
@@ -98,7 +90,7 @@ public sealed class UpdateCheckerSources
 /// from the marketplace (updated here), plugins the host adds in code (updated in code), and the server package. Every
 /// update becomes a notification (<c>update:…</c>, permission <c>updates:read</c>) resolved once it no longer applies.
 /// Runs every 6 hours (a job of the jobs plugin when one is mounted, else a timer), the first time 60 s after a start,
-/// and on demand (<c>POST /api/v1/qcli/updates/check</c>); the last result is kept in <c>&lt;data dir&gt;/updates.json</c>.
+/// and on demand (<c>POST /api/v1/qd/updates/check</c>); the last result is kept in <c>&lt;data dir&gt;/updates.json</c>.
 /// The same contract as the Node and Python servers.
 /// </summary>
 public sealed class UpdateChecker : IDisposable
@@ -128,9 +120,9 @@ public sealed class UpdateChecker : IDisposable
     public const string Link = "/plugins?tab=updates";
 
     /// <summary>The API's route.</summary>
-    public const string ApiPath = "/api/v1/qcli/updates";
+    public const string ApiPath = "/api/v1/qd/updates";
 
-    /// <summary>The server package (every <c>Qodalis.Cli*</c> package shares its version).</summary>
+    /// <summary>The server package (every <c>Qodalis.Server*</c> package shares its version).</summary>
     public const string ServerPackage = ServerPluginMarketplace.ServerCorePackage;
 
     private const int MaxPages = 10;
@@ -153,10 +145,10 @@ public sealed class UpdateChecker : IDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly object _lock = new();
     private readonly List<ITimer> _timers = [];
-    private volatile Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? _storeHealth;
-    private volatile Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? _nugetHealth;
-    private CliUpdatesResult _last;
-    private Task<CliUpdatesResult>? _running;
+    private volatile Qodalis.Server.Abstractions.Health.QdPluginHealthHandle? _storeHealth;
+    private volatile Qodalis.Server.Abstractions.Health.QdPluginHealthHandle? _nugetHealth;
+    private QdUpdatesResult _last;
+    private Task<QdUpdatesResult>? _running;
     private bool _started;
 
     public UpdateChecker(UpdateCheckerSources sources, AdminUpdateCheckOptions? options = null)
@@ -170,10 +162,10 @@ public sealed class UpdateChecker : IDisposable
         _last = ReadFile() ?? Empty();
     }
 
-    private static CliUpdatesResult Empty() => new();
+    private static QdUpdatesResult Empty() => new();
 
-    /// <summary>The last result (<c>GET /api/v1/qcli/updates</c>).</summary>
-    public CliUpdatesResult Result()
+    /// <summary>The last result (<c>GET /api/v1/qd/updates</c>).</summary>
+    public QdUpdatesResult Result()
     {
         lock (_lock)
         {
@@ -193,18 +185,18 @@ public sealed class UpdateChecker : IDisposable
     }
 
     /// <summary>Checks now; a check already running is joined.</summary>
-    public Task<CliUpdatesResult> CheckAsync() => CheckAsync(force: true);
+    public Task<QdUpdatesResult> CheckAsync() => CheckAsync(force: true);
 
     /// <summary>Checks; <paramref name="force"/> is a check somebody asked for (a scheduled one takes the kept result when it is younger than 0.9 intervals). A check already running is joined.</summary>
-    public async Task<CliUpdatesResult> CheckAsync(bool force)
+    public async Task<QdUpdatesResult> CheckAsync(bool force)
     {
-        Task<CliUpdatesResult> running;
+        Task<QdUpdatesResult> running;
         lock (_lock) running = _running ??= Task.Run(() => RunAndClearAsync(force));
         await running;
         return Result();
     }
 
-    private async Task<CliUpdatesResult> RunAndClearAsync(bool force)
+    private async Task<QdUpdatesResult> RunAndClearAsync(bool force)
     {
         try
         {
@@ -216,7 +208,7 @@ public sealed class UpdateChecker : IDisposable
         }
     }
 
-    private ICliCache? Cache => _sources.Cache?.Invoke();
+    private IQdCache? Cache => _sources.Cache?.Invoke();
 
     /// <summary>
     /// A check that keeps its result in the cache (<c>admin:updates</c>, twice the interval). One copy checks at a time (contract 36): the check runs under the cache's cross-copy lock
@@ -224,13 +216,13 @@ public sealed class UpdateChecker : IDisposable
     /// deleted first (a copy that is late would throw away what another just stored); <paramref name="force"/> is a check somebody asked for, a scheduled one takes the kept result instead
     /// when it is younger than 0.9 intervals, also when it was stored while this copy waited for the lock. A check that failed (the result has an error) is not stored: the next one runs again.
     /// </summary>
-    private async Task<CliUpdatesResult> CheckSharedAsync(bool force)
+    private async Task<QdUpdatesResult> CheckSharedAsync(bool force)
     {
         if (Cache is not { } cache) return await RunAsync(_stopping.Token);
         var ran = false;
         var kept = await cache.GetOrCreateAsync(CheckLockKey, async () =>
         {
-            if (!force && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } recent }
+            if (!force && await cache.GetAsync<QdUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } recent }
                 && DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var checkedAt)
                 && (_time.GetUtcNow() - checkedAt).TotalMilliseconds < _options.Interval.TotalMilliseconds * 0.9)
                 return recent;
@@ -238,19 +230,19 @@ public sealed class UpdateChecker : IDisposable
             var result = await RunAsync(_stopping.Token);
             result.Checking = false;
             if (string.IsNullOrEmpty(result.Error))
-                await cache.SetAsync(CacheKey, result, new CliCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(2 * _options.Interval.TotalSeconds)) });
+                await cache.SetAsync(CacheKey, result, new QdCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(2 * _options.Interval.TotalSeconds)) });
             return result;
         },
         // The result is kept for a second only: what copies that were waiting for the lock take; the real entry is admin:updates
-        new CliCacheOptions { Ttl = 1, LockSeconds = LockSeconds, FactoryTimeout = FactoryTimeoutSeconds });
+        new QdCacheOptions { Ttl = 1, LockSeconds = LockSeconds, FactoryTimeout = FactoryTimeoutSeconds });
         if (!ran) Adopt(kept);
         return Result();
     }
 
     /// <summary>The result another copy kept, as this copy's last one: its server version is this copy's own and what this copy installed meanwhile is taken off.</summary>
-    private void Adopt(CliUpdatesResult kept)
+    private void Adopt(QdUpdatesResult kept)
     {
-        var next = new CliUpdatesResult
+        var next = new QdUpdatesResult
         {
             CheckedAt = kept.CheckedAt,
             Error = kept.Error,
@@ -271,15 +263,15 @@ public sealed class UpdateChecker : IDisposable
             _last = next;
             Save();
         }
-        var prefix = CliNotificationKeys.UpdatePrefix;
+        var prefix = QdNotificationKeys.UpdatePrefix;
         Publish(next, [$"{prefix}dashboard:", $"{prefix}code:dashboard:", $"{prefix}server:", $"{prefix}code:server:", $"{prefix}core:"]);
         RefreshInstalled();
     }
 
     /// <summary>The last result, newer than this copy's own when another copy checked since (<c>GET /updates</c>, the <c>admin updates</c> command, the MCP tool).</summary>
-    public async Task<CliUpdatesResult> CurrentAsync()
+    public async Task<QdUpdatesResult> CurrentAsync()
     {
-        if (Cache is { } cache && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept })
+        if (Cache is { } cache && await cache.GetAsync<QdUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept })
         {
             string? mine;
             lock (_lock) mine = _last.CheckedAt;
@@ -289,9 +281,9 @@ public sealed class UpdateChecker : IDisposable
     }
 
     /// <summary>A scheduled check: runs unless a copy of the server checked less than 0.9 intervals ago, whose result is taken instead.</summary>
-    public async Task<CliUpdatesResult> CheckIfDueAsync()
+    public async Task<QdUpdatesResult> CheckIfDueAsync()
     {
-        if (Cache is { } cache && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept }
+        if (Cache is { } cache && await cache.GetAsync<QdUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept }
             && DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var checkedAt)
             && (_time.GetUtcNow() - checkedAt).TotalMilliseconds < _options.Interval.TotalMilliseconds * 0.9)
         {
@@ -309,7 +301,7 @@ public sealed class UpdateChecker : IDisposable
     /// </summary>
     public void Start()
     {
-        CliUpdatesResult last;
+        QdUpdatesResult last;
         lock (_lock)
         {
             if (_started || !_options.Enabled) return;
@@ -331,7 +323,7 @@ public sealed class UpdateChecker : IDisposable
             {
                 if (!jobs.IsRegistered(JobId))
                 {
-                    jobs.Register(new UpdateCheckJob(this), new CliJobOptions
+                    jobs.Register(new UpdateCheckJob(this), new QdJobOptions
                     {
                         Id = JobId,
                         Name = JobId,
@@ -347,7 +339,7 @@ public sealed class UpdateChecker : IDisposable
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
                 // The scheduler refused it: a timer instead
-                _logger.LogWarning("[qcli-admin] the update check runs on a timer: {Error}", ex.Message);
+                _logger.LogWarning("[qd-admin] the update check runs on a timer: {Error}", ex.Message);
             }
         }
         AddTimer(interval, interval);
@@ -376,7 +368,7 @@ public sealed class UpdateChecker : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("[qcli-admin] the update check failed: {Failure}", CliLogSafe.Failure(ex));
+            _logger.LogWarning("[qd-admin] the update check failed: {Failure}", QdLogSafe.Failure(ex));
         }
     }
 
@@ -385,8 +377,8 @@ public sealed class UpdateChecker : IDisposable
     {
         if (_sources.Health?.Invoke() is not { } health) return;
         if (_sources.StoreUrl != null && (_sources.ConsoleSearch != null || _sources.ServerSearch != null))
-            _storeHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "plugin-store", "Plugin store", Qodalis.Cli.Abstractions.Health.CliUrlRedaction.RedactUrl(_sources.StoreUrl));
-        _nugetHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "nuget-registry", "NuGet registry", Qodalis.Cli.Abstractions.Health.CliUrlRedaction.RedactUrl(_sources.NuGetFeed));
+            _storeHealth = Qodalis.Server.Abstractions.Health.QdPluginHealth.Register(health, "plugin-store", "Plugin store", Qodalis.Server.Abstractions.Health.QdUrlRedaction.RedactUrl(_sources.StoreUrl));
+        _nugetHealth = Qodalis.Server.Abstractions.Health.QdPluginHealth.Register(health, "nuget-registry", "NuGet registry", Qodalis.Server.Abstractions.Health.QdUrlRedaction.RedactUrl(_sources.NuGetFeed));
     }
 
     /// <summary>Takes both entries out of the health list; a check that is still running no longer reports (the host stops).</summary>
@@ -417,17 +409,17 @@ public sealed class UpdateChecker : IDisposable
     {
         var console = (_sources.ConsoleInstalled?.Invoke() ?? []).GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.Last().Version);
         var server = (_sources.ServerInstalled?.Invoke() ?? []).GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.Last().Version);
-        static bool Stale(CliUpdateItem item, Dictionary<string, string> installed, Func<string, string, int> compare) =>
+        static bool Stale(QdUpdateItem item, Dictionary<string, string> installed, Func<string, string, int> compare) =>
             !installed.TryGetValue(item.Name, out var current) || item.Latest == null || compare(item.Latest, current) <= 0;
         // A Console plugin installed under an official module's old name: the entry under the new name stays its update
         // until it is installed, also at the same version
-        static bool StaleConsole(CliUpdateItem item, Dictionary<string, string> installed)
+        static bool StaleConsole(QdUpdateItem item, Dictionary<string, string> installed)
         {
             if (installed.ContainsKey(item.Name)) return Stale(item, installed, ConsoleMarketplace.CompareVersions);
             var renamed = installed.Keys.FirstOrDefault(n => ConsoleMarketplace.SamePlugin(n, item.Name));
             return renamed == null || item.Latest == null || ConsoleMarketplace.CompareVersions(item.Latest, installed[renamed]) < 0;
         }
-        List<CliUpdateItem> gone;
+        List<QdUpdateItem> gone;
         lock (_lock)
         {
             gone = [.. _last.ConsolePlugins.Where(i => StaleConsole(i, console)),
@@ -443,21 +435,21 @@ public sealed class UpdateChecker : IDisposable
     }
 
     /// <summary><c>update:dashboard:&lt;name&gt;</c>, <c>update:server:&lt;name&gt;</c>, <c>update:code:&lt;kind&gt;:&lt;package&gt;</c>, <c>update:core:&lt;package&gt;</c>.</summary>
-    public static string NotificationKey(CliUpdateItem item)
+    public static string NotificationKey(QdUpdateItem item)
     {
-        var prefix = CliNotificationKeys.UpdatePrefix;
+        var prefix = QdNotificationKeys.UpdatePrefix;
         if (item.Kind == "core") return $"{prefix}core:{item.Package}";
-        if (item.Source == CliUpdateSources.Code) return $"{prefix}code:{item.Kind}:{item.Package}";
+        if (item.Source == QdUpdateSources.Code) return $"{prefix}code:{item.Kind}:{item.Package}";
         return $"{prefix}{item.Kind}:{item.Name}";
     }
 
-    private async Task<CliUpdatesResult> RunAsync(CancellationToken cancellationToken)
+    private async Task<QdUpdatesResult> RunAsync(CancellationToken cancellationToken)
     {
         var errors = new List<string>();
         // The categories that answered: only their notifications are resolved
         var answered = new List<string>();
         var next = Empty();
-        var prefix = CliNotificationKeys.UpdatePrefix;
+        var prefix = QdNotificationKeys.UpdatePrefix;
         // What the Plugin store did: null did not matter (off), "" read, else the error
         string? consoleStore = null;
         string? serverStore = null;
@@ -472,22 +464,22 @@ public sealed class UpdateChecker : IDisposable
                     var latest = Str(item, "version") ?? Str(item, "latest");
                     var current = Str(installed, "version");
                     var title = Str(item, "title") ?? name;
-                    if (Str(installed, "source") == CliUpdateSources.Code)
+                    if (Str(installed, "source") == QdUpdateSources.Code)
                     {
-                        next.CodePlugins.Add(new CliUpdateItem
+                        next.CodePlugins.Add(new QdUpdateItem
                         {
                             Kind = "dashboard", Name = name, Package = name, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
-                            Source = CliUpdateSources.Code, UpdateAvailable = true, CanUpdate = false, Reason = "update in code",
+                            Source = QdUpdateSources.Code, UpdateAvailable = true, CanUpdate = false, Reason = "update in code",
                             // A Console plugin is an npm package whatever the server's platform
                             Install = new() { ["node"] = $"npm install {name}{(latest != null ? $"@{latest}" : "")}" },
                         });
                     }
                     else
                     {
-                        next.ConsolePlugins.Add(new CliUpdateItem
+                        next.ConsolePlugins.Add(new QdUpdateItem
                         {
                             Kind = "dashboard", Name = name, Package = name, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
-                            Source = CliUpdateSources.Marketplace, UpdateAvailable = true, CanUpdate = IsTrue(item["allowed"]), Reason = Str(item, "blockedReason"),
+                            Source = QdUpdateSources.Marketplace, UpdateAvailable = true, CanUpdate = IsTrue(item["allowed"]), Reason = Str(item, "blockedReason"),
                         });
                     }
                 }
@@ -512,21 +504,21 @@ public sealed class UpdateChecker : IDisposable
                     var latest = Str(platform, "latest");
                     var current = Str(installed, "version");
                     var title = Str(item, "title") ?? name;
-                    if (Str(installed, "source") == CliUpdateSources.Code)
+                    if (Str(installed, "source") == QdUpdateSources.Code)
                     {
-                        next.CodePlugins.Add(new CliUpdateItem
+                        next.CodePlugins.Add(new QdUpdateItem
                         {
                             Kind = "server", Name = name, Package = package, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
-                            Source = CliUpdateSources.Code, UpdateAvailable = true, CanUpdate = false, Reason = "update in code",
+                            Source = QdUpdateSources.Code, UpdateAvailable = true, CanUpdate = false, Reason = "update in code",
                             Install = InstallCommands(item["platforms"], package, latest),
                         });
                     }
                     else
                     {
-                        next.ServerPlugins.Add(new CliUpdateItem
+                        next.ServerPlugins.Add(new QdUpdateItem
                         {
                             Kind = "server", Name = name, Package = package, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
-                            Source = CliUpdateSources.Marketplace, UpdateAvailable = true, CanUpdate = IsTrue(item["allowed"]), Reason = Str(item, "blockedReason"),
+                            Source = QdUpdateSources.Marketplace, UpdateAvailable = true, CanUpdate = IsTrue(item["allowed"]), Reason = Str(item, "blockedReason"),
                         });
                     }
                 }
@@ -545,16 +537,16 @@ public sealed class UpdateChecker : IDisposable
         else if (consoleStore != null || serverStore != null) _storeHealth?.Ok();
 
         var running = _sources.ServerVersion();
-        CliUpdatesResult last;
+        QdUpdatesResult last;
         lock (_lock) last = _last.Clone();
         try
         {
             var latest = await NuGetLatestAsync(cancellationToken);
-            next.Server = new CliUpdateItem
+            next.Server = new QdUpdateItem
             {
                 Kind = "core", Name = ServerPackage, Package = ServerPackage, Title = "Server", Current = running, Latest = latest,
-                Source = CliUpdateSources.NuGet, UpdateAvailable = Newer(latest, running), CanUpdate = false,
-                Reason = "update the server packages in code (every Qodalis.Cli* package shares the version)",
+                Source = QdUpdateSources.NuGet, UpdateAvailable = Newer(latest, running), CanUpdate = false,
+                Reason = "update the server packages in code (every Qodalis.Server* package shares the version)",
                 Install = new() { [ServerPluginMarketplace.Platform] = $"dotnet add package {ServerPackage}{(latest != null ? $" --version {latest}" : "")}" },
             };
             answered.Add($"{prefix}core:");
@@ -606,7 +598,7 @@ public sealed class UpdateChecker : IDisposable
         latest != null && current != null && NuGetPackage.CompareVersions(latest, current) > 0;
 
     /// <summary>One notification per update; those of the categories that answered and no longer apply are resolved.</summary>
-    private void Publish(CliUpdatesResult result, List<string> answered)
+    private void Publish(QdUpdatesResult result, List<string> answered)
     {
         if (_sources.Notifications?.Invoke() is not { } notifications) return;
         var items = result.ConsolePlugins.Concat(result.ServerPlugins).Concat(result.CodePlugins)
@@ -618,23 +610,23 @@ public sealed class UpdateChecker : IDisposable
             keys.Add(key);
             var versions = $"{item.Current ?? "?"} → {item.Latest ?? "?"}";
             var title = item.Kind == "core" ? $"Server update available: {item.Latest}"
-                : item.Source == CliUpdateSources.Code ? $"Update in code: {item.Title} {item.Latest}"
+                : item.Source == QdUpdateSources.Code ? $"Update in code: {item.Title} {item.Latest}"
                 : $"Update available: {item.Title} {item.Latest}";
             var message = item.Kind == "core" ? $"{item.Package} {versions}. Update the server packages in code and restart."
-                : item.Source == CliUpdateSources.Code
+                : item.Source == QdUpdateSources.Code
                     ? $"{item.Package} {versions}. The host adds it in code: {item.Install?.Values.FirstOrDefault() ?? "update its package"}, then restart."
                     : $"{item.Package} {versions}.{(item.CanUpdate ? "" : $" {item.Reason}")}".Trim();
             try
             {
-                notifications.Notify(new CliNotificationInput
+                notifications.Notify(new QdNotificationInput
                 {
                     Key = key,
                     Kind = "update",
-                    Severity = CliNotificationSeverities.Info,
+                    Severity = QdNotificationSeverities.Info,
                     Title = title.Length > 200 ? title[..200] : title,
                     Message = message.Length > 2000 ? message[..2000] : message,
                     Link = Link,
-                    RequiredPermission = CliNotificationConstants.UpdatesReadPermission,
+                    RequiredPermission = QdNotificationConstants.UpdatesReadPermission,
                     Data = new JsonObject
                     {
                         ["kind"] = item.Kind, ["name"] = item.Name, ["package"] = item.Package, ["current"] = item.Current, ["latest"] = item.Latest,
@@ -693,7 +685,7 @@ public sealed class UpdateChecker : IDisposable
         return all;
     }
 
-    /// <summary>The newest version of the server package on the NuGet flat container (<c>&lt;feed&gt;/qodalis.cli/index.json</c>); null when it has none.</summary>
+    /// <summary>The newest version of the server package on the NuGet flat container (<c>&lt;feed&gt;/qodalis.server/index.json</c>); null when it has none.</summary>
     private async Task<string?> NuGetLatestAsync(CancellationToken cancellationToken)
     {
         var url = $"{_sources.NuGetFeed.TrimEnd('/')}/{ServerPackage.ToLowerInvariant()}/index.json";
@@ -721,12 +713,12 @@ public sealed class UpdateChecker : IDisposable
 
     // ---------------------------------------------------------------- file
 
-    private CliUpdatesResult? ReadFile()
+    private QdUpdatesResult? ReadFile()
     {
         if (_sources.File is not { } file || !System.IO.File.Exists(file)) return null;
         try
         {
-            var result = JsonSerializer.Deserialize<CliUpdatesResult>(System.IO.File.ReadAllText(file));
+            var result = JsonSerializer.Deserialize<QdUpdatesResult>(System.IO.File.ReadAllText(file));
             if (result == null) return null;
             result.Checking = false;
             result.ConsolePlugins ??= [];
@@ -744,7 +736,7 @@ public sealed class UpdateChecker : IDisposable
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning("[qcli-admin] reading {File} failed, starting without the last update check: {Error}", file, ex.Message);
+            _logger.LogWarning("[qd-admin] reading {File} failed, starting without the last update check: {Error}", file, ex.Message);
             return null;
         }
     }
@@ -765,7 +757,7 @@ public sealed class UpdateChecker : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // An unwritable data directory: the result stays in memory
-            _logger.LogWarning("[qcli-admin] saving {File} failed: {Error}", file, ex.Message);
+            _logger.LogWarning("[qd-admin] saving {File} failed: {Error}", file, ex.Message);
             try
             {
                 System.IO.File.Delete(tmp);
@@ -786,9 +778,9 @@ public sealed class UpdateChecker : IDisposable
     }
 
     /// <summary>The job of the jobs plugin: one check, a failed one (the marketplace or NuGet unreachable) reported as failed.</summary>
-    private sealed class UpdateCheckJob(UpdateChecker checker) : ICliJob
+    private sealed class UpdateCheckJob(UpdateChecker checker) : IQdJob
     {
-        public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+        public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
         {
             var result = await checker.CheckIfDueAsync();
             context.Logger.Info($"{result.Count} update(s) available{(result.Error != null ? $" ({result.Error})" : "")}");

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 
-namespace Qodalis.Cli.Plugin.Reports.Xlsx;
+namespace Qodalis.Server.Plugin.Reports.Xlsx;
 
 /// <summary>
 /// The <c>xlsx</c> exporter of the reports plugin: a "Summary" sheet (title, run time, parameters, stats) and one sheet per
