@@ -7,6 +7,7 @@ path scripts/check-names.py               # the forbidden words
 path scripts/check-names.allow            # this file
 
 # --- the first start after the upgrade from 3.0.0
+path fixtures/upgrade/stored-names.json  # the names of 3.0.0 the upgrade rewrites and the values it must leave (identical in the three servers)
 path fixtures/upgrade/old-variables.json  # the fixed list of variables a 3.0.0 server read (identical in the three servers): the startup refusal list
 path src/Qodalis.Server/Upgrade/*         # the startup refusal (OldVariables), the data folder, the plugins installed by 3.0.0
 path src/Qodalis.Server.Abstractions/Helpers/QdPreviousNames.cs  # the 3.0.0 names the upgrade renames from, in one place
@@ -14,6 +15,9 @@ path tests/Qodalis.Server.Tests/Upgrade/*                        # the tests of 
 path plugins/databases-efcore/QdEfStoreSchema.cs                 # Qcli* previous table names are derived from QdPreviousNames; comments quote them
 path plugins/databases/QdSqlSchema.cs                            # the history upgrade (QcliMigrations, qcli- sources)
 path plugins/databases-efcore/QdEventOutbox.cs                   # the outbox table of 3.0.0 (QcliEventOutbox) is renamed there
+path plugins/flows-efcore/EfCoreFlowsStore.cs                    # the filter of the rows that may hold a code source id of 3.0.0 (embedded.qodalis.cli)
+path plugins/users-efcore/EfCoreApiTokenStore.cs                 # a comment names the refused token prefix of 3.0.0
+path tests/Qodalis.Server.Tests.RealDatabases/RealDatabaseTests.cs  # the real-database run of the 3.0.0 table rename
 path plugins/admin/Services/OfficialPluginsUpgradeStartup.cs     # reinstalls the official plugins 3.0.0 installed under their old package names
 
 # --- frozen: bytes that feed cryptography on stored data, never renamed
