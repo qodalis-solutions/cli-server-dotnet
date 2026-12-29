@@ -203,8 +203,24 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             ["environment"] = api.Vault!.Environment,
             ["environments"] = new JsonArray([.. api.Vault.KnownEnvironments().Select(e => (JsonNode?)JsonValue.Create(e))]),
             ["plainTextSettings"] = plain.Count,
-            ["mounts"] = api.Mounts?.Summaries() ?? new JsonArray(),
+            ["mounts"] = ShownSummaries(),
         });
+    }
+
+    /// <summary>The page header's mounts: only the ones under folders the caller may read, counted from their view.</summary>
+    private JsonArray ShownSummaries()
+    {
+        var shown = new JsonArray();
+        foreach (var summary in api.Mounts?.Summaries() ?? [])
+        {
+            if (summary is not JsonObject o) continue;
+            var info = api.Mounts!.Get(o["id"]!.GetValue<string>());
+            if (info == null || MountAs(info) is not { } mine) continue;
+            var copy = (JsonObject)o.DeepClone();
+            copy["count"] = mine.Count;
+            shown.Add(copy);
+        }
+        return shown;
     }
 
     [HttpPost("generate")]
@@ -623,6 +639,42 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
 
     private async Task<JsonArray> RulesJsonAsync(IReadOnlyList<RuleShown> rules) => RulesJson(rules, await LabelsAsync(rules.Select(r => (r.Kind, r.Id))));
 
+    /// <summary>An explanation of access without the folders the person may not read: their names are not theirs to learn (an administrator sees all).</summary>
+    private CliSecretAccessExplanation ReadableAccess(string name, CliSecretAccessExplanation access)
+    {
+        var person = api.Person();
+        if (person.Admin) return access;
+        var baseName = CliSecretRuleKinds.SplitKey(name).Name;
+        bool Ok(string path) => path == "" || path == baseName || path == CliSecretRuleKinds.RootFolder || api.Vault!.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed;
+        return new CliSecretAccessExplanation(access.Inherit, [.. access.Rules.Where(r => Ok(r.Origin.Path))], [.. access.Effective.Where(Ok)], access.CutAt != null && Ok(access.CutAt) ? access.CutAt : null);
+    }
+
+    /// <summary>A mount as the caller may see it: none under a folder they may not read; what they may read is counted from their own view, and the address and credential names and the last error stay with <c>secrets:admin</c>.</summary>
+    private CliSecretMountInfo? MountAs(CliSecretMountInfo info)
+    {
+        var person = api.Person();
+        if (person.Admin) return info;
+        if (!api.Vault!.PermitFolder(info.Path, person, CliSecretRuleKinds.Read).Allowed) return null;
+        var o = new JsonObject();
+        foreach (var (k, v) in info.Json)
+        {
+            switch (k)
+            {
+                case "lastError" or "settings": break;
+                case "secrets" when v is JsonObject credentials:
+                    o[k] = new JsonObject(credentials.Select(c => KeyValuePair.Create<string, JsonNode?>(c.Key, new JsonObject { ["isSet"] = (c.Value as JsonObject)?["isSet"]?.DeepClone() ?? false })));
+                    break;
+                case "lastTest" when v is JsonObject test:
+                    o[k] = new JsonObject { ["ok"] = test["ok"]?.DeepClone(), ["at"] = test["at"]?.DeepClone() };
+                    break;
+                default: o[k] = v?.DeepClone(); break;
+            }
+        }
+        o["settings"] = new JsonObject();
+        o["count"] = View.ListAsync(new CliSecretFilter { Folder = info.Path, Size = 1 }).GetAwaiter().GetResult().Total;
+        return new CliSecretMountInfo(o);
+    }
+
     private async Task<JsonObject> AccessJsonAsync(CliSecretAccessExplanation access)
     {
         var shown = access.Rules.Select(Shown).ToList();
@@ -691,16 +743,18 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (!CliSecretConstants.IsValidName(name)) return Bad("name is the name of a secret", "invalid", 400, FieldsOf("name", "must be a secret name"));
             var action = Request.Query.TryGetValue("action", out var av) ? av.ToString() : "read";
             if (!CliSecretRuleKinds.Actions.Contains(action)) return Bad($"action is one of {string.Join(", ", CliSecretRuleKinds.Actions)}", "invalid", 400, FieldsOf("action", $"must be one of {string.Join(", ", CliSecretRuleKinds.Actions)}"));
-            if (vault.DescribeSync(name) != null && !View.Sees(name)) return Bad($"no secret {name}", "not_found", 404);
+            // A secret that is hidden and one that is not there answer alike (an administrator may check a name that is not there yet)
+            if (!api.Person().Admin && (vault.DescribeSync(name) == null || !View.Sees(name))) return Bad($"no secret {name}", "not_found", 404);
             var subject = Request.Query.TryGetValue("subject", out var sv) ? sv.ToString() : "";
             try
             {
                 var (decision, kind, id) = vault.CheckSubject(name, subject, action);
                 var labels = await LabelsAsync([(kind, id)]);
+                var effective = ReadableAccess(name, new CliSecretAccessExplanation(true, [], decision.Effective, null)).Effective;
                 return Json(new JsonObject
                 {
                     ["name"] = name, ["action"] = action, ["allowed"] = decision.Allowed, ["reason"] = decision.Reason,
-                    ["effective"] = new JsonArray([.. decision.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
+                    ["effective"] = new JsonArray([.. effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
                     ["subject"] = SubjectJson(kind, id, labels),
                 });
             }
@@ -797,8 +851,9 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
                 if (bad != null) return bad;
                 var q = Request.Query.TryGetValue("q", out var qv) && qv.ToString() is { Length: > 0 } qs ? qs : null;
-                var (items, total) = mounts.List(page, size, q);
-                return Json(new JsonObject { ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.Json.DeepClone())]), ["total"] = total });
+                var mine = mounts.List(null, null, q).Items.Select(MountAs).OfType<CliSecretMountInfo>().ToList();
+                var from = (page - 1) * size;
+                return Json(new JsonObject { ["items"] = new JsonArray([.. mine.Skip(from).Take(size).Select(i => (JsonNode?)i.Json.DeepClone())]), ["total"] = mine.Count });
             }
             if (tail.Length == 0 && method == "POST")
             {
@@ -845,7 +900,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (tail.Length == 1 && method == "GET")
             {
                 if (Gate(CliRoutePolicy.SecretsRead) is { } r4) return r4;
-                return mounts.Get(id) is { } found ? Json(found.Json) : Bad($"there is no mount {id}", "not_found", 404);
+                return mounts.Get(id) is { } found && MountAs(found) is { } visible ? Json(visible.Json) : Bad($"there is no mount {id}", "not_found", 404);
             }
             if (tail.Length == 1 && method == "PUT")
             {
@@ -1082,7 +1137,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     foreach (var e in await api.AuditEntriesAsync(name))
                     {
                         var details = e.Details ?? "";
-                        if (details != name && !details.StartsWith(name + " ", StringComparison.Ordinal) && !details.StartsWith(name + "#", StringComparison.Ordinal) && !details.StartsWith(name + ":", StringComparison.Ordinal)) continue;
+                        if (CliSecretsApi.SecretOfAudit(e) != name) continue;
                         var at = CliSecretExpiry.Iso(e.Timestamp);
                         items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
                     }
@@ -1112,14 +1167,14 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 var info = await api.Vault.SetRulesAsync(name, rules!, inherit);
                 api.AuditQuietly("secrets.rules", $"{name}: {list.Count} rule(s){(inherit == false ? ", not inherited" : "")}");
                 var o = ZeroUsage(info);
-                o["access"] = await AccessJsonAsync(api.Vault.ExplainAccess(name));
+                o["access"] = await AccessJsonAsync(ReadableAccess(name, api.Vault.ExplainAccess(name)));
                 return Json(o);
             }
             if (verb == "access" && action.Length == 1 && method == "GET")
             {
                 if (Gate(CliRoutePolicy.SecretsRead) is { } r10) return r10;
                 if (await view.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
-                return Json(await AccessJsonAsync(api.Vault!.ExplainAccess(name)));
+                return Json(await AccessJsonAsync(ReadableAccess(name, api.Vault!.ExplainAccess(name))));
             }
             if (verb == "versions")
             {
