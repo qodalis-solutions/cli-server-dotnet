@@ -55,7 +55,7 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
             var text = await reader.ReadToEndAsync();
             if (!string.IsNullOrWhiteSpace(text) && CliBodyKeys.ParseObject(text) is { } body) return body;
         }
-        catch (CliDuplicateKeyException e) { throw new DataExplorerSourceException("invalid", e.Message, new Dictionary<string, string> { [e.Key] = "is given twice" }); }
+        catch (CliDuplicateKeyException e) { throw new DataExplorerSourceException("invalid", e.Message, new Dictionary<string, string> { [e.Key] = "given twice" }); }
         catch (JsonException) { /* answered below */ }
         throw new DataExplorerSourceException("invalid", "the request body must be a JSON object");
     }
