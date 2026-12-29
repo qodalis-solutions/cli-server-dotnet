@@ -202,13 +202,12 @@ public sealed class ConnectionUpgradeTests
         var warning = Assert.Single(log.Warnings);
         Assert.Contains("boom", warning);
         Assert.DoesNotContain("hunter2", warning);
-        // the plugin reads the old values for the run
-        Assert.Equal("postgres://u:hunter2hunter2@h/d", provider.LegacyValue("connectionString")!.GetValue<string>());
-        Assert.Equal("postgres", provider.LegacyValue("dialect")!.GetValue<string>());
+        // the old values are still stored: the plugin reads them for the run
+        Assert.True((await Section(store, "databases")).ContainsKey("connectionString"));
         // the next start tries again and succeeds
         await CliConnectionUpgrade.RunAsync(Args(rig, provider, "databases", sections, new LevelLogger()));
         Assert.Equal(["databases"], rig.Connections.Upgraded());
-        Assert.Null(provider.LegacyValue("connectionString"));
+        Assert.False((await Section(store, "databases")).ContainsKey("connectionString"));
     }
 
     private sealed class FailingConfigStore(InMemoryConfigStore inner, int failOnWrite) : ICliConfigStore

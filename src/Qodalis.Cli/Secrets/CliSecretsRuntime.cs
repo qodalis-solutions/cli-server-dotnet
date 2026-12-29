@@ -117,7 +117,7 @@ internal sealed class CliSecretsRuntime
                 _bootTried = true;
                 try
                 {
-                    var store = Options.Store ?? new JsonFileSecretStore(Options.File ?? (Environment.GetEnvironmentVariable("QCLI_SECRETS_FILE") is { Length: > 0 } env ? env : Path.Combine(DataDir, "secrets.json")));
+                    var store = Options.Store ?? new JsonFileSecretStore(Options.File ?? (Environment.GetEnvironmentVariable("QCLI_SECRETS_FILE") is { Length: > 0 } env ? env : Path.Combine(DataDir, "secrets.json")), readOnly: true);
                     if (!store.Shared)
                     {
                         var boot = new CliSecrets(new CliSecretsOptions { Store = store, Keys = Keys, Logger = Logger });

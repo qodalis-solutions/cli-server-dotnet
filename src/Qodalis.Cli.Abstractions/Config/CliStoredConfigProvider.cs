@@ -396,24 +396,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         return found;
     }
 
-    private Dictionary<string, JsonNode?> _legacy = [];
     private readonly Dictionary<string, JsonNode> _runtimeDefaults = [];
-
-    /// <summary>
-    /// What a setting this version no longer has held under its old key and the upgrade step could not convert (yet): a plugin falls back to it for the run.
-    /// Null once converted or when there was none.
-    /// </summary>
-    public JsonNode? LegacyValue(string key)
-    {
-        lock (_lock) return _legacy.TryGetValue(key, out var v) ? v?.DeepClone() : null;
-    }
-
-    /// <summary>Set by the server's upgrade step (and by a plugin reading its own old keys): the old values still stored (empty once converted).</summary>
-    public CliStoredConfigProvider SetLegacyValues(IReadOnlyDictionary<string, JsonNode?> values)
-    {
-        lock (_lock) _legacy = values.ToDictionary(kv => kv.Key, kv => kv.Value?.DeepClone());
-        return this;
-    }
 
     /// <summary>The default of a setting for this run only (nothing is stored): the old code options a plugin turned into a code connection.</summary>
     public CliStoredConfigProvider SetRuntimeDefault(string sectionId, string key, JsonNode value)

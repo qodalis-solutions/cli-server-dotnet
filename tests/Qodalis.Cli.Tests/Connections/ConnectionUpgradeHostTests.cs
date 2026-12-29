@@ -65,7 +65,7 @@ public sealed class ConnectionUpgradeHostTests
         var (host, builder) = await StartAsync(dir.Path, seen: p => provider = p);
         try
         {
-            Assert.Null(provider!.LegacyValue("dialect"));
+            Assert.NotNull(provider);
             var connections = builder.Connections!;
             Assert.Equal("sqlite", connections.Get("main")!.Type);
             Assert.Equal(["upgrade-probe"], connections.Upgraded());
