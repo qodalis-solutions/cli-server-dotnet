@@ -145,7 +145,8 @@ public static class QdBuilderAdminExtensions
             Qodalis.Server.Security.QdRoutePolicy.PluginsInstall);
         // The official plugins a 3.0.0 server installed at run time are installed again under their new package names (the first start after the upgrade)
         builder.Services.AddHostedService(sp => new OfficialPluginsUpgradeStartup(sp.GetRequiredService<Qodalis.Server.Plugins.QdServerPlugins>(),
-            sp.GetService<ServerPluginMarketplace>(), sp.GetService<ILoggerFactory>()?.CreateLogger<OfficialPluginsUpgradeStartup>()));
+            sp.GetService<ServerPluginMarketplace>() is { } market ? new MarketplaceOfficialPluginInstaller(market) : null,
+            sp.GetService<Qodalis.Server.Abstractions.Notifications.IQdNotifications>(), sp.GetService<ILoggerFactory>()?.CreateLogger<OfficialPluginsUpgradeStartup>()));
 
         // Updates: the marketplace's newer versions and the server package's (NuGet), checked every 6 hours (a job of
         // the jobs plugin when it is mounted) and on demand; the last result in <data dir>/updates.json. Off with the marketplace.
