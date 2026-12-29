@@ -23,6 +23,9 @@ internal sealed class FakeRespRedis : IDisposable
     /// <summary>Every command received after the handshake (<c>PING</c>, <c>EVAL</c>), upper-case name and arguments.</summary>
     public List<string> Commands { get; } = [];
 
+    /// <summary>The arguments of every <c>AUTH</c> and <c>HELLO</c> the client sent (after the command name): what proves which user and password it signed in with.</summary>
+    public List<string[]> Handshakes { get; } = [];
+
     /// <summary>When set, <c>PING</c> answers this error instead of <c>PONG</c> (a Redis that cannot serve).</summary>
     public string? PingError { get; set; }
 
@@ -116,12 +119,14 @@ internal sealed class FakeRespRedis : IDisposable
             case "ECHO":
                 return Bulk(args.Count > 1 ? args[1] : "");
             case "INFO":
+                lock (Commands) Commands.Add("INFO " + string.Join(' ', args.Skip(1)));
                 return Bulk("# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\nrole:master\r\nconnected_slaves:0\r\n");
             case "CLIENT":
             case "SELECT":
             case "AUTH":
             case "HELLO":
                 // HELLO is refused as an old Redis does, so the client stays on RESP2
+                if (name is "AUTH" or "HELLO") lock (Handshakes) Handshakes.Add([name, .. args.Skip(1)]);
                 return name == "HELLO" ? "-ERR unknown command 'HELLO'\r\n" : "+OK\r\n";
             case "SET":
                 lock (Commands) Commands.Add("SET");

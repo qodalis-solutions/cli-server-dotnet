@@ -21,6 +21,9 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
     /// <inheritdoc />
     public ICliCacheStore Memory => _front;
 
+    /// <summary>The Redis store behind the memory.</summary>
+    internal RedisCacheStore Redis => _back;
+
     /// <inheritdoc />
     public long MemoryHits => Interlocked.Read(ref _memoryHits);
 

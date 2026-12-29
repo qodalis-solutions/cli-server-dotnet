@@ -6,11 +6,20 @@ using StackExchange.Redis;
 
 namespace Qodalis.Cli.Plugin.Cache.Redis;
 
-/// <summary>Options of <see cref="RedisCacheStore"/>: a <see cref="Url"/> or a shared <see cref="Connection"/>.</summary>
+/// <summary>Options of <see cref="RedisCacheStore"/>: a <see cref="Url"/>, ready <see cref="Configuration"/> (or one built when first needed) or a shared <see cref="Connection"/>.</summary>
 public sealed class RedisCacheStoreOptions
 {
     /// <summary><c>redis://[[user]:password@]host[:port][/db]</c> (<c>rediss://</c>: TLS), or a StackExchange.Redis configuration string; the store connects and disposes the connection.</summary>
     public string? Url { get; set; }
+
+    /// <summary>
+    /// The options to connect with (what a connection's fields make: <see cref="CacheRedisConnections.ConfigurationOf"/>); used instead of <see cref="Url"/>, so a user name or password
+    /// with a comma or any other character of a connection string needs no escaping. The store connects and disposes the connection.
+    /// </summary>
+    public ConfigurationOptions? Configuration { get; set; }
+
+    /// <summary>Builds the <see cref="Configuration"/> when the store first connects (and again after a failed attempt): a connection that cannot be read while the server registers its plugins is read then.</summary>
+    public Func<ConfigurationOptions>? ConfigurationFactory { get; set; }
 
     /// <summary>A connection of the app, shared; the store never disposes it.</summary>
     public IConnectionMultiplexer? Connection { get; set; }
@@ -103,7 +112,8 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
 
     public RedisCacheStore(RedisCacheStoreOptions options)
     {
-        if (options.Connection == null && string.IsNullOrWhiteSpace(options.Url)) throw new ArgumentException("RedisCacheStore needs a Url or a Connection");
+        if (options.Connection == null && options.Configuration == null && options.ConfigurationFactory == null && string.IsNullOrWhiteSpace(options.Url))
+            throw new ArgumentException("RedisCacheStore needs a Url, a Configuration or a Connection");
         _options = options;
         _time = options.Time ?? TimeProvider.System;
         _gate = new RedisFailFast(_time);
@@ -121,6 +131,10 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
 
     public string KeyPrefix { get; }
 
+    /// <summary>What the store connects with (null for a shared connection of the app): the configuration, else the one the factory builds, else the url parsed.</summary>
+    internal ConfigurationOptions? CurrentConfiguration() =>
+        _options.Configuration ?? _options.ConfigurationFactory?.Invoke() ?? (string.IsNullOrWhiteSpace(_options.Url) ? null : ParseUrl(_options.Url));
+
     private string EntryKey(string key) => KeyPrefix + key;
 
     private string TagPrefix => $"{KeyPrefix}~tag:";
@@ -137,7 +151,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             await _connecting.WaitAsync();
             try
             {
-                _connection ??= await ConnectionMultiplexer.ConnectAsync(ParseUrl(_options.Url!));
+                _connection ??= await ConnectionMultiplexer.ConnectAsync(CurrentConfiguration()!);
             }
             finally
             {
@@ -179,8 +193,16 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
         {
             options = ConfigurationOptions.Parse(url);
         }
+        return WithShortTimeouts(options);
+    }
+
+    /// <summary>
+    /// Connecting does not abort on failure, and the client timeouts are short (2 seconds unless the options set their own): a Redis that drops packets must not hold every cache call
+    /// for the library's 5. Applied to every configuration the store connects with, whichever way it was made.
+    /// </summary>
+    public static ConfigurationOptions WithShortTimeouts(ConfigurationOptions options)
+    {
         options.AbortOnConnectFail = false;
-        // Short client timeouts (2 seconds unless the configuration string sets its own): a Redis that drops packets must not hold every cache call for the library's 5
         if (options.ConnectTimeout == 5000) options.ConnectTimeout = 2000;
         if (options.ConnectRetry == 3) options.ConnectRetry = 1; // the library tries three times, each as long as the timeout
         if (options.SyncTimeout == 5000) options.SyncTimeout = 2000;

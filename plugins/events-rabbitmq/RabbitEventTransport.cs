@@ -42,6 +42,18 @@ public sealed class RabbitEventTransportOptions
     /// <summary>Where delayed events wait (contract 28.1): a table of a database (for example <c>EfCoreScheduledEventStore</c>). Without one a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
     public ICliScheduledEventStore? ScheduledEvents { get; set; }
 
+    /// <summary>
+    /// Gives the broker's URL each time the transport connects (instead of <see cref="Url"/>): a connection that cannot be read while the server registers its plugins (a shared settings
+    /// store) is read then, and a connection that changed is followed by the next reconnect. A throw is a connection that failed.
+    /// </summary>
+    public Func<string>? UrlFactory { get; set; }
+
+    /// <summary>
+    /// Delayed events wait in the default SQL connection's database when <see cref="ScheduleDatabase"/> names none (the plugin's setting <c>scheduleDatabase</c> empty); without a default
+    /// connection or the databases plugin a delayed publish stays refused, quietly. False: only a named database holds them.
+    /// </summary>
+    public bool ScheduleOnDefaultDatabase { get; set; }
+
     /// <summary>The name of a database of the databases plugin where delayed events wait (<c>QcliScheduledEvents</c>); used when <see cref="ScheduledEvents"/> is not set. Without either a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
     public string? ScheduleDatabase { get; set; }
 
@@ -108,6 +120,9 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     /// <summary>The delayed events' store, when a database was configured for it.</summary>
     public ICliScheduledEventStore? ScheduledEvents => _o.ScheduledEvents;
 
+    /// <summary>The URL the transport connects with now.</summary>
+    internal string CurrentUrl => _o.UrlFactory?.Invoke() ?? _o.Url;
+
     private double NowMs() => _o.Time.GetTimestamp() * 1000.0 / _o.Time.TimestampFrequency;
 
     /// <summary>
@@ -140,7 +155,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     public RabbitEventTransport(RabbitEventTransportOptions options)
     {
         _o = options;
-        if (string.IsNullOrWhiteSpace(options.Url)) throw new ArgumentException("events-rabbitmq: the broker url is required");
+        if (string.IsNullOrWhiteSpace(options.Url) && options.UrlFactory == null) throw new ArgumentException("events-rabbitmq: the broker url is required");
         if (string.IsNullOrEmpty(options.Secret) || options.Secret.Length < 32) throw new ArgumentException("events-rabbitmq: the secret must be at least 32 characters");
         if (options.RetryDelays.Length != 4) throw new ArgumentException("events-rabbitmq: four retry delays");
         _backoff = options.ReconnectMin;
@@ -196,7 +211,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         try
         {
             if (_o.ConnectionHook is { } open) connection = await open();
-            else connection = await new ConnectionFactory { Uri = new Uri(_o.Url), AutomaticRecoveryEnabled = false, TopologyRecoveryEnabled = false }.CreateConnectionAsync();
+            else connection = await new ConnectionFactory { Uri = new Uri(CurrentUrl), AutomaticRecoveryEnabled = false, TopologyRecoveryEnabled = false }.CreateConnectionAsync();
             var opened = connection;
             connection.ConnectionShutdownAsync += (_, _) =>
             {

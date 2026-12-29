@@ -9,8 +9,14 @@ namespace Qodalis.Cli.Plugin.Cache.Redis;
 /// <summary>Options of <see cref="CacheRedisExtensions.AddCacheRedis"/>.</summary>
 public sealed class CacheRedisOptions
 {
-    /// <summary>The Redis URL; default the environment variable <c>QCLI_CACHE_REDIS_URL</c>, else the app's <see cref="IConnectionMultiplexer"/> from the container.</summary>
+    /// <summary>The Redis URL; default the environment variable <c>QCLI_CACHE_REDIS_URL</c>, else the app's <see cref="IConnectionMultiplexer"/> from the container. Not used when <see cref="Configuration"/> or <see cref="ConfigurationFactory"/> is set.</summary>
     public string? Url { get; set; }
+
+    /// <summary>The options to connect with (what <see cref="CacheRedisConnections.ConfigurationOf"/> makes of a connection); wins over <see cref="Url"/> and the environment variable.</summary>
+    public ConfigurationOptions? Configuration { get; set; }
+
+    /// <summary>Builds the options when the cache first connects: for a connection that cannot be read while the server registers its plugins (a shared settings store).</summary>
+    public Func<ConfigurationOptions>? ConfigurationFactory { get; set; }
 
     /// <summary>Prepended to every key; default <c>qcli:cache:&lt;id&gt;:</c> (the deployment id is <c>default</c> without the option).</summary>
     public string? KeyPrefix { get; set; }
@@ -30,7 +36,8 @@ public static class CacheRedisExtensions
     {
         var options = new CacheRedisOptions();
         configure?.Invoke(options);
-        var url = !string.IsNullOrWhiteSpace(options.Url) ? options.Url : Environment.GetEnvironmentVariable("QCLI_CACHE_REDIS_URL")?.Trim();
+        var configured = options.Configuration != null || options.ConfigurationFactory != null;
+        var url = configured ? null : !string.IsNullOrWhiteSpace(options.Url) ? options.Url : Environment.GetEnvironmentVariable("QCLI_CACHE_REDIS_URL")?.Trim();
         var wanted = builder.ServerOptions.Cache.ResolveBackend();
         var mode = wanted is "redis" or "hybrid" ? wanted : string.Equals(options.Mode, "redis", StringComparison.OrdinalIgnoreCase) ? "redis" : "hybrid";
         var prefix = KeyPrefix(options.KeyPrefix, builder.ServerOptions.ResolveDeploymentId());
@@ -39,7 +46,9 @@ public static class CacheRedisExtensions
             var redis = new RedisCacheStore(new RedisCacheStoreOptions
             {
                 Url = string.IsNullOrWhiteSpace(url) ? null : url,
-                Connection = string.IsNullOrWhiteSpace(url) ? sp.GetService<IConnectionMultiplexer>() : null,
+                Configuration = options.Configuration,
+                ConfigurationFactory = options.ConfigurationFactory,
+                Connection = string.IsNullOrWhiteSpace(url) && !configured ? sp.GetService<IConnectionMultiplexer>() : null,
                 KeyPrefix = prefix,
                 Time = sp.GetService<TimeProvider>(),
             });
