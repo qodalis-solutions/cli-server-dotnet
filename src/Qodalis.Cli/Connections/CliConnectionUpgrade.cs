@@ -57,12 +57,13 @@ public static class CliConnectionUpgrade
         var (pluginId, provider, sections, connections, logger) = (args.PluginId, args.Provider, args.Sections, args.Connections, args.Logger);
         var decls = LegacySettings(sections);
         if (decls.Count == 0) return;
-        if (connections.Upgraded().Contains(pluginId))
-        {
-            provider.SetLegacyValues(new Dictionary<string, JsonNode?>());
-            return;
-        }
+        if (connections.Upgraded().Contains(pluginId)) return;
         var undo = new List<Func<Task>>();
+        // The step is finished after its last undoable write: the references to managed secrets go, then the plugin is recorded
+        var committed = false;
+        var usedCode = false;
+        var leftOld = false;
+        var refsToDrop = new List<(string Section, string Key, string Secret)>();
         // What a failure may quote: the old values (connection strings, passwords, keys) the step reads; they never reach a log call
         var known = new List<string?>();
         try
@@ -89,19 +90,6 @@ public static class CliConnectionUpgrade
                 items.Add(new Item(section, setting.Key, legacy, mode, oldKeys));
             }
 
-            // What is still stored under the old keys, for the plugin's own fallback when the step fails
-            var legacyValues = new Dictionary<string, JsonNode?>();
-            foreach (var item in items)
-                foreach (var key in item.OldKeys)
-                {
-                    var value = Raw(raw[item.Section], key);
-                    if (value == null || Str(value).Length == 0 && value is JsonValue) continue;
-                    legacyValues[key] = value is JsonValue sv && sv.TryGetValue<string>(out var text) && CliSecretReferences.IsReference(text)
-                        ? (args.Secrets?.Resolve(text) is { } plain ? JsonValue.Create(plain) : null)
-                        : value.DeepClone();
-                }
-            provider.SetLegacyValues(legacyValues);
-            foreach (var value in legacyValues.Values) if (value is JsonValue kv && kv.TryGetValue<string>(out var oldText)) known.Add(oldText);
             foreach (var item in items)
                 foreach (var key in item.OldKeys)
                 {
@@ -117,8 +105,6 @@ public static class CliConnectionUpgrade
                 return;
             }
 
-            var dropSecrets = new List<string>();
-            var usedCode = false;
             async Task UpdateOf(string section, Dictionary<string, JsonNode?> changes) =>
                 await provider.UpdateAsync(section, changes, null, CliConfigContext.For(null, "upgrade"));
             string OldType(Item item, Func<string?, string>? get) =>
@@ -166,7 +152,6 @@ public static class CliConnectionUpgrade
                 if (primary.Length > 0)
                 {
                     var resolved = ResolveOld(primary, args.Secrets, item.Key);
-                    if (resolved.Drop != null) dropSecrets.Add(resolved.Drop);
                     literal = resolved.Ref == null && descriptor.Id == "sqlite" ? SqliteFileOf(resolved.Value) : resolved.Value;
                     settings[field] = resolved.Ref != null ? new JsonObject { ["secretRef"] = resolved.Ref }
                         : JsonValue.Create(field == "file" && literal != null ? AbsoluteFile(literal, args.DataDir) : literal);
@@ -214,28 +199,29 @@ public static class CliConnectionUpgrade
                 logger.LogInformation("connections: {Plugin}: {Key} now uses the {Type} connection {Name}", pluginId, item.Key, descriptor.Id, name);
             }
 
-            // Last: the old keys go (restored when the next write fails)
-            foreach (var group in items.Where(i => i.Mode != "keep" && converted.Contains(i)).GroupBy(i => i.Section))
+            // Last: the plain old values go (restored when a later write fails). Also those a step that stopped midway left behind: the item is then "keep" (it has its connection)
+            // and its old keys, a reference to a managed secret too, still have to go. A reference stays until its secret is deleted (below, once nothing can be undone)
+            foreach (var group in items.Where(i => i.Mode == "keep" || converted.Contains(i)).GroupBy(i => i.Section))
             {
                 var defined = sections.First(s => s.Id == group.Key).Settings.Select(s => s.Key).ToHashSet();
                 var kept = items.Where(i => i.Section == group.Key && i.Mode != "keep" && !converted.Contains(i)).SelectMany(i => i.OldKeys).ToHashSet();
                 var keys = group.SelectMany(i => i.OldKeys).Distinct().Where(k => !kept.Contains(k)).Where(k => raw[group.Key].ContainsKey(k) && !defined.Contains(k)).ToList();
-                if (keys.Count == 0) continue;
-                var before = keys.ToDictionary(k => k, k => raw[group.Key][k]?.DeepClone());
-                await provider.UpdateAsync(group.Key, keys.ToDictionary(k => k, _ => (JsonNode?)null), null, CliConfigContext.For(null, "upgrade"));
+                var plain = new List<string>();
+                foreach (var key in keys)
+                {
+                    var text = Stored(group.Key, key);
+                    if (CliSecretReferences.IsReference(text) && CliSecretReferences.NameOf(text) is { } name && args.Secrets?.DescribeSync(name)?.Managed == true) refsToDrop.Add((group.Key, key, name));
+                    else plain.Add(key);
+                }
+                if (plain.Count == 0) continue;
+                var before = plain.ToDictionary(k => k, k => raw[group.Key][k]?.DeepClone());
+                await provider.UpdateAsync(group.Key, plain.ToDictionary(k => k, _ => (JsonNode?)null), null, CliConfigContext.For(null, "upgrade"));
                 var section = group.Key;
                 undo.Add(() => provider.UpdateAsync(section, before, null, CliConfigContext.For(null, "upgrade")));
             }
-            provider.SetLegacyValues(new Dictionary<string, JsonNode?>());
             // An item with old values and nothing to convert them to stays as it was and is looked at again at the next start (the driver plugin may have a connection by then)
-            var leftOld = items.Any(i => i.Mode != "keep" && !converted.Contains(i) && i.OldKeys.Any(k => Stored(i.Section, k).Length > 0));
-            if (!usedCode && !leftOld) await connections.MarkUpgradedAsync(pluginId);
-
-            foreach (var name in dropSecrets)
-            {
-                try { if (args.Secrets != null) await args.Secrets.DeleteAsync(name); }
-                catch (Exception e) { logger.LogWarning("connections: {Plugin}: the old secret {Name} was not removed: {Error}", pluginId, name, CliLogSafe.MessageWith(e, args.Secrets, known)); }
-            }
+            leftOld = items.Any(i => i.Mode != "keep" && !converted.Contains(i) && i.OldKeys.Any(k => Stored(i.Section, k).Length > 0));
+            committed = true;
         }
         catch (Exception e)
         {
@@ -245,6 +231,32 @@ public static class CliConnectionUpgrade
                 catch { /* the old settings are what counts; a record left behind is found by the next start */ }
             }
             logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.MessageWith(e, args.Secrets, known));
+        }
+        if (!committed) return;
+
+        // Nothing of the above can be undone any more (the connection exists and the plain values are gone): an interruption from here on is finished by the next start
+        try
+        {
+            var gone = new List<(string Section, string Key, string Secret)>();
+            foreach (var reference in refsToDrop)
+            {
+                try
+                {
+                    if (args.Secrets != null) await args.Secrets.DeleteAsync(reference.Secret);
+                    gone.Add(reference);
+                }
+                catch (Exception e)
+                {
+                    logger.LogWarning("connections: {Plugin}: the old secret {Name} was not removed: {Error}", pluginId, reference.Secret, CliLogSafe.MessageWith(e, args.Secrets, known));
+                }
+            }
+            foreach (var group in gone.GroupBy(g => g.Section))
+                await provider.UpdateAsync(group.Key, group.ToDictionary(g => g.Key, _ => (JsonNode?)null), null, CliConfigContext.For(null, "upgrade"));
+            if (!usedCode && !leftOld && gone.Count == refsToDrop.Count) await connections.MarkUpgradedAsync(pluginId);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning("connections: the upgrade of {Plugin} will be finished at the next start: {Error}", pluginId, CliLogSafe.MessageWith(e, args.Secrets, known));
         }
     }
 

@@ -72,9 +72,10 @@ internal static class CliSecretStoreChecks
 
 /// <summary>
 /// Records in a JSON file <c>{ "format": 1, "items": [...] }</c>: read once, rewritten on every change (temporary file, then rename, mode 0600). A file that does
-/// not parse is moved to <c>&lt;file&gt;.corrupt-&lt;time&gt;</c> and the store starts empty.
+/// not parse, or is empty (a write that was cut off), is moved to <c>&lt;file&gt;.corrupt-&lt;time&gt;</c> and the store starts empty. The file is flushed to the disk before the rename.
+/// A <paramref name="readOnly"/> store (the copy the plugins read while they register) never moves or writes a file.
 /// </summary>
-public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : ICliSecretStore
+public sealed class JsonFileSecretStore(string file, ILogger? logger = null, bool readOnly = false) : ICliSecretStore
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly object _lock = new();
@@ -93,7 +94,8 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : I
             var text = System.IO.File.ReadAllText(File);
             try
             {
-                var parsed = string.IsNullOrWhiteSpace(text) ? new JsonObject() : JsonNode.Parse(text);
+                if (text.Length == 0) throw new JsonException("the file is empty");
+                var parsed = JsonNode.Parse(text);
                 if (parsed is not (JsonObject or JsonArray)) throw new JsonException("not a secrets file");
                 var list = parsed is JsonObject root ? root["items"] : null;
                 if (list != null && list is not JsonArray) throw new JsonException("not a secrets file");
@@ -102,10 +104,17 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : I
             }
             catch (JsonException e)
             {
-                var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
-                System.IO.File.Move(File, aside);
                 items.Clear();
-                logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
+                if (readOnly)
+                {
+                    logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({CliLogSafe.Scrub(e.Message)}); read as empty, the server moves it when it starts");
+                }
+                else
+                {
+                    var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
+                    System.IO.File.Move(File, aside);
+                    logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
+                }
             }
         }
         _items = items;
@@ -114,6 +123,11 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : I
 
     private void Save(OrderedDictionary<string, CliSecretRecord> items)
     {
+        if (readOnly)
+        {
+            _items = items;
+            return;
+        }
         var full = Path.GetFullPath(File);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         var root = new JsonObject { ["format"] = 1, ["items"] = new JsonArray(items.Values.Select(r => (JsonNode?)CliSecretRecordJson.ToJson(r)).ToArray()) };
@@ -121,6 +135,8 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : I
         using (var stream = new FileStream(temp, CliSecretFiles.Private(FileMode.Create)))
         {
             stream.Write(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented) + "\n"));
+            // On the disk before the rename: a crash must leave the old file or the whole new one, never an empty file
+            stream.Flush(true);
         }
         if (!OperatingSystem.IsWindows()) System.IO.File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         System.IO.File.Move(temp, File, true);

@@ -28,9 +28,10 @@ internal static class CliConnectionStoreChecks
 
 /// <summary>
 /// Records in a JSON file <c>{ "format": 1, "items": [...], "defaults": { &lt;kind&gt;: &lt;name&gt; }, "upgraded": [...] }</c> (the file Node writes): read once, rewritten on every
-/// change (temporary file, then rename, mode 0600). A file that does not parse is moved to <c>&lt;file&gt;.corrupt-&lt;time&gt;</c> and the store starts empty.
+/// change (temporary file, flushed to the disk, then renamed, mode 0600). A file that does not parse, or is empty (a write that was cut off), is moved to
+/// <c>&lt;file&gt;.corrupt-&lt;time&gt;</c> and the store starts empty. A <paramref name="readOnly"/> store (the copy the plugins read while they register) never moves or writes a file.
 /// </summary>
-public sealed class JsonFileConnectionStore(string file, ILogger? logger = null) : ICliConnectionStore
+public sealed class JsonFileConnectionStore(string file, ILogger? logger = null, bool readOnly = false) : ICliConnectionStore
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly object _lock = new();
@@ -49,7 +50,8 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null)
             var text = System.IO.File.ReadAllText(File);
             try
             {
-                var parsed = string.IsNullOrWhiteSpace(text) ? new JsonObject() : JsonNode.Parse(text);
+                if (text.Length == 0) throw new JsonException("the file is empty");
+                var parsed = JsonNode.Parse(text);
                 if (parsed is not JsonObject root || (root["items"] != null && root["items"] is not JsonArray)) throw new JsonException("not a connections file");
                 foreach (var node in (JsonArray?)root["items"] ?? [])
                     if (CliStoredConnection.FromJson(node) is { } record) doc.Items[record.Name] = record;
@@ -58,10 +60,17 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null)
             }
             catch (JsonException e)
             {
-                var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
-                System.IO.File.Move(File, aside);
                 doc = (new OrderedDictionary<string, CliStoredConnection>(), new Dictionary<string, string>(), new List<string>());
-                logger?.LogWarning("{Text}", $"connections file {File} is corrupt ({Qodalis.Cli.Secrets.CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
+                if (readOnly)
+                {
+                    logger?.LogWarning("{Text}", $"connections file {File} is corrupt ({Qodalis.Cli.Secrets.CliLogSafe.Scrub(e.Message)}); read as empty, the server moves it when it starts");
+                }
+                else
+                {
+                    var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
+                    System.IO.File.Move(File, aside);
+                    logger?.LogWarning("{Text}", $"connections file {File} is corrupt ({Qodalis.Cli.Secrets.CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
+                }
             }
         }
         _doc = doc;
@@ -70,6 +79,11 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null)
 
     private void Save((OrderedDictionary<string, CliStoredConnection> Items, Dictionary<string, string> Defaults, List<string> Upgraded) doc)
     {
+        if (readOnly)
+        {
+            _doc = doc;
+            return;
+        }
         var full = Path.GetFullPath(File);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         var defaults = new JsonObject();
@@ -85,6 +99,8 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null)
         using (var stream = new FileStream(temp, CliSecretFiles.Private(FileMode.Create)))
         {
             stream.Write(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented) + "\n"));
+            // On the disk before the rename: a crash must leave the old file or the whole new one, never an empty file
+            stream.Flush(true);
         }
         if (!OperatingSystem.IsWindows()) System.IO.File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         System.IO.File.Move(temp, File, true);

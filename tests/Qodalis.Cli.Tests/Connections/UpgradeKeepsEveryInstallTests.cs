@@ -57,26 +57,31 @@ public sealed class UpgradeKeepsEveryInstallTests
             new("ef", "nothing at all", null, null, null, false, NeedsConfiguration, null),
             new("ef", "only a table prefix stored", O(("tablePrefix", "Zz")), null, null, false, NeedsConfiguration, null),
             new("ef", "dialect postgres with an empty string", O(("dialect", "postgres")), null, null, false, NeedsConfiguration, null),
+            new("ef", "a stop after each write", null, null, null, false, "", null),
             new("ef", "two plugins sharing one string", O(("dialect", "sqlite"), ("connectionString", "{dir}/shared.db")), null, null, false, "Data Source={dir}/shared.db", "audit-efcore", TwoPlugins: true),
             // Driver plugin (database-postgres)
             new("driver", "a stored connection string", O(("connectionString", "Host=old.example.com;Database=app")), null, null, false, "Host=old.example.com;Database=app", "database-postgres"),
             new("driver", "a code-configured string", null, O(("connectionString", "Host=code.example.com;Database=app")), null, false, "Host=code.example.com;Database=app", "database-postgres", CodeConnection: true),
             new("driver", "nothing at all", null, null, null, false, NeedsConfiguration, null),
+            new("driver", "a stop after each write", null, null, null, false, "", null),
             // Databases plugin
             new("databases", "a stored connection string", O(("name", "main"), ("dialect", "sqlite"), ("connectionString", "app.db")), null, null, false, "marker:old", "main"),
             new("databases", "a code-configured string", null, O(("name", "main"), ("dialect", "sqlite"), ("connectionString", "app.db")), null, false, "marker:old", "main", CodeConnection: true),
             new("databases", "nothing at all", null, null, null, false, NoDatabase, null),
+            new("databases", "a stop after each write", null, null, null, false, "", null),
             new("databases", "dialect postgres with an empty string", O(("dialect", "postgres")), null, null, false, NeedsConfiguration, null),
             // Redis cache
             new("redis", "a stored url", O(("url", "redis://:oldpass@127.0.0.1:6379/2")), null, null, false, "127.0.0.1:6379|oldpass|2", "cache-redis"),
             new("redis", "a code-configured url", null, O(("url", "redis://:codepass@127.0.0.1:6380/1")), null, false, "127.0.0.1:6380|codepass|1", "cache-redis", CodeConnection: true),
             new("redis", "an env-configured url", null, null, "redis://:envpass@127.0.0.1:3/0", false, "127.0.0.1:3|envpass|0", null),
             new("redis", "nothing at all", null, null, null, false, NeedsConfiguration, null),
+            new("redis", "a stop after each write", null, null, null, false, "", null),
             // RabbitMQ events
             new("rabbit", "a stored url", O(("url", "amqp://old-user:old-pass@127.0.0.1:2/vh")), null, null, false, "127.0.0.1:2|old-user|old-pass|vh", "events-rabbitmq"),
             new("rabbit", "a code-configured url", null, O(("url", "amqp://code-user:code-pass@127.0.0.1:4/vc")), null, false, "127.0.0.1:4|code-user|code-pass|vc", "events-rabbitmq", CodeConnection: true),
             new("rabbit", "an env-configured url", null, null, "amqp://env-user:env-pass@127.0.0.1:3/ve", false, "127.0.0.1:3|env-user|env-pass|ve", null),
             new("rabbit", "nothing at all", null, null, null, false, NeedsConfiguration, null),
+            new("rabbit", "a stop after each write", null, null, null, false, "", null),
         };
         return rows.Select(r => new object[] { r });
     }
@@ -163,6 +168,12 @@ public sealed class UpgradeKeepsEveryInstallTests
     [MemberData(nameof(Rows))]
     public async Task UpgradeKeepsEveryInstallOnItsDatabase(Row row)
     {
+        // The process stops after each individual write of the upgrade and the step runs again: nothing lost, nothing left in plaintext, the same resolution
+        if (row.Scenario == "a stop after each write")
+        {
+            await UpgradeInterruptionTests.CheckAsync(UpgradeInterruptionTests.KindOf(row.Kind));
+            return;
+        }
         using var clearRedis = Env("QCLI_CACHE_REDIS_URL", row.Kind == "redis" ? row.EnvValue : null);
         using var clearRabbit = Env("QCLI_RABBITMQ_URL", row.Kind == "rabbit" ? row.EnvValue : null);
         using var clearSecret = Env("QCLI_EVENTS_SECRET", null);

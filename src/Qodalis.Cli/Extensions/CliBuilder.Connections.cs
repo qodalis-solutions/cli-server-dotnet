@@ -39,7 +39,7 @@ public partial class CliBuilder
                 var vault = runtime?.BootVault();
                 if (runtime == null || vault == null) return null;
                 var options = ConnectionsOptions;
-                var store = options.Store ?? new JsonFileConnectionStore(options.File ?? (Environment.GetEnvironmentVariable("QCLI_CONNECTIONS_FILE") is { Length: > 0 } env ? env.Trim() : Path.Combine(runtime.DataDir, "connections.json")));
+                var store = options.Store ?? new JsonFileConnectionStore(options.File ?? (Environment.GetEnvironmentVariable("QCLI_CONNECTIONS_FILE") is { Length: > 0 } env ? env.Trim() : Path.Combine(runtime.DataDir, "connections.json")), runtime.Logger, readOnly: true);
                 if (store.Shared) return null;
                 var boot = new CliConnections(new CliConnectionsOptions { Store = store, Secrets = vault, Logger = runtime.Logger, DataDir = runtime.DataDir });
                 boot.StartAsync().GetAwaiter().GetResult();

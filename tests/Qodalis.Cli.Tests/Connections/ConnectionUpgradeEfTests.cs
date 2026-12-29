@@ -29,10 +29,10 @@ public sealed class ConnectionUpgradeEfTests
         return provider;
     }
 
-    private static CliUpgradeArgs Args(ConnectionsTestRig rig, CliStoredConfigProvider provider, string id, List<CliConfigSectionDefinition> sections, LevelLogger log, JsonObject? code = null) =>
+    private static CliUpgradeArgs Args(ConnectionsTestRig rig, CliStoredConfigProvider provider, string id, List<CliConfigSectionDefinition> sections, LevelLogger log, JsonObject? code = null, Func<string, string?>? driver = null) =>
         new()
         {
-            PluginId = id, Provider = provider, Sections = sections, CodeOptions = code ?? [], Connections = rig.Connections, Secrets = rig.Secrets,
+            PluginId = id, Provider = provider, Sections = sections, CodeOptions = code ?? [], Connections = rig.Connections, Secrets = rig.Secrets, DriverConnection = driver,
             DataDir = Path.Combine(rig.Dir.Path, "plugin-data", id), Logger = log,
         };
 
@@ -135,6 +135,18 @@ public sealed class ConnectionUpgradeEfTests
         Assert.False((await store.ReadAsync("audit-efcore", "settings")).Values.ContainsKey("dialect"));
         Assert.Equal(["database-postgres"], rig.Connections.List().Items.Select(c => c.Name));
         Assert.Contains("audit-efcore", rig.Connections.Upgraded());
+    }
+
+    [Fact]
+    public async Task AnOldPostgresDialectWithoutAString_ResolvesTheConnectionTheDriverPluginActuallyUses_WhateverItIsNamed()
+    {
+        using var rig = await ConnectionsTestRig.StartAsync();
+        await rig.Connections.CreateAsync(new CliConnectionInput { Name = "reused", Type = "postgres", Settings = new JsonObject { ["host"] = "reused.example.com", ["database"] = "d" } });
+        await rig.Connections.CreateAsync(new CliConnectionInput { Name = "database-postgres", Type = "postgres", Settings = new JsonObject { ["host"] = "other.example.com", ["database"] = "d" } });
+        var store = new InMemoryConfigStore();
+        var provider = await Stored(store, "audit-efcore", Store("audit.db"), ("dialect", "postgres"));
+        await CliConnectionUpgrade.RunAsync(Args(rig, provider, "audit-efcore", Store("audit.db"), new LevelLogger(), driver: id => id == "database-postgres" ? "reused" : null));
+        Assert.Equal("reused", await SettingOf(store, "audit-efcore", "connection"));
     }
 
     [Fact]
