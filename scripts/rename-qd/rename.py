@@ -28,7 +28,7 @@ KEEP_RULE = re.compile(r'Command|Processor|Module|Output|ResponseBuilder|Structu
 NOT_COMMAND_MODULE = re.compile(r'Console(Module|Extension)|Dashboard')
 
 # Types a command processor receives, returns or writes to its output (output blocks and their values, prompts, the execute response): the command model
-KEEP_OUTPUT_TYPES = {'CliTones', 'CliColumnTypes', 'CliColumn', 'CliAction', 'CliTableOptions', 'CliIcons', 'CliSpan', 'CliTreeNode', 'CliChartItem', 'CliLinkValue', 'CliBadge', 'CliServerResponse', 'CliPromptOption', 'CliPromptAnswer', 'CliPromptAnswerRequest', 'CliPromptRequest', 'CliPromptStream', 'CliPromptBroker', 'CliPromptUnavailableException', 'CliTablePage', 'CliTyped', 'CliSessionUnavailableException', 'ICliProgress'}
+KEEP_OUTPUT_TYPES = {'CliTones', 'CliColumnTypes', 'CliColumn', 'CliAction', 'CliTableOptions', 'CliIcons', 'CliSpan', 'CliTreeNode', 'CliChartItem', 'CliLinkValue', 'CliBadge', 'CliServerResponse', 'CliPromptOption', 'CliPromptAnswer', 'CliPromptAnswerRequest', 'CliPromptRequest', 'CliPromptStream', 'CliPromptBroker', 'CliPromptUnavailableException', 'CliTablePage', 'CliTyped', 'QdSessionUnavailableException', 'ICliProgress'}
 
 def kept(tok):
     if tok in KEEP_OUTPUT_TYPES:

@@ -242,7 +242,7 @@ public abstract class CliOutputBase : ICliOutput
     /// <inheritdoc />
     public void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null)
     {
-        if (!Sessions) throw new CliSessionUnavailableException(title);
+        if (!Sessions) throw new QdSessionUnavailableException(title);
         Emit(new SessionOutput
         {
             Path = path,

@@ -136,7 +136,7 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
         {
             return await body();
         }
-        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
+        catch (Exception ex) when (ex is CliPromptUnavailableException or QdSessionUnavailableException)
         {
             throw;
         }

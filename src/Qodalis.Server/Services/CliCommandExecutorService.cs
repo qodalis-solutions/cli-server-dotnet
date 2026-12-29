@@ -135,7 +135,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
                 _logger.LogInformation("Command completed: {Command}", fullCommand);
             }
         }
-        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
+        catch (Exception ex) when (ex is CliPromptUnavailableException or QdSessionUnavailableException)
         {
             _logger.LogInformation("Command needs an answer: {Command}", fullCommand);
             output.Error(ex.Message);

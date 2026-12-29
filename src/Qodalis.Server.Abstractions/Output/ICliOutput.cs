@@ -96,11 +96,11 @@ public interface ICliOutput
     /// <summary>
     /// Asks the client to open an interactive session on one of this server's WebSockets (<paramref name="path"/>
     /// starts with <c>/ws/</c>; <paramref name="parameters"/> are added to its query) once the blocks before it are
-    /// shown. Write it last and return 0. Throws <see cref="CliSessionUnavailableException"/> when
+    /// shown. Write it last and return 0. Throws <see cref="QdSessionUnavailableException"/> when
     /// <see cref="Sessions"/> is false.
     /// </summary>
     void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null) =>
-        throw new CliSessionUnavailableException(title);
+        throw new QdSessionUnavailableException(title);
 
     // Live
 
@@ -198,10 +198,10 @@ public sealed record CliPromptOption(
 /// <c>/execute</c> from a script, MCP, a job). Uncaught, the command ends with exit code 1 and this message as an
 /// error text.
 /// </summary>
-public sealed class CliSessionUnavailableException : Exception
+public sealed class QdSessionUnavailableException : Exception
 {
     /// <summary>Creates the exception for the session's title.</summary>
-    public CliSessionUnavailableException(string? title = null)
+    public QdSessionUnavailableException(string? title = null)
         : base("This command opens an interactive session" + (string.IsNullOrEmpty(title) ? string.Empty : $" ({title})")
                + ". Run it in a web CLI terminal, version 2.12 or newer")
     {
