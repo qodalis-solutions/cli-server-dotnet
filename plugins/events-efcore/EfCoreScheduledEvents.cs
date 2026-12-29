@@ -30,14 +30,14 @@ public static class EfCoreScheduledEvents
     }
 
     /// <summary>
-    /// The scheduled events store in the database called <paramref name="name"/> of the databases plugin; null when the plugin or the database is missing (<paramref name="problem"/> says which).
+    /// The scheduled events store in the database called <paramref name="name"/> of the databases plugin (null: its default SQL connection); null when the plugin or the database is missing (<paramref name="problem"/> says which).
     /// The table is created on first use.
     /// </summary>
-    public static ICliScheduledEventStore? ForDatabase(IServiceProvider services, string name, out string? problem)
+    public static ICliScheduledEventStore? ForDatabase(IServiceProvider services, string? name, out string? problem)
     {
         problem = null;
         if (services.GetService<CliDatabases>() is not { } databases) { problem = "the databases plugin is not installed"; return null; }
-        if (databases.Database(name) is not { } runner) { problem = $"the databases plugin has no database named {name}"; return null; }
+        if (databases.Database(name) is not { } runner) { problem = name == null ? "there is no default SQL connection" : $"the databases plugin has no database named {name}"; return null; }
         var tables = QcliEfTables.Resolve(new EfCoreEventTransportOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
         var builder = new DbContextOptionsBuilder<EventsDbContext>();
         CliEfDialects.Use(builder, runner.Dialect, runner.ConnectionString);

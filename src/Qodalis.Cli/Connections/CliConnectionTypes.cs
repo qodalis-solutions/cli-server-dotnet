@@ -193,9 +193,11 @@ public static class CliConnectionTypes
                 Field("tls", "TLS", CliConfigEntryTypes.Boolean, b => b.Default = false),
                 Override("host:6379,user=user,password=password,defaultDatabase=0"),
             ],
-            // StackExchange.Redis: host:port,user=…,password=…,ssl=…,defaultDatabase=…
-            Compose = (s, _) =>
-                $"{UrlHost(Text(s["host"]))}:{Text(s["port"])}"
+            // StackExchange.Redis: host:port,user=…,password=…,ssl=…,defaultDatabase=…. The library splits the string on commas, so a user name or password with one cannot be written in it:
+            // no string is composed then (null, as for any connection that cannot be composed) and the plugin that opens it builds ConfigurationOptions from the fields instead.
+            Compose = (s, _) => Text(s["username"]).Contains(',') || Text(s["password"]).Contains(',')
+                ? null
+                : $"{UrlHost(Text(s["host"]))}:{Text(s["port"])}"
                 + (Text(s["username"]).Length > 0 ? $",user={Text(s["username"])}" : "")
                 + (Text(s["password"]).Length > 0 ? $",password={Text(s["password"])}" : "")
                 + (s["tls"] is JsonValue tls && tls.TryGetValue<bool>(out var on) && on ? ",ssl=true" : "")

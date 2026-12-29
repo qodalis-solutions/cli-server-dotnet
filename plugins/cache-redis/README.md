@@ -10,21 +10,23 @@ The server's cache in Redis, so every copy of the server shares one cache: the e
   their memory is stale for up to 30 seconds.
 - **`redis`**: Redis only; every read goes to Redis.
 
-Without a Redis url the plugin reports `needs-configuration` and the cache stays in memory.
+Without a Redis connection the plugin reports `needs-configuration` and the cache stays in memory.
 
 ```csharp
 cli.AddCacheRedis(o => o.Url = "redis://localhost:6379");
-// or from the Console: the plugin "cache-redis"; QCLI_CACHE_REDIS_URL is the default url
+// or from the Console: the plugin "cache-redis" and its setting `connection` (a Redis connection of the Connections page)
 // QCLI_CACHE_BACKEND=redis|hybrid makes the server fail the start without the plugin and sets the mode
 ```
 
 | Setting | Default | |
 |---|---|---|
-| `url` (secret) | `QCLI_CACHE_REDIS_URL`, else the app's `IConnectionMultiplexer` | `redis://[:password@]host:6379/0`, `rediss://` for TLS |
+| `connection` | the environment variable `QCLI_CACHE_REDIS_URL`, else the default Redis connection | a connection of kind `redis`; `none`: no connection (the variable still applies). Replaces `url` |
 | `keyPrefix` | `qcli:cache:<id>:` (the id is `default` without the option) | prepended to every key |
 | `mode` | `hybrid` | `hybrid` or `redis` (`QCLI_CACHE_BACKEND` overrides it) |
 
-A connection registered by the host (`IConnectionMultiplexer`) is used when no url is set; the plugin never disposes a connection it did not create.
+The Redis is, in this order: the connection the setting names; the old setting `url` (stored, or the code option `url`) while it has not been turned into a connection (the first start after updating the package uses it as before, then the upgrade step stores it as the connection `cache-redis`, the password in the vault); `QCLI_CACHE_REDIS_URL`; the default Redis connection. A connection is opened from its fields (host, port, user name, password, database, TLS), so a password or user name may hold any character, a comma included; a connection's override string (`redis://` or a StackExchange string) is parsed as the old url was. The connection's StackExchange string is not composed for a user name or password with a comma (the library splits it on commas): such a connection has no connection string. The Connections page tests a Redis connection with `PING` and shows `redis_version`. With a shared settings store (a database) the connection is read when the cache first connects.
+
+A connection registered by the host (`IConnectionMultiplexer`) is used when no url is set in code; the plugin never disposes a connection it did not create.
 
 ## Layout in Redis
 

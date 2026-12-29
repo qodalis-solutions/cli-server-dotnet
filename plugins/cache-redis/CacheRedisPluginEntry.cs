@@ -1,14 +1,23 @@
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Plugins;
+using Qodalis.Cli.Secrets;
+using StackExchange.Redis;
 
 [assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Cache.Redis.CacheRedisPluginEntry), Id = "cache-redis")]
 
 namespace Qodalis.Cli.Plugin.Cache.Redis;
 
 /// <summary>
-/// The cache-redis plugin from the Console (or <c>cli.AddPlugin&lt;CacheRedisPluginEntry&gt;(new { url = "redis://cache:6379/0" })</c>): the server's cache is kept in Redis, so every copy of the
+/// The cache-redis plugin from the Console (or <c>cli.AddPlugin&lt;CacheRedisPluginEntry&gt;()</c>): the server's cache is kept in Redis, so every copy of the
 /// server sees the same entries (mode <c>redis</c>), or in Redis with a small memory in front that the other copies empty through the event <c>cache:invalidated</c> (mode <c>hybrid</c>, the default).
-/// Without a url the plugin is <c>needs-configuration</c> and the cache stays in memory. <c>QCLI_CACHE_BACKEND=redis|hybrid</c> makes the server fail the start without the plugin and sets the mode.
+/// The Redis is a connection of kind <c>redis</c> (the setting <c>connection</c>); without one the plugin is <c>needs-configuration</c> and the cache stays in memory.
+/// <c>QCLI_CACHE_BACKEND=redis|hybrid</c> makes the server fail the start without the plugin and sets the mode.
+/// <para>
+/// The Redis is, in this order: the connection the setting names; the old setting <c>url</c> (stored, or the code option <c>url</c>) while the upgrade step has not turned it into a connection
+/// (the first start after updating the package: it works as it did); the environment variable <c>QCLI_CACHE_REDIS_URL</c>; the default Redis connection. The connection is opened from its
+/// fields (<see cref="CacheRedisConnections.ConfigurationOf"/>), so a password may hold any character. When the records cannot be read while the server registers its plugins (a shared
+/// settings store), the connection is read when the cache first connects.
+/// </para>
 /// </summary>
 public sealed class CacheRedisPluginEntry : ICliPluginEntry
 {
@@ -16,8 +25,9 @@ public sealed class CacheRedisPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "url", Label = "Redis URL", Type = CliConfigEntryTypes.Secret, Required = true, RequiresRestart = true,
-            Description = "redis://[:password@]host:6379/0 (rediss:// for TLS); kept as a secret, never returned. Default: the environment variable QCLI_CACHE_REDIS_URL",
+            Key = "connection", Label = "Redis", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
+            Description = "The Redis connection (kind redis). Empty: the environment variable QCLI_CACHE_REDIS_URL, else the default Redis connection",
+            Connection = new CliConfigConnectionDeclaration { Kind = "redis", Legacy = new CliConnectionLegacy { From = "url", Type = "redis" } },
         },
         new()
         {
@@ -34,19 +44,114 @@ public sealed class CacheRedisPluginEntry : ICliPluginEntry
     public void Register(CliPluginContext context)
     {
         var settings = context.BootSettings(new CliPluginSettingsOptions { Title = "Cache on Redis", Description = "Redis as the server's cache", Settings = [.. Settings] });
-        var url = settings.Text("url") is { Length: > 0 } u ? u : Environment.GetEnvironmentVariable("QCLI_CACHE_REDIS_URL")?.Trim() ?? "";
-        if (url.Length == 0)
-        {
-            context.NeedsConfiguration(["url"]);
-            return;
-        }
+        context.Builder.AddConnectionTester("redis", CacheRedisConnections.Tester());
         var prefix = settings.Text("keyPrefix");
         var mode = settings.Text("mode");
-        context.Builder.AddCacheRedis(o =>
+        void Common(CacheRedisOptions o)
         {
-            o.Url = url;
             if (prefix.Length > 0) o.KeyPrefix = prefix;
             if (mode.Length > 0) o.Mode = mode;
+        }
+
+        var setting = settings.Text("connection");
+        var named = setting.Length > 0 && setting != "none" ? setting : "";
+
+        // 1. The connection the setting names
+        if (named.Length > 0)
+        {
+            if (!context.Connections.CanRead)
+            {
+                context.Builder.AddCacheRedis(o =>
+                {
+                    Common(o);
+                    o.ConfigurationFactory = () => Lazy(context, named);
+                });
+                return;
+            }
+            var chosen = context.Connections.ForSetting("connection");
+            if (chosen == null)
+            {
+                context.NeedsConfiguration($"connection (there is no connection {named})");
+                return;
+            }
+            Open(context, chosen, Common);
+            return;
+        }
+
+        // 2. The old url of an install the upgrade step has not converted yet (stored, or a code option): what it used until now
+        var old = context.OldSetting(settings, "url");
+        if (old.Length > 0)
+        {
+            context.Builder.AddCacheRedis(o =>
+            {
+                Common(o);
+                o.Url = old;
+            });
+            return;
+        }
+
+        // 3. The environment variable
+        var env = Environment.GetEnvironmentVariable("QCLI_CACHE_REDIS_URL")?.Trim() ?? "";
+        if (env.Length > 0)
+        {
+            context.Builder.AddCacheRedis(o =>
+            {
+                Common(o);
+                o.Url = env;
+            });
+            return;
+        }
+
+        // 4. The default Redis connection (none: no connection)
+        if (setting == "none")
+        {
+            context.NeedsConfiguration("connection");
+            return;
+        }
+        if (!context.Connections.CanRead)
+        {
+            context.Builder.AddCacheRedis(o =>
+            {
+                Common(o);
+                o.ConfigurationFactory = () => Lazy(context, "");
+            });
+            return;
+        }
+        if (context.Connections.ForSetting("connection") is { } fallback)
+        {
+            Open(context, fallback, Common);
+            return;
+        }
+        context.NeedsConfiguration("connection");
+    }
+
+    /// <summary>Adds the cache on a resolved connection; when it cannot be opened (no host) the plugin needs configuration instead.</summary>
+    private static void Open(CliPluginContext context, Qodalis.Cli.Abstractions.Connections.CliResolvedConnection connection, Action<CacheRedisOptions> common)
+    {
+        ConfigurationOptions configuration;
+        try
+        {
+            configuration = CacheRedisConnections.ConfigurationOf(connection);
+        }
+        catch (InvalidOperationException e)
+        {
+            context.NeedsConfiguration($"connection ({CliLogSafe.Scrub(e.Message)})");
+            return;
+        }
+        context.Builder.AddCacheRedis(o =>
+        {
+            common(o);
+            o.Configuration = configuration;
         });
+    }
+
+    /// <summary>The options of the connection the setting names (empty: the default one), read when the cache first connects (after the connections started).</summary>
+    private static ConfigurationOptions Lazy(CliPluginContext context, string named)
+    {
+        var resolved = context.Connections.ForSetting("connection")
+            ?? throw new InvalidOperationException(named.Length > 0
+                ? $"cache-redis: there is no connection {named}"
+                : "cache-redis: there is no Redis connection (set the setting connection, QCLI_CACHE_REDIS_URL or a default Redis connection)");
+        return CacheRedisConnections.ConfigurationOf(resolved);
     }
 }

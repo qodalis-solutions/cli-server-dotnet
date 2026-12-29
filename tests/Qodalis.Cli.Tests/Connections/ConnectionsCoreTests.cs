@@ -59,6 +59,51 @@ public sealed class ConnectionsCoreTests
             || key.StartsWith("mongodb", StringComparison.Ordinal) || key.StartsWith("elasticsearch", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("p,w", "")]
+    [InlineData(",", "")]
+    [InlineData("secret", "us,er")]
+    [InlineData("a,b", "c,d")]
+    public void ARedisUsernameOrPasswordWithAComma_ComposesNoStringForStackExchange_TheFieldsStayTheSource(string password, string username)
+    {
+        var d = Descriptor("redis");
+        var settings = CliConnectionTypes.WithFieldDefaults(d.Fields, new JsonObject { ["host"] = "cache", ["password"] = password, ["username"] = username });
+        // StackExchange splits its string on commas: the tail of the password would be read as options, so no string is better than a wrong one
+        Assert.Null(CliConnectionTypes.Compose(d, settings));
+        Assert.Equal(password, settings["password"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ARedisWithACommaPassword_ButAnOverrideString_StillHandsTheOverrideOverAsWritten()
+    {
+        var d = Descriptor("redis");
+        var settings = CliConnectionTypes.WithFieldDefaults(d.Fields, new JsonObject { ["host"] = "cache", ["password"] = "p,w", ["connectionString"] = "redis://:p%2Cw@cache:6379/0" });
+        Assert.Equal("redis://:p%2Cw@cache:6379/0", CliConnectionTypes.Compose(d, settings));
+    }
+
+    [Theory]
+    [InlineData("p;w\"d", "cache:6379,password=p;w\"d,defaultDatabase=0")]
+    [InlineData("p@ss:w/rd?#%", "cache:6379,password=p@ss:w/rd?#%,defaultDatabase=0")]
+    public void ARedisPasswordWithoutAComma_StaysComposedAsBefore(string password, string expected)
+    {
+        var d = Descriptor("redis");
+        Assert.Equal(expected, CliConnectionTypes.Compose(d, CliConnectionTypes.WithFieldDefaults(d.Fields, new JsonObject { ["host"] = "cache", ["password"] = password })));
+    }
+
+    [Fact]
+    public async Task ARedisConnectionWithACommaPassword_IsStored_ResolvesItsFieldsAndNoConnectionString_AndATestOfItDoesNotFail()
+    {
+        using var rig = await StartAsync();
+        await rig.Connections.CreateAsync(new CliConnectionInput { Name = "r", Type = "redis", Settings = Json("""{"host":"127.0.0.1","port":1,"password":"p,w;d"}""") });
+        var resolved = rig.Connections.Resolve("r")!;
+        Assert.Null(resolved.ConnectionString);
+        Assert.Equal("p,w;d", resolved.Text("password"));
+        Assert.Equal("127.0.0.1", resolved.Text("host"));
+        // no installed plugin tests redis here: the core only checks that the host answers, and says so without a word about the password
+        var result = await rig.Connections.TestAsync("r");
+        Assert.DoesNotContain("p,w;d", result.Message ?? "");
+    }
+
     public static IEnumerable<object[]> ValidationTypes() =>
         SecretsFixtures.Section("connectionValidation").GetProperty("types").EnumerateObject().Select(p => new object[] { p.Name });
 

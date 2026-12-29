@@ -1,13 +1,25 @@
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Plugins;
+using Qodalis.Cli.Secrets;
 
 [assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Events.RabbitMq.EventsRabbitMqPluginEntry), Id = "events-rabbitmq")]
 
 namespace Qodalis.Cli.Plugin.Events.RabbitMq;
 
 /// <summary>
-/// The server's events over RabbitMQ from the Console (or <c>cli.AddPlugin&lt;EventsRabbitMqPluginEntry&gt;(new { url = "amqp://..." , secret = "..." })</c>). Without the url and a secret of 32
-/// characters or more it is <c>needs-configuration</c> and the server stays on the memory transport.
+/// The server's events over RabbitMQ from the Console (or <c>cli.AddPlugin&lt;EventsRabbitMqPluginEntry&gt;(new { secret = "..." })</c>). The broker is a connection of kind <c>rabbitmq</c> (the setting
+/// <c>connection</c>); without one, or without a signing secret of 32 characters or more, it is <c>needs-configuration</c> and the server stays on the memory transport.
+/// <para>
+/// The broker is, in this order: the connection the setting names; the old setting <c>url</c> (stored, or the code option <c>url</c>) while the upgrade step has not turned it into a
+/// connection (the first start after updating the package: it works as it did); the environment variable <c>QCLI_RABBITMQ_URL</c>; the default RabbitMQ connection. A connection is opened
+/// with an <c>amqp(s)://user:password@host:port/vhost</c> URI composed from its fields with every part percent-encoded (<see cref="RabbitMqConnections.UriOf"/>). When the records cannot be
+/// read while the server registers its plugins (a shared settings store), the connection is read when the transport connects.
+/// </para>
+/// <para>
+/// <c>scheduleDatabase</c> is a connection of kind <c>sql</c> too (its name was already the name of a database of the databases plugin, which a SQL connection is): a name picks it, empty
+/// is the default SQL connection (when there is one), <c>none</c> refuses delayed events. An install that still has the old <c>url</c> keeps delayed events refused while its
+/// <c>scheduleDatabase</c> is empty, as the upgrade step makes of that empty value.
+/// </para>
 /// </summary>
 public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
 {
@@ -15,8 +27,9 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "url", Label = "Broker URL", Type = CliConfigEntryTypes.Secret, Required = true, RequiresRestart = true,
-            Description = "amqp://user:password@host:5672 (amqps:// for TLS); kept as a secret, never returned. Default: the environment variable QCLI_RABBITMQ_URL",
+            Key = "connection", Label = "Broker", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
+            Description = "The RabbitMQ connection (kind rabbitmq). Empty: the environment variable QCLI_RABBITMQ_URL, else the default RabbitMQ connection",
+            Connection = new CliConfigConnectionDeclaration { Kind = "rabbitmq", Legacy = new CliConnectionLegacy { From = "url", Type = "rabbitmq" } },
         },
         new()
         {
@@ -30,8 +43,9 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         },
         new()
         {
-            Key = "scheduleDatabase", Label = "Database for delayed events", Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 64 },
-            Description = "The name of a database of the databases plugin where delayed events (publish with a delay) wait until they are due. Without one, a delayed publish is refused (409 delay_needs_database)",
+            Key = "scheduleDatabase", Label = "Database for delayed events", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
+            Description = "The database where delayed events (publish with a delay) wait until they are due; empty: the default SQL connection; None: a delayed publish is refused (409 delay_needs_database)",
+            Connection = new CliConfigConnectionDeclaration { Kind = "sql", Optional = true, Legacy = new CliConnectionLegacy { EmptyMeans = "none" } },
         },
         new()
         {
@@ -43,23 +57,73 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
     public void Register(CliPluginContext context)
     {
         var settings = context.BootSettings(new CliPluginSettingsOptions { Title = "Events on RabbitMQ", Description = "The broker the server's events travel over", Settings = [.. Settings] });
-        var url = settings.Text("url") is { Length: > 0 } u ? u : Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL")?.Trim() ?? "";
+        context.Builder.AddConnectionTester("rabbitmq", RabbitMqConnections.Tester());
         var secret = settings.Text("secret") is { Length: > 0 } s ? s : Environment.GetEnvironmentVariable("QCLI_EVENTS_SECRET")?.Trim() ?? "";
-        if (url.Length == 0 || secret.Length < 32)
-        {
-            context.NeedsConfiguration(url.Length == 0 ? ["url"] : ["secret"]);
-            return;
-        }
         var prefetch = (int)settings.Number("prefetch", 10);
         var exchange = settings.Text("exchange");
-        var scheduleDatabase = settings.Text("scheduleDatabase");
+        var scheduleSetting = settings.Text("scheduleDatabase");
+
+        var setting = settings.Text("connection");
+        var named = setting.Length > 0 && setting != "none" ? setting : "";
+        var old = named.Length > 0 ? "" : context.OldSetting(settings, "url");
+        var env = named.Length > 0 || old.Length > 0 ? "" : Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL")?.Trim() ?? "";
+
+        // What the broker is: a URL known now, or a function that reads the connection once the connections started (null: the plugin needs the connection setting)
+        string? url = null;
+        Func<string>? lazy = null;
+        string? problem = null;
+        if (named.Length > 0)
+        {
+            if (!context.Connections.CanRead) lazy = () => Lazy(context, named);
+            else if (context.Connections.ForSetting("connection") is { } chosen) (url, problem) = UriOf(chosen);
+            else problem = $"connection (there is no connection {named})";
+        }
+        else if (old.Length > 0) url = old;
+        else if (env.Length > 0) url = env;
+        else if (setting != "none")
+        {
+            if (!context.Connections.CanRead) lazy = () => Lazy(context, "");
+            else if (context.Connections.ForSetting("connection") is { } fallback) (url, problem) = UriOf(fallback);
+        }
+        if (problem != null || (url == null && lazy == null) || secret.Length < 32)
+        {
+            context.NeedsConfiguration(problem != null ? problem : url == null && lazy == null ? "connection" : "secret");
+            return;
+        }
+
+        // The database of the delayed events: a name picks it; empty is the default SQL connection, except for an install whose old url the upgrade has not converted (its empty value meant
+        // "refused", and the step writes none); none refuses them
+        var scheduleDatabase = scheduleSetting == "none" ? "" : scheduleSetting;
+        var scheduleOnDefault = scheduleSetting.Length == 0 && old.Length == 0;
         context.Builder.AddEventsRabbitMq(o =>
         {
-            o.Url = url;
+            if (url != null) o.Url = url;
+            o.UrlFactory = lazy;
             o.Secret = secret;
             if (exchange.Length > 0) o.Exchange = exchange;
             if (prefetch > 0) o.Prefetch = prefetch;
             if (scheduleDatabase.Length > 0) o.ScheduleDatabase = scheduleDatabase;
+            o.ScheduleOnDefaultDatabase = scheduleOnDefault;
         });
     }
+
+    /// <summary>The URI of a resolved connection, or why it cannot be used.</summary>
+    private static (string? Url, string? Problem) UriOf(Qodalis.Cli.Abstractions.Connections.CliResolvedConnection connection)
+    {
+        try
+        {
+            return (RabbitMqConnections.UriOf(connection), null);
+        }
+        catch (InvalidOperationException e)
+        {
+            return (null, $"connection ({CliLogSafe.Scrub(e.Message)})");
+        }
+    }
+
+    /// <summary>The URI of the connection the setting names (empty: the default one), read when the transport connects (after the connections started).</summary>
+    private static string Lazy(CliPluginContext context, string named) =>
+        RabbitMqConnections.UriOf(context.Connections.ForSetting("connection")
+            ?? throw new InvalidOperationException(named.Length > 0
+                ? $"events-rabbitmq: there is no connection {named}"
+                : "events-rabbitmq: there is no RabbitMQ connection (set the setting connection, QCLI_RABBITMQ_URL or a default RabbitMQ connection)"));
 }
