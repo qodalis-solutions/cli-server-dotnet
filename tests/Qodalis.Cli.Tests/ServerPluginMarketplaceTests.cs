@@ -339,6 +339,16 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.True(ServerPluginMarketplace.SatisfiesServerRange("1.0.0-beta.31", "^1.0.0-beta.2"));
         Assert.True(ServerPluginMarketplace.SatisfiesServerRange("1.0.0-beta.31", "[1.0.0-beta.2, 2.0.0)"));
         Assert.False(ServerPluginMarketplace.SatisfiesServerRange("1.0.0-beta.31", ">=2.0.0"));
+        // 3.0.0 (the version line of Qodalis CLI 3): a release sorts after every beta, and the open ranges of earlier plugins take it
+        Assert.True(NuGetPackage.CompareVersions("3.0.0", "1.0.0-beta.59") > 0);
+        Assert.True(NuGetPackage.CompareVersions("3.0.0", "3.0.0-beta.1") > 0);
+        Assert.True(NuGetPackage.SatisfiesNuGetRange("3.0.0", "[1.0.0-beta.1, )"));
+        Assert.True(NuGetPackage.SatisfiesNuGetRange("3.0.0", "1.0.0-beta.2"));
+        Assert.True(ServerPluginMarketplace.SatisfiesServerRange("3.0.0", "^3.0.0"));
+        Assert.True(ServerPluginMarketplace.SatisfiesServerRange("3.0.0", ">=1.0.0-beta.2"));
+        Assert.True(ServerPluginMarketplace.SatisfiesServerRange("3.0.0", "[1.0.0-beta.2, )"));
+        Assert.False(ServerPluginMarketplace.SatisfiesServerRange("3.0.0", "^1.0.0-beta.2"));
+        Assert.False(ServerPluginMarketplace.SatisfiesServerRange("3.0.0", "[1.0.0-beta.2, 2.0.0)"));
     }
 
     [Fact]
@@ -727,6 +737,10 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
     [InlineData("9.0.0", "8.0.0", null)]
     [InlineData("1.0.0-beta.31", "[1.0.0-beta.2, )", null)]
     [InlineData("1.0.0-beta.2", "[1.0.0-beta.31, )", "1.0.0-beta.2")]
+    [InlineData("3.0.0", "[1.0.0-beta.2, )", null)]
+    [InlineData("1.0.0-beta.59", "[3.0.0, )", "1.0.0-beta.59")]
+    [InlineData("3.0.0", "[3.0.0, )", null)]
+    [InlineData("3.0.0-beta.1", "[3.0.0, )", "3.0.0-beta.1")]
     [InlineData(null, "[99.0.0, )", null)]
     [InlineData("10.0.1", null, null)]
     public void HostBelowRange_ComparesTheHostsVersion_WithTheRangesMinimum(string? host, string? range, string? expected) =>
