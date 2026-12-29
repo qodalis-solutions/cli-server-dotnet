@@ -245,6 +245,15 @@ public sealed class SecretsAwsTests
     }
 
     [Fact]
+    public void TheServersCredentialsSwitch_IsABooleanThatIsOffByDefault_AndItsLabelNeverSaysAmbientOrEnv()
+    {
+        var field = AwsSecretsBackend.SettingDefinitions().Single(d => d.Key == "useServerCredentials");
+        Assert.Equal("boolean", field.Type);
+        Assert.False(field.Default!.GetValue<bool>());
+        Assert.DoesNotMatch("(?i)ambient|env", field.Label);
+    }
+
+    [Fact]
     public async Task TheTimeThatIsSignedIsTheTimeThatIsSent_EvenWhenTheClockMovesBetweenReadings()
     {
         await using var fake = await FakeAws.StartAsync();

@@ -96,6 +96,9 @@ public sealed class SecretsRereviewActivityTests : IAsyncLifetime
         {
             var name = c!["name"]!.GetValue<string>();
             if (name == "-/x") continue;
+            // The fixture (shared with Node, which compares case-sensitively) says Folders/x is allowed; here it is refused, as routing ignores case
+            // (PUT /secrets/Folders/x would create a secret GET /secrets/Folders/x can never reach): see SecretsReviewFixesTests
+            if (name == "Folders/x") continue;
             var refused = await Record(() => _h.Vault.SetAsync(name, "some-value-123")) != null;
             Assert.True(c["refused"]!.GetValue<bool>() == refused, name);
         }
