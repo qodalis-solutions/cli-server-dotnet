@@ -161,6 +161,9 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         {
             if (_initialized) return;
             await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
+            // The sources of 3.0.0 (Qodalis.Cli.Plugin.X) under their new names, before any row is read
+            await QdEfStoreSchema.RewriteOfficialNamesAsync(db, typeof(EventEntity), nameof(EventEntity.Source), ct);
+            await QdEfStoreSchema.RewriteOfficialNamesAsync(db, typeof(EventGroupEntity), nameof(EventGroupEntity.Source), ct);
             // Columns the tables of an earlier version lack (group state and declaration, the time a delayed event was asked for), then the indexes
             foreach (var (entity, columns) in new (Type, string[])[]
                      {

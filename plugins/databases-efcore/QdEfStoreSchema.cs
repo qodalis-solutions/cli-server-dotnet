@@ -1,3 +1,4 @@
+using Qodalis.Server.Abstractions.Helpers;
 using System.Data;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
@@ -48,14 +49,19 @@ public static class QdEfStoreSchema
             return;
         }
 
-        if (renames.Count > 0 && await RelationalExistsAsync(db, cancellationToken))
-            await AdoptLegacyTablesAsync(db, renames, cancellationToken);
+        // The tables of 3.0.0 (QcliFlows) become the tables of 3.1.0 (QdFlows): derived from the model, unless the host owns the schema
+        var previous = PreviousPrefixRenames(db);
+        var adopted = false;
+        if ((renames.Count > 0 || previous.Count > 0) && await RelationalExistsAsync(db, cancellationToken))
+            adopted = await AdoptLegacyTablesAsync(db, previous, renames, cancellationToken);
 
         try
         {
             if (await db.Database.EnsureCreatedAsync(cancellationToken)) return;
             var missing = await MissingTablesAsync(db, cancellationToken);
             if (missing.Count > 0) await CreateTablesAsync(db, missing, cancellationToken);
+            // Indexes a rename could not carry over (SQLite) are made again under the model's names
+            if (adopted) await EnsureIndexesAsync(db, cancellationToken);
         }
         catch (DbException)
         {
@@ -205,31 +211,97 @@ public static class QdEfStoreSchema
     private static async Task<bool> RelationalExistsAsync(DbContext db, CancellationToken ct) =>
         await db.GetService<IRelationalDatabaseCreator>().ExistsAsync(ct);
 
-    /// <summary>Renames each legacy table that exists to its entity's table (when that one does not), and its keys and indexes.</summary>
-    private static Task AdoptLegacyTablesAsync(DbContext db, IReadOnlyDictionary<string, string> renames, CancellationToken ct) =>
-        WithSessionAsync(db, ct, async session =>
+    /// <summary>
+    /// The model's tables named with the default prefix (<c>QdFlows</c>) and the 3.0.0 name each had (<c>QcliFlows</c>); none when the store's options
+    /// say the host owns the schema (<see cref="QdTableNameOptions.OwnsSchema"/>) or a custom prefix is used.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> PreviousPrefixRenames(DbContext db)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var tables = db.GetService<IDbContextOptions>().FindExtension<QdEfTables>();
+        if (tables?.OwnsSchema == true) return result;
+        foreach (var entity in db.Model.GetEntityTypes())
         {
-            foreach (var entity in db.Model.GetEntityTypes())
+            var table = entity.GetTableName();
+            if (table != null && table.StartsWith(QdTableNames.DefaultPrefix, StringComparison.Ordinal) && table.Length > QdTableNames.DefaultPrefix.Length)
+                result[table] = QdPreviousNames.Table(table[QdTableNames.DefaultPrefix.Length..]);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Renames each previous table that exists to its entity's table (when that one does not), and its keys and indexes. A table of 3.0.0
+    /// (<paramref name="previous"/>: new name → old name) and its new name both existing is an error naming both: nothing is merged or picked.
+    /// The legacy tables of earlier releases (<paramref name="renames"/>: old name → new name) follow, as before. One transaction when the database
+    /// allows DDL in one (not MySQL); an interrupted rename on a database that does not resumes at the next start.
+    /// </summary>
+    private static async Task<bool> AdoptLegacyTablesAsync(DbContext db, IReadOnlyDictionary<string, string> previous, IReadOnlyDictionary<string, string> renames, CancellationToken ct)
+    {
+        var renamedAny = false;
+        var transaction = db.Database.CurrentTransaction == null && !db.Database.ProviderName!.Contains("MySql", StringComparison.OrdinalIgnoreCase)
+            ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            await WithSessionAsync(db, ct, async session =>
             {
-                var table = entity.GetTableName();
-                if (table == null) continue;
-                var schema = entity.GetSchema();
-                foreach (var (legacy, _) in renames.Where(r => r.Value == table))
+                foreach (var entity in db.Model.GetEntityTypes())
                 {
-                    try
+                    var table = entity.GetTableName();
+                    if (table == null) continue;
+                    var schema = entity.GetSchema();
+                    var olds = new List<string>();
+                    if (previous.TryGetValue(table, out var before)) olds.Add(before);
+                    olds.AddRange(renames.Where(r => r.Value == table).Select(r => r.Key));
+                    foreach (var legacy in olds)
                     {
-                        if (!await QdSqlSchema.AdoptLegacyTableAsync(session, legacy, table, null, schema)) continue;
+                        try
+                        {
+                            if (previous.ContainsKey(table) && legacy == previous[table] && await QdSqlSchema.TableExistsAsync(session, legacy, schema)
+                                && await QdSqlSchema.TableExistsAsync(session, table, schema))
+                                throw new Qodalis.Server.Upgrade.QdUpgradeException(
+                                    $"both {legacy} (3.0.0) and {table} exist: the server will not merge them. Drop or rename one of them and start again");
+                            if (!await QdSqlSchema.AdoptLegacyTableAsync(session, legacy, table, null, schema)) continue;
+                        }
+                        catch (DbException)
+                        {
+                            // Another instance of the server renamed it meanwhile
+                            if (!await QdSqlSchema.TableExistsAsync(session, table, schema)) throw;
+                            continue;
+                        }
+                        renamedAny = true;
+                        await RenameIndexesAsync(session, entity, legacy, table, schema);
                     }
-                    catch (DbException)
-                    {
-                        // Another instance of the server renamed it meanwhile
-                        if (!await QdSqlSchema.TableExistsAsync(session, table, schema)) throw;
-                        continue;
-                    }
-                    await RenameIndexesAsync(session, entity, legacy, table, schema);
                 }
+                if (renamedAny && session.Dialect == QdSqlDialects.Sqlite) await DropOldIndexesOfSqliteAsync(session, db);
+            });
+            if (transaction != null) await transaction.CommitAsync(ct);
+            return renamedAny;
+        }
+        finally
+        {
+            if (transaction != null) await transaction.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// SQLite cannot rename an index: the indexes the renamed tables still carry under their old names (<c>IX_QcliFlows_X</c>) are dropped, and
+    /// <see cref="EnsureIndexesAsync"/> creates them again under the model's names at the end of <see cref="EnsureAsync"/>.
+    /// </summary>
+    private static async Task DropOldIndexesOfSqliteAsync(QdSqlSession session, DbContext db)
+    {
+        foreach (var entity in db.Model.GetEntityTypes())
+        {
+            var table = entity.GetTableName();
+            if (table == null || !table.StartsWith(QdTableNames.DefaultPrefix, StringComparison.Ordinal)) continue;
+            var rows = await session.QueryAsync("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL", table);
+            foreach (var row in rows)
+            {
+                var name = row["name"] as string;
+                if (name != null && name.Contains(QdPreviousNames.TablePrefix, StringComparison.Ordinal))
+                    await session.ExecuteAsync($"DROP INDEX IF EXISTS {QdSqlSchema.QuoteIdent(session.Dialect, name)}");
             }
-        });
+        }
+    }
 
     /// <summary>
     /// Renames the primary key and indexes EF named after the old table (<c>PK_audit_entries</c> → <c>PK_QdAuditEntries</c>).
@@ -274,6 +346,34 @@ public static class QdEfStoreSchema
                 // Not a plain identifier
             }
         }
+    }
+
+    /// <summary>
+    /// Rewrites the official package names of 3.0.0 stored in <paramref name="property"/> of <paramref name="entity"/>'s table (<c>Qodalis.Cli.Plugin.Admin</c> →
+    /// <c>Qodalis.Server.Plugin.Admin</c>: an event's source decides who may claim <c>system</c>), so an official plugin's rows keep their standing. Idempotent.
+    /// </summary>
+    /// <returns>How many distinct names it rewrote.</returns>
+    public static async Task<int> RewriteOfficialNamesAsync(DbContext db, Type entity, string property, CancellationToken cancellationToken = default)
+    {
+        if (!db.Database.IsRelational() || db.Model.FindEntityType(entity) is not { } type || type.GetTableName() is not { } table) return 0;
+        var store = StoreObjectIdentifier.Table(table, type.GetSchema());
+        var column = type.FindProperty(property)?.GetColumnName(store) ?? property;
+        var rewritten = 0;
+        await WithSessionAsync(db, cancellationToken, async session =>
+        {
+            var d = session.Dialect;
+            if (!await QdSqlSchema.TableExistsAsync(session, table, type.GetSchema())) return;
+            var qt = QdSqlSchema.QuoteTable(d, table, type.GetSchema());
+            var qc = QdSqlSchema.QuoteIdent(d, column);
+            var rows = await session.QueryAsync($"SELECT DISTINCT {qc} AS v FROM {qt} WHERE {qc} = ? OR {qc} LIKE ?", QdPreviousNames.Package, QdPreviousNames.Package + ".%");
+            foreach (var row in rows)
+            {
+                if (row["v"] is not string old) continue;
+                await session.ExecuteAsync($"UPDATE {qt} SET {qc} = ? WHERE {qc} = ?", QdPreviousNames.OfficialPackage(old), old);
+                rewritten++;
+            }
+        });
+        return rewritten;
     }
 
     /// <summary>Runs <paramref name="work"/> on the context's connection (opened and closed around it when needed).</summary>

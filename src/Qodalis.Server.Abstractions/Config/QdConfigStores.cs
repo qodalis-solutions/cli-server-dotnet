@@ -297,11 +297,27 @@ public class JsonFileConfigStore : IQdConfigStore
     {
         if (_data != null) return _data;
         var root = ReadFile().Root;
-        _data = Parse(SectionPath.Count > 0 ? SectionOf(root) : root);
+        _data = RenamePreviousProviders(Parse(SectionPath.Count > 0 ? SectionOf(root) : root));
         return _data;
     }
 
     /// <summary>Stored data from parsed JSON: malformed sections and versions are skipped.</summary>
+    /// <summary>
+    /// The sections saved under the provider ids of 3.0.0 (<c>qcli.secrets</c>) move to the new ids (<c>qd.secrets</c>) when the file is read; a section the
+    /// new id already has wins. The file is rewritten at the next save.
+    /// </summary>
+    private static Dictionary<string, Dictionary<string, QdConfigStoredSection>> RenamePreviousProviders(Dictionary<string, Dictionary<string, QdConfigStoredSection>> data)
+    {
+        foreach (var old in data.Keys.Where(k => k.StartsWith(Helpers.QdPreviousNames.ConfigProviderPrefix, StringComparison.Ordinal)).ToList())
+        {
+            var renamed = Helpers.QdPreviousNames.ConfigProvider(old);
+            if (!data.TryGetValue(renamed, out var target)) data[renamed] = target = new Dictionary<string, QdConfigStoredSection>(StringComparer.Ordinal);
+            foreach (var (section, stored) in data[old]) target.TryAdd(section, stored);
+            data.Remove(old);
+        }
+        return data;
+    }
+
     private static Dictionary<string, Dictionary<string, QdConfigStoredSection>> Parse(JsonNode? parsed)
     {
         var data = new Dictionary<string, Dictionary<string, QdConfigStoredSection>>();

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Qodalis.Server.Extensions;
@@ -23,7 +24,7 @@ public static class EfCoreContentExtensions
     {
         var storeOptions = new EfCoreContentStoreOptions();
         options?.Invoke(storeOptions);
-        var tables = QdEfTables.Resolve(storeOptions, ContentModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(storeOptions, ContentModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
         builder.Services.AddDbContextFactory<ContentDbContext>(o =>
         {
             configure(o);

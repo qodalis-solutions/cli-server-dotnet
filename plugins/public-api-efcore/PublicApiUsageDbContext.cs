@@ -38,7 +38,7 @@ public static class PublicApiUsageModelBuilderExtensions
     public const string TableBaseName = "ApiUsage";
 
     /// <summary>The table of 1.0.0-beta.29, renamed on upgrade.</summary>
-    public const string LegacyTableName = "qcli_api_usage";
+    public const string LegacyTableName = Qodalis.Server.Abstractions.Helpers.QdPreviousNames.FirstGenerationTablePrefix + "api_usage";
 
     /// <summary>
     /// Adds the usage table (<c>QdApiUsage</c> unless named; (<c>TokenId</c>, <c>UserId</c>, <c>Window</c>, <c>Count</c>; primary key

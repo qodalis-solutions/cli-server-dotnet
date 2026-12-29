@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Events;
@@ -33,7 +34,7 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
     protected (QdEventBus Bus, EfCoreEventTransport Transport) Copy(string id, Action<EfCoreEventTransportOptions>? tune = null)
     {
         var services = new ServiceCollection();
-        var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
         services.AddDbContextFactory<EventsDbContext>(o =>
         {
             Configure(o, Connection);
@@ -552,7 +553,7 @@ public sealed class EfCoreEventsUpgradeTests
         var cs = $"Data Source={file};Pooling=False";
         try
         {
-            var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+            var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
             var services = new ServiceCollection();
             services.AddDbContextFactory<EventsDbContext>(o => { o.UseSqlite(cs); o.UseQdTables(tables); });
             await using var sp = services.BuildServiceProvider();

@@ -108,6 +108,22 @@ public class EfCoreConfigStore : IQdConfigStore
             ? null
             : name.Trim();
 
+    /// <summary>The sections saved under the provider ids of 3.0.0 (<c>qcli.secrets</c>) move to the new ids (<c>qd.secrets</c>); a section the new id already has wins.</summary>
+    private static async Task RenamePreviousProvidersAsync(ConfigStorageDbContext db, CancellationToken ct)
+    {
+        var olds = await db.Sections.Where(s => s.Provider.StartsWith(Qodalis.Server.Abstractions.Helpers.QdPreviousNames.ConfigProviderPrefix)).ToListAsync(ct);
+        if (olds.Count == 0) return;
+        foreach (var old in olds)
+        {
+            var provider = Qodalis.Server.Abstractions.Helpers.QdPreviousNames.ConfigProvider(old.Provider);
+            var exists = await db.Sections.AnyAsync(s => s.Provider == provider && s.Section == old.Section, ct);
+            if (!exists)
+                db.Sections.Add(new ConfigSectionEntity { Provider = provider, Section = old.Section, Version = old.Version, Data = old.Data, UpdatedAt = old.UpdatedAt });
+            db.Sections.Remove(old);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     private async Task<ConfigStorageDbContext> CreateDbContextAsync(CancellationToken cancellationToken)
     {
         var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
@@ -118,6 +134,7 @@ public class EfCoreConfigStore : IQdConfigStore
             if (!_initialized)
             {
                 await QdEfStoreSchema.EnsureAsync(db, _renames, cancellationToken);
+                await RenamePreviousProvidersAsync(db, cancellationToken);
                 _initialized = true;
             }
         }

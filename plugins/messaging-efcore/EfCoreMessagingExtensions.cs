@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Qodalis.Server.Extensions;
@@ -23,7 +24,7 @@ public static class EfCoreMessagingExtensions
     {
         var storeOptions = new EfCoreMessagingStoreOptions();
         options?.Invoke(storeOptions);
-        var tables = QdEfTables.Resolve(storeOptions, MessagingModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(storeOptions, MessagingModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
         builder.Services.AddDbContextFactory<MessagingDbContext>(o =>
         {
             configure(o);

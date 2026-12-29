@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Extensions;
@@ -19,7 +20,7 @@ public static class EfCoreEventsExtensions
     {
         var transportOptions = new EfCoreEventTransportOptions();
         options?.Invoke(transportOptions);
-        var tables = QdEfTables.Resolve(transportOptions, EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(transportOptions, EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
         builder.Services.AddDbContextFactory<EventsDbContext>(o =>
         {
             configure(o);

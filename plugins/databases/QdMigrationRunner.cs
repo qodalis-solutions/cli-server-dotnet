@@ -217,7 +217,28 @@ public sealed class QdMigrationRunner
             throw;
         }
         Health?.Ok();
+        await UpgradePreviousHistoryOnceAsync(session);
         return await work(session);
+    }
+
+    private bool _historyUpgraded;
+    private readonly SemaphoreSlim _upgrading = new(1, 1);
+
+    /// <summary>The history of 3.0.0 (<c>QcliMigrations</c>, sources <c>qcli-…</c>) before the first read; once per process, again at the next start when it was interrupted.</summary>
+    private async Task UpgradePreviousHistoryOnceAsync(QdSqlSession db)
+    {
+        if (_historyUpgraded) return;
+        await _upgrading.WaitAsync(db.CancellationToken);
+        try
+        {
+            if (_historyUpgraded) return;
+            await QdSqlSchema.UpgradePreviousHistoryAsync(db, _tables, _options.Schema, _options.OwnsSchema);
+            _historyUpgraded = true;
+        }
+        finally
+        {
+            _upgrading.Release();
+        }
     }
 
     private sealed record Loaded(IQdMigrationSource Source, QdMigration Migration, string? Checksum)

@@ -25,6 +25,12 @@ public interface IRedisConfigClient
     /// <summary><c>EVAL script N key... args...</c> with several keys; a client without it makes <see cref="RedisConfigStore.VersionsAsync"/> answer null.</summary>
     Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) => throw new NotSupportedException("this Redis client runs scripts with one key only");
 
+    /// <summary>
+    /// Renames the keys that start with <paramref name="from"/> to <paramref name="to"/> (the config sections of 3.0.0, <c>qcli:config:*</c> → <c>qd:config:*</c>); a key
+    /// that already exists under the new name is left alone. Answers how many it renamed. A client that cannot do it renames none.
+    /// </summary>
+    Task<int> RenameKeysAsync(string from, string to) => Task.FromResult(0);
+
     /// <summary>Contacts Redis and throws when it does not answer; a client without a ping reads a key instead.</summary>
     Task PingAsync(CancellationToken cancellationToken = default) => HashGetAllAsync("qd:config:~ping");
 }
@@ -184,7 +190,29 @@ public sealed class RedisConfigStore : IQdConfigStore, IAsyncDisposable, IDispos
     }
 
     /// <summary>Connects to Redis (once): config ready fails when it cannot.</summary>
-    public Task ReadyAsync(CancellationToken cancellationToken = default) => Reaching(async () => { await Client.ConnectAsync(cancellationToken); return true; }, cancellationToken);
+    public Task ReadyAsync(CancellationToken cancellationToken = default) => Reaching(async () =>
+    {
+        await Client.ConnectAsync(cancellationToken);
+        await UpgradePreviousKeysAsync();
+        return true;
+    }, cancellationToken);
+
+    private int _keysUpgraded;
+
+    /// <summary>The sections of 3.0.0 (<c>qcli:config:*</c>) under the default prefix move to <c>qd:config:*</c>, once per process; a custom prefix is left alone.</summary>
+    private async Task UpgradePreviousKeysAsync()
+    {
+        if (KeyPrefix != DefaultKeyPrefix || Interlocked.Exchange(ref _keysUpgraded, 1) == 1) return;
+        try
+        {
+            await Client.RenameKeysAsync(Qodalis.Server.Abstractions.Helpers.QdPreviousNames.RedisConfigPrefix, DefaultKeyPrefix);
+        }
+        catch
+        {
+            Volatile.Write(ref _keysUpgraded, 0);
+            throw;
+        }
+    }
 
     /// <summary>The section's key: <c>&lt;prefix&gt;&lt;provider&gt;:&lt;section&gt;</c>.</summary>
     public string KeyOf(string provider, string section) => $"{KeyPrefix}{provider}:{section}";
@@ -374,6 +402,25 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
     };
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default) => await _gate.RunAsync(async () => await ConnectionAsync(cancellationToken));
+
+    public async Task<int> RenameKeysAsync(string from, string to) => await _gate.RunAsync(async () =>
+    {
+        var connection = await ConnectionAsync();
+        var db = connection.GetDatabase(_database ?? -1);
+        var renamed = 0;
+        foreach (var endpoint in connection.GetEndPoints())
+        {
+            var server = connection.GetServer(endpoint);
+            if (server.IsReplica) continue;
+            await foreach (var key in server.KeysAsync(db.Database, from + "*", pageSize: 250))
+            {
+                var name = (string?)key;
+                if (name == null) continue;
+                if (await db.KeyRenameAsync(key, to + name[from.Length..], When.NotExists)) renamed++;
+            }
+        }
+        return renamed;
+    });
 
     private async Task<IConnectionMultiplexer> ConnectionAsync(CancellationToken cancellationToken = default)
     {

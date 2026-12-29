@@ -321,7 +321,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         _logger = logger ?? NullLogger.Instance;
         // The server's data directory unless the host names the folder (used as given); the old folder name is moved
         Dir = System.IO.Path.GetFullPath(options.Dir
-            ?? ResolvePluginsDir(dataDir ?? System.IO.Path.Combine(contentRoot, "qd-data"), _logger));
+            ?? ResolvePluginsDir(dataDir ?? DefaultContentRootDataDir(contentRoot), _logger));
         FolderHint = options.Dir != null ? PluginsFolder.MarketplaceDirHint : PluginsFolder.DataDirHint;
         _extensions = extensions;
         _serverPlugins = serverPlugins;
@@ -333,6 +333,14 @@ public sealed partial class ConsoleMarketplace : IDisposable
         {
             Timeout = options.Timeout,
         };
+    }
+
+    /// <summary>The default data folder below the content root; a <c>qcli-data</c> folder of a 3.0.0 server there is renamed first.</summary>
+    private static string DefaultContentRootDataDir(string contentRoot)
+    {
+        var dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(contentRoot, "qd-data"));
+        Qodalis.Server.Upgrade.QdUpgrade.MoveDataFolder(dir);
+        return dir;
     }
 
     /// <summary>

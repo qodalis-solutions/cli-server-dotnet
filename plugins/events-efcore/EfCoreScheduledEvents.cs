@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Plugin.Databases;
@@ -38,7 +39,7 @@ public static class EfCoreScheduledEvents
         problem = null;
         if (services.GetService<QdDatabases>() is not { } databases) { problem = "the databases plugin is not installed"; return null; }
         if (databases.Database(name) is not { } runner) { problem = name == null ? "there is no default SQL connection" : $"the databases plugin has no database named {name}"; return null; }
-        var tables = QdEfTables.Resolve(new EfCoreEventTransportOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        var tables = QdEfTables.Resolve(new EfCoreEventTransportOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
         var builder = new DbContextOptionsBuilder<EventsDbContext>();
         QdEfDialects.Use(builder, runner.Dialect, runner.ConnectionString);
         builder.UseQdTables(tables);
@@ -52,6 +53,7 @@ public static class EfCoreScheduledEvents
             {
                 if (ready) return;
                 await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
+                await QdEfStoreSchema.RewriteOfficialNamesAsync(db, typeof(ScheduledEventEntity), nameof(ScheduledEventEntity.Source), ct);
                 ready = true;
             }
             finally
