@@ -74,8 +74,8 @@ public static class CliConnectionUpgrade
             var raw = new Dictionary<string, IReadOnlyDictionary<string, JsonNode?>>();
             foreach (var section in sections) raw[section.Id] = (await provider.ReadStoredAsync(section.Id)).Values;
             string Stored(string section, string? key) => Str(Raw(raw[section], key));
-            // A data folder says the plugin ran before; so does a value stored under one of its old keys (a folder that was removed, a copy of the settings)
-            var ran = args.Existed || decls.Any(d => new[] { d.Legacy.From, d.Legacy.TypeFrom, d.Legacy.NameFrom }.Concat(d.Legacy.Extra?.Keys.AsEnumerable() ?? Array.Empty<string>()).Any(k => !string.IsNullOrEmpty(k) && Stored(d.Section, k).Length > 0));
+            // Whether the plugin predates connections is decided for the whole server (CliConnections.DecideEra), never from the plugin's own folder or settings
+            var ran = args.Existed;
 
             var items = new List<Item>();
             foreach (var (section, setting, legacy) in decls)

@@ -195,7 +195,7 @@ public partial class CliBuilder
 }
 
 /// <summary>A plugin's settings provider with old forms to convert, and what the step needs of the plugin.</summary>
-internal sealed record CliPendingUpgrade(string PluginId, CliStoredConfigProvider Provider, JsonObject CodeOptions, string DataDir, ILogger Logger, bool Existed = true);
+internal sealed record CliPendingUpgrade(string PluginId, CliStoredConfigProvider Provider, JsonObject CodeOptions, string DataDir, ILogger Logger);
 
 /// <summary>What the host sets about the connections store.</summary>
 public sealed class CliConnectionsHostOptions

@@ -142,6 +142,37 @@ public sealed class ConnectionUpgradeTests
             Assert.Equal(w.GetProperty("connectionString").GetString(), rig.Connections.Resolve(w.GetProperty("name").GetString())!.ConnectionString);
     }
 
+    public static IEnumerable<object[]> EraCases() =>
+        SecretsFixtures.Section("upgrade").GetProperty("eraCases").GetProperty("cases").EnumerateArray().Select((c, n) => new object[] { n });
+
+    /// <summary>The server-level decision (spec 2x): whether the plugins of a start predate connections, from the data folder snapshot and the era marker.</summary>
+    [Theory]
+    [MemberData(nameof(EraCases))]
+    public async Task VectorsEra(int n)
+    {
+        var c = SecretsFixtures.Section("upgrade").GetProperty("eraCases").GetProperty("cases").EnumerateArray().ElementAt(n);
+        using var dir = new SecretsTempDir();
+        var root = Path.Combine(dir.Path, "era");
+        if (c.GetProperty("serverFiles").ValueKind == JsonValueKind.Array)
+        {
+            Directory.CreateDirectory(root);
+            foreach (var name in c.GetProperty("serverFiles").EnumerateArray().Select(x => x.GetString()!))
+            {
+                if (name.EndsWith(".json", StringComparison.Ordinal)) File.WriteAllText(Path.Combine(root, name), "{}");
+                else if (name == "plugin-data") Directory.CreateDirectory(Path.Combine(root, name));
+                else File.WriteAllText(Path.Combine(root, name), "");
+            }
+        }
+        var store = Path.Combine(dir.Path, "era-connections.json");
+        var marked = c.GetProperty("markerRecorded").GetBoolean();
+        File.WriteAllText(store, new JsonObject { ["format"] = 1, ["items"] = new JsonArray(), ["defaults"] = new JsonObject(), ["upgraded"] = marked ? new JsonArray("format:2", "era:2026-12-29T00:00:00.000Z") : new JsonArray() }.ToJsonString());
+        using var rig = await ConnectionsTestRig.StartAsync();
+        var connections = new CliConnections(new CliConnectionsOptions { Store = new JsonFileConnectionStore(store), Secrets = rig.Secrets, Logger = new SecretsTestLogger(), DataDir = root });
+        await connections.StartAsync();
+        Assert.Equal(c.GetProperty("expectedExisted").GetBoolean(), connections.DecideEra(CliConnections.ServerExistedBefore(root)));
+        connections.Stop();
+    }
+
     private static readonly CliConnectionLegacy DbLegacy = new() { From = "connectionString", TypeFrom = "dialect", NameFrom = "name", NameDefault = "main", TypeDefault = "postgres" };
 
     private static List<CliConfigSectionDefinition> Db() =>
