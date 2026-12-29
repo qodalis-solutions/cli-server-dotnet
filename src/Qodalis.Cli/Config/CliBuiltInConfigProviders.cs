@@ -432,6 +432,7 @@ public static class CliRuntimeConfigProviders
                         {
                             Key = "tools", Label = "Allowed tools", Description = "Allow-list of tool names (a trailing * matches a prefix); empty: every tool",
                             Type = CliConfigEntryTypes.StringList, Default = CliConfigValues.StringList(tools), Editor = "tags", Mutable = enabled,
+                            Choices = new CliConfigChoicesDeclaration { Provider = "mcp-tools", AllowCustom = true },
                             Validation = new CliConfigValidation { Pattern = "^[a-z0-9_*-]{1,64}$" },
                             Apply = value => live.Tools = List(value),
                         },
@@ -439,6 +440,7 @@ public static class CliRuntimeConfigProviders
                         {
                             Key = "exclude", Label = "Excluded tools", Description = "Deny-list of tool names, applied after the allow-list",
                             Type = CliConfigEntryTypes.StringList, Default = CliConfigValues.StringList(exclude), Editor = "tags", Mutable = enabled,
+                            Choices = new CliConfigChoicesDeclaration { Provider = "mcp-tools", AllowCustom = true },
                             Validation = new CliConfigValidation { Pattern = "^[a-z0-9_*-]{1,64}$" },
                             Apply = value => live.Exclude = List(value),
                         },

@@ -26,17 +26,17 @@ public sealed class JobsPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "definitionFiles", Label = "Definition files", Description = "Paths or globs (*, **) of *.job.yaml files, relative to the server data directory; jobs are reloaded when the files change",
+            Key = "definitionFiles", Group = "Definitions", Placeholder = "jobs/*.job.yaml", Label = "Definition files", Description = "Paths or globs (*, **) of *.job.yaml files, relative to the server data directory; jobs are reloaded when the files change",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 }, Apply = _ => definitionsChanged?.Invoke(),
         },
         new()
         {
-            Key = "definitionDirectory", Label = "Definition directory", Description = "A directory whose *.job.yaml files are jobs (relative to the server data directory); empty: none",
+            Key = "definitionDirectory", Group = "Definitions", Placeholder = "jobs", Label = "Definition directory", Description = "A directory whose *.job.yaml files are jobs (relative to the server data directory); empty: none",
             Type = CliConfigEntryTypes.String, Default = "", Validation = new CliConfigValidation { Max = 500 }, Apply = _ => definitionsChanged?.Invoke(),
         },
         new()
         {
-            Key = "httpAllowedHosts", Label = "HTTP allowed hosts", Description = "Host names an HTTP job may call (entries may start with *.); empty: any public host",
+            Key = "httpAllowedHosts", Group = "Limits", Placeholder = "*.example.com", Label = "HTTP allowed hosts", Description = "Host names an HTTP job may call (entries may start with *.); empty: any public host",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 },
         },
     ];

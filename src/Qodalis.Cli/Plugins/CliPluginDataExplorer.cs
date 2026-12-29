@@ -97,17 +97,17 @@ public sealed class DataExplorerPluginEntry : ICliPluginEntry
         new() { Key = "forceReadOnly", Label = "Read-only for all", Description = "Every source may only read, whatever its own setting", Type = CliConfigEntryTypes.Boolean, Default = false, RequiresRestart = true },
         new()
         {
-            Key = "maxRows", Label = "Rows at most", Description = "The most rows any source returns; 0: each source its own", Type = CliConfigEntryTypes.Number,
+            Key = "maxRows", Unit = "rows", Label = "Rows at most", Description = "The most rows any source returns; 0: each source its own", Type = CliConfigEntryTypes.Number,
             Default = 0, RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 1_000_000 },
         },
         new()
         {
-            Key = "rateLimitQueries", Label = "Queries per window", Description = "Per caller and source, for sources without their own limit; 0: none",
+            Key = "rateLimitQueries", Unit = "queries", Label = "Queries per window", Description = "Per caller and source, for sources without their own limit; 0: none",
             Type = CliConfigEntryTypes.Number, Default = 0, RequiresRestart = true, Validation = new CliConfigValidation { Min = 0 },
         },
         new()
         {
-            Key = "rateLimitWindowSeconds", Label = "Window (seconds)", Type = CliConfigEntryTypes.Number, Default = 60, RequiresRestart = true,
+            Key = "rateLimitWindowSeconds", Unit = "seconds", Label = "Window (seconds)", Type = CliConfigEntryTypes.Number, Default = 60, RequiresRestart = true,
             Validation = new CliConfigValidation { Min = 1, Max = 86400 },
         },
         new()

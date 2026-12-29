@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Config;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -147,6 +148,34 @@ public static class CliBuilderDockerExtensions
         // The flow step docker.container, collected by the flows plugin when it is mounted (this plugin does not reference it)
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new DockerFlowSteps(() => sp.GetRequiredService<DockerService>()));
         builder.AddProcessor<DockerCommands>();
+        // The lists the settings forms pick from. docker.hosts: the hosts that are set up (the endpoint is shown, never a certificate path); docker.containers: the
+        // containers of a host (param host), stopped ones too, without the hidden ones; a host that is unknown or unreachable is an empty list, not an error
+        builder.AddChoiceProvider("docker.hosts", request =>
+        {
+            if (builder.RuntimeServices?.GetService<DockerService>() is not { } docker) return Task.FromResult<IReadOnlyList<CliConfigChoice>>([]);
+            IReadOnlyList<CliConfigChoice> list = [.. docker.Hosts.Configs()
+                .OrderBy(h => h.Key == DockerService.LocalHost ? 0 : 1).ThenBy(h => h.Key, StringComparer.Ordinal)
+                .Select(h => new CliConfigChoice { Value = h.Key, Description = h.Value.Endpoint, Badge = h.Key == DockerService.LocalHost ? "default" : null })];
+            return Task.FromResult(list);
+        }, new CliChoiceProviderOptions { Permission = [DockerPermissions.Read, "config:read"], Replace = true });
+        builder.AddChoiceProvider("docker.containers", async request =>
+        {
+            if (builder.RuntimeServices?.GetService<DockerService>() is not { } docker) return [];
+            try
+            {
+                var host = request.Params.TryGetValue("host", out var h) && !string.IsNullOrWhiteSpace(h) ? h : null;
+                var containers = await docker.ListContainersAsync(host);
+                return containers.Containers.Select(c => new CliConfigChoice
+                {
+                    Value = c.Name.TrimStart('/'),
+                    Description = string.IsNullOrEmpty(c.Image) ? c.State : $"{c.Image} · {c.State}",
+                }).ToList();
+            }
+            catch (Exception)
+            {
+                return [];
+            }
+        }, new CliChoiceProviderOptions { Permission = [DockerPermissions.Read], Replace = true });
         builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
         // only docker:admin sees the log and message of a compose operation in the docker:operation event; stopping the server kills the compose processes

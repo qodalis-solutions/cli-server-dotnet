@@ -20,8 +20,8 @@ public partial class CliBuilder
     /// </summary>
     public ICliConfigConnectionHook? ConnectionHook { get; set; }
 
-    /// <summary>The server's services, set when the config service is built: what the core providers read at request time.</summary>
-    internal IServiceProvider? RuntimeServices { get; set; }
+    /// <summary>The server's services, set when the config service is built: what the providers (the core's and a plugin's) read at request time; null before the host is built.</summary>
+    public IServiceProvider? RuntimeServices { get; internal set; }
 
     /// <summary>
     /// Registers a choice provider: the options a setting with <c>Choices = { Provider = id }</c> picks its value from (<c>GET /api/v1/qcli/choices/{id}</c>, also

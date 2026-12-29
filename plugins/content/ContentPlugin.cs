@@ -24,7 +24,7 @@ public sealed class ContentPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "publicBaseUrl", Label = "Public base URL", Description = "Where the site serves an article: feeds and the sitemap link to <URL>/<slug>; empty: the public API's own URL",
+            Key = "publicBaseUrl", Placeholder = "https://example.com/blog", Label = "Public base URL", Description = "Where the site serves an article: feeds and the sitemap link to <URL>/<slug>; empty: the public API's own URL",
             Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
         },
         new()
@@ -39,12 +39,12 @@ public sealed class ContentPluginEntry : ICliPluginEntry
         },
         new()
         {
-            Key = "publicApiBaseUrl", Label = "Public API URL", Description = "https://api.example.com: the feeds' self links start with it; empty: taken from the request",
+            Key = "publicApiBaseUrl", Placeholder = "https://api.example.com", Label = "Public API URL", Description = "https://api.example.com: the feeds' self links start with it; empty: taken from the request",
             Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "cacheSeconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
+            Key = "cacheSeconds", Unit = "seconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
             RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 86400 },
         },
     ];

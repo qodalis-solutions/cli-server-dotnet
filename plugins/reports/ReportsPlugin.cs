@@ -28,27 +28,27 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "maxRows", Label = "Rows per dataset", Description = "A dataset is cut at this many rows", Type = CliConfigEntryTypes.Number, Default = 50000,
+            Key = "maxRows", Group = "Storage", Unit = "rows", Label = "Rows per dataset", Description = "A dataset is cut at this many rows", Type = CliConfigEntryTypes.Number, Default = 50000,
             Validation = new CliConfigValidation { Min = 1, Max = 1000000 },
         },
         new()
         {
-            Key = "timeoutSeconds", Label = "Run timeout (seconds)", Description = "A run's datasets stop after this long", Type = CliConfigEntryTypes.Number, Default = 60,
+            Key = "timeoutSeconds", Group = "Storage", Unit = "seconds", Label = "Run timeout (seconds)", Description = "A run's datasets stop after this long", Type = CliConfigEntryTypes.Number, Default = 60,
             Validation = new CliConfigValidation { Min = 1, Max = 3600 },
         },
         new()
         {
-            Key = "runRetentionDays", Label = "Run retention (days)", Description = "Stored runs and their files are deleted after this many days", Type = CliConfigEntryTypes.Number, Default = 30,
+            Key = "runRetentionDays", Group = "Storage", Unit = "days", Label = "Run retention (days)", Description = "Stored runs and their files are deleted after this many days", Type = CliConfigEntryTypes.Number, Default = 30,
             Validation = new CliConfigValidation { Min = 1, Max = 3650 },
         },
         new()
         {
-            Key = "filesDir", Label = "Files folder", Description = "Where export files are kept; empty: <data dir>/reports/files", Type = CliConfigEntryTypes.String, Default = "",
+            Key = "filesDir", Group = "Storage", Placeholder = "/var/data/reports", Label = "Files folder", Description = "Where export files are kept; empty: <data dir>/reports/files", Type = CliConfigEntryTypes.String, Default = "",
             RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "linkSecret", Label = "Link secret", Description = "Signs download links; empty: generated once and kept in the plugin's state folder",
+            Key = "linkSecret", Group = "Links", Label = "Link secret", Description = "Signs download links; empty: generated once and kept in the plugin's state folder",
             Type = CliConfigEntryTypes.Secret, RequiresRestart = true,
         },
         new()
@@ -58,26 +58,26 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
         },
         new()
         {
-            Key = "definitionFiles", Label = "Definition files", Description = "Report definition files (JSON) by path or glob (*, **); relative paths are under the server's data folder. Changes load without a restart",
+            Key = "definitionFiles", Group = "Definitions", Placeholder = "reports/*.json", Label = "Definition files", Description = "Report definition files (JSON) by path or glob (*, **); relative paths are under the server's data folder. Changes load without a restart",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(),
         },
         new()
         {
-            Key = "definitionDirectory", Label = "Definition folder", Description = "A folder whose *.json files are report definitions (a drop-in folder); relative paths are under the server's data folder",
+            Key = "definitionDirectory", Group = "Definitions", Placeholder = "reports", Label = "Definition folder", Description = "A folder whose *.json files are report definitions (a drop-in folder); relative paths are under the server's data folder",
             Type = CliConfigEntryTypes.String, Default = "", Validation = new CliConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "definitionUrls", Label = "Definition URLs", Description = "https URLs of report definitions (public hosts only), refreshed every 15 minutes",
+            Key = "definitionUrls", Group = "Definitions", Placeholder = "https://example.com/reports/sales.json", Label = "Definition URLs", Description = "https URLs of report definitions (public hosts only), refreshed every 15 minutes",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(),
         },
         new()
         {
-            Key = "definitionUrlToken", Label = "Definition URL token", Description = "Sent as Authorization: Bearer to the definition URLs", Type = CliConfigEntryTypes.Secret,
+            Key = "definitionUrlToken", Group = "Definitions", VisibleWhen = new CliConfigVisibleWhen { Key = "definitionUrls", NotEmpty = true }, Label = "Definition URL token", Description = "Sent as Authorization: Bearer to the definition URLs", Type = CliConfigEntryTypes.Secret,
         },
         new()
         {
-            Key = "definitionMode", Label = "Definition mode", Description = "code: the reports of these sources are read-only and follow the source; seed: each is imported once as an editable report",
+            Key = "definitionMode", Group = "Definitions", VisibleWhen = new CliConfigVisibleWhen { Key = "definitionFiles", AnyOf = [new() { Key = "definitionFiles", NotEmpty = true }, new() { Key = "definitionDirectory", NotEmpty = true }, new() { Key = "definitionUrls", NotEmpty = true }] }, Label = "Definition mode", Description = "code: the reports of these sources are read-only and follow the source; seed: each is imported once as an editable report",
             Type = CliConfigEntryTypes.Enum, Default = "code", Validation = new CliConfigValidation { Options = ["code", "seed"] },
         },
     ];

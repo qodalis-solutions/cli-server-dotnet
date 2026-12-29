@@ -632,3 +632,7 @@ MIT
 ## Flow step
 
 With the flows plugin mounted, this plugin shares the step `users.notify` (`UsersFlowSteps`): `actors` (`users`, `groups`, `permission`), `title`, `message`, `link` -> `{ count }`. The notification (key `flows:<flow>:<node>`) is seen only by the named users, the current members of the groups and the holders of the permission through a group (`CliNotificationInput.AudienceUsers`). The flow must grant `users:read`.
+
+## Choices for the settings forms
+
+The plugin registers two choice providers (`GET /api/v1/qcli/choices/{provider}`): `groups` (the groups by name, built-in ones with the badge `built-in`; `users:read` or `config:read`) and `users` (the accounts that are not disabled, by id with the name as label and the email as description; `users:read`). The setting `serverAccessPermission` picks from the `permissions` list and still accepts any permission name.

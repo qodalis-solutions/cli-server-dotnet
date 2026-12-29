@@ -115,7 +115,7 @@ public static class UsersConfigProvider
                     [
                         new CliConfigSettingDefinition
                         {
-                            Key = "serverAccessPermission", Label = "Server access permission",
+                            Key = "serverAccessPermission", Placeholder = "app:access", Choices = new CliConfigChoicesDeclaration { Provider = "permissions", AllowCustom = true }, Label = "Server access permission",
                             Description = "Signed-in accounts without this permission can only sign out, change their password and manage their own tokens; empty: every account can use the server",
                             Type = CliConfigEntryTypes.String, Default = serverAccess,
                             Apply = value =>

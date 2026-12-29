@@ -1,0 +1,769 @@
+{
+  "content": {
+    "publicBaseUrl": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "feedTitle": {
+      "type": "string",
+      "default": "Articles",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 200,
+        "required": true
+      }
+    },
+    "feedDescription": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "publicApiBaseUrl": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "cacheSeconds": {
+      "type": "number",
+      "default": 60,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 86400
+      }
+    }
+  },
+  "data-explorer": {
+    "forceReadOnly": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    },
+    "maxRows": {
+      "type": "number",
+      "default": 0,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 1000000
+      }
+    },
+    "rateLimitQueries": {
+      "type": "number",
+      "default": 0,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 0
+      }
+    },
+    "rateLimitWindowSeconds": {
+      "type": "number",
+      "default": 60,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 86400
+      }
+    },
+    "confirmationSecret": {
+      "type": "secret",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    },
+    "savedQueries": {
+      "type": "enum",
+      "default": "auto",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "options": [
+          "auto",
+          "memory",
+          "json",
+          "database",
+          "off"
+        ]
+      }
+    }
+  },
+  "docker": {
+    "endpoint": {
+      "type": "string",
+      "default": null,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "tlsCa": {
+      "type": "string",
+      "default": null,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "tlsCert": {
+      "type": "string",
+      "default": null,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "tlsKey": {
+      "type": "string",
+      "default": null,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "tlsVerify": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "hosts": {
+      "type": "json",
+      "default": {},
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "readOnly": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "hide": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "protect": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "composeRoots": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "allowUnprotected": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "bindMounts": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "allowPrivileged": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "composeCommand": {
+      "type": "string",
+      "default": "docker compose",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "composeHosts": {
+      "type": "string[]",
+      "default": [
+        "local"
+      ],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "composeEnv": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "composeTimeoutSeconds": {
+      "type": "number",
+      "default": 900,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 10,
+        "max": 3600
+      }
+    },
+    "statsIntervalSeconds": {
+      "type": "number",
+      "default": 30,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 3600
+      }
+    },
+    "statsHistoryHours": {
+      "type": "number",
+      "default": 24,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 168
+      }
+    },
+    "timeoutSeconds": {
+      "type": "number",
+      "default": 15,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 120
+      }
+    }
+  },
+  "flows": {
+    "definitionFiles": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 100
+      }
+    },
+    "definitionDirectory": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "definitionMode": {
+      "type": "enum",
+      "default": "code",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "options": [
+          "code",
+          "seed"
+        ]
+      }
+    },
+    "httpAllowedHosts": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 100
+      }
+    },
+    "cacheNamespaces": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 100
+      }
+    },
+    "maxRunSeconds": {
+      "type": "number",
+      "default": 86400,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 31536000
+      }
+    },
+    "maxRunDays": {
+      "type": "number",
+      "default": 30,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 365
+      }
+    },
+    "maxRunSteps": {
+      "type": "number",
+      "default": 10000,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 10,
+        "max": 100000
+      }
+    },
+    "runRetentionDays": {
+      "type": "number",
+      "default": 30,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 3650
+      }
+    },
+    "workerIntervalMs": {
+      "type": "number",
+      "default": 2000,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 200,
+        "max": 60000
+      }
+    },
+    "maxParallelRuns": {
+      "type": "number",
+      "default": 10,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 100
+      }
+    }
+  },
+  "identity": {
+    "signUp": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "signUpGroups": {
+      "type": "string[]",
+      "default": [
+        "users"
+      ],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "linkByEmail": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "allowedEmailDomains": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "passwordSignIn": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    }
+  },
+  "jobs": {
+    "definitionFiles": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 100
+      }
+    },
+    "definitionDirectory": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "httpAllowedHosts": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 100
+      }
+    }
+  },
+  "messaging": {
+    "secret": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 200
+      }
+    },
+    "publicUrl": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "perRecipientPerHour": {
+      "type": "number",
+      "default": 20,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 100000
+      }
+    },
+    "retentionDays": {
+      "type": "number",
+      "default": 90,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 3650
+      }
+    },
+    "maxAttachmentBytes": {
+      "type": "number",
+      "default": 10485760,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 104857600
+      }
+    },
+    "devProvider": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 20
+      }
+    }
+  },
+  "reports": {
+    "maxRows": {
+      "type": "number",
+      "default": 50000,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 1000000
+      }
+    },
+    "timeoutSeconds": {
+      "type": "number",
+      "default": 60,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 3600
+      }
+    },
+    "runRetentionDays": {
+      "type": "number",
+      "default": 30,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 3650
+      }
+    },
+    "filesDir": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "linkSecret": {
+      "type": "secret",
+      "default": null,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    },
+    "publicBaseUrl": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "definitionFiles": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "definitionDirectory": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "max": 500
+      }
+    },
+    "definitionUrls": {
+      "type": "string[]",
+      "default": [],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "definitionUrlToken": {
+      "type": "secret",
+      "default": null,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "definitionMode": {
+      "type": "enum",
+      "default": "code",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "options": [
+          "code",
+          "seed"
+        ]
+      }
+    }
+  },
+  "tasks": {
+    "timeZone": {
+      "type": "string",
+      "default": "",
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": {
+        "max": 64
+      }
+    },
+    "allowProjectCreation": {
+      "type": "enum",
+      "default": "everyone",
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "options": [
+          "everyone",
+          "admins"
+        ]
+      }
+    },
+    "deletedTaskDays": {
+      "type": "number",
+      "default": 30,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 1,
+        "max": 3650
+      }
+    },
+    "flowTasksPerRun": {
+      "type": "number",
+      "default": 100,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 100000
+      }
+    },
+    "flowTasksPerHour": {
+      "type": "number",
+      "default": 1000,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": {
+        "min": 0,
+        "max": 1000000
+      }
+    },
+    "defaultStatuses": {
+      "type": "json",
+      "default": [
+        {
+          "name": "Backlog",
+          "category": "todo",
+          "color": "#94a3b8"
+        },
+        {
+          "name": "To do",
+          "category": "todo",
+          "color": "#64748b"
+        },
+        {
+          "name": "In progress",
+          "category": "active",
+          "color": "#3b82f6"
+        },
+        {
+          "name": "Review",
+          "category": "active",
+          "color": "#a855f7"
+        },
+        {
+          "name": "Done",
+          "category": "done",
+          "color": "#22c55e"
+        },
+        {
+          "name": "Cancelled",
+          "category": "done",
+          "color": "#ef4444"
+        }
+      ],
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyAssigned": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyMentioned": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyComments": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyStatus": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyDue": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    },
+    "notifyOverdue": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": false,
+      "mutable": true,
+      "validation": null
+    }
+  },
+  "users": {
+    "defaultAdminPassword": {
+      "type": "secret",
+      "default": null,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    },
+    "protectServer": {
+      "type": "boolean",
+      "default": true,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    },
+    "allowNonExpiringTokens": {
+      "type": "boolean",
+      "default": false,
+      "requiresRestart": true,
+      "mutable": true,
+      "validation": null
+    }
+  }
+}

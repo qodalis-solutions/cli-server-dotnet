@@ -28,57 +28,57 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "definitionFiles", Label = "Definition files", Description = "Paths or globs (*, **) of *.flow.yaml, *.flow.yml and *.flow.json files, relative to the server data directory; flows are reloaded when the files change",
+            Key = "definitionFiles", Group = "Definitions", Placeholder = "flows/*.flow.yaml", Label = "Definition files", Description = "Paths or globs (*, **) of *.flow.yaml, *.flow.yml and *.flow.json files, relative to the server data directory; flows are reloaded when the files change",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 }, Apply = _ => definitionsChanged?.Invoke(),
         },
         new()
         {
-            Key = "definitionDirectory", Label = "Definition directory", Description = "A directory whose *.flow.yaml files are flows (relative to the server data directory); empty: none",
+            Key = "definitionDirectory", Group = "Definitions", Placeholder = "flows", Label = "Definition directory", Description = "A directory whose *.flow.yaml files are flows (relative to the server data directory); empty: none",
             Type = CliConfigEntryTypes.String, Default = "", Validation = new CliConfigValidation { Max = 500 }, Apply = _ => definitionsChanged?.Invoke(),
         },
         new()
         {
-            Key = "definitionMode", Label = "Definition mode", Description = "code: the flows of these files are read-only and follow the file; seed: new flows are imported once as editable flows",
+            Key = "definitionMode", Group = "Definitions", VisibleWhen = new CliConfigVisibleWhen { Key = "definitionFiles", AnyOf = [new() { Key = "definitionFiles", NotEmpty = true }, new() { Key = "definitionDirectory", NotEmpty = true }] }, Label = "Definition mode", Description = "code: the flows of these files are read-only and follow the file; seed: new flows are imported once as editable flows",
             Type = CliConfigEntryTypes.Enum, Default = "code", Validation = new CliConfigValidation { Options = ["code", "seed"] }, Apply = _ => definitionsChanged?.Invoke(),
         },
         new()
         {
-            Key = "httpAllowedHosts", Label = "HTTP allowed hosts", Description = "Host names the HTTP step may call (entries may start with *.); empty: any public host",
+            Key = "httpAllowedHosts", Group = "Limits", Placeholder = "*.example.com", Label = "HTTP allowed hosts", Description = "Host names the HTTP step may call (entries may start with *.); empty: any public host",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 },
         },
         new()
         {
-            Key = "cacheNamespaces", Label = "Cache namespaces flows may clear", Description = "Cache namespaces besides flows.steps that the cache.invalidate step may name; empty: only flows.steps",
+            Key = "cacheNamespaces", Group = "Limits", Choices = new CliConfigChoicesDeclaration { Provider = "cache-namespaces", AllowCustom = true }, Placeholder = "billing.rates", Label = "Cache namespaces flows may clear", Description = "Cache namespaces besides flows.steps that the cache.invalidate step may name; empty: only flows.steps",
             Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 },
         },
         new()
         {
-            Key = "maxRunSeconds", Label = "Max run seconds", Description = "A run that was active (since it started or was last resumed after a wait or a task) for longer than this ends timed_out", Type = CliConfigEntryTypes.Number,
+            Key = "maxRunSeconds", Group = "Limits", Unit = "seconds", Label = "Max run seconds", Description = "A run that was active (since it started or was last resumed after a wait or a task) for longer than this ends timed_out", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxRunSeconds, Validation = new CliConfigValidation { Min = 1, Max = 31536000 },
         },
         new()
         {
-            Key = "maxRunDays", Label = "Max run days", Description = "A run older than this, waits included, ends timed_out; a task due time or wait longer than this is an issue when a flow is published", Type = CliConfigEntryTypes.Number,
+            Key = "maxRunDays", Group = "Limits", Unit = "days", Label = "Max run days", Description = "A run older than this, waits included, ends timed_out; a task due time or wait longer than this is an issue when a flow is published", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxRunDays, Validation = new CliConfigValidation { Min = 1, Max = 365 },
         },
         new()
         {
-            Key = "maxRunSteps", Label = "Max run steps", Description = "The steps one run may enter (each pass of a loop counts); a run over it fails with step_limit", Type = CliConfigEntryTypes.Number,
+            Key = "maxRunSteps", Group = "Limits", Unit = "steps", Label = "Max run steps", Description = "The steps one run may enter (each pass of a loop counts); a run over it fails with step_limit", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxRunSteps, Validation = new CliConfigValidation { Min = 10, Max = 100000 },
         },
         new()
         {
-            Key = "runRetentionDays", Label = "Run retention days", Description = "Finished runs older than this are deleted once a day", Type = CliConfigEntryTypes.Number,
+            Key = "runRetentionDays", Group = "Limits", Unit = "days", Label = "Run retention days", Description = "Finished runs older than this are deleted once a day", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultRunRetentionDays, Validation = new CliConfigValidation { Min = 1, Max = 3650 },
         },
         new()
         {
-            Key = "workerIntervalMs", Label = "Worker interval (ms)", Description = "How often a server instance looks for runs to advance", Type = CliConfigEntryTypes.Number,
+            Key = "workerIntervalMs", Group = "Limits", Unit = "ms", Label = "Worker interval (ms)", Description = "How often a server instance looks for runs to advance", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultWorkerIntervalMs, Validation = new CliConfigValidation { Min = 200, Max = 60000 },
         },
         new()
         {
-            Key = "maxParallelRuns", Label = "Parallel runs", Description = "Runs one server instance advances at a time", Type = CliConfigEntryTypes.Number,
+            Key = "maxParallelRuns", Group = "Limits", Unit = "runs", Label = "Parallel runs", Description = "Runs one server instance advances at a time", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxParallelRuns, Validation = new CliConfigValidation { Min = 1, Max = 100 },
         },
     ];
