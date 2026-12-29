@@ -14,6 +14,7 @@ namespace Qodalis.Cli.Controllers;
 /// </summary>
 [ApiController]
 [CliNoStore]
+[CliDuplicateKeyFilter]
 [Route("api/qcli/data-explorer/admin/sources")]
 public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : ControllerBase
 {
@@ -51,9 +52,9 @@ public sealed class DataExplorerSourcesController(DataExplorerSourcesApi api) : 
     {
         try
         {
-            using var reader = new StreamReader(Request.Body);
-            var text = await reader.ReadToEndAsync();
-            if (!string.IsNullOrWhiteSpace(text) && CliBodyKeys.ParseObject(text) is { } body) return body;
+            // Only a JSON content type is read, and only up to 1 MB (413 beyond it); an empty body is not an object
+            var bytes = CliBodyKeys.IsJson(Request) ? await DataExplorerRequestReader.ReadBoundedAsync(Request, HttpContext.RequestAborted) : [];
+            if (bytes.Any(b => b > (byte)' ') && CliBodyKeys.ParseObject(bytes) is { } body) return body;
         }
         catch (CliDuplicateKeyException e) { throw new DataExplorerSourceException("invalid", e.Message, new Dictionary<string, string> { [e.Key] = "given twice" }); }
         catch (JsonException) { /* answered below */ }

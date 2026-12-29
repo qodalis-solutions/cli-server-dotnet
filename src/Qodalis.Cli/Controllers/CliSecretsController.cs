@@ -75,9 +75,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     {
         try
         {
-            using var reader = new StreamReader(Request.Body);
-            var text = await reader.ReadToEndAsync();
-            return CliBodyKeys.ParseObject(text);
+            return await CliBodyKeys.ReadObjectAsync(Request, HttpContext.RequestAborted);
         }
         catch (JsonException)
         {

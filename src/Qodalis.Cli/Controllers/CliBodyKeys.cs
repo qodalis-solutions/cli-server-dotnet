@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 
@@ -24,11 +25,14 @@ internal static class CliBodyKeys
     /// The first key that an object of <paramref name="text"/> holds twice, named by its path (<c>value</c>, <c>settings.host</c>); null when there is none or the
     /// text is not JSON. Node checks the top level and one level inside <c>settings</c> and <c>fields</c>; objects deeper are checked here too, named the same way.
     /// </summary>
-    public static string? DuplicateKey(string text)
+    public static string? DuplicateKey(string text) => DuplicateKey(System.Text.Encoding.UTF8.GetBytes(text));
+
+    /// <summary>The same for the bytes of a body, which are not copied.</summary>
+    public static string? DuplicateKey(ReadOnlySpan<byte> bytes)
     {
         try
         {
-            var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+            var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
             // One entry per open object (its keys and its path prefix) or array (null)
             var open = new Stack<(HashSet<string> Seen, string Prefix)?>();
             string name = "";
@@ -57,15 +61,33 @@ internal static class CliBodyKeys
         return null;
     }
 
+    /// <summary>Whether the request says its body is JSON (<c>application/json</c> or <c>+json</c>), the only kind Node's parser reads.</summary>
+    public static bool IsJson(HttpRequest request) =>
+        Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
+        && (type.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) || type.MediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The JSON object of a request: read once up to <see cref="DataExplorerRequestReader.MaxBodyBytes"/> (1 MB, as Node's parser; a longer body is
+    /// <see cref="DataExplorerBodyTooLarge"/>, 413), only when the content type is JSON (otherwise nothing is read and the body is empty, as in Node).
+    /// </summary>
+    public static async Task<JsonObject?> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!IsJson(request)) return [];
+        return ParseObject(await DataExplorerRequestReader.ReadBoundedAsync(request, cancellationToken));
+    }
+
     /// <summary>
     /// The JSON object of a request body: empty text is an empty object, anything that is not an object is null; a key held twice is
     /// refused with <see cref="CliDuplicateKeyException"/> (parsing would otherwise throw on the first access, or keep one of the two values).
     /// </summary>
-    public static JsonObject? ParseObject(string text)
+    public static JsonObject? ParseObject(string text) => ParseObject(System.Text.Encoding.UTF8.GetBytes(text));
+
+    /// <summary>The same for the bytes of a body: read once, checked and parsed from the same buffer.</summary>
+    public static JsonObject? ParseObject(byte[] bytes)
     {
-        if (string.IsNullOrWhiteSpace(text)) return [];
-        if (DuplicateKey(text) is { } key) throw new CliDuplicateKeyException(key);
-        try { return JsonNode.Parse(text) as JsonObject; }
+        if (bytes.All(b => b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')) return [];
+        if (DuplicateKey(bytes) is { } key) throw new CliDuplicateKeyException(key);
+        try { return JsonNode.Parse(bytes) as JsonObject; }
         catch (JsonException) { return null; }
     }
 }
@@ -76,12 +98,18 @@ public sealed class CliDuplicateKeyException(string key) : Exception($"the key {
     public string Key { get; } = key;
 }
 
-/// <summary>Answers a <see cref="CliDuplicateKeyException"/> with 400 <c>invalid</c> that names the key.</summary>
+/// <summary>Answers a <see cref="CliDuplicateKeyException"/> with 400 <c>invalid</c> that names the key, and a body over the cap with 413 <c>{ error }</c>.</summary>
 [AttributeUsage(AttributeTargets.Class)]
 internal sealed class CliDuplicateKeyFilterAttribute : ExceptionFilterAttribute
 {
     public override void OnException(ExceptionContext context)
     {
+        if (context.Exception is DataExplorerBodyTooLarge)
+        {
+            context.Result = new ContentResult { StatusCode = 413, ContentType = "application/json", Content = new JsonObject { ["error"] = "request body too large" }.ToJsonString() };
+            context.ExceptionHandled = true;
+            return;
+        }
         if (context.Exception is not CliDuplicateKeyException e) return;
         var body = new JsonObject { ["error"] = e.Message, ["code"] = "invalid", ["fields"] = new JsonObject { [e.Key] = "given twice" } };
         context.Result = new ContentResult { StatusCode = 400, ContentType = "application/json", Content = body.ToJsonString() };
