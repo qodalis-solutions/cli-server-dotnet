@@ -140,19 +140,19 @@ internal sealed class VaultClient : ICliSecretBackendClient
         var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, ConnectTimeout = context.Timeout };
         if (config.Base.Scheme == Uri.UriSchemeHttps)
         {
-            handler.SslOptions.RemoteCertificateValidationCallback = Validator(config);
+            handler.SslOptions.RemoteCertificateValidationCallback = Validator(config.Ca, config.Insecure);
         }
         _http = new HttpClient(handler, true) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    private static RemoteCertificateValidationCallback? Validator(VaultConfig config)
+    internal static RemoteCertificateValidationCallback? Validator(string? caPem, bool insecure)
     {
-        if (config.Insecure) return (_, _, _, _) => true;
-        if (config.Ca == null) return null;
-        var ca = X509Certificate2.CreateFromPem(config.Ca);
+        if (insecure) return (_, _, _, _) => true;
+        if (caPem == null) return null;
+        var ca = X509Certificate2.CreateFromPem(caPem);
         return (_, cert, _, errors) =>
         {
-            if (errors == SslPolicyErrors.None) return true;
+            // The given CA replaces the roots of the machine (as Node's `ca`): a certificate the system trusts is not enough, and the host name must match
             if (cert == null || (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0) return false;
             using var chain = new X509Chain();
             chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
