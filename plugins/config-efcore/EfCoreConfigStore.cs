@@ -108,7 +108,7 @@ public class EfCoreConfigStore : IQdConfigStore
             ? null
             : name.Trim();
 
-    /// <summary>The sections saved under the provider ids of 3.0.0 (<c>qcli.secrets</c>) move to the new ids (<c>qd.secrets</c>); a section the new id already has wins.</summary>
+    /// <summary>The sections saved under the provider ids of 3.0.0 move to the new ids (<c>qd.secrets</c>); a section the new id already has wins.</summary>
     private static async Task RenamePreviousProvidersAsync(ConfigStorageDbContext db, CancellationToken ct)
     {
         var olds = await db.Sections.Where(s => s.Provider.StartsWith(Qodalis.Server.Abstractions.Helpers.QdPreviousNames.ConfigProviderPrefix)).ToListAsync(ct);

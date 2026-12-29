@@ -23,7 +23,7 @@ public sealed class QdEfTables : IDbContextOptionsExtension
     /// <summary>The schema of the tables (null = the connection's default).</summary>
     public string? Schema { get; }
 
-    /// <summary>The host's own migrations own the schema: the <c>Qcli*</c> tables of 3.0.0 are not renamed automatically (<see cref="QdTableNameOptions.OwnsSchema"/>).</summary>
+    /// <summary>The host's own migrations own the schema: the tables of 3.0.0 are not renamed automatically (<see cref="QdTableNameOptions.OwnsSchema"/>).</summary>
     public bool OwnsSchema { get; private init; }
 
     /// <summary>The name of the table <paramref name="baseName"/> (<c>AuditEntries</c> → <c>QdAuditEntries</c>).</summary>

@@ -224,7 +224,7 @@ public sealed class QdMigrationRunner
     private bool _historyUpgraded;
     private readonly SemaphoreSlim _upgrading = new(1, 1);
 
-    /// <summary>The history of 3.0.0 (<c>QcliMigrations</c>, sources <c>qcli-…</c>) before the first read; once per process, again at the next start when it was interrupted.</summary>
+    /// <summary>The history tables and source ids of 3.0.0 before the first read; once per process, again at the next start when it was interrupted.</summary>
     private async Task UpgradePreviousHistoryOnceAsync(QdSqlSession db)
     {
         if (_historyUpgraded) return;

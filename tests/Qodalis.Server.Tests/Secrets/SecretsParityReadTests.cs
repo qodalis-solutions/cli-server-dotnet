@@ -30,6 +30,9 @@ public abstract class SecretsParityReadTests : IDisposable
         }
     }
 
+    /// <summary>The export file of the set: <c>secrets-export.qd</c> since 3.1.0, another extension in the sets 3.0.0 wrote.</summary>
+    private string ExportFile => Directory.EnumerateFiles(Path.Combine(Fixtures, "export"), "secrets-export.*").Single();
+
     private JsonObject Manifest => _manifest ??= JsonNode.Parse(File.ReadAllText(Path.Combine(Fixtures, "manifest.json")))!.AsObject();
 
     private readonly SecretsTempDir _tmp = new();
@@ -123,7 +126,7 @@ public abstract class SecretsParityReadTests : IDisposable
     // ---- an export
 
     private async Task<string> OpenExport(string passphrase) =>
-        await QdSecretTransfer.OpenExportFileAsync(await File.ReadAllTextAsync(Path.Combine(Fixtures, "export", "secrets-export.qd")), passphrase);
+        await QdSecretTransfer.OpenExportFileAsync(await File.ReadAllTextAsync(ExportFile), passphrase);
 
     [SkippableFact]
     public async Task AnExportWrittenByTheOtherServer_OpensWithItsPassphrase_AndHoldsTheSecretsTheEnvironmentRecordAndTheHistory()
@@ -260,9 +263,18 @@ public abstract class SecretsParityReadTests : IDisposable
     }
 }
 
+/// <summary>Skipped, visibly, until a <c>node-written/</c> set of 3.1.0 is copied next to the others.</summary>
 public sealed class SecretsNodeWrittenTests() : SecretsParityReadTests("node-written");
 
 public sealed class SecretsDotnetWrittenTests() : SecretsParityReadTests("dotnet-written");
 
-/// <summary>Skipped, visibly, until a <c>python-written/</c> set is copied next to the others.</summary>
+/// <summary>Skipped, visibly, until a <c>python-written/</c> set of 3.1.0 is copied next to the others.</summary>
 public sealed class SecretsPythonWrittenTests() : SecretsParityReadTests("python-written");
+
+// The sets 3.0.0 wrote (frozen: an install upgrading from 3.0.0 has files like these): every secret, version and export still opens with the
+// vault's frozen additional authenticated data (spec 2026-12-29-qd-rename-design, "What the rename must not touch")
+public sealed class Secrets30NodeWrittenTests() : SecretsParityReadTests("3.0.0/node-written");
+
+public sealed class Secrets30DotnetWrittenTests() : SecretsParityReadTests("3.0.0/dotnet-written");
+
+public sealed class Secrets30PythonWrittenTests() : SecretsParityReadTests("3.0.0/python-written");

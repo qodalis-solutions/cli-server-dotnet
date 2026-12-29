@@ -26,7 +26,7 @@ public interface IRedisConfigClient
     Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) => throw new NotSupportedException("this Redis client runs scripts with one key only");
 
     /// <summary>
-    /// Renames the keys that start with <paramref name="from"/> to <paramref name="to"/> (the config sections of 3.0.0, <c>qcli:config:*</c> → <c>qd:config:*</c>); a key
+    /// Renames the keys that start with <paramref name="from"/> to <paramref name="to"/> (the config sections of 3.0.0 → <c>qd:config:*</c>); a key
     /// that already exists under the new name is left alone. Answers how many it renamed. A client that cannot do it renames none.
     /// </summary>
     Task<int> RenameKeysAsync(string from, string to) => Task.FromResult(0);
@@ -199,7 +199,7 @@ public sealed class RedisConfigStore : IQdConfigStore, IAsyncDisposable, IDispos
 
     private int _keysUpgraded;
 
-    /// <summary>The sections of 3.0.0 (<c>qcli:config:*</c>) under the default prefix move to <c>qd:config:*</c>, once per process; a custom prefix is left alone.</summary>
+    /// <summary>The sections of 3.0.0 under the default prefix move to <c>qd:config:*</c>, once per process; a custom prefix is left alone.</summary>
     private async Task UpgradePreviousKeysAsync()
     {
         if (KeyPrefix != DefaultKeyPrefix || Interlocked.Exchange(ref _keysUpgraded, 1) == 1) return;
