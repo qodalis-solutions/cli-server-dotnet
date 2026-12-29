@@ -44,6 +44,11 @@ public static class MvcBuilderExtensions
     {
         // First of all: a server started on a 3.0.0 configuration (an old variable) stops here, before it opens or creates anything
         Qodalis.Server.Upgrade.QdUpgrade.RefuseOldConfiguration();
+        // The same for an old configuration section: now when the host's configuration is already registered, else before any other hosted service starts
+        if (builder.Services.LastOrDefault(d => d.ServiceType == typeof(Microsoft.Extensions.Configuration.IConfiguration))?.ImplementationInstance
+            is Microsoft.Extensions.Configuration.IConfiguration known)
+            Qodalis.Server.Upgrade.QdUpgrade.RefuseOldSection(known);
+        builder.Services.AddHostedService(sp => new Qodalis.Server.Upgrade.QdOldSectionGuard(sp.GetService<Microsoft.Extensions.Configuration.IConfiguration>()));
         var qdBuilder = new QdBuilder(builder.Services);
         // The bus attaches to its transport before every other hosted service of the plugins starts (contract 4.3)
         builder.Services.AddHostedService(sp => new QdEventBusStartup(sp));

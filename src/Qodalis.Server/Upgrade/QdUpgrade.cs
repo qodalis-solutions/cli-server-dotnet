@@ -41,6 +41,27 @@ public static class QdUpgrade
         throw new QdUpgradeException(string.Join("\n", found.Select(f => $"{f.Old} is no longer read; set {f.New}")));
     }
 
+    /// <summary>
+    /// Stops the start when the configuration (appsettings, environment, any source) has a <c>Qcli</c> section: <c>Qcli:Config</c>, <c>Qcli:Reports:Definitions</c> or any
+    /// child. The message names the old section and the new <c>Qd:</c> one; a section that is ignored silently is what the upgrade must not do.
+    /// </summary>
+    /// <exception cref="QdUpgradeException">The configuration has a <c>Qcli</c> section.</exception>
+    public static void RefuseOldSection(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        var section = configuration.GetChildren().FirstOrDefault(c => string.Equals(c.Key, "Qcli", StringComparison.OrdinalIgnoreCase));
+        if (section == null) return;
+        var paths = new List<string>();
+        void Walk(Microsoft.Extensions.Configuration.IConfigurationSection s)
+        {
+            var children = s.GetChildren().ToList();
+            if (children.Count == 0) paths.Add(s.Path);
+            foreach (var c in children) Walk(c);
+        }
+        Walk(section);
+        throw new QdUpgradeException(string.Join("\n", (paths.Count == 0 ? ["Qcli"] : paths)
+            .Select(p => $"the configuration section {p} is no longer read; use Qd{p["Qcli".Length..]}")));
+    }
+
     private static Dictionary<string, string?> CurrentEnvironment()
     {
         var all = new Dictionary<string, string?>(StringComparer.Ordinal);
