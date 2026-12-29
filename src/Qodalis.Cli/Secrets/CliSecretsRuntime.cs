@@ -38,6 +38,9 @@ public sealed class CliSecretsHostOptions
 
     public TimeSpan RevealRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>The environment this server runs in (<c>dev</c>, <c>staging</c>, <c>prod</c>: lower case letters, digits and <c>-</c>; default <c>QCLI_ENVIRONMENT</c>, else none). A secret can have a value of its own per environment; this server reads its own environment's value, else the base value.</summary>
+    public string? Environment { get; set; }
+
     /// <summary>The records file of the default store (default <c>QCLI_SECRETS_FILE</c>, else <c>&lt;data dir&gt;/secrets.json</c>).</summary>
     public string? File { get; set; }
 }
@@ -62,6 +65,14 @@ internal sealed class CliDeferredSecretStore : ICliSecretStore
     public Task PutAsync(CliSecretRecord record, long? expectedVersion = null, CancellationToken cancellationToken = default) => Inner.PutAsync(record, expectedVersion, cancellationToken);
 
     public Task<bool> DeleteAsync(string name, CancellationToken cancellationToken = default) => Inner.DeleteAsync(name, cancellationToken);
+
+    public bool SupportsFolders => _inner?.SupportsFolders ?? false;
+
+    public Task<IReadOnlyList<CliSecretFolderRecord>> ListFoldersAsync(CancellationToken cancellationToken = default) => Inner.ListFoldersAsync(cancellationToken);
+
+    public Task PutFolderAsync(CliSecretFolderRecord folder, CancellationToken cancellationToken = default) => Inner.PutFolderAsync(folder, cancellationToken);
+
+    public Task<bool> DeleteFolderAsync(string path, CancellationToken cancellationToken = default) => Inner.DeleteFolderAsync(path, cancellationToken);
 }
 
 /// <summary>The vault and what the server knows about it: whether it started and where its records are kept.</summary>
@@ -86,6 +97,8 @@ internal sealed class CliSecretsRuntime
             KeepVersions = () => Live.KeepVersions,
             DueSoonDays = () => Live.DueSoonDays,
             Usage = Usage,
+            Environment = CliSecretEnvironments.Resolve(options.Environment, new Dictionary<string, string?> { ["QCLI_ENVIRONMENT"] = System.Environment.GetEnvironmentVariable("QCLI_ENVIRONMENT") }),
+            Environments = () => CliSecretEnvironments.ParseKnown(Live.Environments),
             Redact = CliSecretRedaction.Register,
             GenerateKey = () => CliSecretKeyLoader.Generate(dataDir),
         });
@@ -274,6 +287,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         // Secret settings: stored providers keep them in the vault as references (those registered before the vault get the resolver now)
         registry.SetSecretResolver(new CliConfigSecretResolver(runtime.Vault));
         runtime.Vault.AddUsageProvider(name => CliSecretSettings.SettingsUsing(registry, name));
+        runtime.Vault.AddRenameRewriter(CliSecretSettings.SettingsRenameRewriter(registry));
         pluginServices.Set(CliSecretConstants.ServiceId, runtime.Vault);
         foreach (var view in runtime.Views.ToArray()) view.Attach();
         var instance = services.GetService<CliServerInstance>()?.InstanceId;

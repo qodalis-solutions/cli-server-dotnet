@@ -500,6 +500,59 @@ public sealed class CliConnections : ICliConnections, IDisposable
                 .Select(rec => new CliSecretUse("connection", Connection: rec.Name))];
     }
 
+    /// <summary>
+    /// Points the connections that refer to a renamed shared secret at its new name (a folder of secrets was renamed). Does not wait for the write queue: the vault holds
+    /// its own while it calls this. The result's undo puts the records back.
+    /// </summary>
+    public async Task<CliSecretRewriteResult> RewriteSecretRefsAsync(IReadOnlyDictionary<string, string> renames)
+    {
+        var changed = new List<(CliStoredConnection Before, CliStoredConnection After)>();
+        async Task RollbackAsync()
+        {
+            for (var i = changed.Count - 1; i >= 0; i--)
+            {
+                var (before, after) = changed[i];
+                var back = before.Clone();
+                back.Version = after.Version + 1;
+                try { await _options.Store.PutItemAsync(back, after.Version); } catch { /* best effort */ }
+                lock (_gate) _stored[back.Name] = back;
+                ResolveRecord(back.Name);
+                Changed(back.Name, CliConnectionChanges.Updated);
+            }
+        }
+        try
+        {
+            CliStoredConnection[] records;
+            lock (_gate) records = [.. _stored.Values];
+            foreach (var rec in records)
+            {
+                var secrets = new Dictionary<string, string?>();
+                var touched = false;
+                foreach (var (key, own) in rec.Secrets)
+                {
+                    if (own != null && renames.TryGetValue(own, out var to)) { secrets[key] = to; touched = true; }
+                    else secrets[key] = own;
+                }
+                if (!touched) continue;
+                var after = rec.Clone();
+                after.Secrets = secrets;
+                after.Version = rec.Version + 1;
+                after.UpdatedAt = Stamp();
+                await _options.Store.PutItemAsync(after, rec.Version);
+                lock (_gate) _stored[rec.Name] = after;
+                ResolveRecord(rec.Name);
+                Changed(rec.Name, CliConnectionChanges.Updated);
+                changed.Add((rec, after));
+            }
+        }
+        catch
+        {
+            await RollbackAsync();
+            throw;
+        }
+        return new CliSecretRewriteResult(changed.Count, "connections", RollbackAsync);
+    }
+
     // Upgrade bookkeeping (the per-plugin step of a later task)
 
     public IReadOnlyList<string> Upgraded()

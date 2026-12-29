@@ -15,8 +15,43 @@ public static class CliSecretRecordJson
     private static readonly HashSet<string> Known =
     [
         "name", "description", "owner", "managed", "version", "createdAt", "updatedAt", "rotatedAt", "kid", "wrappedKey", "value", "format", "type", "fields",
-        "certificate", "file", "expiresAt", "rotateEveryDays", "onExpiry", "versionBy", "versionComment", "history",
+        "certificate", "file", "expiresAt", "rotateEveryDays", "onExpiry", "versionBy", "versionComment", "history", "environment", "rules", "inherit",
     ];
+
+    public static JsonArray RulesToJson(IEnumerable<CliSecretRule> rules) =>
+        new(rules.Select(r => (JsonNode?)new JsonObject
+        {
+            ["subject"] = new JsonObject { ["kind"] = r.Subject.Kind, ["id"] = r.Subject.Id },
+            ["actions"] = new JsonArray(r.Actions.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+        }).ToArray());
+
+    public static List<CliSecretRule> RulesFromJson(JsonNode? node) =>
+        node is JsonArray array
+            ? [.. array.OfType<JsonObject>().Select(o => o["subject"] is JsonObject s && Text(s, "kind") is { } kind && Text(s, "id") is { } id
+                ? new CliSecretRule { Subject = new CliSecretRuleSubject { Kind = kind, Id = id }, Actions = Names(o["actions"]) }
+                : null).OfType<CliSecretRule>()]
+            : [];
+
+    /// <summary>A folder record as JSON, in the order Node writes it: path, description, rules, inherit, createdAt, updatedAt.</summary>
+    public static JsonObject FolderToJson(CliSecretFolderRecord folder)
+    {
+        var json = new JsonObject { ["path"] = folder.Path };
+        if (!string.IsNullOrEmpty(folder.Description)) json["description"] = folder.Description;
+        json["rules"] = RulesToJson(folder.Rules);
+        json["inherit"] = folder.Inherit;
+        if (folder.CreatedAt != null) json["createdAt"] = folder.CreatedAt;
+        if (folder.UpdatedAt != null) json["updatedAt"] = folder.UpdatedAt;
+        return json;
+    }
+
+    public static CliSecretFolderRecord? FolderFromJson(JsonNode? node) =>
+        node is JsonObject o && Text(o, "path") is { } path
+            ? new CliSecretFolderRecord
+            {
+                Path = path, Description = Text(o, "description"), Rules = RulesFromJson(o["rules"]), Inherit = !(o["inherit"] is JsonValue i && i.TryGetValue<bool>(out var keep) && !keep),
+                CreatedAt = Text(o, "createdAt"), UpdatedAt = Text(o, "updatedAt"),
+            }
+            : null;
 
     public static JsonObject ToJson(CliSecretRecord record)
     {
@@ -38,16 +73,14 @@ public static class CliSecretRecordJson
         }
         else
         {
-            json = new JsonObject
-            {
-                ["name"] = record.Name,
-                ["owner"] = record.Owner,
-                ["managed"] = record.Managed,
-                ["createdAt"] = record.CreatedAt,
-                ["updatedAt"] = record.UpdatedAt,
-                ["format"] = record.Format,
-                ["type"] = record.Type ?? CliSecretTypes.Text,
-            };
+            json = new JsonObject { ["name"] = record.Name };
+            if (record.Environment != null) json["environment"] = record.Environment;
+            json["owner"] = record.Owner;
+            json["managed"] = record.Managed;
+            json["createdAt"] = record.CreatedAt;
+            json["updatedAt"] = record.UpdatedAt;
+            json["format"] = record.Format;
+            json["type"] = record.Type ?? CliSecretTypes.Text;
             if (record.Description != null) json["description"] = record.Description;
             if (record.ExpiresAt != null) json["expiresAt"] = record.ExpiresAt;
             if (record.RotateEveryDays != null) json["rotateEveryDays"] = record.RotateEveryDays;
@@ -64,6 +97,8 @@ public static class CliSecretRecordJson
             if (record.VersionBy != null) json["versionBy"] = record.VersionBy;
             if (record.VersionComment != null) json["versionComment"] = record.VersionComment;
             if (record.History is { Count: > 0 } history) json["history"] = new JsonArray(history.Select(h => (JsonNode?)HistoryJson(h)).ToArray());
+            if (record.Rules is { Count: > 0 } rules) json["rules"] = RulesToJson(rules);
+            if (record.Inherit == false) json["inherit"] = false;
         }
         if (record.Extra != null)
             foreach (var (key, value) in record.Extra) json[key] = value?.DeepClone();
@@ -109,6 +144,9 @@ public static class CliSecretRecordJson
             WrappedKey = Text(o, "wrappedKey") ?? string.Empty,
             Value = Text(o, "value") ?? string.Empty,
         };
+        record.Environment = Text(o, "environment");
+        if (o["rules"] is JsonArray) record.Rules = RulesFromJson(o["rules"]);
+        if (o["inherit"] is JsonValue inherit && inherit.TryGetValue<bool>(out var keep) && !keep) record.Inherit = false;
         if (o["format"] != null) record.Format = (int)Whole(o["format"]);
         if (Text(o, "type") is { } type) record.Type = type;
         if (o["fields"] is JsonArray) record.Fields = Names(o["fields"]);
@@ -158,8 +196,12 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly object _lock = new();
     private OrderedDictionary<string, CliSecretRecord>? _items;
+    private OrderedDictionary<string, CliSecretFolderRecord>? _folders;
 
     public string File { get; } = file;
+
+    /// <summary>The key a record is stored under.</summary>
+    private static string KeyOf(CliSecretRecord record) => CliSecretRuleKinds.KeyOf(record.Name, record.Environment);
 
     public bool Shared => false;
 
@@ -167,6 +209,7 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
     {
         if (_items != null) return _items;
         var items = new OrderedDictionary<string, CliSecretRecord>();
+        var folders = new OrderedDictionary<string, CliSecretFolderRecord>();
         if (System.IO.File.Exists(File))
         {
             var text = System.IO.File.ReadAllText(File);
@@ -177,12 +220,17 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
                 if (parsed is not (JsonObject or JsonArray)) throw new JsonException("not a secrets file");
                 var list = parsed is JsonObject root ? root["items"] : null;
                 if (list != null && list is not JsonArray) throw new JsonException("not a secrets file");
+                var folderList = parsed is JsonObject top ? top["folders"] : null;
+                if (folderList != null && folderList is not JsonArray) throw new JsonException("not a secrets file");
                 foreach (var node in (JsonArray?)list ?? [])
-                    if (CliSecretRecordJson.FromJson(node) is { } record) items[record.Name] = record;
+                    if (CliSecretRecordJson.FromJson(node) is { } record) items[KeyOf(record)] = record;
+                foreach (var node in (JsonArray?)folderList ?? [])
+                    if (CliSecretRecordJson.FolderFromJson(node) is { } folder) folders[folder.Path] = folder;
             }
             catch (JsonException e)
             {
                 items.Clear();
+                folders.Clear();
                 if (readOnly)
                 {
                     logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({CliLogSafe.Scrub(e.Message)}); read as empty, the server moves it when it starts");
@@ -196,19 +244,23 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
             }
         }
         _items = items;
+        _folders = folders;
         return items;
     }
 
-    private void Save(OrderedDictionary<string, CliSecretRecord> items)
+    private void Save(OrderedDictionary<string, CliSecretRecord> items, OrderedDictionary<string, CliSecretFolderRecord>? folders = null)
     {
+        folders ??= _folders ?? [];
         if (readOnly)
         {
             _items = items;
+            _folders = folders;
             return;
         }
         var full = Path.GetFullPath(File);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         var root = new JsonObject { ["format"] = 1, ["items"] = new JsonArray(items.Values.Select(r => (JsonNode?)CliSecretRecordJson.ToJson(r)).ToArray()) };
+        if (folders.Count > 0) root["folders"] = new JsonArray(folders.Values.Select(f => (JsonNode?)CliSecretRecordJson.FolderToJson(f)).ToArray());
         // A name of its own per save: two stores of one file (two hosts of one process) never share a temp file
         var temp = $"{File}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         using (var stream = new FileStream(temp, CliSecretFiles.Private(FileMode.Create)))
@@ -236,8 +288,9 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
         lock (_lock)
         {
             var items = Load();
-            CliSecretStoreChecks.CheckVersion(record.Name, items.GetValueOrDefault(record.Name), expectedVersion);
-            var next = new OrderedDictionary<string, CliSecretRecord>(items) { [record.Name] = record.Clone() };
+            var key = KeyOf(record);
+            CliSecretStoreChecks.CheckVersion(key, items.GetValueOrDefault(key), expectedVersion);
+            var next = new OrderedDictionary<string, CliSecretRecord>(items) { [key] = record.Clone() };
             Save(next);
             _items = next;
         }
@@ -254,6 +307,43 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
             next.Remove(name);
             Save(next);
             _items = next;
+            return Task.FromResult(true);
+        }
+    }
+
+    public bool SupportsFolders => true;
+
+    public Task<IReadOnlyList<CliSecretFolderRecord>> ListFoldersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            Load();
+            return Task.FromResult<IReadOnlyList<CliSecretFolderRecord>>([.. _folders!.Values.Select(f => f.Clone())]);
+        }
+    }
+
+    public Task PutFolderAsync(CliSecretFolderRecord folder, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            var items = Load();
+            var next = new OrderedDictionary<string, CliSecretFolderRecord>(_folders!) { [folder.Path] = folder.Clone() };
+            Save(items, next);
+            _folders = next;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteFolderAsync(string path, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            var items = Load();
+            if (!_folders!.ContainsKey(path)) return Task.FromResult(false);
+            var next = new OrderedDictionary<string, CliSecretFolderRecord>(_folders);
+            next.Remove(path);
+            Save(items, next);
+            _folders = next;
             return Task.FromResult(true);
         }
     }
@@ -290,10 +380,11 @@ public sealed class ConfigStoreSecretStore(ICliConfigStore store) : ICliSecretSt
         for (var attempt = 0; ; attempt++)
         {
             var section = await store.ReadAsync(Provider, Section, cancellationToken);
-            CliSecretStoreChecks.CheckVersion(record.Name, section.Values.TryGetValue(record.Name, out var current) ? Parse(current) : null, expectedVersion);
+            var key = CliSecretRuleKinds.KeyOf(record.Name, record.Environment);
+            CliSecretStoreChecks.CheckVersion(key, section.Values.TryGetValue(key, out var current) ? Parse(current) : null, expectedVersion);
             try
             {
-                await store.WriteAsync(Provider, Section, new Dictionary<string, JsonNode?> { [record.Name] = JsonValue.Create(CliSecretRecordJson.ToText(record)) }, section.Version, cancellationToken);
+                await store.WriteAsync(Provider, Section, new Dictionary<string, JsonNode?> { [key] = JsonValue.Create(CliSecretRecordJson.ToText(record)) }, section.Version, cancellationToken);
                 return;
             }
             // Another copy wrote another name meanwhile: look again (the version check above still guards this name)
@@ -310,6 +401,55 @@ public sealed class ConfigStoreSecretStore(ICliConfigStore store) : ICliSecretSt
             try
             {
                 await store.WriteAsync(Provider, Section, new Dictionary<string, JsonNode?> { [name] = null }, section.Version, cancellationToken);
+                return true;
+            }
+            catch (CliConfigConflictException) when (attempt < MaxAttempts) { }
+        }
+    }
+
+    public const string FoldersSection = "folders";
+
+    public bool SupportsFolders => true;
+
+    public async Task<IReadOnlyList<CliSecretFolderRecord>> ListFoldersAsync(CancellationToken cancellationToken = default)
+    {
+        var section = await store.ReadAsync(Provider, FoldersSection, cancellationToken);
+        var output = new List<CliSecretFolderRecord>();
+        foreach (var value in section.Values.Values)
+        {
+            // A damaged folder record is skipped
+            try
+            {
+                if (value is JsonValue v && v.TryGetValue<string>(out var text) && CliSecretRecordJson.FolderFromJson(JsonNode.Parse(text)) is { } folder) output.Add(folder);
+            }
+            catch (JsonException) { }
+        }
+        return output;
+    }
+
+    public async Task PutFolderAsync(CliSecretFolderRecord folder, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var section = await store.ReadAsync(Provider, FoldersSection, cancellationToken);
+            try
+            {
+                await store.WriteAsync(Provider, FoldersSection, new Dictionary<string, JsonNode?> { [folder.Path] = JsonValue.Create(CliSecretRecordJson.FolderToJson(folder).ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })) }, section.Version, cancellationToken);
+                return;
+            }
+            catch (CliConfigConflictException) when (attempt < MaxAttempts) { }
+        }
+    }
+
+    public async Task<bool> DeleteFolderAsync(string path, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var section = await store.ReadAsync(Provider, FoldersSection, cancellationToken);
+            if (!section.Values.ContainsKey(path)) return false;
+            try
+            {
+                await store.WriteAsync(Provider, FoldersSection, new Dictionary<string, JsonNode?> { [path] = null }, section.Version, cancellationToken);
                 return true;
             }
             catch (CliConfigConflictException) when (attempt < MaxAttempts) { }

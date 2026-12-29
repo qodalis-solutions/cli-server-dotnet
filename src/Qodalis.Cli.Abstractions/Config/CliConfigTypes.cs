@@ -247,7 +247,7 @@ public sealed class CliConfigSection
 }
 
 /// <summary>The signed-in caller of a config request.</summary>
-public sealed record CliConfigCaller(string? UserId, string? UserName, IReadOnlyList<string>? Permissions);
+public sealed record CliConfigCaller(string? UserId, string? UserName, IReadOnlyList<string>? Permissions, IReadOnlyList<string>? Groups = null, string? TokenId = null);
 
 /// <summary>Who reads or changes the configuration, and what they may do.</summary>
 public sealed class CliConfigContext

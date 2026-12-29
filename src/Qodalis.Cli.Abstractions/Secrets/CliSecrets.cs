@@ -57,6 +57,16 @@ public static partial class CliSecretConstants
         return segments.Length <= MaxSegments && segments.All(s => SegmentRegex().IsMatch(s) && s != "-" && s != "." && s != "..");
     }
 
+    /// <summary>Why a string is not a folder path (1 to 8 segments of <c>[A-Za-z0-9._-]</c>, 64 characters each, 200 in all), or null when it is one.</summary>
+    public static string? FolderPathProblem(string? path)
+    {
+        const string message = "a folder is a path of 1 to 8 segments of letters, digits and _ . - (at most 64 characters each, 200 in all)";
+        if (string.IsNullOrEmpty(path)) return "a folder is a path of 1 to 8 segments of letters, digits and _ . -";
+        var parts = path.Split('/');
+        if (parts.Length > MaxSegments || path.Length > MaxPathLength || !parts.All(p => SegmentRegex().IsMatch(p) && p != "-" && p != "." && p != "..")) return message;
+        return null;
+    }
+
     /// <summary>The folder of a name: everything before its last <c>/</c>, empty for a name without one.</summary>
     public static string FolderOf(string name)
     {
@@ -203,6 +213,15 @@ public sealed class CliSecretInfo
 
     /// <summary>The last time anything used it (from the usage counters, 90 days back).</summary>
     public string? LastUsedAt { get; init; }
+
+    /// <summary>The environments that have a value of their own besides the base (a base record only).</summary>
+    public IReadOnlyList<string>? Environments { get; init; }
+
+    /// <summary>The environment this record is the value of (an environment record only; <see cref="Name"/> is the secret's name).</summary>
+    public string? Environment { get; init; }
+
+    /// <summary>In a resolved list: the value shown is the base one because the environment has none of its own.</summary>
+    public bool Fallback { get; init; }
 }
 
 /// <summary>The parsed public part of a certificate secret (kept in the record, unencrypted).</summary>
@@ -239,6 +258,15 @@ public sealed record CliSecretVersionPage(IReadOnlyList<CliSecretVersionInfo> It
 public sealed class CliSecretRecord
 {
     public required string Name { get; set; }
+
+    /// <summary>The environment this record is the value of (an environment record; the base has none).</summary>
+    public string? Environment { get; set; }
+
+    /// <summary>The access rules of the secret (a base record only; managed secrets take none).</summary>
+    public List<CliSecretRule>? Rules { get; set; }
+
+    /// <summary>False: the rules of the folders above are ignored for this secret.</summary>
+    public bool? Inherit { get; set; }
     public string? Description { get; set; }
     public string? Owner { get; set; }
     public bool Managed { get; set; }
@@ -285,6 +313,7 @@ public sealed class CliSecretRecord
         var clone = (CliSecretRecord)MemberwiseClone();
         clone.Fields = Fields == null ? null : [.. Fields];
         clone.History = History?.Select(h => h.Clone()).ToList();
+        clone.Rules = Rules?.Select(r => r.Clone()).ToList();
         clone.Extra = Extra?.DeepClone() as JsonObject;
         return clone;
     }
@@ -323,6 +352,12 @@ public sealed class CliSecretFilter
 
     /// <summary>Only the secrets nothing used in the last 90 days.</summary>
     public bool NeverUsed { get; init; }
+
+    /// <summary>Lists the values of this environment (each with its own state) instead of the base values.</summary>
+    public string? Environment { get; init; }
+
+    /// <summary>With <see cref="Environment"/>: every secret the environment resolves (its own value, else the base value, marked <c>fallback</c>).</summary>
+    public bool Resolved { get; init; }
 
     /// <summary><c>name</c> (default), <c>updatedAt</c>, <c>lastUsedAt</c> or <c>expiresAt</c>.</summary>
     public string? Sort { get; init; }
@@ -443,6 +478,16 @@ public interface ICliSecretStore
     Task PutAsync(CliSecretRecord record, long? expectedVersion = null, CancellationToken cancellationToken = default);
 
     Task<bool> DeleteAsync(string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether the store can keep folder records (rules and descriptions); without it, rules on folders are refused.</summary>
+    bool SupportsFolders => false;
+
+    /// <summary>The folder records.</summary>
+    Task<IReadOnlyList<CliSecretFolderRecord>> ListFoldersAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<CliSecretFolderRecord>>([]);
+
+    Task PutFolderAsync(CliSecretFolderRecord folder, CancellationToken cancellationToken = default) => throw new NotSupportedException("this secrets store cannot keep folders");
+
+    Task<bool> DeleteFolderAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException("this secrets store cannot keep folders");
 }
 
 /// <summary>Why a vault call failed (<see cref="Code"/> is what the API answers with).</summary>
@@ -493,6 +538,9 @@ public sealed class CliSecretVersionConflictException(string name, long expected
 
 /// <summary>A secret, a version or a field that does not exist (code <c>not_found</c>).</summary>
 public sealed class CliSecretNotFoundException(string message) : CliSecretException("not_found", message);
+
+/// <summary>The caller can see the secret but may not do this to it (code <c>forbidden</c>).</summary>
+public sealed class CliSecretForbiddenException(string message) : CliSecretException("forbidden", message);
 
 /// <summary>The values the server must never print: registered by the vault, replaced in the lines it logs and streams.</summary>
 public static class CliSecretRedaction

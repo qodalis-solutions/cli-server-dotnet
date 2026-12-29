@@ -34,7 +34,7 @@ public sealed class SecretsApiTests : IAsyncLifetime
         var put = await _h.Put("db:password", new { value = Secret, description = "the db" });
         Assert.Equal(201, (int)put.StatusCode);
         var created = await Json(put);
-        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "type", "description", "version", "rotatedAt", "kid", "fields", "readable", "onExpiry", "status", "usedBy"], created.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "type", "description", "version", "rotatedAt", "kid", "fields", "readable", "environments", "onExpiry", "status", "usedBy"], created.EnumerateObject().Select(p => p.Name));
         Assert.Equal("db:password", created.GetProperty("name").GetString());
         Assert.Equal(JsonValueKind.Null, created.GetProperty("owner").ValueKind);
         Assert.False(created.GetProperty("managed").GetBoolean());
@@ -219,7 +219,7 @@ public sealed class SecretsApiTests : IAsyncLifetime
         Assert.False(File.Exists(_h.Dir.File("secrets.json")));
         Assert.Equal(201, (int)(await _h.Put("x", new { value = "v" })).StatusCode);
         var after = await Json(await _h.Get("/status"));
-        Assert.Equal(["backend", "keySource", "kid", "previousKids", "unreadable", "needsRekey", "writable", "plainTextSettings"], after.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["backend", "environment", "keySource", "kid", "previousKids", "unreadable", "needsRekey", "writable", "plainTextSettings"], after.EnumerateObject().Select(p => p.Name));
         Assert.Equal("generated", after.GetProperty("keySource").GetString());
         Assert.Matches("^[0-9a-f]{16}$", after.GetProperty("kid").GetString()!);
         if (!OperatingSystem.IsWindows())

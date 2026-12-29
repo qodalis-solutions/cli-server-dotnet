@@ -23,7 +23,9 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         _status = new StatusSub(api);
         Processors =
         [
-            new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new RotateSub(api), new GenerateSub(api), new ActivitySub(api), new MigrateSub(api), new RekeySub(api),
+            new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new RotateSub(api), new GenerateSub(api), new ActivitySub(api),
+            new FoldersSub(api), new FolderSub(api, false), new FolderSub(api, true), new FolderRmSub(api), new FolderRenameSub(api), new RulesSub(api, false), new RulesSub(api, true), new AccessSub(api), new EnvsSub(api),
+            new MigrateSub(api), new RekeySub(api),
         ];
     }
 
@@ -106,8 +108,24 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             Fail(output, $"{Printable(name)} is not a valid secret name");
             return null;
         }
-        return name;
+        var (env, bad) = EnvArg(command, output);
+        return bad ? null : CliSecretRuleKinds.KeyOf(name, env);
     }
+
+    /// <summary><c>--env &lt;name&gt;</c>: none without it, an error line (and Bad) when it is not an environment name.</summary>
+    private static (string? Env, bool Bad) EnvArg(CliProcessCommand command, ICliOutput output)
+    {
+        var raw = CliEventsCommandProcessor.Arg(command, "env");
+        if (string.IsNullOrEmpty(raw) || raw == "false") return (null, false);
+        if (raw == "true" || !CliSecretRuleKinds.IsValidEnvironment(raw))
+        {
+            Fail(output, "env is an environment name: lower case letters, digits and - (1 to 32 characters)");
+            return (null, true);
+        }
+        return (raw, false);
+    }
+
+    private static readonly CliCommandParameterDescriptor EnvParameter = P("env", "The value of this environment (dev, staging, prod, ...) instead of the base value");
 
     /// <summary>A sub-command: the vault must be started and the caller must hold the permission of the route.</summary>
     private abstract class Sub(Func<CliSecretsApi> api, string command, string description, string permission) : CliCommandProcessor, ICliOutputCommandProcessor
@@ -139,6 +157,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
+            EnvParameter,
             P("folder", "Only the secrets in this folder and below (`$settings` and `$connections`: the managed ones)"),
             P("type", $"Only secrets of this type ({string.Join(", ", CliSecretTypes.All)})"),
             P("owner", "Only the secrets of this plugin (`none`: the shared ones)"),
@@ -156,8 +175,11 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             if (type != null && !CliSecretTypes.All.Contains(type)) return Fail(output, $"type is one of {string.Join(", ", CliSecretTypes.All)}");
             var status = Text(command, "status");
             if (status != null && !CliSecretStatuses.All.Contains(status)) return Fail(output, $"status is one of {string.Join(", ", CliSecretStatuses.All)}");
-            var result = await vault.ListAsync(new CliSecretFilter
+            var (env, badEnv) = EnvArg(command, output);
+            if (badEnv) return 1;
+            var result = await api.View().ListAsync(new CliSecretFilter
             {
+                Environment = env,
                 Page = Int(command, "page", 1, 1_000_000), Size = Int(command, "size", 20, 100), Q = Text(command, "q"),
                 SharedOnly = owner == "none", Owner = owner == "none" ? null : owner, Type = type, Status = status, NeverUsed = Flag(command, "never-used"),
                 Folder = CliEventsCommandProcessor.Arg(command, "folder") is { } folder && folder != "true" ? folder.Trim('/') : null,
@@ -222,6 +244,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
+            EnvParameter,
             NameParameter,
             P("type", $"The type of a new secret: {string.Join(", ", CliSecretTypes.All)} (default text)"),
             P("field", "A field of a login, keyvalue or certificate secret: its name (asked without echo) or name=@file (a file of the secrets-input folder); several with commas"),
@@ -283,7 +306,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         {
             var name = NameOf(command, output, "secrets set <name> [--type <type>] [--field <name>[,<name>]] [--file <name>] [--description <text>]");
             if (name == null) return 1;
-            var existing = await vault.DescribeAsync(name);
+            var view = api.View();
+            var existing = await view.DescribeAsync(name);
             if (existing?.Managed == true) return Fail(output, $"{Printable(name)} is managed by the server: change the setting or connection it belongs to");
             try
             {
@@ -310,7 +334,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                     content = await Content(command, output, api, name, type);
                     if (content == null) return 1;
                 }
-                var info = await vault.PutAsync(name, new CliSecretPut
+                var info = await view.PutAsync(name, new CliSecretPut
                 {
                     Dates = dates,
                     Value = content.Value.Value, Fields = content.Value.Fields,
@@ -332,19 +356,20 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     private sealed class RmSub(Func<CliSecretsApi> api) : Sub(api, "rm", "Deletes a secret (refused while a setting or connection uses it, unless --force)", CliRoutePolicy.SecretsWrite)
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-            [NameParameter, P("force", "Delete although it is used", type: CommandParameterType.Boolean)];
+            [EnvParameter, NameParameter, P("force", "Delete although it is used", type: CommandParameterType.Boolean)];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
             var name = NameOf(command, output, "secrets rm <name> [--force]");
             if (name == null) return 1;
-            var existing = await vault.DescribeAsync(name);
+            var view = api.View();
+            var existing = await view.DescribeAsync(name);
             if (existing == null) return Fail(output, $"no secret {Printable(name)}");
             if (existing.Managed) return Fail(output, $"{Printable(name)} is managed by the server: it is removed with the setting or connection it belongs to");
             var uses = api.UsedBy(name);
             if (uses.Count > 0 && !CliEventsCommandProcessor.Flag(command, "force"))
                 return Fail(output, $"{Printable(name)} is used by {uses.Count} setting(s) or connection(s): add --force to delete it anyway");
-            await vault.DeleteAsync(name);
+            await view.DeleteAsync(name);
             api.AuditQuietly("secrets.delete", uses.Count > 0 ? $"{name} (forced, used by {uses.Count})" : name);
             output.Success($"Deleted {Printable(name)}.");
             return 0;
@@ -355,7 +380,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
-            NameParameter, P("reason", "Why the value is needed (3 to 200 characters)", true),
+            EnvParameter, NameParameter, P("reason", "Why the value is needed (3 to 200 characters)", true),
             P("field", "One field of a typed secret (a json secret takes a dot path)"), JsonParameter,
         ];
 
@@ -366,9 +391,10 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             var reason = (Text(command, "reason") ?? "").Trim();
             if (reason.Length < 3 || reason.Length > 200) return Fail(output, "give --reason <text>: 3 to 200 characters");
             var field = Text(command, "field");
-            var info = await vault.DescribeAsync(name);
+            var view = api.View();
+            var info = await view.DescribeAsync(name);
             if (info == null) return Fail(output, $"no secret {Printable(name)}");
-            var value = vault.Get(name, field);
+            var value = await view.GetAsync(name, field, exact: true);
             if (value == null) return Fail(output, info.Readable ? $"{Printable(name)} has no field {Printable(field)}" : $"{Printable(name)} cannot be read with this server's keys (it needs {info.Kid})");
             api.AuditQuietly("secrets.reveal", $"{name}{(field != null ? $"#{field}" : "")}: {reason}");
             output.Text(Flag(command, "json") ? new JsonObject { ["value"] = value }.ToJsonString() : value);
@@ -380,14 +406,14 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
-            NameParameter, P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1), P("size", "Rows per page (1 to 100)", type: CommandParameterType.Number, defaultValue: 20), JsonParameter,
+            EnvParameter, NameParameter, P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1), P("size", "Rows per page (1 to 100)", type: CommandParameterType.Number, defaultValue: 20), JsonParameter,
         ];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
             var name = NameOf(command, output, "secrets versions <name>");
             if (name == null) return 1;
-            var result = await vault.VersionsAsync(name, Int(command, "page", 1, 1_000_000), Int(command, "size", 20, 100));
+            var result = await api.View().VersionsAsync(name, Int(command, "page", 1, 1_000_000), Int(command, "size", 20, 100));
             if (Flag(command, "json"))
             {
                 output.Text(new JsonObject { ["items"] = new JsonArray([.. result.Items.Select(v => (JsonNode?)VersionJson(v))]), ["total"] = result.Total }.ToJsonString());
@@ -415,7 +441,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class RestoreSub(Func<CliSecretsApi> api) : Sub(api, "restore", "Makes an old version of a secret the current one again, as a new version", CliRoutePolicy.SecretsWrite)
     {
-        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter, P("version", "The version to restore", true, CommandParameterType.Number), JsonParameter];
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [EnvParameter, NameParameter, P("version", "The version to restore", true, CommandParameterType.Number), JsonParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
@@ -423,10 +449,11 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             if (name == null) return 1;
             if (!long.TryParse(CliEventsCommandProcessor.Arg(command, "version"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version) || version < 1)
                 return Fail(output, "give --version <n>: the version to restore");
-            var existing = await vault.DescribeAsync(name);
+            var view = api.View();
+            var existing = await view.DescribeAsync(name);
             if (existing == null) return Fail(output, $"no secret {Printable(name)}");
             if (existing.Managed) return Fail(output, $"{Printable(name)} is managed by the server");
-            var info = await vault.RestoreAsync(name, version, new CliSecretSetOptions { By = api.Actor });
+            var info = await view.RestoreAsync(name, version, new CliSecretSetOptions { By = api.Actor });
             api.AuditQuietly("secrets.restore", $"{name} v{version}");
             if (Flag(command, "json")) output.Text(InfoJson(api, info).ToJsonString());
             else output.Success($"Restored {Printable(name)} from version {version} as version {info.Version}.");
@@ -457,6 +484,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
+            EnvParameter,
             NameParameter,
             P("generate", $"Generate the new value: {string.Join(", ", CliSecretGenerator.Kinds)}"),
             P("length", "Characters of a generated password, bytes of a token, hex or base64 value", type: CommandParameterType.Number),
@@ -471,7 +499,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         {
             var name = NameOf(command, output, "secrets rotate <name> [--generate <kind>] [--field <name>] [--file <name>] [--comment <text>]");
             if (name == null) return 1;
-            var existing = await vault.DescribeAsync(name);
+            var view = api.View();
+            var existing = await view.DescribeAsync(name);
             if (existing == null) return Fail(output, $"no secret {Printable(name)}");
             if (existing.Managed) return Fail(output, $"{Printable(name)} is managed by the server");
             try
@@ -485,7 +514,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                     else if (output.Interactive) value = await output.PasswordAsync($"New value of {Printable(name)}");
                     if (string.IsNullOrEmpty(value)) return Fail(output, "give the new value: --generate <kind>, --file <name> (a file of the secrets-input folder) or answer the prompt");
                 }
-                var info = await vault.RotateAsync(name, new CliSecretRotate
+                var info = await view.RotateAsync(name, new CliSecretRotate
                 {
                     Generate = kind != null ? GenerateOptions(command, kind) : null, Value = kind == null ? value : null, Field = Text(command, "field"), Comment = Text(command, "comment"), By = api.Actor,
                 });
@@ -542,6 +571,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
+            EnvParameter,
             NameParameter,
             P("kind", "Only audit entries or only usage (audit, usage)"),
             P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1),
@@ -555,10 +585,10 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             if (name == null) return 1;
             var kind = Text(command, "kind");
             if (kind != null && kind is not ("audit" or "usage")) return Fail(output, "kind is audit or usage");
-            if (await vault.DescribeAsync(name) == null) return Fail(output, $"no secret {Printable(name)}");
+            if (await api.View().DescribeAsync(name) == null) return Fail(output, $"no secret {Printable(name)}");
             var items = new List<(string At, JsonObject Item)>();
             if (kind != "audit")
-                foreach (var u in vault.UsageOf(name))
+                foreach (var u in vault.UsageOf(CliSecretRuleKinds.SplitKey(name).Name))
                     items.Add((u.LastUsedAt, new JsonObject { ["kind"] = "usage", ["at"] = u.LastUsedAt, ["consumer"] = u.Consumer, ["firstUsedAt"] = u.FirstUsedAt, ["lastUsedAt"] = u.LastUsedAt, ["count"] = u.Count }));
             if (kind != "usage")
             {
@@ -594,6 +624,324 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 [Col.Text("When"), Col.Text("Kind"), Col.Text("Who or what"), Col.Text("Detail"), Col.Text("Details")]);
             output.Info($"{ordered.Count} entr{(ordered.Count == 1 ? "y" : "ies")}");
             return 0;
+        }
+    }
+
+    // ---- folders, rules, access and environments (spec 1b.4, 1b.6)
+
+    private static string PathArg(CliProcessCommand command) => (Text(command, "path") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault() ?? "").Trim('/');
+
+    private static readonly CliCommandParameterDescriptor[] RuleParameters =
+    [
+        P("rule", $"A rule kind:id=action[,action] (kind: {string.Join(", ", CliSecretRuleKinds.Subjects)}; actions: {string.Join(", ", CliSecretRuleKinds.Actions)}); several separated by ; (or repeated); replaces the rules"),
+        P("clear", "Remove all rules", type: CommandParameterType.Boolean),
+        P("inherit", "The rules of the folders above still count (default)", type: CommandParameterType.Boolean),
+        P("no-inherit", "Only these rules count: the rules above are cut off", type: CommandParameterType.Boolean),
+    ];
+
+    /// <summary><c>--rule user:ann=read,write</c> (repeatable): who and which actions. Null (after an error line) for a malformed one; none without the flag.</summary>
+    private static (List<CliSecretRule>? Rules, bool Bad) ParseRules(CliProcessCommand command, ICliOutput output)
+    {
+        // A repeated flag arrives as a list, a single one as text
+        IEnumerable<string> raw = command.Args.TryGetValue("rule", out var given)
+            ? given switch
+            {
+                JsonElement { ValueKind: JsonValueKind.Array } a => a.EnumerateArray().Select(e => e.ToString()),
+                IEnumerable<object> many when given is not string => many.Select(e => Convert.ToString(e, System.Globalization.CultureInfo.InvariantCulture) ?? ""),
+                _ => [CliEventsCommandProcessor.Arg(command, "rule") ?? ""],
+            }
+            : [];
+        var list = raw.SelectMany(v => v.Split(';')).Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
+        if (list.Count == 0) return (null, false);
+        var rules = new List<CliSecretRule>();
+        foreach (var entry in list)
+        {
+            var eq = entry.LastIndexOf('=');
+            var colon = entry.IndexOf(':');
+            if (eq < 0 || colon < 1 || colon > eq)
+            {
+                Fail(output, $"a rule is kind:id=action[,action] (for example user:ann=read,write), not {Printable(entry)}");
+                return (null, true);
+            }
+            rules.Add(new CliSecretRule
+            {
+                Subject = new CliSecretRuleSubject { Kind = entry[..colon], Id = entry[(colon + 1)..eq] },
+                Actions = [.. entry[(eq + 1)..].Split(',').Select(a => a.Trim()).Where(a => a.Length > 0)],
+            });
+        }
+        return (rules, false);
+    }
+
+    private static bool ChangesRules(CliProcessCommand command, List<CliSecretRule>? rules) =>
+        rules != null || Flag(command, "clear") || Flag(command, "no-inherit") || Flag(command, "inherit");
+
+    private static void RulesText(ICliOutput output, bool inherit, IEnumerable<CliSecretOriginRule> rules)
+    {
+        var list = rules.ToList();
+        if (list.Count == 0) output.Info(inherit ? "No rules apply: the permissions decide." : "No rules apply, and the rules above are cut off.");
+        else
+            output.Table(
+                list.Select(r => new object?[] { $"{r.Subject.Kind}:{Printable(r.Subject.Id)}", string.Join(", ", r.Actions), $"{r.Origin.Kind} {Printable(r.Origin.Path)}" }),
+                [Col.Code("Who"), Col.Text("Actions"), Col.Text("From")]);
+        if (!inherit) output.Info("The rules of the folders above do not apply here.");
+    }
+
+    private static JsonArray RulesJson(IEnumerable<CliSecretRule> rules) =>
+        new([.. rules.Select(r => (JsonNode?)new JsonObject
+        {
+            ["subject"] = new JsonObject { ["kind"] = r.Subject.Kind, ["id"] = r.Subject.Id },
+            ["actions"] = new JsonArray([.. r.Actions.Select(a => (JsonNode?)JsonValue.Create(a))]),
+        })]);
+
+    private static JsonArray OriginRulesJson(IEnumerable<CliSecretOriginRule> rules) =>
+        new([.. rules.Select(r => (JsonNode?)new JsonObject
+        {
+            ["subject"] = new JsonObject { ["kind"] = r.Subject.Kind, ["id"] = r.Subject.Id },
+            ["actions"] = new JsonArray([.. r.Actions.Select(a => (JsonNode?)JsonValue.Create(a))]),
+            ["origin"] = new JsonObject { ["kind"] = r.Origin.Kind, ["path"] = r.Origin.Path },
+        })]);
+
+    private static JsonObject AccessJson(CliSecretAccessExplanation access)
+    {
+        var o = new JsonObject { ["inherit"] = access.Inherit, ["rules"] = OriginRulesJson(access.Rules), ["effective"] = new JsonArray([.. access.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]) };
+        if (access.CutAt != null) o["cutAt"] = access.CutAt;
+        return o;
+    }
+
+    private sealed class FoldersSub(Func<CliSecretsApi> api) : Sub(api, "folders", "Lists the folders: how many secrets each holds (only what you may read)", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
+
+        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var managed = vault.ManagedCounts();
+            var items = api.View().Folders().Select(f => (f.Path, f.Count, f.Description, f.Explicit)).ToList();
+            items.Add(("$settings", managed.Settings, null, false));
+            items.Add(("$connections", managed.Connections, null, false));
+            if (Flag(command, "json"))
+            {
+                output.Text(new JsonArray([.. items.Select(f =>
+                {
+                    var o = new JsonObject { ["path"] = f.Path, ["count"] = f.Count };
+                    if (f.Description != null) o["description"] = f.Description;
+                    if (f.Explicit) o["explicit"] = true;
+                    if (f.Path == "$settings") o["builtin"] = "settings";
+                    if (f.Path == "$connections") o["builtin"] = "connections";
+                    return (JsonNode?)o;
+                })]).ToJsonString());
+                return Task.FromResult(0);
+            }
+            output.Table(items.Select(f => new object?[] { Printable(f.Path), f.Count, Printable(f.Description) }), [Col.Code("Folder"), Col.Number("Secrets"), Col.Text("Description")]);
+            return Task.FromResult(0);
+        }
+    }
+
+    /// <summary>What a folder is, as the API shows it (no labels: a command names no subject).</summary>
+    private static JsonObject? FolderDetail(CliSecretsApi api, string path)
+    {
+        var vault = api.Vault!;
+        var record = vault.FolderRecords().FirstOrDefault(f => f.Path == path);
+        var listed = api.View().Folders().FirstOrDefault(f => f.Path == path);
+        if (record == null && listed == null) return null;
+        if (record != null && listed == null && !vault.PermitFolder(path, api.Person(), CliSecretRuleKinds.Read).Allowed) return null;
+        var o = new JsonObject { ["path"] = path };
+        if (!string.IsNullOrEmpty(record?.Description)) o["description"] = record!.Description;
+        o["rules"] = RulesJson(record?.Rules ?? []);
+        o["inherit"] = record?.Inherit != false;
+        o["count"] = listed?.Count ?? 0;
+        if (record != null) o["explicit"] = true;
+        return o;
+    }
+
+    private sealed class FolderSub(Func<CliSecretsApi> api, bool writes)
+        : Sub(api, writes ? "folder-set" : "folder", writes ? "Makes or changes a folder: a description and the rules of everything below it (rules need secrets:admin or the admin right)" : "Shows a folder: its description, rules and how many secrets it holds",
+            writes ? CliRoutePolicy.SecretsWrite : CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+            [P("path", "The folder (a path such as prod/db)", true), P("description", "What the folder is for (none removes it)"), .. RuleParameters, JsonParameter];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var path = PathArg(command);
+            if (path == "") return Fail(output, "usage: secrets folder <path> [--description <text>] [--rule kind:id=actions] [--clear] [--no-inherit]");
+            var (rules, bad) = ParseRules(command, output);
+            if (bad) return 1;
+            var description = Text(command, "description");
+            var person = api.Person();
+            var changesRules = ChangesRules(command, rules);
+            if (!writes && (description != null || changesRules)) return Fail(output, "to change a folder use folder-set");
+            if (!writes)
+            {
+                var detail = FolderDetail(api, path);
+                if (detail == null) return Fail(output, $"no folder {Printable(path)}");
+                if (Flag(command, "json")) output.Text(detail.ToJsonString());
+                else
+                {
+                    output.Info($"{Printable(path)}{(detail["description"] != null ? $": {Printable(detail["description"]!.GetValue<string>())}" : "")} ({detail["count"]} secret(s))");
+                    var own = vault.FolderRecords().FirstOrDefault(f => f.Path == path);
+                    RulesText(output, detail["inherit"]!.GetValue<bool>(), (own?.Rules ?? []).Select(r => new CliSecretOriginRule(r.Subject, r.Actions, new CliSecretRuleOrigin("folder", path))));
+                }
+                return 0;
+            }
+            if (vault.FolderRecords().Any(f => f.Path == path) && !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Fail(output, $"no folder {Printable(path)}");
+            var allowed = changesRules ? vault.ExplicitlyGranted(path, person, CliSecretRuleKinds.Admin, true) : vault.PermitFolder(path, person, CliSecretRuleKinds.Write).Allowed;
+            if (!allowed) return Fail(output, changesRules ? "changing the rules of a folder needs secrets:admin or the admin right on it" : $"you may not change the folder {Printable(path)}");
+            await vault.PutFolderAsync(path, new CliSecretFolderPut
+            {
+                Description = description == "none" ? "" : description,
+                Rules = rules ?? (Flag(command, "clear") ? [] : null),
+                Inherit = Flag(command, "no-inherit") ? false : Flag(command, "inherit") ? true : null,
+            });
+            api.AuditQuietly("secrets.folder.put", changesRules ? $"{path} (rules)" : path);
+            if (Flag(command, "json")) output.Text(FolderDetail(api, path)!.ToJsonString());
+            else output.Success($"Saved the folder {Printable(path)}.");
+            return 0;
+        }
+    }
+
+    private sealed class FolderRmSub(Func<CliSecretsApi> api) : Sub(api, "folder-rm", "Deletes an empty folder (no secret and no folder below it)", CliRoutePolicy.SecretsWrite)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("path", "The folder", true)];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var path = PathArg(command);
+            if (path == "") return Fail(output, "usage: secrets folder-rm <path>");
+            var person = api.Person();
+            if (!vault.FolderRecords().Any(f => f.Path == path) || !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Fail(output, $"no folder {Printable(path)}");
+            if (!vault.PermitFolder(path, person, CliSecretRuleKinds.Admin).Allowed) return Fail(output, $"you may not delete the folder {Printable(path)}");
+            await vault.DeleteFolderAsync(path);
+            api.AuditQuietly("secrets.folder.delete", path);
+            output.Success($"Deleted the folder {Printable(path)}.");
+            return 0;
+        }
+    }
+
+    private sealed class FolderRenameSub(Func<CliSecretsApi> api) : Sub(api, "folder-rename", "Renames a folder: its secrets move with it and the settings and connections that refer to them are rewritten", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("path", "The folder", true), P("to", "The new path", true), JsonParameter];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var path = PathArg(command);
+            var to = (Text(command, "to") ?? "").Trim('/');
+            if (path == "" || to == "") return Fail(output, "usage: secrets folder-rename <path> --to <new path>");
+            var result = await vault.RenameFolderAsync(path, to);
+            api.AuditQuietly("secrets.folder.rename", $"{path} -> {to} ({result.Renamed} renamed)");
+            if (Flag(command, "json"))
+            {
+                output.Text(RenameJson(result).ToJsonString());
+                return 0;
+            }
+            output.Success($"Renamed {Printable(path)} to {Printable(to)}: {result.Renamed} secret(s) moved, {result.References.Updated} reference(s) rewritten.");
+            foreach (var u in result.Unrewritten) output.Info($"{u.Kind} {Printable(u.Name)} still mentions an old name: change it by hand.");
+            return 0;
+        }
+    }
+
+    internal static JsonObject RenameJson(CliSecretFolderRename result)
+    {
+        var references = new JsonObject { ["updated"] = result.References.Updated };
+        if (result.References.Settings != null) references["settings"] = result.References.Settings;
+        if (result.References.Connections != null) references["connections"] = result.References.Connections;
+        return new JsonObject
+        {
+            ["renamed"] = result.Renamed, ["from"] = result.From, ["to"] = result.To, ["references"] = references,
+            ["unrewritten"] = new JsonArray([.. result.Unrewritten.Select(u =>
+            {
+                var o = new JsonObject { ["kind"] = u.Kind, ["name"] = u.Name };
+                if (u.Id != null) o["id"] = u.Id;
+                return (JsonNode?)o;
+            })]),
+        };
+    }
+
+    private sealed class RulesSub(Func<CliSecretsApi> api, bool writes)
+        : Sub(api, writes ? "rules-set" : "rules", writes ? "Sets who may use, read, reveal, change and administer a secret (needs secrets:admin or the admin right on it)" : "Shows who may use, read, reveal, change and administer a secret",
+            writes ? CliRoutePolicy.SecretsWrite : CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter, .. RuleParameters, JsonParameter];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var name = NameOf(command, output, "secrets rules <name> [--rule kind:id=actions] [--clear] [--no-inherit]");
+            if (name == null) return 1;
+            var (rules, bad) = ParseRules(command, output);
+            if (bad) return 1;
+            var changes = ChangesRules(command, rules);
+            if (!writes && changes) return Fail(output, "to change the rules use rules-set");
+            if (writes && !changes) return Fail(output, "give --rule kind:id=actions, --clear or --no-inherit");
+            var existing = await api.View().DescribeAsync(name);
+            if (existing == null) return Fail(output, $"no secret {Printable(name)}");
+            if (changes)
+            {
+                if (existing.Managed) return Fail(output, $"{Printable(name)} is managed by the server and takes no rules");
+                if (!vault.ExplicitlyGranted(name, api.Person(), CliSecretRuleKinds.Admin, false)) return Fail(output, "changing the rules of a secret needs secrets:admin or the admin right on it");
+                await vault.SetRulesAsync(name, rules ?? [], Flag(command, "no-inherit") ? false : Flag(command, "inherit") ? true : null);
+                api.AuditQuietly("secrets.rules", $"{name}: {(rules ?? []).Count} rule(s){(Flag(command, "no-inherit") ? ", not inherited" : "")}");
+            }
+            var access = vault.ExplainAccess(name);
+            if (Flag(command, "json")) output.Text(AccessJson(access).ToJsonString());
+            else RulesText(output, access.Inherit, access.Rules);
+            return 0;
+        }
+    }
+
+    private sealed class AccessSub(Func<CliSecretsApi> api) : Sub(api, "access", "Who can do what with a secret: the rules that apply, or --check <kind:id> --action <action> for one subject", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            NameParameter,
+            P("check", "Ask for one subject: user:ann, group:dev, token:<id>, plugin:<id>, flow:<id>"),
+            P("action", $"The action asked about: {string.Join(", ", CliSecretRuleKinds.Actions)} (default read)"),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var name = NameOf(command, output, "secrets access <name> [--check <kind:id>] [--action <action>]");
+            if (name == null) return 1;
+            if (vault.DescribeSync(name) != null && await api.View().DescribeAsync(name) == null) return Fail(output, $"no secret {Printable(name)}");
+            var check = Text(command, "check");
+            if (check != null)
+            {
+                var action = Text(command, "action") ?? "read";
+                if (!CliSecretRuleKinds.Actions.Contains(action)) return Fail(output, $"action is one of {string.Join(", ", CliSecretRuleKinds.Actions)}");
+                var (decision, kind, id) = vault.CheckSubject(name, check, action);
+                if (Flag(command, "json"))
+                {
+                    output.Text(new JsonObject
+                    {
+                        ["name"] = name, ["action"] = action, ["allowed"] = decision.Allowed, ["reason"] = decision.Reason,
+                        ["effective"] = new JsonArray([.. decision.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
+                        ["subject"] = new JsonObject { ["kind"] = kind, ["id"] = id },
+                    }.ToJsonString());
+                }
+                else output.Info($"{check} {(decision.Allowed ? "may" : "may not")} {action} {Printable(name)} ({decision.Reason})");
+                return 0;
+            }
+            var access = vault.ExplainAccess(name);
+            if (Flag(command, "json")) output.Text(AccessJson(access).ToJsonString());
+            else RulesText(output, access.Inherit, access.Rules);
+            return 0;
+        }
+    }
+
+    private sealed class EnvsSub(Func<CliSecretsApi> api) : Sub(api, "envs", "The environment this server runs in and the environments a secret can have a value for", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
+
+        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var known = vault.KnownEnvironments();
+            if (Flag(command, "json"))
+            {
+                output.Text(new JsonObject { ["environment"] = vault.Environment, ["environments"] = new JsonArray([.. known.Select(e => (JsonNode?)JsonValue.Create(e))]) }.ToJsonString());
+                return Task.FromResult(0);
+            }
+            output.Info(vault.Environment != null ? $"This server runs in {vault.Environment}." : "This server has no environment: it reads the base values.");
+            output.Info($"Environments: {(known.Count == 0 ? "(none)" : string.Join(", ", known))}");
+            return Task.FromResult(0);
         }
     }
 

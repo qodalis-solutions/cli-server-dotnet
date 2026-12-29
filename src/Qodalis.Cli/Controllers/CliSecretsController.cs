@@ -48,8 +48,21 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     {
         CliSecretUnreadableException => Bad(e.Message, "unreadable", 409),
         CliSecretFieldsException f => Bad(e.Message, "invalid", 400, new JsonObject { ["fields"] = new JsonObject(f.Fields.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))) }),
-        _ => Bad(e.Message, e.Code, e.Code switch { "invalid" => 400, "scope" => 403, "too_large" => 413, "not_found" => 404, _ => 409 }),
+        _ => Bad(e.Message, e.Code, e.Code switch { "invalid" => 400, "scope" or "forbidden" => 403, "too_large" => 413, "not_found" => 404, _ => 409 }),
     };
+
+    /// <summary>The vault as the caller of this request sees it (the rules of the vault, spec 1b.4).</summary>
+    private CliSecretsView View => api.View();
+
+    /// <summary><c>?env=</c>: the environment named, none, or an answer of 400.</summary>
+    private (string? Env, IActionResult? Error) EnvOf()
+    {
+        if (!Request.Query.TryGetValue("env", out var raw) || raw.ToString() == "") return (null, null);
+        var value = raw.ToString();
+        if (!CliSecretRuleKinds.IsValidEnvironment(value))
+            return (null, Bad("env is an environment name: lower case letters, digits and - (1 to 32 characters)", "invalid", 400, FieldsOf("env", "must be an environment name")));
+        return (value, null);
+    }
 
     private async Task<JsonObject?> BodyAsync()
     {
@@ -103,6 +116,8 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             dir = Q("dir");
             if (dir is not ("asc" or "desc")) return Bad("dir is asc or desc");
         }
+        var (env, envError) = EnvOf();
+        if (envError != null) return envError;
         var filter = new CliSecretFilter
         {
             Page = page,
@@ -120,8 +135,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             NeverUsed = Q("neverUsed") == "true",
             Sort = sort,
             Dir = dir,
+            Environment = env,
+            Resolved = env != null && Q("resolved") == "true",
         };
-        var result = await api.Vault!.ListAsync(filter);
+        var result = await View.ListAsync(filter);
         var items = new JsonArray();
         foreach (var info in result.Items) items.Add(api.ListItem(info));
         return Json(new JsonObject { ["items"] = items, ["total"] = result.Total });
@@ -135,7 +152,13 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         if (Gate(CliRoutePolicy.SecretsRead) is { } refused) return refused;
         var managed = api.Vault!.ManagedCounts();
         var all = new JsonArray();
-        foreach (var (path, count) in api.Vault.Folders()) all.Add(new JsonObject { ["path"] = path, ["count"] = count });
+        foreach (var f in View.Folders())
+        {
+            var item = new JsonObject { ["path"] = f.Path, ["count"] = f.Count };
+            if (f.Description != null) item["description"] = f.Description;
+            if (f.Explicit) item["explicit"] = true;
+            all.Add(item);
+        }
         all.Add(new JsonObject { ["path"] = "$settings", ["count"] = managed.Settings, ["builtin"] = "settings" });
         all.Add(new JsonObject { ["path"] = "$connections", ["count"] = managed.Connections, ["builtin"] = "connections" });
         return Json(all);
@@ -145,9 +168,9 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     public async Task<IActionResult> Status()
     {
         if (Gate(CliRoutePolicy.SecretsRead) is { } refused) return refused;
-        var status = api.Vault!.Status();
+        var status = View.Status();
         var plain = await api.PlainTextSettings();
-        var o = new JsonObject { ["backend"] = api.Backend, ["keySource"] = status.KeySource };
+        var o = new JsonObject { ["backend"] = api.Backend, ["environment"] = api.Vault!.Environment, ["keySource"] = status.KeySource };
         if (status.Kid != null) o["kid"] = status.Kid;
         o["previousKids"] = new JsonArray([.. status.PreviousKids.Select(k => (JsonNode?)JsonValue.Create(k))]);
         o["unreadable"] = status.Unreadable;
@@ -161,7 +184,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     public async Task<IActionResult> Overview()
     {
         if (Gate(CliRoutePolicy.SecretsRead) is { } refused) return refused;
-        var o = api.Vault!.Overview();
+        var o = View.Overview();
         var plain = await api.PlainTextSettings();
         var key = new JsonObject { ["keySource"] = o.KeySource };
         if (o.Kid != null) key["kid"] = o.Kid;
@@ -174,6 +197,8 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             ["unreadable"] = o.Unreadable,
             ["neverUsed"] = o.NeverUsed,
             ["key"] = key,
+            ["environment"] = api.Vault!.Environment,
+            ["environments"] = new JsonArray([.. api.Vault.KnownEnvironments().Select(e => (JsonNode?)JsonValue.Create(e))]),
             ["plainTextSettings"] = plain.Count,
             ["mounts"] = new JsonArray(),
         });
@@ -334,9 +359,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (!IsString(fn) || fn.GetValue<string>() == "") return Bad("field is the name of a field");
             field = fn.GetValue<string>();
         }
-        var vault = api.Vault!;
-        var info = await vault.DescribeAsync(name);
+        var view = View;
+        var info = await view.DescribeAsync(name);
         if (info == null) return Bad($"no secret {name}", "not_found", 404);
+        if (!view.Can(name, CliSecretRuleKinds.Reveal)) return Bad($"you may not reveal {CliSecretRuleKinds.SplitKey(name).Name}", "forbidden", 403);
         // A slot of the limit is taken once the request is valid; the caller with none left waits
         if (api.Reveals.Reserve(api.Actor) == null)
         {
@@ -347,10 +373,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         string value;
         try
         {
-            if (version != null) value = await vault.RevealVersionAsync(name, version.Value, field);
+            if (version != null) value = await view.RevealVersionAsync(name, version.Value, field);
             else
             {
-                value = await vault.GetAsync(name, field)
+                value = await view.GetAsync(name, field, exact: true)
                     ?? (!info.Readable ? throw new CliSecretUnreadableException("unknown_key", info.Kid) : throw new CliSecretNotFoundException($"{name} has no field {field}"));
             }
         }
@@ -377,10 +403,252 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         return o;
     }
 
+    // ---- labels, rules and folders (spec 1b.4)
+
+    private sealed record RuleShown(string Kind, string Id, IReadOnlyList<string> Actions, CliSecretRuleOrigin? Origin);
+
+    private static RuleShown Shown(CliSecretRule r) => new(r.Subject.Kind, r.Subject.Id, r.Actions, null);
+
+    private static RuleShown Shown(CliSecretOriginRule r) => new(r.Subject.Kind, r.Subject.Id, r.Actions, r.Origin);
+
+    /// <summary>The read-only <c>label</c> of each subject the server can name (never stored).</summary>
+    private async Task<Dictionary<(string Kind, string Id), string>> LabelsAsync(IEnumerable<(string Kind, string Id)> subjects)
+    {
+        var labels = new Dictionary<(string, string), string>();
+        if (api.SubjectLabels == null) return labels;
+        foreach (var group in subjects.Distinct().GroupBy(s => s.Kind))
+        {
+            IReadOnlyDictionary<string, string> names;
+            try { names = await api.SubjectLabels(group.Key, [.. group.Select(g => g.Id)]); }
+            catch { continue; }
+            foreach (var (id, label) in names) labels[(group.Key, id)] = label;
+        }
+        return labels;
+    }
+
+    private static JsonObject SubjectJson(string kind, string id, IReadOnlyDictionary<(string Kind, string Id), string> labels)
+    {
+        var o = new JsonObject { ["kind"] = kind, ["id"] = id };
+        if (labels.TryGetValue((kind, id), out var label)) o["label"] = label;
+        return o;
+    }
+
+    private static JsonArray RulesJson(IEnumerable<RuleShown> rules, IReadOnlyDictionary<(string Kind, string Id), string> labels) =>
+        new([.. rules.Select(r =>
+        {
+            var o = new JsonObject { ["subject"] = SubjectJson(r.Kind, r.Id, labels), ["actions"] = new JsonArray([.. r.Actions.Select(a => (JsonNode?)JsonValue.Create(a))]) };
+            if (r.Origin != null) o["origin"] = new JsonObject { ["kind"] = r.Origin.Kind, ["path"] = r.Origin.Path };
+            return (JsonNode?)o;
+        })]);
+
+    private async Task<JsonArray> RulesJsonAsync(IReadOnlyList<RuleShown> rules) => RulesJson(rules, await LabelsAsync(rules.Select(r => (r.Kind, r.Id))));
+
+    private async Task<JsonObject> AccessJsonAsync(CliSecretAccessExplanation access)
+    {
+        var shown = access.Rules.Select(Shown).ToList();
+        var o = new JsonObject { ["inherit"] = access.Inherit, ["rules"] = await RulesJsonAsync(shown), ["effective"] = new JsonArray([.. access.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]) };
+        if (access.CutAt != null) o["cutAt"] = access.CutAt;
+        return o;
+    }
+
+    /// <summary>What a folder is as the API shows it; null when the caller cannot see one.</summary>
+    private async Task<JsonObject?> FolderDetailAsync(string given)
+    {
+        var vault = api.Vault!;
+        var view = View;
+        var path = given == "" ? CliSecretRuleKinds.RootFolder : given;
+        var shown = path == CliSecretRuleKinds.RootFolder ? "" : path;
+        var record = vault.FolderRecords().FirstOrDefault(f => f.Path == path);
+        var listed = view.Folders().FirstOrDefault(f => f.Path == path);
+        if (record == null && listed == null && path != CliSecretRuleKinds.RootFolder) return null;
+        if (record != null && listed == null && !vault.PermitFolder(path, api.Person(), CliSecretRuleKinds.Read).Allowed) return null;
+        var rules = (record?.Rules ?? []).Select(Shown).ToList();
+        var inherited = vault.InheritedRules(path).Select(Shown).ToList();
+        var labels = await LabelsAsync(rules.Concat(inherited).Select(r => (r.Kind, r.Id)));
+        var o = new JsonObject { ["path"] = shown };
+        if (!string.IsNullOrEmpty(record?.Description)) o["description"] = record!.Description;
+        o["rules"] = RulesJson(rules, labels);
+        o["inherit"] = record?.Inherit != false;
+        o["count"] = path == CliSecretRuleKinds.RootFolder ? view.Overview().Total : listed?.Count ?? 0;
+        o["inherited"] = RulesJson(inherited, labels);
+        if (record != null)
+        {
+            o["explicit"] = true;
+            if (record.CreatedAt != null) o["createdAt"] = record.CreatedAt;
+            if (record.UpdatedAt != null) o["updatedAt"] = record.UpdatedAt;
+        }
+        return o;
+    }
+
+    [HttpGet("environments")]
+    public IActionResult Environments()
+    {
+        if (Gate(CliRoutePolicy.SecretsRead) is { } refused) return refused;
+        return Json(new JsonObject { ["current"] = api.Vault!.Environment, ["known"] = new JsonArray([.. api.Vault.KnownEnvironments().Select(e => (JsonNode?)JsonValue.Create(e))]) });
+    }
+
+    // Create a folder: the body names the path (the same as PUT on the folder)
+    [HttpPost("folders")]
+    public async Task<IActionResult> CreateFolder()
+    {
+        var body = await BodyAsync() ?? [];
+        if (!IsString(body["path"]) || body["path"]!.GetValue<string>() == "") return Bad("path is the path of the folder", "invalid", 400, FieldsOf("path", "is required"));
+        var path = body["path"]!.GetValue<string>();
+        body.Remove("path");
+        return await Collection(["folders", .. path.Split('/')], "PUT", body);
+    }
+
+    /// <summary>The routes of the vault as a whole that sit behind <c>/-/</c>: folders and the access check.</summary>
+    private async Task<IActionResult> Collection(string[] rest, string method, JsonObject? bodyGiven = null)
+    {
+        var verb = rest.Length > 0 ? rest[0] : "";
+        var tail = rest.Length > 1 ? rest[1..] : [];
+        var vault = api.Vault!;
+        if (verb == "access" && tail.Length == 1 && tail[0] == "check" && method == "GET")
+        {
+            if (Gate(CliRoutePolicy.SecretsRead) is { } r1) return r1;
+            var name = Request.Query.TryGetValue("name", out var nv) ? nv.ToString() : "";
+            if (!CliSecretConstants.IsValidName(name)) return Bad("name is the name of a secret", "invalid", 400, FieldsOf("name", "must be a secret name"));
+            var action = Request.Query.TryGetValue("action", out var av) ? av.ToString() : "read";
+            if (!CliSecretRuleKinds.Actions.Contains(action)) return Bad($"action is one of {string.Join(", ", CliSecretRuleKinds.Actions)}", "invalid", 400, FieldsOf("action", $"must be one of {string.Join(", ", CliSecretRuleKinds.Actions)}"));
+            if (vault.DescribeSync(name) != null && !View.Sees(name)) return Bad($"no secret {name}", "not_found", 404);
+            var subject = Request.Query.TryGetValue("subject", out var sv) ? sv.ToString() : "";
+            try
+            {
+                var (decision, kind, id) = vault.CheckSubject(name, subject, action);
+                var labels = await LabelsAsync([(kind, id)]);
+                return Json(new JsonObject
+                {
+                    ["name"] = name, ["action"] = action, ["allowed"] = decision.Allowed, ["reason"] = decision.Reason,
+                    ["effective"] = new JsonArray([.. decision.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
+                    ["subject"] = SubjectJson(kind, id, labels),
+                });
+            }
+            catch (CliSecretException e)
+            {
+                return Fail(e);
+            }
+        }
+        if (verb == "folders" && tail.Length >= 1)
+        {
+            var renaming = method == "POST" && tail.Length >= 2 && tail[^1] == "rename";
+            var path = string.Join('/', renaming ? tail[..^1] : tail);
+            try
+            {
+                if (renaming)
+                {
+                    if (Gate(CliRoutePolicy.SecretsAdmin) is { } r2) return r2;
+                    var body = await BodyAsync() ?? [];
+                    if (!IsString(body["to"]) || body["to"]!.GetValue<string>() == "") return Bad("to is the new path of the folder", "invalid", 400, FieldsOf("to", "is required"));
+                    var to = body["to"]!.GetValue<string>();
+                    var result = await vault.RenameFolderAsync(path, to);
+                    api.AuditQuietly("secrets.folder.rename", $"{path} -> {to} ({result.Renamed} renamed)");
+                    return Json(RenameJson(result));
+                }
+                if (method == "GET")
+                {
+                    if (Gate(CliRoutePolicy.SecretsRead) is { } r3) return r3;
+                    var detail = await FolderDetailAsync(path);
+                    return detail != null ? Json(detail) : Bad($"no folder {path}", "not_found", 404);
+                }
+                if (method == "PUT")
+                {
+                    if (Gate(CliRoutePolicy.SecretsWrite) is { } r4) return r4;
+                    var person = api.Person();
+                    var body = bodyGiven ?? await BodyAsync() ?? [];
+                    if (vault.FolderRecords().Any(f => f.Path == path) && !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Bad($"no folder {path}", "not_found", 404);
+                    var rulesChange = body.ContainsKey("rules") || body.ContainsKey("inherit");
+                    var allowed = rulesChange ? vault.ExplicitlyGranted(path, person, CliSecretRuleKinds.Admin, true) : vault.PermitFolder(path, person, CliSecretRuleKinds.Write).Allowed;
+                    if (!allowed) return Bad(rulesChange ? "changing the rules of a folder needs secrets:admin or the admin right on it" : $"you may not change the folder {path}", "forbidden", 403);
+                    var known = View.Folders().Any(f => f.Path == path);
+                    var put = FolderPutOf(path, body);
+                    await vault.PutFolderAsync(path, put);
+                    api.AuditQuietly("secrets.folder.put", rulesChange ? $"{path} (rules)" : path);
+                    return Json((await FolderDetailAsync(path))!, known ? 200 : 201);
+                }
+                if (method == "DELETE")
+                {
+                    if (Gate(CliRoutePolicy.SecretsWrite) is { } r5) return r5;
+                    var person = api.Person();
+                    if (!vault.FolderRecords().Any(f => f.Path == path) || !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Bad($"no folder {path}", "not_found", 404);
+                    if (!vault.PermitFolder(path, person, CliSecretRuleKinds.Admin).Allowed) return Bad($"you may not delete the folder {path}", "forbidden", 403);
+                    await vault.DeleteFolderAsync(path);
+                    api.AuditQuietly("secrets.folder.delete", path);
+                    return Json(new JsonObject { ["deleted"] = true });
+                }
+            }
+            catch (CliSecretException e)
+            {
+                return Fail(e);
+            }
+        }
+        return Bad("no such route", "not_found", 404);
+    }
+
+    private static JsonObject RenameJson(CliSecretFolderRename result)
+    {
+        var references = new JsonObject { ["updated"] = result.References.Updated };
+        if (result.References.Settings != null) references["settings"] = result.References.Settings;
+        if (result.References.Connections != null) references["connections"] = result.References.Connections;
+        return new JsonObject
+        {
+            ["renamed"] = result.Renamed, ["from"] = result.From, ["to"] = result.To, ["references"] = references,
+            ["unrewritten"] = new JsonArray([.. result.Unrewritten.Select(u =>
+            {
+                var o = new JsonObject { ["kind"] = u.Kind, ["name"] = u.Name };
+                if (u.Id != null) o["id"] = u.Id;
+                return (JsonNode?)o;
+            })]),
+        };
+    }
+
+    /// <summary>The body of a folder write, checked as the vault checks it (path first, then the fields together).</summary>
+    private static CliSecretFolderPut FolderPutOf(string path, JsonObject body)
+    {
+        if ((path == CliSecretRuleKinds.RootFolder ? null : CliSecretConstants.FolderPathProblem(path)) is { } problem) throw new CliSecretValueException(problem);
+        var problems = new Dictionary<string, string>();
+        List<CliSecretRule>? rules = null;
+        if (body.ContainsKey("rules"))
+        {
+            var (ruleProblem, checkedRules) = CliSecretAccess.CheckRules(body["rules"]);
+            if (ruleProblem != null) problems["rules"] = ruleProblem;
+            else rules = checkedRules;
+        }
+        string? description = null;
+        if (body.ContainsKey("description") && body["description"] != null)
+        {
+            if (!IsString(body["description"]) || body["description"]!.GetValue<string>().Length > 500) problems["description"] = "must be text of at most 500 characters";
+            else description = body["description"]!.GetValue<string>();
+        }
+        else if (body.ContainsKey("description")) description = "";
+        bool? inherit = null;
+        if (body.ContainsKey("inherit"))
+        {
+            if (body["inherit"] is JsonValue iv && iv.GetValueKind() is JsonValueKind.True or JsonValueKind.False) inherit = iv.GetValue<bool>();
+            else problems["inherit"] = "must be true or false";
+        }
+        if (problems.Count > 0) throw new CliSecretFieldsException(problems);
+        return new CliSecretFolderPut { Description = description, Rules = rules, Inherit = inherit };
+    }
+
     [AcceptVerbs("GET", "PUT", "POST", "DELETE", Route = "{**path}")]
     public async Task<IActionResult> One(string path)
     {
         var segments = (path ?? "").Split('/');
+        if (segments[0] == "-") return await Collection(segments[1..], Request.Method);
+        // The folder routes as the Console writes them: /folders/<path>, the root at /folders/-/root, an action after /-/ (rename)
+        if (segments[0] == "folders" && segments.Length >= 2)
+        {
+            var folderTail = segments[1..];
+            if (folderTail.Length == 2 && folderTail[0] == "-" && folderTail[1] == "root") return await Collection(["folders", CliSecretRuleKinds.RootFolder], Request.Method);
+            var d = Array.IndexOf(folderTail, "-");
+            if (d >= 0)
+            {
+                if (string.Join('/', folderTail[(d + 1)..]) == "rename") return await Collection(["folders", .. folderTail[..d], "rename"], Request.Method);
+                return Bad("no such route", "not_found", 404);
+            }
+            return await Collection(["folders", .. folderTail], Request.Method);
+        }
         var dash = Array.IndexOf(segments, "-");
         var nameParts = dash < 0 ? segments : segments[..dash];
         var action = dash < 0 ? [] : segments[(dash + 1)..];
@@ -393,10 +661,15 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             action = ["reveal"];
             legacyReveal = true;
         }
-        var name = string.Join('/', nameParts);
+        var baseName = string.Join('/', nameParts);
         var known = action.Length != 0 || method is "GET" or "PUT" or "DELETE";
         if (!known) return Bad("no such route", "not_found", 404);
-        if (!CliSecretConstants.IsValidName(name)) return Bad("not a valid secret name", "invalid_name");
+        if (!CliSecretConstants.IsValidName(baseName)) return Bad("not a valid secret name", "invalid_name");
+        var (env, envError) = EnvOf();
+        if (envError != null) return envError;
+        // The key of the record the route is about: the secret, or its value in an environment
+        var name = CliSecretRuleKinds.KeyOf(baseName, env);
+        var view = View;
         long? version = null;
         if (action.Length >= 2 && action[0] == "versions")
         {
@@ -412,10 +685,17 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 if (method == "GET")
                 {
                     if (Gate(CliRoutePolicy.SecretsRead) is { } r1) return r1;
-                    var info = await api.Vault!.DescribeAsync(name);
-                    if (info == null) return Bad($"no secret {name}", "not_found", 404);
-                    var o = CliSecretsApi.InfoJson(info);
-                    o["usedBy"] = new JsonArray([.. api.UsedBy(name).Select(u => (JsonNode?)u.ToJson())]);
+                    var info = await view.DescribeAsync(name);
+                    JsonObject o;
+                    // `resolved`: an environment without a value of its own answers the base value, marked
+                    if (info == null && env != null && Request.Query["resolved"] == "true" && await view.DescribeAsync(baseName) is { } fallback)
+                    {
+                        o = CliSecretsApi.InfoJson(fallback);
+                        o["fallback"] = true;
+                    }
+                    else if (info == null) return Bad($"no secret {name}", "not_found", 404);
+                    else o = CliSecretsApi.InfoJson(info);
+                    o["usedBy"] = new JsonArray([.. (env != null ? [] : api.UsedBy(name)).Select(u => (JsonNode?)u.ToJson())]);
                     return Json(o);
                 }
                 if (method == "PUT")
@@ -423,10 +703,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     if (Gate(CliRoutePolicy.SecretsWrite) is { } r2) return r2;
                     var input = PutOf(await BodyAsync() ?? [], api.Actor, out var invalid);
                     if (input == null) return invalid!;
-                    var existing = await api.Vault!.DescribeAsync(name);
+                    var existing = await view.DescribeAsync(name);
                     if (existing?.Managed == true) return Bad($"{name} is managed by the server: change the setting or connection it belongs to", "managed", 409);
                     // What the service did decides the audit entry, never a comparison of timestamps
-                    var (info, change) = await api.Vault.PutWithChangeAsync(name, input);
+                    var (info, change) = await view.PutWithChangeAsync(name, input);
                     switch (change)
                     {
                         case CliSecretPutChange.Created: api.AuditQuietly("secrets.create", name); break;
@@ -437,14 +717,14 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 }
                 // DELETE
                 if (Gate(CliRoutePolicy.SecretsWrite) is { } r3) return r3;
-                var current = await api.Vault!.DescribeAsync(name);
+                var current = await view.DescribeAsync(name);
                 if (current == null) return Bad($"no secret {name}", "not_found", 404);
                 if (current.Managed) return Bad($"{name} is managed by the server: it is removed with the setting or connection it belongs to", "managed", 409);
-                var uses = api.UsedBy(name);
+                var uses = env != null ? [] : api.UsedBy(name);
                 if (uses.Count > 0 && Request.Query["force"] != "true")
                     return Bad($"{name} is used by {uses.Count} setting(s) or connection(s)", "in_use", 409,
                         new JsonObject { ["usedBy"] = new JsonArray([.. uses.Select(u => (JsonNode?)u.ToJson())]) });
-                await api.Vault.DeleteAsync(name);
+                await view.DeleteAsync(name);
                 api.AuditQuietly("secrets.delete", uses.Count > 0 ? $"{name} (forced, used by {uses.Count})" : name);
                 return Json(new JsonObject { ["deleted"] = true });
             }
@@ -456,14 +736,14 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             {
                 if (Gate(CliRoutePolicy.SecretsWrite) is { } r7) return r7;
                 var body = await BodyAsync() ?? [];
-                var existing = await api.Vault!.DescribeAsync(name);
+                var existing = await view.DescribeAsync(name);
                 if (existing == null) return Bad($"no secret {name}", "not_found", 404);
                 if (existing.Managed) return Bad($"{name} is managed by the server", "managed", 409);
                 if (body["comment"] is { } cm && (!IsString(cm) || cm.GetValue<string>().Length > 200)) return Bad("comment is text of at most 200 characters", "invalid", 400, FieldsOf("comment", "at most 200 characters"));
                 if (body["field"] is { } fl && !IsString(fl)) return Bad("field is the name of a field", "invalid", 400, FieldsOf("field", "must be text"));
                 if (body.ContainsKey("generate") && body["generate"] is not JsonObject) return Bad("generate is an object", "invalid", 400, FieldsOf("generate", "must be an object"));
                 if (body["value"] is { } vl && !IsString(vl)) return Bad("value is text", "invalid", 400, FieldsOf("value", "must be text"));
-                var info = await api.Vault.RotateAsync(name, new CliSecretRotate
+                var info = await view.RotateAsync(name, new CliSecretRotate
                 {
                     Generate = body["generate"] as JsonObject, Value = body["value"]?.GetValue<string>(), Field = body["field"]?.GetValue<string>(), Comment = body["comment"]?.GetValue<string>(), By = api.Actor,
                 });
@@ -478,11 +758,11 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 if (kind != null && kind is not ("audit" or "usage")) return Bad("kind is audit or usage");
                 CliListPage.TryRead(CliListPage.QueryOf(this), out var apage, out var asize, out var abad);
                 if (abad != null) return abad;
-                if (await api.Vault!.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
+                if (await view.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
                 var items = new List<(string At, JsonObject Item)>();
                 if (kind != "audit")
                 {
-                    foreach (var u in api.Vault.UsageOf(name))
+                    foreach (var u in api.Vault!.UsageOf(baseName))
                         items.Add((u.LastUsedAt, new JsonObject { ["kind"] = "usage", ["at"] = u.LastUsedAt, ["consumer"] = u.Consumer, ["firstUsedAt"] = u.FirstUsedAt, ["lastUsedAt"] = u.LastUsedAt, ["count"] = u.Count }));
                 }
                 if (kind != "usage")
@@ -499,6 +779,36 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 var from = (apage - 1) * asize;
                 return Json(new JsonObject { ["items"] = new JsonArray([.. ordered.Skip(from).Take(asize).Select(i => (JsonNode?)i.Item)]), ["total"] = ordered.Count });
             }
+            if (verb == "rules" && action.Length == 1 && method == "PUT")
+            {
+                if (Gate(CliRoutePolicy.SecretsWrite) is { } r9) return r9;
+                if (env != null) return Bad("rules belong to the secret, not to one of its environments", "invalid", 400, FieldsOf("env", "rules take no environment"));
+                var existing = await view.DescribeAsync(name);
+                if (existing == null) return Bad($"no secret {name}", "not_found", 404);
+                if (existing.Managed) return Bad($"{name} is managed by the server and takes no rules", "managed", 409);
+                if (!api.Vault!.ExplicitlyGranted(name, api.Person(), CliSecretRuleKinds.Admin, false)) return Bad("changing the rules of a secret needs secrets:admin or the admin right on it", "forbidden", 403);
+                var body = await BodyAsync() ?? [];
+                if (body["rules"] is not JsonArray list) return Bad("rules is a list", "invalid", 400, FieldsOf("rules", "must be a list"));
+                var (problem, rules) = CliSecretAccess.CheckRules(list);
+                if (problem != null) return Fail(new CliSecretFieldsException("rules", problem));
+                bool? inherit = null;
+                if (body.ContainsKey("inherit"))
+                {
+                    if (body["inherit"] is JsonValue iv && iv.GetValueKind() is JsonValueKind.True or JsonValueKind.False) inherit = iv.GetValue<bool>();
+                    else return Fail(new CliSecretFieldsException("inherit", "must be true or false"));
+                }
+                var info = await api.Vault.SetRulesAsync(name, rules!, inherit);
+                api.AuditQuietly("secrets.rules", $"{name}: {list.Count} rule(s){(inherit == false ? ", not inherited" : "")}");
+                var o = ZeroUsage(info);
+                o["access"] = await AccessJsonAsync(api.Vault.ExplainAccess(name));
+                return Json(o);
+            }
+            if (verb == "access" && action.Length == 1 && method == "GET")
+            {
+                if (Gate(CliRoutePolicy.SecretsRead) is { } r10) return r10;
+                if (await view.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
+                return Json(await AccessJsonAsync(api.Vault!.ExplainAccess(name)));
+            }
             if (verb == "versions")
             {
                 if (action.Length == 1 && method == "GET")
@@ -506,24 +816,24 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     if (Gate(CliRoutePolicy.SecretsRead) is { } r4) return r4;
                     CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
                     if (bad != null) return bad;
-                    var result = await api.Vault!.VersionsAsync(name, page, size);
+                    var result = await view.VersionsAsync(name, page, size);
                     return Json(new JsonObject { ["items"] = new JsonArray([.. result.Items.Select(VersionJson)]), ["total"] = result.Total });
                 }
                 if (action.Length == 3 && action[2] == "reveal" && method == "POST") return await Reveal(name, version, false);
                 if (action.Length == 3 && action[2] == "restore" && method == "POST")
                 {
                     if (Gate(CliRoutePolicy.SecretsWrite) is { } r5) return r5;
-                    var existing = await api.Vault!.DescribeAsync(name);
+                    var existing = await view.DescribeAsync(name);
                     if (existing == null) return Bad($"no secret {name}", "not_found", 404);
                     if (existing.Managed) return Bad($"{name} is managed by the server", "managed", 409);
-                    var info = await api.Vault.RestoreAsync(name, version!.Value, new CliSecretSetOptions { By = api.Actor });
+                    var info = await view.RestoreAsync(name, version!.Value, new CliSecretSetOptions { By = api.Actor });
                     api.AuditQuietly("secrets.restore", $"{name} v{version}");
                     return Json(ZeroUsage(info));
                 }
                 if (action.Length == 2 && method == "DELETE")
                 {
                     if (Gate(CliRoutePolicy.SecretsAdmin) is { } r6) return r6;
-                    await api.Vault!.DeleteVersionAsync(name, version!.Value);
+                    await view.DeleteVersionAsync(name, version!.Value);
                     api.AuditQuietly("secrets.version.delete", $"{name} v{version}");
                     return Json(new JsonObject { ["deleted"] = true });
                 }

@@ -28,7 +28,7 @@ public sealed class ConfigMcpToolProvider : IMcpToolProvider
     {
         var principal = context.Principal;
         if (principal == null) return CliConfigContexts.Anonymous(_serverOptions, "mcp");
-        return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions),
+        return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions, principal.Groups, principal.TokenId),
             principal.Can, "mcp");
     }
 

@@ -69,6 +69,19 @@ public sealed class CliSecretsApi
     public bool Can(string permission) =>
         _caller() is { } principal ? principal.Can(permission) : !_options.RequireAuthentication && CliCommandPermissions.AnonymousCan(_options, permission);
 
+    /// <summary>Names for the subjects of rules: the labels of the ids of one kind (<c>user</c>, <c>group</c>, <c>plugin</c>, <c>flow</c>, <c>token</c>); an id it cannot resolve is left out. Read-only, never stored.</summary>
+    public Func<string, IReadOnlyList<string>, Task<IReadOnlyDictionary<string, string>>>? SubjectLabels { get; set; }
+
+    /// <summary>Who the rules judge: the signed-in person (or the token's owner) and whether they hold <c>secrets:admin</c>.</summary>
+    public CliSecretPerson Person()
+    {
+        var p = _caller();
+        return new CliSecretPerson { UserId = p?.UserId, UserName = p?.UserName, Groups = p?.Groups, TokenId = p?.TokenId, Admin = Can(CliRoutePolicy.SecretsAdmin) };
+    }
+
+    /// <summary>The caller of a command as the rules judge them (default: the CLI caller, <c>secrets:admin</c> held for the anonymous one only where the server allows it).</summary>
+    public CliSecretsView View() => Vault!.ForCaller(Person());
+
     /// <summary>Writes an audit entry (never a value); a failure is returned to the caller that needs to know.</summary>
     public async Task AuditAsync(string eventName, string details)
     {
@@ -112,13 +125,14 @@ public sealed class CliSecretsApi
         var o = new JsonObject
         {
             ["name"] = info.Name,
-            ["owner"] = info.Owner,
-            ["managed"] = info.Managed,
-            ["createdAt"] = info.CreatedAt,
-            ["updatedAt"] = info.UpdatedAt,
-            ["type"] = info.Type,
         };
-        if (info.Description != null) o["description"] = info.Description;
+        if (info.Environment != null) o["environment"] = info.Environment;
+        o["owner"] = info.Owner;
+        o["managed"] = info.Managed;
+        o["createdAt"] = info.CreatedAt;
+        o["updatedAt"] = info.UpdatedAt;
+        o["type"] = info.Type;
+        if (info.Description != null && info.Environment == null) o["description"] = info.Description;
         // The record's own order: its dates sit before the version
         if (info.ExpiresAtOwn && info.ExpiresAt != null) o["expiresAt"] = info.ExpiresAt;
         if (info.RotateEveryDays != null) o["rotateEveryDays"] = info.RotateEveryDays;
@@ -129,13 +143,17 @@ public sealed class CliSecretsApi
         if (info.Certificate is { } c)
             o["certificate"] = new JsonObject { ["subject"] = c.Subject, ["issuer"] = c.Issuer, ["notBefore"] = c.NotBefore, ["notAfter"] = c.NotAfter, ["fingerprint256"] = c.Fingerprint256 };
         if (info.File is { } f) o["file"] = new JsonObject { ["fileName"] = f.FileName, ["contentType"] = f.ContentType, ["size"] = f.Size };
+        // An environment value shares the description of its secret: it comes after the record's own keys
+        if (info.Description != null && info.Environment != null) o["description"] = info.Description;
         o["readable"] = info.Readable;
+        if (info.Environments != null) o["environments"] = new JsonArray([.. info.Environments.Select(e => (JsonNode?)JsonValue.Create(e))]);
         // A certificate's notAfter stands for the date when the secret has none of its own
         if (!info.ExpiresAtOwn && info.ExpiresAt != null) o["expiresAt"] = info.ExpiresAt;
         o["onExpiry"] = info.OnExpiry;
         o["status"] = info.Status;
         if (info.RotationDueAt != null) o["rotationDueAt"] = info.RotationDueAt;
         if (info.LastUsedAt != null) o["lastUsedAt"] = info.LastUsedAt;
+        if (info.Fallback) o["fallback"] = true;
         return o;
     }
 

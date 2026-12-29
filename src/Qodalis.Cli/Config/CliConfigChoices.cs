@@ -34,6 +34,15 @@ public sealed class CliConfigChoices
         Add(id, request => Task.FromResult(provider(request)), options);
     }
 
+    /// <summary>The options of a provider for no caller in particular, unfiltered by permission and not capped: to name ids (labels), never to show a list. Empty for an unknown id.</summary>
+    public async Task<IReadOnlyList<CliConfigChoice>> LookupAsync(string id, string? q = null)
+    {
+        Entry? entry;
+        lock (_lock) entry = _providers.GetValueOrDefault(id);
+        if (entry == null) return [];
+        return await entry.Provider(new CliConfigChoiceRequest { Q = q, Params = new Dictionary<string, string>() }) ?? [];
+    }
+
     /// <summary>The permissions of which the caller needs any one (empty: a signed-in caller is enough).</summary>
     public IReadOnlyList<string> PermissionsOf(string id)
     {

@@ -72,6 +72,7 @@ internal sealed class CliConnectionsStartup(CliBuilder builder, CliSecretsRuntim
             builder.ConnectionHook = new CliConnectionHook(connections);
             connections.AddUsageProvider(name => CliConnectionSettings.SettingsUsing(registry, connections, name));
             secrets.Vault.AddUsageProvider(name => connections.SecretUsage(name));
+            secrets.Vault.AddRenameRewriter(renames => connections.RewriteSecretRefsAsync(renames));
             builder.SetConnections(connections);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

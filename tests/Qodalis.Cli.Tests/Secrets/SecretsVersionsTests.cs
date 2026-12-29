@@ -321,11 +321,11 @@ public sealed class SecretsVersionsTests : IDisposable
         await s.SetAsync("k", "value-number-1");
         s.Stop();
         var data = Stored();
-        data["items"]![0]!["rules"] = new JsonObject { ["minLength"] = 12 };
+        data["items"]![0]!["futureProp"] = new JsonObject { ["minLength"] = 12 };
         File.WriteAllText(FilePath, data.ToJsonString());
         var again = await Make();
         await again.SetAsync("k", "value-number-2");
-        Assert.Equal(12, StoredItem()["rules"]!["minLength"]!.GetValue<int>());
+        Assert.Equal(12, StoredItem()["futureProp"]!["minLength"]!.GetValue<int>());
     }
 
     // ---- no value leaves the service

@@ -74,7 +74,7 @@ public static class CliSecretCrypto
     private static byte[] Unwrap(CliSecretRecord record, IReadOnlyDictionary<string, byte[]> keys)
     {
         if (!keys.TryGetValue(record.Kid, out var master)) throw new CliSecretUnreadableException("unknown_key", record.Kid);
-        var dataKey = Decrypt(record.WrappedKey, master, WrapAad(record.Name));
+        var dataKey = Decrypt(record.WrappedKey, master, WrapAad(CliSecretRuleKinds.KeyOf(record.Name, record.Environment)));
         if (dataKey is not { Length: 32 }) throw new CliSecretUnreadableException("tampered", record.Kid);
         return dataKey;
     }
@@ -83,7 +83,7 @@ public static class CliSecretCrypto
     public static string Open(CliSecretRecord record, IReadOnlyDictionary<string, byte[]> keys)
     {
         var dataKey = Unwrap(record, keys);
-        var plain = Decrypt(record.Value, dataKey, ValueAad(record.Name, record.Version)) ?? throw new CliSecretUnreadableException("tampered", record.Kid);
+        var plain = Decrypt(record.Value, dataKey, ValueAad(CliSecretRuleKinds.KeyOf(record.Name, record.Environment), record.Version)) ?? throw new CliSecretUnreadableException("tampered", record.Kid);
         return Encoding.UTF8.GetString(plain);
     }
 
@@ -93,7 +93,7 @@ public static class CliSecretCrypto
         var dataKey = Unwrap(record, keys);
         var next = record.Clone();
         next.Kid = Kid(masterKey);
-        next.WrappedKey = Encrypt(dataKey, masterKey, WrapAad(record.Name), Draw(random, IvBytes));
+        next.WrappedKey = Encrypt(dataKey, masterKey, WrapAad(CliSecretRuleKinds.KeyOf(record.Name, record.Environment)), Draw(random, IvBytes));
         return next;
     }
 }
