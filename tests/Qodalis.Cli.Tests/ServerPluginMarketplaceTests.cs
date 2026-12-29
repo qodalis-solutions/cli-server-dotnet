@@ -724,7 +724,10 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         var (host, client, token) = await StartAsync(TempDir());
         var (status, body) = await Send(client, token, HttpMethod.Post, $"{Base}/installed", new { name = "fixture" });
         Assert.Equal(400, status);
-        Assert.StartsWith($"incompatible dependency: {Fixture} needs Microsoft.Extensions.Logging.Abstractions [99.0.0, ), the server has 10.",
+        // The server has whatever version of it the runtime under the tests carries (10.x on .NET 10, 11.x on 11)
+        var hostVersion = CliPluginLoadContext.HostVersion("Microsoft.Extensions.Logging.Abstractions");
+        Assert.NotNull(hostVersion);
+        Assert.StartsWith($"incompatible dependency: {Fixture} needs Microsoft.Extensions.Logging.Abstractions [99.0.0, ), the server has {hostVersion}",
             body!["error"]!.GetValue<string>());
         Assert.Empty(Plugins(host).Records());
     }

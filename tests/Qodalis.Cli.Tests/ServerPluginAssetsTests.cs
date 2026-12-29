@@ -167,7 +167,10 @@ public sealed class ServerPluginAssetsTests : IDisposable
     {
         var version = CliPluginLoadContext.HostVersion("Microsoft.Extensions.Logging.Abstractions");
         Assert.NotNull(version);
-        Assert.StartsWith("10.", version);
+        // The version the loaded assembly carries, metadata (+commit) stripped: whatever runtime the tests run on
+        var informational = typeof(Microsoft.Extensions.Logging.ILogger).Assembly
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        Assert.Equal(informational.Split('+')[0], version);
         Assert.DoesNotContain("+", version);
         Assert.Null(CliPluginLoadContext.HostVersion("Acme.Nowhere"));
     }
