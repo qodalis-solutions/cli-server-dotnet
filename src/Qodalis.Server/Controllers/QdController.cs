@@ -237,7 +237,7 @@ public class QdController : ControllerBase
                 {
                     exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
                 }
-                catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
+                catch (Exception ex) when (ex is CliPromptUnavailableException or QdSessionUnavailableException)
                 {
                     output.Error(ex.Message);
                     exitCode = 1;

@@ -62,7 +62,6 @@ CliServerCommandDescriptor
 CliServerOutput
 CliServerResponse
 CliServerRestartCommand
-CliSessionUnavailableException
 CliSpan
 CliStreamingOutput
 CliTableOptions

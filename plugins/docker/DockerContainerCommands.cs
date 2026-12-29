@@ -36,7 +36,7 @@ internal static class DockerTables
             {
                 output.Success(await run(reference));
             }
-            catch (Exception ex) when (ex is not (OperationCanceledException or CliPromptUnavailableException or CliSessionUnavailableException))
+            catch (Exception ex) when (ex is not (OperationCanceledException or CliPromptUnavailableException or QdSessionUnavailableException))
             {
                 code = 1;
                 output.Error($"Error: {reference}: {ex.Message}");

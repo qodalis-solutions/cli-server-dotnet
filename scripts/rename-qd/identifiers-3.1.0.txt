@@ -296,7 +296,6 @@ M Qodalis.Server.Abstractions.CliPromptOption::ToString
 M Qodalis.Server.Abstractions.CliPromptOption::Value
 M Qodalis.Server.Abstractions.CliPromptUnavailableException::Flag
 M Qodalis.Server.Abstractions.CliPromptUnavailableException::PromptMessage
-M Qodalis.Server.Abstractions.CliSessionUnavailableException::Title
 M Qodalis.Server.Abstractions.CliTableOptions::HasMore
 M Qodalis.Server.Abstractions.CliTableOptions::Id
 M Qodalis.Server.Abstractions.CliTableOptions::Interactive
@@ -2794,6 +2793,7 @@ M Qodalis.Server.Abstractions.Plugins.QdPluginVersionRange::Equals
 M Qodalis.Server.Abstractions.Plugins.QdPluginVersionRange::GetHashCode
 M Qodalis.Server.Abstractions.Plugins.QdPluginVersionRange::Or
 M Qodalis.Server.Abstractions.Plugins.QdPluginVersionRange::ToString
+M Qodalis.Server.Abstractions.QdSessionUnavailableException::Title
 M Qodalis.Server.Abstractions.Reports.IQdReportContributor::AddReports
 M Qodalis.Server.Abstractions.Reports.IQdReportsRegistrar::AddDataSource
 M Qodalis.Server.Abstractions.Reports.IQdReportsRegistrar::AddReport
@@ -17731,7 +17731,6 @@ T Qodalis.Server.Abstractions.CliProcessCommand
 T Qodalis.Server.Abstractions.CliProcessorMetadata
 T Qodalis.Server.Abstractions.CliPromptOption
 T Qodalis.Server.Abstractions.CliPromptUnavailableException
-T Qodalis.Server.Abstractions.CliSessionUnavailableException
 T Qodalis.Server.Abstractions.CliTableOptions
 T Qodalis.Server.Abstractions.CliTyped
 T Qodalis.Server.Abstractions.Col
@@ -18115,6 +18114,7 @@ T Qodalis.Server.Abstractions.Plugins.QdPluginResolved
 T Qodalis.Server.Abstractions.Plugins.QdPluginVersion
 T Qodalis.Server.Abstractions.Plugins.QdPluginVersionBound
 T Qodalis.Server.Abstractions.Plugins.QdPluginVersionRange
+T Qodalis.Server.Abstractions.QdSessionUnavailableException
 T Qodalis.Server.Abstractions.Reports.IQdReportContributor
 T Qodalis.Server.Abstractions.Reports.IQdReportsRegistrar
 T Qodalis.Server.Abstractions.Reports.QdReportHandler
