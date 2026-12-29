@@ -72,17 +72,17 @@ internal sealed class SecretsApiHost : IAsyncDisposable
         Dir.Dispose();
     }
 
-    /// <summary>The audit entries of the secrets (written without waiting, so they are polled for).</summary>
+    /// <summary>The audit entries of the secrets, oldest first (written without waiting, so they are polled for). The store answers newest first and keeps insertion order for entries of one millisecond, so the answer is reversed, never re-sorted by timestamp and the random id.</summary>
     public async Task<List<AuditEntry>> AuditAsync(int expected)
     {
         for (var i = 0; i < 100; i++)
         {
             var entries = (await Host.Service<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Limit = 500 }))
-                .Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).OrderBy(e => e.Timestamp).ThenBy(e => e.Id).ToList();
+                .Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).Reverse().ToList();
             if (entries.Count >= expected) return entries;
             await Task.Delay(20);
         }
-        return (await Host.Service<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Limit = 500 })).Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).ToList();
+        return (await Host.Service<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Limit = 500 })).Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).Reverse().ToList();
     }
 
     public Task<HttpResponseMessage> Put(string name, object body, string? token = null) => Host.PutAsync($"secrets/{name}", token ?? Writer, body);
