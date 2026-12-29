@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Admin.Services;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
@@ -49,7 +50,7 @@ public class UpdatesController(IServiceProvider services, ILogger<UpdatesControl
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[qcli-admin] update check failed");
+            logger.LogError("[qcli-admin] update check failed: {Failure}", CliLogSafe.Failure(ex));
             return StatusCode(502, new { error = ex.Message.Length > 0 ? ex.Message : "update check failed" });
         }
     }

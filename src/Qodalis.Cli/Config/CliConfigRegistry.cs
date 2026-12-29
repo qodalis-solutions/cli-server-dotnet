@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Config;
 
@@ -251,8 +252,7 @@ public sealed class CliConfigRegistry
             loading = Task.FromException(ex);
         }
         // Surfaced by ReadyAsync (and every config request); logged once here
-        loading.ContinueWith(t => _logger.LogError(t.Exception?.GetBaseException(),
-                "Loading the settings of config provider '{Provider}' failed", provider.Id),
+        loading.ContinueWith(t => _logger.LogError("Loading the settings of config provider '{Provider}' failed: {Failure}", provider.Id, CliLogSafe.Failure(t.Exception?.GetBaseException())),
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         _loading.Add(loading);
     }

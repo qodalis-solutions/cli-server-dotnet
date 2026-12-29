@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -45,7 +46,7 @@ internal static class SessionBoundSockets
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex, "Socket session check failed; closing the socket");
+            logger?.LogWarning("Socket session check failed; closing the socket: {Failure}", CliLogSafe.Failure(ex));
             return false;
         }
     }
@@ -59,7 +60,7 @@ internal static class SessionBoundSockets
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex, "Socket server-access check failed; keeping the socket");
+            logger?.LogWarning("Socket server-access check failed; keeping the socket: {Failure}", CliLogSafe.Failure(ex));
             return true;
         }
     }
@@ -73,7 +74,7 @@ internal static class SessionBoundSockets
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "Failed to close the socket of an ended session");
+            logger?.LogDebug("Failed to close the socket of an ended session: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 }

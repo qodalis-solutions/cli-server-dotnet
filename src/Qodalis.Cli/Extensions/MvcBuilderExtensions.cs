@@ -494,7 +494,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger?.LogWarning(ex, "Reading the custom event types failed; trying again within a minute");
+                    logger?.LogWarning("Reading the custom event types failed; trying again within a minute: {Failure}", CliLogSafe.Failure(ex));
                 }
                 // Every copy reads the types again when one changed them, and once a minute besides (contract 21.1)
                 async Task Reload()
@@ -505,7 +505,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
                     }
                     catch (Exception ex)
                     {
-                        logger?.LogWarning(ex, "Reading the custom event types failed");
+                        logger?.LogWarning("Reading the custom event types failed: {Failure}", CliLogSafe.Failure(ex));
                     }
                 }
                 _reload = bus?.Subscribe(CliEventCustomTypes.TypesChangedEvent, (_, _) => Reload(), new CliEventSubscribeOptions { Title = "Reloads the custom event types", System = true });
@@ -526,7 +526,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex, "Reading the custom event types failed");
+            logger?.LogWarning("Reading the custom event types failed: {Failure}", CliLogSafe.Failure(ex));
         }
         if (logger != null && services.GetService<CliServerOptions>() is { } serverOptions && CliHostPolicy.Enforcing(serverOptions, services))
         {
@@ -628,7 +628,7 @@ internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliCo
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Loading the stored config settings failed");
+            logger.LogError("Loading the stored config settings failed: {Failure}", CliLogSafe.Failure(ex));
             if (listed)
             {
                 if (storeHealth != null) storeHealth.Failing(ex.GetBaseException().Message);

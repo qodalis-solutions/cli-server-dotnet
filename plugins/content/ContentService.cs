@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Content;
 
@@ -444,7 +445,7 @@ public sealed partial class ContentService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger?.LogWarning(ex, "content: the import hook failed for {Url} of source {Id}", url, source.Id);
+                _logger?.LogWarning("content: the import hook failed for {Url} of source {Id}: {Failure}", url, source.Id, CliLogSafe.Failure(ex));
                 throw new ContentImportHookException(ex.Message, ex);
             }
             if (context.Skip) return null;

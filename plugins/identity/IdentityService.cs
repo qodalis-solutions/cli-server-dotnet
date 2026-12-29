@@ -8,6 +8,7 @@ using Qodalis.Cli.Plugin.Users;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Identity;
 
@@ -332,7 +333,7 @@ public sealed class IdentityService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "[identity] {Provider}: the callback failed: {Message}", providerId, ex.Message);
+            _logger.LogError("[identity] {Provider}: the callback failed: {Message}: {Failure}", providerId, ex.Message, CliLogSafe.Failure(ex));
             try { return await Failed(IdentityErrorCodes.ProviderError); }
             catch (Exception) { return new IdentityCallbackResult(IdentityReturnTo.WithQuery(returnTo, ("identityError", IdentityErrorCodes.ProviderError)), clearCookie); }
         }

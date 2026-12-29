@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Users.Authorization;
 using Qodalis.Cli.Plugin.Users.Extensions;
 using Qodalis.Cli.Plugin.Users.Services;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.PublicApi;
 
@@ -89,7 +90,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The public API quota resolver failed for user {UserId}", caller.UserId);
+            _logger.LogError("The public API quota resolver failed for user {UserId}: {Failure}", caller.UserId, CliLogSafe.Failure(ex));
             return (500, InternalErrorMessage);
         }
 
@@ -140,7 +141,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The public API usage store failed for user {UserId}", caller.UserId);
+            _logger.LogError("The public API usage store failed for user {UserId}: {Failure}", caller.UserId, CliLogSafe.Failure(ex));
             await UncountAsync(tokenId, counted, caller.UserId);
             return (500, InternalErrorMessage);
         }
@@ -200,7 +201,7 @@ internal sealed class PublicApiGuard
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Taking back a public API count failed for user {UserId}", userId);
+                _logger.LogWarning("Taking back a public API count failed for user {UserId}: {Failure}", userId, CliLogSafe.Failure(ex));
             }
         }
         windows.Clear();
@@ -233,7 +234,7 @@ internal sealed class PublicApiGuard
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Pruning the public API usage counters failed");
+            _logger.LogWarning("Pruning the public API usage counters failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 }

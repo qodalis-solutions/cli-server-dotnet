@@ -4,6 +4,7 @@ using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -142,7 +143,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Command failed: {Command}", fullCommand);
+            _logger.LogError("Command failed: {Command}: {Failure}", fullCommand, CliLogSafe.Failure(ex));
             output.Error($"Error executing command: {ex.Message}");
             exitCode = 1;
         }

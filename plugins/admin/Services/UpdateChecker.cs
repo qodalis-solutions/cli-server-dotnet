@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
@@ -375,7 +376,7 @@ public sealed class UpdateChecker : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[qcli-admin] the update check failed");
+            _logger.LogWarning("[qcli-admin] the update check failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 

@@ -7,6 +7,7 @@ using Qodalis.Cli.Plugin.Users.Extensions;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Users.Middleware;
 
@@ -272,7 +273,7 @@ public class UsersAuthMiddleware
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Host-token check skipped for {Path}: the API token store failed", path);
+            _logger.LogWarning("Host-token check skipped for {Path}: the API token store failed: {Failure}", path, CliLogSafe.Failure(ex));
             return false;
         }
     }

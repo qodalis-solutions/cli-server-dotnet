@@ -6,6 +6,7 @@ using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Restart;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Config;
 
@@ -254,7 +255,7 @@ public sealed class CliConfigService : ICliConfigService
             catch (Exception ex) when (ex is not OperationCanceledException and not CliConfigStoreUnavailableException)
             {
                 // One failing provider does not hide the others (a store that cannot be reached fails the whole list: 503)
-                _logger.LogError(ex, "Config provider '{Provider}' failed", provider.Id);
+                _logger.LogError("Config provider '{Provider}' failed: {Failure}", provider.Id, CliLogSafe.Failure(ex));
             }
         }
         return views;
@@ -396,7 +397,7 @@ public sealed class CliConfigService : ICliConfigService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Marking a restart failed");
+                _logger.LogError("Marking a restart failed: {Failure}", CliLogSafe.Failure(ex));
             }
         }
     }
@@ -444,7 +445,7 @@ public sealed class CliConfigService : ICliConfigService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Auditing a config change failed");
+            _logger.LogError("Auditing a config change failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -472,7 +473,7 @@ public sealed class CliConfigService : ICliConfigService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex, "Publishing a config change failed");
+            _logger.LogError("Publishing a config change failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 }

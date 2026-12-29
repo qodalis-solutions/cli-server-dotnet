@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Admin.Services;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
@@ -58,7 +59,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[qcli-admin] server plugin store request failed");
+            logger.LogError("[qcli-admin] server plugin store request failed: {Failure}", CliLogSafe.Failure(ex));
             return Error(500, "internal server error");
         }
     }

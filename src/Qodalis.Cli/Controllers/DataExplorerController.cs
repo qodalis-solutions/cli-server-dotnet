@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.DataExplorer;
 using Qodalis.Cli.Services;
 using static Qodalis.Cli.Controllers.DataExplorerRequestReader;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Controllers;
 
@@ -141,7 +142,7 @@ public class DataExplorerController : ControllerBase
     private IActionResult Unexpected(Exception ex)
     {
         _logger.LogError("Data explorer request failed unexpectedly: {Error}", DataExplorerSecrets.Scrub(ex.Message));
-        _logger.LogDebug(ex, "Data explorer request failure details");
+        _logger.LogDebug("Data explorer request failure details: {Failure}", CliLogSafe.Failure(ex));
         if (Response.HasStarted)
         {
             HttpContext.Abort();

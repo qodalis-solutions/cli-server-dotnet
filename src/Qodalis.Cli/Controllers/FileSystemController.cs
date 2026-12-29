@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.FileSystem;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Controllers;
 
@@ -85,7 +86,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to list directory: {Path}", path);
+            _logger.LogError("Failed to list directory: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -119,7 +120,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to read file: {Path}", path);
+            _logger.LogError("Failed to read file: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -149,7 +150,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to get file info: {Path}", path);
+            _logger.LogError("Failed to get file info: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -184,7 +185,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to download file: {Path}", path);
+            _logger.LogError("Failed to download file: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -244,7 +245,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to upload file: {Path}", path);
+            _logger.LogError("Failed to upload file: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -290,7 +291,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to create directory: {Path}", request.Path);
+            _logger.LogError("Failed to create directory: {Path}: {Failure}", request.Path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }
@@ -321,7 +322,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to delete: {Path}", path);
+            _logger.LogError("Failed to delete: {Path}: {Failure}", path, CliLogSafe.Failure(ex));
             return StatusCode(500, new { Error = ex.Message });
         }
     }

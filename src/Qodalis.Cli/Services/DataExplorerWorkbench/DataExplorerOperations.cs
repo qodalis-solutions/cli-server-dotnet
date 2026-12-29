@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -131,7 +132,7 @@ internal sealed class DataExplorerOperations(
             result = guard.Reason is { } reason
                 ? DataExplorerOperationResult<T>.Fail(spec.Source, guard.ReasonMessage, reason)
                 : DataExplorerOperationResult<T>.Fail(spec.Source, DataExplorerSecrets.Scrub(ex.Message));
-            if (guard.Reason == null) logger.LogDebug(ex, "Data explorer operation failed on source '{Source}'", spec.Source);
+            if (guard.Reason == null) logger.LogDebug("Data explorer operation failed on source '{Source}': {Failure}", spec.Source, CliLogSafe.Failure(ex));
         }
         return await Finish(result);
     }

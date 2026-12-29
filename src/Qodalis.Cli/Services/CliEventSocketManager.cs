@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -295,7 +296,7 @@ public class CliEventSocketManager : ICliEventSocketManager
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "The writer of WebSocket client {ClientId} ended", client.Id);
+            _logger.LogDebug("The writer of WebSocket client {ClientId} ended: {Failure}", client.Id, CliLogSafe.Failure(ex));
         }
     }
 
@@ -311,7 +312,7 @@ public class CliEventSocketManager : ICliEventSocketManager
         }
         catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)
         {
-            _logger.LogDebug(ex, "Sending an event to WebSocket client {ClientId} failed", client.Id);
+            _logger.LogDebug("Sending an event to WebSocket client {ClientId} failed: {Failure}", client.Id, CliLogSafe.Failure(ex));
             client.Closed = true;
             try
             {
@@ -343,7 +344,7 @@ public class CliEventSocketManager : ICliEventSocketManager
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Closing WebSocket client {ClientId} failed", client.Id);
+            _logger.LogDebug("Closing WebSocket client {ClientId} failed: {Failure}", client.Id, CliLogSafe.Failure(ex));
         }
     }
 
@@ -391,7 +392,7 @@ public class CliEventSocketManager : ICliEventSocketManager
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Reading the permissions of WebSocket client {ClientId} again failed; keeping them", client.Id);
+                _logger.LogDebug("Reading the permissions of WebSocket client {ClientId} again failed; keeping them: {Failure}", client.Id, CliLogSafe.Failure(ex));
             }
         }
         finally
@@ -506,7 +507,7 @@ public class CliEventSocketManager : ICliEventSocketManager
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Personalizing {Type} for WebSocket client {ClientId} failed; skipping that client", cliEvent.Type, client.Id);
+                    _logger.LogWarning("Personalizing {Type} for WebSocket client {ClientId} failed; skipping that client: {Failure}", cliEvent.Type, client.Id, CliLogSafe.Failure(ex));
                     continue;
                 }
             }

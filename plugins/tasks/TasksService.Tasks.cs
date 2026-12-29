@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Tasks;
 
@@ -357,7 +358,7 @@ public sealed partial class TasksService
             }
             catch (Exception err) when (err is not OperationCanceledException)
             {
-                _options.Logger?.LogWarning(err, "tasks: bulk change of {Ref}: {Message}", reference, err.Message);
+                _options.Logger?.LogWarning("tasks: bulk change of {Ref}: {Message}: {Failure}", reference, err.Message, CliLogSafe.Failure(err));
                 return new JsonObject { ["ref"] = reference, ["ok"] = false, ["error"] = "internal" };
             }
         }

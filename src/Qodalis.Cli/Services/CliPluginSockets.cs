@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -78,7 +79,7 @@ public sealed class CliPluginSocketConnection
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Failed to close a plugin socket");
+            logger.LogDebug("Failed to close a plugin socket: {Failure}", CliLogSafe.Failure(ex));
         }
         try { _ended.Cancel(); } catch (ObjectDisposedException) { }
     }
@@ -139,7 +140,7 @@ public sealed class CliPluginSocketSessions : ICliPluginSocketSessions
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Plugin socket {Path} failed", endpoint.Path);
+            _logger.LogError("Plugin socket {Path} failed: {Failure}", endpoint.Path, CliLogSafe.Failure(ex));
             await connection.CloseAsync(1011, "socket error");
         }
         finally
@@ -186,7 +187,7 @@ public sealed class CliPluginSocketSessions : ICliPluginSocketSessions
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Plugin socket session re-validation failed; closing the socket");
+                _logger.LogWarning("Plugin socket session re-validation failed; closing the socket: {Failure}", CliLogSafe.Failure(ex));
                 fresh = null;
             }
             if (fresh == null)

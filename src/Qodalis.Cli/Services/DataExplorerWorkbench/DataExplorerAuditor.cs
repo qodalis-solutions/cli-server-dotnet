@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -53,7 +54,7 @@ internal sealed class DataExplorerAuditor(IServiceProvider? services, TimeProvid
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not write the data explorer audit entry for source '{Source}'", options.Name);
+            logger.LogWarning("Could not write the data explorer audit entry for source '{Source}': {Failure}", options.Name, CliLogSafe.Failure(ex));
         }
     }
 }

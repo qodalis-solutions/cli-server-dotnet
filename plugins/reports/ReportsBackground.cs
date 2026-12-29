@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Reports;
 
@@ -28,7 +29,7 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "reports: the store is not ready: {Message}", ex.Message);
+            logger.LogError("reports: the store is not ready: {Message}: {Failure}", ex.Message, CliLogSafe.Failure(ex));
             return;
         }
         service.ResolveLinkSecret();

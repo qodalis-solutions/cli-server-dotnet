@@ -15,6 +15,7 @@ using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Stores;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Users.Services;
 
@@ -750,7 +751,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to send session-kicked for session {SessionId}", session.Id);
+            _logger.LogWarning("Failed to send session-kicked for session {SessionId}: {Failure}", session.Id, CliLogSafe.Failure(ex));
         }
     }
 
@@ -790,7 +791,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to close sockets of accounts without server access");
+            _logger.LogWarning("Failed to close sockets of accounts without server access: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -830,7 +831,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to close sockets of ended sessions");
+            _logger.LogWarning("Failed to close sockets of ended sessions: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -899,7 +900,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "External auth adapter failed while re-validating user {UserId}", principal.UserId);
+            _logger.LogWarning("External auth adapter failed while re-validating user {UserId}: {Failure}", principal.UserId, CliLogSafe.Failure(ex));
             return null;
         }
         if (result?.User == null || result.User.Id != principal.UserId || result.User.Disabled) return null;
@@ -931,7 +932,7 @@ public partial class AuthService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to re-check external-auth sockets");
+            _logger.LogWarning("Failed to re-check external-auth sockets: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 

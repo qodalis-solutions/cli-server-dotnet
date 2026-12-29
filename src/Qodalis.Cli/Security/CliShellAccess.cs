@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Security;
 
@@ -137,7 +138,7 @@ public static class CliShellAccess
             }
             catch (Exception ex)
             {
-                logger?.LogWarning(ex, "Shell authorize callback failed; access denied");
+                logger?.LogWarning("Shell authorize callback failed; access denied: {Failure}", CliLogSafe.Failure(ex));
                 allowed = false;
             }
             if (!allowed)

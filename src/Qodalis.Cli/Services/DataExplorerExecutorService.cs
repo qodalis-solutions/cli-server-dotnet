@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.DataExplorer;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services.DataExplorerPolicyParts;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -352,7 +353,7 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService, IDataEx
                 else
                 {
                     _logger.LogError("Data explorer query failed on source '{Source}': {Error}", request.Source, DataExplorerSecrets.Scrub(ex.Message));
-                    _logger.LogDebug(ex, "Data explorer query failure details on source '{Source}'", request.Source);
+                    _logger.LogDebug("Data explorer query failure details on source '{Source}': {Failure}", request.Source, CliLogSafe.Failure(ex));
                     result = Failure(request.Source, options, ex.Message, started.ElapsedMilliseconds);
                 }
             }
@@ -670,7 +671,7 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService, IDataEx
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "No schema for the name hint on source '{Source}'", options.Name);
+            _logger.LogDebug("No schema for the name hint on source '{Source}': {Failure}", options.Name, CliLogSafe.Failure(ex));
             return null;
         }
     }

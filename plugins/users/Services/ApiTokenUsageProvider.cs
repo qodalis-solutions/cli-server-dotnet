@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Users.Models;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Users.Services;
 
@@ -32,7 +33,7 @@ internal static class ApiTokenUsageViews
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "The token usage provider failed; tokens are listed without usage");
+            logger.LogError("The token usage provider failed; tokens are listed without usage: {Failure}", CliLogSafe.Failure(ex));
             foreach (var view in views) view.Usage = null;
         }
     }

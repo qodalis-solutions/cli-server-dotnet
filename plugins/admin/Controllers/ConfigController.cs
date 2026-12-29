@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
@@ -54,7 +55,7 @@ public class ConfigController : ControllerBase
     {
         if (ex is CliConfigException config)
             return new ContentResult { StatusCode = config.Status, Content = config.ToJson().ToJsonString(), ContentType = "application/json" };
-        _logger.LogError(ex, "[qcli-admin] config request failed");
+        _logger.LogError("[qcli-admin] config request failed: {Failure}", CliLogSafe.Failure(ex));
         return StatusCode(500, new { error = "internal server error" });
     }
 
