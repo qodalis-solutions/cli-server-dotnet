@@ -59,9 +59,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
     {
         try
         {
-            using var reader = new StreamReader(Request.Body);
-            var text = await reader.ReadToEndAsync();
-            return CliBodyKeys.ParseObject(text);
+            return await CliBodyKeys.ReadObjectAsync(Request, HttpContext.RequestAborted);
         }
         catch (JsonException)
         {
