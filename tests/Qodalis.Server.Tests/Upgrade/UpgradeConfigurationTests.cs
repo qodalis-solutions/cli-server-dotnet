@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Reflection.Emit;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -107,6 +108,47 @@ public sealed class UpgradeConfigurationTests : IDisposable
                 Environment.SetEnvironmentVariable("QCLI_SECRETS_KEY", saved);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------ the Qcli configuration section
+
+    private static Microsoft.Extensions.Configuration.IConfiguration Config(params (string Key, string Value)[] values) =>
+        new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
+
+    [Fact]
+    public void AQcliSection_AnyChild_StopsTheStart_NamingTheOldAndTheNewSection()
+    {
+        var error = Assert.Throws<QdUpgradeException>(() => QdUpgrade.RefuseOldSection(Config(("Qcli:Config:Section", "x"), ("Qcli:Reports:Definitions:0:Id", "r"), ("Other:A", "1"))));
+        var lines = error.Message.Split('\n');
+        Assert.Contains("the configuration section Qcli:Config:Section is no longer read; use Qd:Config:Section", lines);
+        Assert.Contains("the configuration section Qcli:Reports:Definitions:0:Id is no longer read; use Qd:Reports:Definitions:0:Id", lines);
+        Assert.Throws<QdUpgradeException>(() => QdUpgrade.RefuseOldSection(Config(("qcli:config", "x"))));
+    }
+
+    [Fact]
+    public void OnlyQd_Starts()
+    {
+        QdUpgrade.RefuseOldSection(Config(("Qd:Config:Section", "x"), ("Qdx:A", "1")));
+        var services = new ServiceCollection();
+        services.AddSingleton(Config(("Qd:Config:Section", "x")));
+        services.AddControllers().AddQd(_ => { });
+    }
+
+    [Fact]
+    public void AddQd_WithAQcliSectionInTheRegisteredConfiguration_Throws_AndAFactoryRegisteredOneStopsTheFirstHostedService()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Config(("Qcli:Config:Section", "x")));
+        Assert.Throws<QdUpgradeException>(() => services.AddControllers().AddQd(_ => { }));
+
+        var late = new ServiceCollection();
+        late.AddLogging();
+        late.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(_ => Config(("Qcli:Config:Section", "x")));
+        late.AddControllers().AddQd(_ => { });
+        using var provider = late.BuildServiceProvider();
+        var first = provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>().First();
+        var error = Assert.Throws<QdUpgradeException>(() => first.StartAsync(default).GetAwaiter().GetResult());
+        Assert.Contains("Qcli:Config:Section", error.Message);
     }
 
     // ------------------------------------------------------------------------------------------------ the data folder
