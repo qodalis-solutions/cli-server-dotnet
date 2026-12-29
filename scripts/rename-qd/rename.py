@@ -41,12 +41,13 @@ TOKEN = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 def ident(tok):
     if tok in ('Cli', 'cli') or 'Cli' not in tok and not re.match(r'^cli[A-Z_0-9]', tok) or kept(tok):
         return tok
-    t = re.sub(r'(?<![A-Za-z])ICli(?![a-z])', 'IQd', tok)
+    # `WebCli` is the web CLI product, which keeps its name
+    t = re.sub(r'(?<![A-Za-z])ICli(?![a-z])', 'IQd', tok.replace('WebCli', 'Web\x00'))
     t = re.sub(r'(?<![A-Za-z])Cli(?![a-z])', 'Qd', t)
     t = re.sub(r'(?<=[a-z0-9])Cli(?![a-z])', 'Qd', t)
     t = re.sub(r'^cli(?=[A-Z_0-9])', 'qd', t)
     t = re.sub(r'(?<=_)cli(?=[A-Z_0-9])', 'qd', t)
-    return t
+    return t.replace('Web\x00', 'WebCli')
 
 def idents(text):
     return TOKEN.sub(lambda m: ident(m.group(0)), text)
