@@ -138,6 +138,27 @@ public class OfficialPluginDependenciesTests
     }
 
     [Fact]
+    public void AtTheRepositoryVersion_EveryDeclaredRangeAcceptsEveryOfficialPlugin_AndNoneIsRefusedAsIncompatible()
+    {
+        var nodes = OfficialSet();
+        var root = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(RepoRoot(), "src", "Qodalis.Cli", "Qodalis.Cli.csproj")), @"<Version>([^<]+)</Version>").Groups[1].Value;
+        Assert.False(string.IsNullOrEmpty(root));
+        foreach (var n in nodes) Assert.True(root == n.Version, $"{n.Id}: version {n.Version} is not the repository version {root}");
+        var ranges = new List<(string Label, string Range)>();
+        foreach (var n in nodes)
+        {
+            var deps = CliPluginDependencyResolver.Normalize(n.Dependencies);
+            foreach (var (dep, range) in deps.Requires.Concat(deps.Optional))
+                ranges.Add(($"{n.Id} -> {dep}", range.Replace("before:", "", StringComparison.Ordinal)));
+        }
+        Assert.True(ranges.Count > 10, $"only {ranges.Count} declared ranges found");
+        foreach (var (label, range) in ranges) Assert.True(CliPluginDependencyResolver.Satisfies(root, range), $"{label}: {range} does not accept {root}");
+        var resolution = CliPluginDependencyResolver.Resolve(nodes);
+        Assert.Empty(resolution.Blocked.Values.SelectMany(d => d).Where(d => d.Status == CliPluginDependencyStatuses.Incompatible));
+        Assert.Empty(resolution.Blocked);
+    }
+
+    [Fact]
     public void UsersEfCore_WithoutTheUsersPlugin_NeedsIt_WithUsersAsAHostPackage_ItLoads()
     {
         var nodes = OfficialSet().Where(n => n.Id != "users").ToList();
