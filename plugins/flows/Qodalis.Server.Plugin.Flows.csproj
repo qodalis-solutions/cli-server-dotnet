@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Flows</RootNamespace>
-    <Version>3.2.0</Version>
+    <Version>3.3.0</Version>
     <Description>Flows plugin for Qodalis Server: automations built from triggers, steps and branches that run on events, on a schedule or by hand, with a definition model, an expression language, validation, runs and a Console page</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
