@@ -139,7 +139,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         Action<QdBuilder>? qd = null,
         SiteStoreKind store = SiteStoreKind.Memory,
         bool spyOnStore = false,
-        Action<IApplicationBuilder>? beforeRouting = null)
+        Action<IApplicationBuilder>? beforeRouting = null,
+        Action<IApplicationBuilder>? afterRouting = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -209,6 +210,7 @@ public sealed class SiteTestHost : IAsyncDisposable
                     await next();
                 });
                 app.UseRouting();
+                afterRouting?.Invoke(app);
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseQd();
             });
@@ -241,7 +243,7 @@ public sealed class SiteTestHost : IAsyncDisposable
     public async Task<(HttpStatusCode Status, JsonNode? Body)> JsonAsync(HttpMethod method, string path, object? body = null, string? user = null)
     {
         var request = new HttpRequestMessage(method, path);
-        if (user != null) request.Headers.Add("X-Test-User", user);
+        SiteApi.Identify(request, user);
         if (body != null) request.Content = new StringContent(body as string ?? JsonSerializer.Serialize(body, JsonSerializerOptions.Web), Encoding.UTF8, "application/json");
         var response = await Client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
@@ -352,7 +354,7 @@ public sealed class SiteApi
     public async Task<Res> SendAsync(HttpMethod method, string url, object? body = null, string? user = null, Action<HttpRequestMessage>? configure = null)
     {
         var request = new HttpRequestMessage(method, new Uri("http://localhost" + url));
-        if (user != null) request.Headers.Add("X-Test-User", user);
+        Identify(request, user);
         if (body != null) request.Content = new StringContent(body as string ?? JsonSerializer.Serialize(body, JsonSerializerOptions.Web), Encoding.UTF8, "application/json");
         configure?.Invoke(request);
         var response = await Host.Client.SendAsync(request);
@@ -418,9 +420,17 @@ public sealed class SiteApi
         content.Add(file, "file", fileName);
         foreach (var (key, value) in fields ?? new Dictionary<string, string> { ["alt"] = "A picture" }) content.Add(new StringContent(value), key);
         var request = new HttpRequestMessage(HttpMethod.Post, $"{SiteTestHost.Admin}/sites/{siteId}/media") { Content = content };
-        if (user != null) request.Headers.Add("X-Test-User", user);
+        Identify(request, user);
         var response = await Host.Client.SendAsync(request);
         return new Res(response, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>A caller: <c>Bearer token</c> signs in with a users-plugin token, anything else is the <c>X-Test-User</c> header (<c>name;permission,permission</c>).</summary>
+    internal static void Identify(HttpRequestMessage request, string? user)
+    {
+        if (user == null) return;
+        if (user.StartsWith("Bearer ", StringComparison.Ordinal)) request.Headers.TryAddWithoutValidation("Authorization", user);
+        else request.Headers.Add("X-Test-User", user);
     }
 
     // ---------------------------------------------------------------- objects
@@ -518,17 +528,17 @@ public sealed class SiteApi
     }
 
     /// <summary>The bundle of a publish: <c>{ bundle, stamp }</c> (200).</summary>
-    public async Task<JsonNode> BundleOf(string siteId, string[]? publish = null, string[]? unpublish = null)
+    public async Task<JsonNode> BundleOf(string siteId, string[]? publish = null, string[]? unpublish = null, string? user = null)
     {
-        var res = await Post($"/sites/{siteId}/bundle", new { publish = publish ?? [], unpublish = unpublish ?? [] });
+        var res = await Post($"/sites/{siteId}/bundle", new { publish = publish ?? [], unpublish = unpublish ?? [] }, user);
         if (res.Status != 200) throw new InvalidOperationException($"bundle: {res.Status} {res.Text}");
         return res.Body!;
     }
 
     /// <summary>The answer of <c>POST /versions</c> for a hand-made build (the client path of publishing).</summary>
-    public async Task<Res> TryPublish(string siteId, string[]? publish = null, string[]? unpublish = null, string? note = null, Action<JsonArray, JsonArray>? change = null)
+    public async Task<Res> TryPublish(string siteId, string[]? publish = null, string[]? unpublish = null, string? note = null, Action<JsonArray, JsonArray>? change = null, string? user = null)
     {
-        var made = await BundleOf(siteId, publish, unpublish);
+        var made = await BundleOf(siteId, publish, unpublish, user);
         var (files, routes) = Build(made["bundle"]!);
         change?.Invoke(files, routes);
         var body = new JsonObject
@@ -540,13 +550,13 @@ public sealed class SiteApi
             ["routes"] = routes,
         };
         if (note != null) body["note"] = note;
-        return await Post($"/sites/{siteId}/versions", body);
+        return await Post($"/sites/{siteId}/versions", body, user);
     }
 
     /// <summary>Publishes: the Node tests' <c>publish(a, siteId, pages, unpublish)</c>, by the bundle and a hand-made build (201).</summary>
-    public async Task<JsonNode> Publish(string siteId, string[]? publish = null, string[]? unpublish = null, string? note = null)
+    public async Task<JsonNode> Publish(string siteId, string[]? publish = null, string[]? unpublish = null, string? note = null, string? user = null)
     {
-        var res = await TryPublish(siteId, publish, unpublish, note);
+        var res = await TryPublish(siteId, publish, unpublish, note, null, user);
         if (res.Status != 201) throw new InvalidOperationException($"publish: {res.Status} {res.Text}");
         return res.Body!;
     }
@@ -604,9 +614,9 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null)
     {
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting);
         return A = new SiteApi(H);
     }
 
