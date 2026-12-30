@@ -9,11 +9,6 @@ public sealed partial class SiteService
 {
     private static readonly Regex BuildPath = new(@"^/[A-Za-z0-9._~/-]*\z", RegexOptions.Compiled);
     private static readonly string[] BuildTypes = ["text/html", "text/css", "application/xml", "text/plain"];
-    private static readonly string[] AllowedFrameHosts = ["https://www.youtube-nocookie.com/", "https://player.vimeo.com/"];
-    private static readonly string[] ForbiddenInHtml = ["<script", "http-equiv", "<base"];
-    private static readonly Regex JavascriptAddress = new(@"=\s*[""']?\s*javascript:", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex IframeTag = new(@"<iframe\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex SrcAttribute = new(@"\bsrc\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private sealed record BundleResult(JsonObject Bundle, HashSet<string> PageIds, Dictionary<string, int> Revisions, Dictionary<string, PageRecord> Pages, Dictionary<string, string> PagePaths);
 
@@ -232,20 +227,11 @@ public sealed partial class SiteService
         }
     }
 
-    /// <summary>A page of a site holds no script, meta refresh, base tag or javascript: link, and no frame beyond the two video hosts of the CSP.</summary>
+    /// <summary>A page of a site holds no script, meta refresh, base tag or javascript: link, and no frame beyond the two video hosts of the CSP (linear time, see <see cref="SiteHtmlChecks"/>).</summary>
     private static void CheckHtml(BuildFile f)
     {
-        var lower = f.Content.ToLowerInvariant();
-        foreach (var forbidden in ForbiddenInHtml)
-            if (lower.Contains(forbidden, StringComparison.Ordinal)) throw new SiteException($"{f.Path} contains \"{forbidden}\", which a site page cannot have", 400, "files", "invalid_build");
-        if (JavascriptAddress.IsMatch(f.Content)) throw new SiteException($"{f.Path} has a javascript: address, which a site page cannot have", 400, "files", "invalid_build");
-        foreach (Match tag in IframeTag.Matches(f.Content))
-        {
-            var src = SrcAttribute.Match(tag.Value);
-            var url = src.Success ? (src.Groups[1].Success ? src.Groups[1].Value : src.Groups[2].Success ? src.Groups[2].Value : src.Groups[3].Value).Trim() : "";
-            if (!AllowedFrameHosts.Any(h => url.StartsWith(h, StringComparison.OrdinalIgnoreCase)))
-                throw new SiteException($"{f.Path} has a frame that is not a video of the allowed hosts", 400, "files", "invalid_build");
-        }
+        var problem = SiteHtmlChecks.UnsafeHtml(f.Content);
+        if (problem != null) throw new SiteException($"the page {f.Path} contains {problem}, which a site never has", 400, "files", "invalid_build");
     }
 
     private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes)> produce)
