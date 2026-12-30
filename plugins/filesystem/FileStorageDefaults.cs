@@ -183,24 +183,52 @@ public static class FileStorageDefaults
     }
 }
 
-/// <summary>Per-path locks of this process, by the object (a storage) they belong to.</summary>
+/// <summary>Per-path locks of this process, by the object (a storage) they belong to. A lock lives while someone holds or waits for it and is dropped with its last user.</summary>
 public static class FileStoragePathLocks
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, ConcurrentDictionary<string, SemaphoreSlim>> Locks = new();
+    private sealed class Entry
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public int Users;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, Entry>> Locks = new();
+
+    /// <summary>How many path locks of <paramref name="owner"/> are held or waited for right now.</summary>
+    public static int ActiveLocks(object owner)
+    {
+        if (!Locks.TryGetValue(owner, out var map)) return 0;
+        lock (map) return map.Count;
+    }
 
     /// <summary>Runs <paramref name="action"/> after every earlier call for the same (owner, key) finished.</summary>
     public static async Task<T> RunAsync<T>(object owner, string key, Func<Task<T>> action)
     {
-        var map = Locks.GetValue(owner, _ => new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal));
-        var gate = map.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync();
+        var map = Locks.GetValue(owner, _ => new Dictionary<string, Entry>(StringComparer.Ordinal));
+        Entry entry;
+        lock (map)
+        {
+            if (!map.TryGetValue(key, out entry!)) map[key] = entry = new Entry();
+            entry.Users++;
+        }
         try
         {
-            return await action();
+            await entry.Gate.WaitAsync();
+            try
+            {
+                return await action();
+            }
+            finally
+            {
+                entry.Gate.Release();
+            }
         }
         finally
         {
-            gate.Release();
+            lock (map)
+            {
+                if (--entry.Users == 0) map.Remove(key);
+            }
         }
     }
 }
