@@ -34,6 +34,10 @@ namespace Qodalis.Server.Extensions;
 /// </summary>
 public static class MvcBuilderExtensions
 {
+    /// <summary>A refusal of the file service as the failure of a flow step (its messages are written for callers: no internal detail).</summary>
+    private static Qodalis.Server.Abstractions.Flows.FlowStepException FlowStepFrom(Qodalis.Server.FileSystem.FsApiException e) =>
+        new(e.Status == 403 ? "permission_denied" : "step_error", e.Message, new System.Text.Json.Nodes.JsonObject { ["code"] = e.Code });
+
     /// <summary>
     /// Registers CLI controllers, services, and command processors with the MVC pipeline.
     /// </summary>
@@ -270,7 +274,19 @@ public static class MvcBuilderExtensions
                 sp.GetRequiredService<IFileStorageProvider>,
                 // through the file service when the API is on (name rules, canonical paths, usage hooks)
                 sp.GetService<Qodalis.Server.FileSystem.FileService>() is { } files
-                    ? (path, bytes, overwrite, ct) => files.WriteAsync(path, bytes, overwrite ? new Qodalis.Server.FileSystem.FsWritePrecondition { Unconditional = true } : new Qodalis.Server.FileSystem.FsWritePrecondition { IfNoneMatch = "*" }, ct)
+                    ? async (path, bytes, overwrite, ct) =>
+                    {
+                        try { await files.WriteAsync(path, bytes, overwrite ? new Qodalis.Server.FileSystem.FsWritePrecondition { Unconditional = true } : new Qodalis.Server.FileSystem.FsWritePrecondition { IfNoneMatch = "*" }, ct); }
+                        catch (Qodalis.Server.FileSystem.FsApiException e) { throw FlowStepFrom(e); }
+                    }
+                    : null,
+                // a read takes the same path rules (. and .. refused) on every storage
+                sp.GetService<Qodalis.Server.FileSystem.FileService>() != null
+                    ? path =>
+                    {
+                        try { return Qodalis.Server.FileSystem.FsPaths.Canonical(path); }
+                        catch (Qodalis.Server.FileSystem.FsApiException e) { throw FlowStepFrom(e); }
+                    }
                     : null));
 
         // Register DataExplorer services (always register so the controller can resolve)

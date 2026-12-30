@@ -14,7 +14,11 @@ namespace Qodalis.Server.Plugin.FileSystem;
 /// Writes through the server's file service (name rules, canonical paths, usage hooks): path, bytes, overwrite. Without it the step writes straight
 /// to the storage (the storage's own path rules only).
 /// </param>
-public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage, Func<string, byte[], bool, CancellationToken, Task>? writer = null) : IFlowStepProvider
+/// <param name="canonical">
+/// The path of a read as the file service takes it (<c>.</c> and <c>..</c> refused on every storage); it throws a <see cref="FlowStepException"/> for a path it refuses.
+/// Without it the read passes the path to the storage as it is.
+/// </param>
+public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage, Func<string, byte[], bool, CancellationToken, Task>? writer = null, Func<string, string>? canonical = null) : IFlowStepProvider
 {
     /// <summary>The most a <c>filesystem.read</c> returns.</summary>
     public const int MaxReadBytes = 1024 * 1024;
@@ -106,19 +110,24 @@ public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage, Func
         if (!ctx.Caller.Can(permission)) throw new FlowStepException("permission_denied", $"needs {permission}");
     }
 
-    /// <summary>A storage failure as a step failure: the provider's path rules (outside the allowed folders, read-only storage) are <c>permission_denied</c>.</summary>
+    /// <summary>
+    /// A storage failure as a step failure: the provider's path rules (outside the allowed folders, read-only storage) are <c>permission_denied</c>. The provider's own errors name only the path
+    /// the flow gave; anything else (a database error, a system error with absolute paths) is not shown: the step says the storage failed.
+    /// </summary>
     private static FlowStepException Failure(Exception ex) => ex switch
     {
         FileStoragePermissionError => new FlowStepException("permission_denied", ex.Message),
         FileStorageNotFoundError or FileNotFoundException or DirectoryNotFoundException => new FlowStepException("step_error", ex.Message, new JsonObject { ["code"] = "not_found" }),
-        UnauthorizedAccessException => new FlowStepException("permission_denied", ex.Message),
-        _ => new FlowStepException("step_error", ex.Message),
+        UnauthorizedAccessException => new FlowStepException("permission_denied", "access denied"),
+        FileStorageExistsError or FileStorageNotADirectoryError or FileStorageIsADirectoryError or FileStorageWriteConflictError => new FlowStepException("step_error", ex.Message),
+        _ => new FlowStepException("step_error", "the file storage could not complete the request"),
     };
 
     private async Task<FlowStepResult> ReadAsync(FlowStepContext ctx, CancellationToken ct)
     {
         Needs(ctx, ReadPermission);
         var path = Text(ctx.Config["path"]);
+        if (canonical != null) path = canonical(path);
         var base64 = IsBase64(ctx.Config["encoding"]);
         try
         {
