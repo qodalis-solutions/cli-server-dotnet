@@ -42,6 +42,12 @@ public class SiteColumnWidthsTests
         { typeof(SiteVersionFileEntity), nameof(SiteVersionFileEntity.ETag), 34 },
         // redirects
         { typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.FromPath), 400 }, { typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath), 700 },
+        // Phase 4: parts (a name is at most 100 code points, kinds are the five words), header and footer choices (a ULID, `default`, `none`)
+        { typeof(SitePartEntity), nameof(SitePartEntity.Id), 32 }, { typeof(SitePartEntity), nameof(SitePartEntity.SiteId), 26 }, { typeof(SitePartEntity), nameof(SitePartEntity.Kind), 8 },
+        { typeof(SitePartEntity), nameof(SitePartEntity.Name), 100 }, { typeof(SitePartEntity), nameof(SitePartEntity.CreatedBy), 200 }, { typeof(SitePartEntity), nameof(SitePartEntity.UpdatedBy), 200 },
+        { typeof(SitePartEntity), nameof(SitePartEntity.CreatedAt), 24 }, { typeof(SitePartEntity), nameof(SitePartEntity.UpdatedAt), 24 },
+        { typeof(SiteEntity), nameof(SiteEntity.Header), 26 }, { typeof(SiteEntity), nameof(SiteEntity.Footer), 26 },
+        { typeof(SitePageEntity), nameof(SitePageEntity.Header), 26 }, { typeof(SitePageEntity), nameof(SitePageEntity.Footer), 26 },
         // data sets
         { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name), 100 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Source), 100 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.KeyField), 64 },
     };
@@ -69,10 +75,33 @@ public class SiteColumnWidthsTests
         var expected = new[]
         {
             "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Theme", "SiteFormEntity.Fields",
-            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteVersionEntity.Routes",
-            "SiteVersionFileEntity.Content",
+            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteVersionEntity.Routes",
+            "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
         }.Order(StringComparer.Ordinal).ToList();
         Assert.Equal(expected, unbounded);
+    }
+
+    [Fact]
+    public void On_SQL_Server_the_ids_kinds_and_header_footer_choices_of_phase_4_keep_their_width()
+    {
+        var model = SqlServerModel();
+        foreach (var (entity, name) in new (Type, string)[]
+        {
+            (typeof(SitePartEntity), nameof(SitePartEntity.Id)), (typeof(SitePartEntity), nameof(SitePartEntity.SiteId)), (typeof(SitePartEntity), nameof(SitePartEntity.Kind)),
+            (typeof(SiteEntity), nameof(SiteEntity.Header)), (typeof(SiteEntity), nameof(SiteEntity.Footer)), (typeof(SitePageEntity), nameof(SitePageEntity.Header)), (typeof(SitePageEntity), nameof(SitePageEntity.Footer)),
+        })
+            Assert.Equal(32, model.FindEntityType(entity)!.FindProperty(name)!.GetMaxLength());
+        // the slug and the paths stay single width (they are keys of indexes), the part's new free text is doubled
+        Assert.Equal(200, model.FindEntityType(typeof(SitePageEntity))!.FindProperty(nameof(SitePageEntity.Slug))!.GetMaxLength());
+        Assert.Equal(400, model.FindEntityType(typeof(SiteVersionFileEntity))!.FindProperty(nameof(SiteVersionFileEntity.Path))!.GetMaxLength());
+        Assert.Equal(400, model.FindEntityType(typeof(SitePartEntity))!.FindProperty(nameof(SitePartEntity.Name))!.GetMaxLength());
+    }
+
+    [Fact]
+    public void Step_4_entities_are_exactly_the_ones_step_3_leaves_alone()
+    {
+        Assert.Equal([typeof(SitePartEntity)], SiteModelBuilderExtensions.Step4Entities);
+        Assert.Contains(SiteModelBuilderExtensions.CodePointColumns, c => c.Entity == typeof(SitePartEntity) && c.Property == nameof(SitePartEntity.Name));
     }
 
     [Fact]
@@ -108,6 +137,8 @@ public class SiteColumnWidthsTests
         { typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath), 700 }, { typeof(SitePageEntity), nameof(SitePageEntity.Slug), 100 }, { typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection), 100 },
         { typeof(SiteEntity), nameof(SiteEntity.PathPrefix), 200 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name), 100 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Source), 100 },
         { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.KeyField), 64 },
+        // Phase 4: the free text of a part
+        { typeof(SitePartEntity), nameof(SitePartEntity.Name), 100 }, { typeof(SitePartEntity), nameof(SitePartEntity.CreatedBy), 200 }, { typeof(SitePartEntity), nameof(SitePartEntity.UpdatedBy), 200 },
     };
 
     [Theory]

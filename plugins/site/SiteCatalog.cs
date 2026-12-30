@@ -10,7 +10,7 @@ public sealed class SiteField
 {
     public string Name { get; init; } = "";
     public string Label { get; init; } = "";
-    /// <summary>string, text, markdown, number, boolean, anchor, select, media, link, form, collection, datafield or list.</summary>
+    /// <summary>string, text, markdown, number, boolean, anchor, select, media, link, form, collection, datafield, menu, part or list.</summary>
     public string Type { get; init; } = "";
     public bool Required { get; init; }
     public int? MaxLength { get; init; }
@@ -29,6 +29,10 @@ public sealed class SiteField
     public IReadOnlyList<string>? FieldTypes { get; init; }
     /// <summary>Required when the setting <c>Field</c> of the same block (its default when absent) is one of <c>Values</c>.</summary>
     public SiteRequiredWhen? RequiredWhen { get; init; }
+    /// <summary>A <c>markdown</c> field that holds only a table: at most 100 rows and 12 columns (<c>too_many_items</c>, see <see cref="SiteTables"/>).</summary>
+    public bool Table { get; init; }
+    /// <summary>Kept for old documents; the Console should not offer it (a newer field replaces it). Validation still accepts it.</summary>
+    public bool Deprecated { get; init; }
 }
 
 /// <summary>A conditional <c>required</c> of a field.</summary>
@@ -45,6 +49,8 @@ public sealed class SiteBlockDefinition
     /// <summary>True for <c>data-text</c> and <c>data-image</c>: only an item page may hold the block.</summary>
     public bool ItemPageOnly { get; init; }
     public IReadOnlyList<SiteField> Fields { get; init; } = [];
+    /// <summary>The style keys the block takes (see <see cref="SiteStyles"/>); a block without any (a custom catalogue) takes no style key at all: every key is <c>unknown_style</c>.</summary>
+    public IReadOnlyList<string> Styles { get; init; } = [];
 }
 
 /// <summary>The block catalogue of the site engine (<c>catalog.json</c>): what documents are validated against.</summary>
@@ -101,6 +107,7 @@ public sealed class SiteCatalog
         ItemPageOnly = o["itemPageOnly"]?.GetValueKind() == JsonValueKind.True,
         AllowedChildren = o["allowedChildren"] is JsonArray a ? a.Select(x => x!.GetValue<string>()).ToList() : null,
         Fields = Fields(o["fields"]),
+        Styles = o["styles"] is JsonArray st ? st.Select(x => x!.GetValue<string>()).ToList() : [],
     };
 
     private static List<SiteField> Fields(JsonNode? node) =>
@@ -125,6 +132,8 @@ public sealed class SiteCatalog
         RequiredWhen = o["requiredWhen"] is JsonObject rw && Str(rw, "field") is { } rf && rw["values"] is JsonArray rv
             ? new SiteRequiredWhen(rf, rv.Select(x => x!.GetValue<string>()).ToList())
             : null,
+        Table = o["table"]?.GetValueKind() == JsonValueKind.True,
+        Deprecated = o["deprecated"]?.GetValueKind() == JsonValueKind.True,
     };
 
     private static string? Str(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

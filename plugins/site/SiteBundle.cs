@@ -7,18 +7,29 @@ using System.Text.Json.Nodes;
 
 namespace Qodalis.Server.Plugin.Site;
 
-/// <summary>The media, form and page ids a document points at.</summary>
+/// <summary>The media, form, page, part, menu and palette ids a document points at.</summary>
 public sealed class SiteDocumentRefs
 {
+    /// <summary>Media of <c>media</c> fields and of a style's <c>backgroundImage</c>.</summary>
     public HashSet<string> Media { get; } = new(StringComparer.Ordinal);
     public HashSet<string> Forms { get; } = new(StringComparer.Ordinal);
     public HashSet<string> Pages { get; } = new(StringComparer.Ordinal);
+    /// <summary>Part ids of <c>part</c> fields (<c>shared</c> blocks).</summary>
+    public HashSet<string> Parts { get; } = new(StringComparer.Ordinal);
+    /// <summary>Menu ids of <c>menu</c> fields.</summary>
+    public HashSet<string> Menus { get; } = new(StringComparer.Ordinal);
+    /// <summary>Palette colour ids of <c>palette:&lt;id&gt;</c> style values.</summary>
+    public HashSet<string> Palettes { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>References of documents, canonical JSON and the stamp of a bundle (the Node plugin's <c>bundle.ts</c>).</summary>
 public static class SiteBundles
 {
-    /// <summary>The media, form and page ids a document points at (by the catalogue's field types, also inside list rows).</summary>
+    /// <summary>
+    /// The media, form, page, part, menu and palette ids a document points at (by the catalogue's field types, also inside list rows; the style of every
+    /// block too: a <c>backgroundImage</c> is a media id, <c>palette:&lt;id&gt;</c> a palette colour). Reads the document as it is: normalize first so a legacy
+    /// <c>hideOn</c> is a style (it names no reference anyway).
+    /// </summary>
     public static SiteDocumentRefs CollectRefs(JsonNode? document, SiteCatalog? catalog = null)
     {
         catalog ??= SiteCatalog.Load();
@@ -29,6 +40,8 @@ public static class SiteBundles
             var text = SiteValidation.AsString(value);
             if (field.Type == "media" && !string.IsNullOrEmpty(text)) refs.Media.Add(text);
             else if (field.Type == "form" && !string.IsNullOrEmpty(text)) refs.Forms.Add(text);
+            else if (field.Type == "part" && !string.IsNullOrEmpty(text)) refs.Parts.Add(text);
+            else if (field.Type == "menu" && !string.IsNullOrEmpty(text)) refs.Menus.Add(text);
             else if (field.Type == "link" && value is JsonObject link && SiteValidation.AsString(link["type"]) == "page" && SiteValidation.AsString(link["pageId"]) is { } pageId) refs.Pages.Add(pageId);
             else if (field.Type == "list" && value is JsonArray rows)
             {
@@ -46,6 +59,15 @@ public static class SiteBundles
                 var def = SiteValidation.AsString(block["type"]) is { } type ? catalog.Find(type) : null;
                 var settings = block["settings"] as JsonObject;
                 foreach (var field in def?.Fields ?? []) VisitValue(field, settings?[field.Name]);
+                if (block["style"] is JsonObject style)
+                    foreach (var (_, set) in style)
+                        if (set is JsonObject keys)
+                            foreach (var (key, value) in keys)
+                            {
+                                if (SiteValidation.AsString(value) is not { Length: > 0 } text) continue;
+                                if (key == "backgroundImage") refs.Media.Add(text);
+                                else if (text.StartsWith("palette:", StringComparison.Ordinal)) refs.Palettes.Add(text[8..]);
+                            }
                 Visit(block["children"]);
             }
         }

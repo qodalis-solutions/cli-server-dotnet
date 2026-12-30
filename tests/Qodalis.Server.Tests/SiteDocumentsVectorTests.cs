@@ -6,7 +6,7 @@ using Xunit;
 namespace Qodalis.Server.Tests;
 
 /// <summary>
-/// The site engine's shared vectors (<c>site-vectors/validation.json</c> and <c>normalize.json</c>, copied by
+/// The site engine's shared vectors (<c>site-vectors/validation.json</c> (465 cases) and <c>normalize.json</c> (44), copied by
 /// <c>scripts/sync-site-engine.sh</c>, never edited here): every case runs against the C# validator and normalizer.
 /// </summary>
 public class SiteDocumentsVectorTests
@@ -35,9 +35,15 @@ public class SiteDocumentsVectorTests
         var c = Case("validation", name);
         var catalog = c["catalog"] is { } own ? SiteCatalog.FromNode(own) : Standard;
         SiteRefs? refs = c["refs"] is JsonObject r
-            ? new SiteRefs(Ids(r["mediaIds"]), Ids(r["formIds"]), Ids(r["pageIds"]), Collections(r["collections"]), ItemPages(r["itemPages"]))
+            ? new SiteRefs(
+                Ids(r["mediaIds"]), Ids(r["formIds"]), Ids(r["pageIds"]), Collections(r["collections"]), ItemPages(r["itemPages"]),
+                r["menuIds"] is JsonArray ? Ids(r["menuIds"]) : null,
+                PartKinds(r["parts"]),
+                r["paletteIds"] is JsonArray ? Ids(r["paletteIds"]) : null)
             : null;
-        SitePageContext? page = c["page"] is JsonObject p ? new SitePageContext(p["kind"]?.DeepClone(), p["itemCollection"]?.DeepClone()) : null;
+        SitePageContext? page = c["page"] is JsonObject p
+            ? new SitePageContext(p["kind"]?.DeepClone(), p["itemCollection"]?.DeepClone(), p["part"]?.GetValue<string>())
+            : null;
         var actual = SiteDocuments.Validate(c["document"], catalog, refs, page).Select(e => (e.Path, e.Code)).ToList();
         Assert.Equal(Expected(c["errors"]!), actual);
     }
@@ -54,10 +60,18 @@ public class SiteDocumentsVectorTests
         ? o.ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<string>())
         : null;
 
+    /// <summary>The engine's <c>refs.parts</c> (<c>{ id: { kind } }</c>) as part id to kind.</summary>
+    internal static IReadOnlyDictionary<string, string>? PartKinds(JsonNode? n) => n is JsonObject o
+        ? o.ToDictionary(kv => kv.Key, kv => kv.Value is JsonObject part && part["kind"] is JsonValue k && k.TryGetValue<string>(out var kind) ? kind : "")
+        : null;
+
     private static IEnumerable<string> Ids(JsonNode? n) => n is JsonArray a ? a.Select(x => x!.GetValue<string>()) : [];
 
     [Fact]
-    public void Validation_vectors_are_all_there() => Assert.True(Load("validation").Count == 273);
+    public void Validation_vectors_are_all_there() => Assert.Equal(465, Load("validation").Count);
+
+    [Fact]
+    public void Normalize_vectors_are_all_there() => Assert.Equal(44, Load("normalize").Count);
 
     [Theory]
     [MemberData(nameof(NormalizeCases))]

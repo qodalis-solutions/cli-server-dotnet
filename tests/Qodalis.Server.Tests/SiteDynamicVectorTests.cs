@@ -255,6 +255,8 @@ public class SiteDynamicVectorTests
     [InlineData("non-indexable")]
     [InlineData("dynamic")]
     [InlineData("dynamic-root")]
+    [InlineData("parts")]
+    [InlineData("designs")]
     public void Render_vectors_are_there_and_well_formed(string name)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"site-vectors.render.{name}.json")!;

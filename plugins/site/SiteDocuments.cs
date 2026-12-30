@@ -7,13 +7,21 @@ namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
 /// Page documents (<c>{ version: 1, blocks: [...] }</c>): parsing, normalization and validation, the same rules as
-/// the site engine's <c>normalizeDocument</c> and <c>validateDocument</c> (its README and vectors are the contract).
+/// the site engine's <c>normalizeDocument</c> and <c>validateDocument</c> (its README and vectors are the contract; the
+/// engine's other ported functions are <see cref="SiteTheme.Validate"/>, <see cref="SiteParts.ValidateChrome"/> and <see cref="SiteParts.ValidateParts"/>).
 /// Documents are <see cref="JsonNode"/> trees so they keep their shape.
+/// <para>Typical use: <c>var doc = SiteDocuments.Normalize(input, catalog); var errors = SiteDocuments.Validate(doc, catalog, refs, page);</c>
+/// with <see cref="SiteRefs"/> (media, form, page, menu and palette ids, the site's parts by kind, collections) and a
+/// <see cref="SitePageContext"/> (the page's kind, or the kind of the part whose document it is). Errors come in the engine's fixed order.</para>
 /// </summary>
 public static class SiteDocuments
 {
-    public const int MaxBlocks = 300;
-    public const int MaxDepth = 3;
+    /// <summary>Blocks in a document, nested ones counted (<c>too_many_blocks</c>).</summary>
+    public const int MaxBlocks = 500;
+    /// <summary>Nesting depth: a top-level block is depth 1 (<c>too_deep</c>); a part's document counts from its own root.</summary>
+    public const int MaxDepth = 6;
+    /// <summary><c>shared</c> blocks in one document, at any depth (<c>too_many_shared</c>).</summary>
+    public const int MaxSharedBlocks = 20;
     public const int MaxDocumentBytes = 512 * 1024;
     private const int MaxReferenceLength = 64;
     private const int MaxUrlLength = 2000;
@@ -80,12 +88,18 @@ public static class SiteDocuments
 
     private static string RemoveNul(string s) => s.Contains('\0') ? s.Replace("\0", "") : s;
 
+    private static readonly string[] HeroLayoutKeys = ["centered", "split", "image-background"];
+    private static readonly string[] HeroVariants = ["centered", "image-right", "image-behind"];
+
     /// <summary>
-    /// A copy of the document in two steps. Clean: every string, and every object key at every level, loses its NUL characters; a key is
-    /// cleaned first and the cleaned key is then checked, so <c>__proto__</c>, <c>constructor</c> and <c>prototype</c> are never copied; two keys
-    /// that become equal: the later one in input order wins. Pick: for every block of a catalogue type (by its cleaned <c>type</c>) the settings keep
-    /// only the catalogue's keys (list rows: the item fields'). Nothing else changes: invalid values stay for <see cref="Validate"/>.
-    /// Not an object: returned as is. No recursion over the document's depth.
+    /// A copy of the document (the engine's <c>normalizeDocument</c>), in four steps. Clean: every string, and every object key at every level, loses its
+    /// NUL characters; a key is cleaned first and the cleaned key is then checked, so <c>__proto__</c>, <c>constructor</c> and <c>prototype</c> are never
+    /// copied; two keys that become equal: the raw keys are sorted by code point and the last one wins (never the order the input listed them in, and the
+    /// output lists its keys in that order). Pick: for every block of a catalogue type (by its cleaned <c>type</c>) the settings keep only the catalogue's
+    /// keys (list rows: the item fields'). Move <c>hideOn</c> (a list of mobile, tablet, desktop) into <c>style</c> (base = desktop, tablet and mobile
+    /// where they differ from the width above; a <c>hidden</c> the style already has wins; one that is not such a list stays for the validator).
+    /// Move a hero's deprecated <c>layout</c> into <c>variant</c> when it has no variant. Nothing else changes: invalid values stay for
+    /// <see cref="Validate"/>. Not an object: returned as is. No recursion over the document's depth.
     /// </summary>
     public static JsonNode? Normalize(JsonNode? document, SiteCatalog catalog)
     {
@@ -104,10 +118,101 @@ public static class SiteDocuments
                     var def = TypeOf(block) is { } t ? catalog.Find(t) : null;
                     if (def != null && block.TryGetPropertyValue("settings", out var settings) && settings is JsonObject so)
                         block["settings"] = PickFields(so, def.Fields);
+                    MoveHideOn(block);
+                    MoveHeroLayout(block);
                     if (block.TryGetPropertyValue("children", out var children) && children is JsonArray ca) pending.Push(ca);
                 }
         }
         return cleaned;
+    }
+
+    /// <summary>The key order of the engine: by code point (an astral character sorts after U+FFFF, which UTF-16 order gets wrong).</summary>
+    internal sealed class CodePointComparer : IComparer<string>
+    {
+        public static readonly CodePointComparer Instance = new();
+
+        public int Compare(string? a, string? b)
+        {
+            a ??= ""; b ??= "";
+            int i = 0, j = 0;
+            while (i < a.Length && j < b.Length)
+            {
+                var p = CodePointAt(a, ref i);
+                var q = CodePointAt(b, ref j);
+                if (p != q) return p < q ? -1 : 1;
+            }
+            return i < a.Length ? 1 : j < b.Length ? -1 : 0;
+        }
+
+        private static int CodePointAt(string s, ref int i)
+        {
+            var c = s[i++];
+            if (char.IsHighSurrogate(c) && i < s.Length && char.IsLowSurrogate(s[i])) return char.ConvertToUtf32(c, s[i++]);
+            return c;
+        }
+    }
+
+    /// <summary>The (name, value) pairs of an object sorted by name by code point.</summary>
+    internal static List<KeyValuePair<string, JsonNode?>> SortedProperties(JsonObject o)
+    {
+        var list = o.ToList();
+        list.Sort((x, y) => CodePointComparer.Instance.Compare(x.Key, y.Key));
+        return list;
+    }
+
+    private static void MoveHeroLayout(JsonObject block)
+    {
+        if (TypeOf(block) != "hero" || !block.TryGetPropertyValue("settings", out var sn) || sn is not JsonObject s) return;
+        if (!s.TryGetPropertyValue("layout", out var layout) || AsString(layout) is not { } l) return;
+        var at = Array.IndexOf(HeroLayoutKeys, l);
+        if (at < 0) return;
+        if (s.TryGetPropertyValue("variant", out var variant) && !(variant == null || AsString(variant) == "")) return;
+        s.Remove("layout");
+        s.Remove("variant");
+        s["variant"] = HeroVariants[at];
+    }
+
+    /// <summary>
+    /// <c>hideOn</c> as a <c>style</c> when it is a list of mobile, tablet and desktop (otherwise it stays, for the validator). The cascade is base
+    /// (desktop), then tablet, then mobile: <c>base.hidden: true</c> when desktop is listed, <c>tablet.hidden</c> when tablet differs from desktop,
+    /// <c>mobile.hidden</c> when mobile differs from tablet. A <c>hidden</c> the style already has wins. The key <c>hideOn</c> is removed; when the block has a
+    /// <c>style</c> that is not an object (or a set that is not), that part stays as it is.
+    /// </summary>
+    private static void MoveHideOn(JsonObject block)
+    {
+        if (!block.TryGetPropertyValue("hideOn", out var hideOn) || hideOn is not JsonArray list) return;
+        var names = new List<string>();
+        foreach (var item in list)
+        {
+            if (AsString(item) is not { } n || !HideOn.Contains(n)) return;
+            names.Add(n);
+        }
+        var d = names.Contains("desktop");
+        var t = names.Contains("tablet");
+        var m = names.Contains("mobile");
+        var legacy = new List<(string Set, bool Hidden)>();
+        if (d) legacy.Add(("base", true));
+        if (t != d) legacy.Add(("tablet", t));
+        if (m != t) legacy.Add(("mobile", m));
+        if (legacy.Count == 0) { block.Remove("hideOn"); return; }
+        JsonObject style;
+        var hadStyle = block.TryGetPropertyValue("style", out var styleNode);
+        if (hadStyle)
+        {
+            if (styleNode is not JsonObject so) return;
+            style = so;
+        }
+        else style = new JsonObject();
+        block.Remove("hideOn");
+        foreach (var (set, hidden) in legacy)
+        {
+            if (style.TryGetPropertyValue(set, out var existing))
+            {
+                if (existing is JsonObject eo && !eo.ContainsKey("hidden")) eo["hidden"] = hidden;
+            }
+            else style[set] = new JsonObject { ["hidden"] = hidden };
+        }
+        if (!hadStyle) block["style"] = style;
     }
 
     private static void Drain(Stack<Action> work)
@@ -126,7 +231,7 @@ public static class SiteDocuments
                 var copy = new JsonObject();
                 work.Push(() =>
                 {
-                    foreach (var (k, v) in o)
+                    foreach (var (k, v) in SortedProperties(o))
                     {
                         var key = RemoveNul(k);
                         if (!ForbiddenKeys.Contains(key)) copy[key] = Clean(v, work);
@@ -286,7 +391,8 @@ public static class SiteDocuments
         public List<SiteValidationError> Errors = [];
         public HashSet<string> Ids = new(StringComparer.Ordinal);
         public HashSet<string> Anchors = new(StringComparer.Ordinal);
-        public HashSet<string>? Media, Forms, Pages;
+        public HashSet<string>? Media, Forms, Pages, Menus, Palette;
+        public IReadOnlyDictionary<string, string>? Parts;
         public IReadOnlyDictionary<string, SiteRefCollection>? Collections;
         public IReadOnlyDictionary<string, string>? ItemPages;
         public SitePageContext Page = new();
@@ -312,6 +418,9 @@ public static class SiteDocuments
             ctx.Media = new HashSet<string>(refs.MediaIds, StringComparer.Ordinal);
             ctx.Forms = new HashSet<string>(refs.FormIds, StringComparer.Ordinal);
             ctx.Pages = new HashSet<string>(refs.PageIds, StringComparer.Ordinal);
+            ctx.Menus = refs.MenuIds == null ? null : new HashSet<string>(refs.MenuIds, StringComparer.Ordinal);
+            ctx.Parts = refs.Parts;
+            ctx.Palette = refs.PaletteIds == null ? null : new HashSet<string>(refs.PaletteIds, StringComparer.Ordinal);
         }
         if (page != null) ValidatePage(ctx, page);
         if (document is not JsonObject doc)
@@ -336,6 +445,8 @@ public static class SiteDocuments
             ctx.Add("blocks", "too_many_blocks", $"A document has at most {MaxBlocks} blocks.");
             return ctx.Errors;
         }
+        if (CountBlocksOfType(blocks, "shared") > MaxSharedBlocks)
+            ctx.Add("blocks", "too_many_shared", $"A document has at most {MaxSharedBlocks} shared blocks.");
         for (var i = 0; i < blocks.Count; i++) ValidateBlock(ctx, blocks[i], $"blocks[{i}]", 1, null);
         return ctx.Errors;
     }
@@ -386,6 +497,23 @@ public static class SiteDocuments
         return true;
     }
 
+    private static int CountBlocksOfType(JsonArray top, string type)
+    {
+        var n = 0;
+        var stack = new Stack<JsonArray>();
+        stack.Push(top);
+        while (stack.Count > 0)
+        {
+            foreach (var b in stack.Pop())
+            {
+                if (b is not JsonObject o) continue;
+                if (AsString(o["type"]) == type) n++;
+                if (o.TryGetPropertyValue("children", out var c) && c is JsonArray ca) stack.Push(ca);
+            }
+        }
+        return n;
+    }
+
     private static int CountBlocks(JsonArray top)
     {
         var n = 0;
@@ -412,12 +540,12 @@ public static class SiteDocuments
         }
         string? blockId = null;
         block.TryGetPropertyValue("id", out var idNode);
-        if (AsString(idNode) is { } id && IsValidId(id))
+        if (AsString(idNode) is { } id && IsValidId(id) && !id.StartsWith("builtin-", StringComparison.Ordinal))
         {
             blockId = id;
             if (!ctx.Ids.Add(id)) ctx.Add($"{path}.id", "duplicate_id", $"The block id \"{id}\" is used twice.", blockId);
         }
-        else ctx.Add($"{path}.id", "invalid_id", "A block id has 1 to 32 characters of A-Z, a-z, 0-9, _ and -.");
+        else ctx.Add($"{path}.id", "invalid_id", "A block id has 1 to 32 characters of A-Z, a-z, 0-9, _ and -, and does not start with \"builtin-\".");
 
         block.TryGetPropertyValue("type", out var typeNode);
         var def = AsString(typeNode) is { } typeName ? ctx.Catalog.Find(typeName) : null;
@@ -428,6 +556,8 @@ public static class SiteDocuments
         }
         if (def.ItemPageOnly && AsString(ctx.Page.Kind) != "item")
             ctx.Add($"{path}.type", "item_block_outside_item_page", $"A {def.Type} block belongs on an item page.", blockId);
+        if (def.Type == "shared" && !string.IsNullOrEmpty(ctx.Page.Part))
+            ctx.Add($"{path}.type", "shared_in_part", "A shared block cannot be placed in a header, a footer or a shared part.", blockId);
         if (parent != null)
         {
             var allowed = parent.AllowedChildren != null ? parent.AllowedChildren.Contains(def.Type) : def.Type != "section";
@@ -442,6 +572,8 @@ public static class SiteDocuments
                     if (!(AsString(list[k]) is { } v && HideOn.Contains(v)))
                         ctx.Add($"{path}.hideOn[{k}]", "invalid_option", "Use mobile, tablet or desktop.", blockId);
         }
+
+        if (block.TryGetPropertyValue("style", out var styleNode) && styleNode != null) ValidateStyle(ctx, styleNode, $"{path}.style", def, blockId);
 
         block.TryGetPropertyValue("settings", out var settingsNode);
         if (settingsNode is not JsonObject settings)
@@ -466,9 +598,58 @@ public static class SiteDocuments
             else if (children.Count > 0)
             {
                 if (!def.Container) ctx.Add($"{path}.children", "not_container", $"A {def.Type} cannot have children.", blockId);
-                else if (depth + 1 > MaxDepth) ctx.Add($"{path}.children", "too_deep", "Blocks can be nested three levels deep.", blockId);
+                else if (depth + 1 > MaxDepth) ctx.Add($"{path}.children", "too_deep", "Blocks can be nested six levels deep.", blockId);
                 else
                     for (var k = 0; k < children.Count; k++) ValidateBlock(ctx, children[k], $"{path}.children[{k}]", depth + 1, def);
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>style</c>: an object whose keys are <c>base</c>, <c>tablet</c> and <c>mobile</c> (any other key: <c>unknown_style</c>), each a set (null is absent) whose keys
+    /// are style keys the block takes (any other key, one the block does not take included: <c>unknown_style</c>) with a value of the key (else
+    /// <c>invalid_style</c>; <c>backgroundImage</c> only in <c>base</c>, a media id the site does not have is <c>unknown_media</c>, a palette colour the theme does
+    /// not have is <c>invalid_style</c>). A value that is null or '' is absent. Errors come in the order base, tablet, mobile, then any other key sorted by code
+    /// point; inside a set the keys are sorted by code point.
+    /// </summary>
+    private static void ValidateStyle(Ctx ctx, JsonNode style, string path, SiteBlockDefinition def, string? blockId)
+    {
+        if (style is not JsonObject so)
+        {
+            ctx.Add(path, "invalid_type", "The style must be an object.", blockId);
+            return;
+        }
+        var order = new List<string>();
+        foreach (var bp in SiteStyles.Breakpoints) if (so.ContainsKey(bp)) order.Add(bp);
+        foreach (var (k, _) in SortedProperties(so)) if (!SiteStyles.Breakpoints.Contains(k)) order.Add(k);
+        foreach (var bp in order)
+        {
+            if (!SiteStyles.Breakpoints.Contains(bp))
+            {
+                ctx.Add($"{path}.{bp}", "unknown_style", "A style has base, tablet and mobile.", blockId);
+                continue;
+            }
+            var set = so[bp];
+            if (set == null) continue;
+            if (set is not JsonObject setObject)
+            {
+                ctx.Add($"{path}.{bp}", "invalid_type", "A style set must be an object.", blockId);
+                continue;
+            }
+            foreach (var (key, value) in SortedProperties(setObject))
+            {
+                var p = $"{path}.{bp}.{key}";
+                var spec = SiteStyles.Find(key);
+                if (spec == null || !def.Styles.Contains(key)) ctx.Add(p, "unknown_style", $"{def.Title} has no style \"{key}\".", blockId);
+                else if (IsAbsent(value)) continue;
+                else if (!SiteStyles.ValueOk(spec, value)) ctx.Add(p, "invalid_style", $"Not a value of \"{key}\".", blockId);
+                else if (key == "backgroundImage")
+                {
+                    if (bp != "base") ctx.Add(p, "invalid_style", "A background image is set for every width, not for tablet or mobile.", blockId);
+                    else if (ctx.Media != null && !ctx.Media.Contains(AsString(value)!)) ctx.Add(p, "unknown_media", "The background image does not exist.", blockId);
+                }
+                else if (AsString(value) is { } text && text.StartsWith("palette:", StringComparison.Ordinal) && ctx.Palette != null && !ctx.Palette.Contains(text[8..]))
+                    ctx.Add(p, "invalid_style", "The theme has no palette colour with that id.", blockId);
             }
         }
     }
@@ -526,7 +707,9 @@ public static class SiteDocuments
                 if (field.Type == "string" && s.AsSpan().IndexOfAny('\r', '\n') >= 0)
                 { ctx.Add(path, "invalid_type", $"{field.Label} must be one line.", blockId); return; }
                 var max = field.MaxLength ?? field.Type switch { "string" => 300, "text" => 2000, _ => 20000 };
-                if (CodePointLength(s) > max) ctx.Add(path, "too_long", $"{field.Label} has at most {max} characters.", blockId);
+                if (CodePointLength(s) > max) { ctx.Add(path, "too_long", $"{field.Label} has at most {max} characters.", blockId); return; }
+                if (field.Table && SiteTables.TooBig(s))
+                    ctx.Add(path, "too_many_items", $"{field.Label} has at most {SiteTables.MaxRows} rows and {SiteTables.MaxColumns} columns.", blockId);
                 return;
             }
             case "anchor":
@@ -557,6 +740,20 @@ public static class SiteDocuments
                     ctx.Add(path, field.Type == "media" ? "unknown_media" : "unknown_form", $"{field.Label} does not exist.", blockId);
                 return;
             }
+            case "menu":
+                if (AsString(value) is not { } menu) ctx.Add(path, "invalid_type", $"{field.Label} must be an id.", blockId);
+                else if (CodePointLength(menu) > MaxReferenceLength) ctx.Add(path, "too_long", $"{field.Label} is not a valid id.", blockId);
+                else if (ctx.Menus != null && !ctx.Menus.Contains(menu)) ctx.Add(path, "unknown_menu", $"{field.Label} does not exist.", blockId);
+                return;
+            case "part":
+                if (AsString(value) is not { } part) ctx.Add(path, "invalid_type", $"{field.Label} must be an id.", blockId);
+                else if (CodePointLength(part) > MaxReferenceLength) ctx.Add(path, "too_long", $"{field.Label} is not a valid id.", blockId);
+                else if (ctx.Parts != null)
+                {
+                    if (!ctx.Parts.TryGetValue(part, out var partKind)) ctx.Add(path, "unknown_part", $"{field.Label} does not exist.", blockId);
+                    else if (partKind != "shared") ctx.Add(path, "wrong_part_kind", $"{field.Label} is not a shared part.", blockId);
+                }
+                return;
             case "collection":
                 if (AsString(value) is not { } cid) ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId);
                 else if (!IsCollectionId(cid) || (ctx.Collections != null && !ctx.Collections.ContainsKey(cid)))

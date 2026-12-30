@@ -19,7 +19,7 @@ public class SiteDocumentsTests
     [Fact]
     public void The_embedded_catalogue_and_engine_version_load()
     {
-        Assert.Equal(21, Catalog.Blocks.Count);
+        Assert.Equal(38, Catalog.Blocks.Count);
         Assert.Matches(@"^\d+\.\d+\.\d+", SiteCatalog.EngineVersion());
     }
 
@@ -58,7 +58,7 @@ public class SiteDocumentsTests
         var blocks = new StringBuilder();
         var body = new string('a', textLength);
         var n = 0;
-        // 19 blocks of 20000 characters stay below 300 blocks and each is valid
+        // 19 blocks of 20000 characters stay below 500 blocks and each is valid
         for (var i = 0; i < 20; i++)
         {
             if (i > 0) blocks.Append(',');
@@ -113,9 +113,9 @@ public class SiteDocumentsTests
         for (var i = 0; i < depth; i++) json.Append("]}");
         json.Append("]}");
         var doc = SiteDocuments.Parse(json.ToString(), maxDepth: 100_000)!;
-        // sections inside sections are not allowed either; the first problems are reported and the walk ends at depth 3
+        // sections inside sections are not allowed either; the first problems are reported and the walk ends at depth 6
         var errors = SiteDocuments.Validate(doc, Catalog);
-        Assert.Contains(errors, e => e.Code == "too_deep" && e.Path == "blocks[0].children[0].children[0].children");
+        Assert.Contains(errors, e => e.Code == "too_deep" && e.Path == "blocks[0]" + string.Concat(Enumerable.Repeat(".children[0]", 5)) + ".children");
         Assert.True(errors.Count < 10);
         // normalization and the block count do not recurse either
         var normalized = SiteDocuments.Normalize(doc, Catalog);
@@ -198,7 +198,7 @@ public class SiteDocumentsTests
     [Fact]
     public void Block_count_includes_nested_blocks_and_stops_the_check()
     {
-        var kids = string.Join(",", Enumerable.Range(0, 300).Select(i => $"{{\"id\":\"k{i}\",\"type\":\"spacer\",\"settings\":{{}}}}"));
+        var kids = string.Join(",", Enumerable.Range(0, 500).Select(i => $"{{\"id\":\"k{i}\",\"type\":\"spacer\",\"settings\":{{}}}}"));
         var doc = Doc($"{{\"version\":1,\"blocks\":[{{\"id\":\"s\",\"type\":\"section\",\"settings\":{{}},\"children\":[{kids}]}}]}}");
         Assert.Equal([("blocks", "too_many_blocks")], Errors(doc));
     }

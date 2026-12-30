@@ -35,12 +35,24 @@ public static class SiteLimits
     public const int MaxDatasetFields = 64;
     public const int MaxPublicFields = 30;
     public const int MaxDataMaxRows = 5000;
+    /// <summary>Parts (headers, footers, shared sections, snippets, templates) a site may have (Phase 4).</summary>
+    public const int MaxParts = 100;
+    /// <summary>Warnings kept on a version (and accepted from a client that built it), each at most 500 code points.</summary>
+    public const int MaxWarnings = 100;
 }
 
 /// <summary>Names and constants of the site plugin.</summary>
 public static class SiteConstants
 {
     public static readonly string[] PageLayouts = ["default", "narrow", "landing"];
+    /// <summary>The kinds of a part: <c>header</c>, <c>footer</c>, <c>shared</c> (rendered by the engine) and <c>snippet</c>, <c>template</c> (library items of the editor, never in a bundle). The kind of a part never changes.</summary>
+    public static readonly string[] PartKinds = ["header", "footer", "shared", "snippet", "template"];
+    /// <summary>The kinds the engine renders (the ones a bundle carries).</summary>
+    public static readonly string[] BundlePartKinds = ["header", "footer", "shared"];
+    /// <summary>A part id never starts with this: the engine's own built-in header and footer are <c>builtin-header</c> and <c>builtin-footer</c>.</summary>
+    public const string BuiltinPartPrefix = "builtin-";
+    /// <summary>The non-id values of a page's <c>Header</c> / <c>Footer</c>: the site's choice, or no header / footer at all.</summary>
+    public static readonly string[] PageChrome = ["default", "none"];
     public static readonly string[] SubmissionStatuses = ["new", "read", "spam", "approved"];
     public static readonly string[] ReservedRootSlugs = ["api", "ws", "qd", "assets", "404"];
     public static readonly string[] ReservedPrefixSegments = ["api", "ws", "qd"];
@@ -138,6 +150,10 @@ public sealed record SiteRecord
     /// <summary>The theme tokens (the engine's <c>ThemeTokens</c>) as JSON.</summary>
     public JsonObject Theme { get; init; } = new();
     public string HomePageId { get; init; } = "";
+    /// <summary>The id of the header part pages use by default; null: the engine's built-in one (Phase 4; a row of before reads null).</summary>
+    public string? Header { get; init; }
+    /// <summary>The id of the footer part pages use by default; null: the built-in one.</summary>
+    public string? Footer { get; init; }
     /// <summary>The collections (<c>&lt;source&gt;/&lt;collection&gt;</c>) the site may show; its own form collections are always allowed.</summary>
     public IReadOnlyList<string> DataCollections { get; init; } = [];
     public string? ActiveVersionId { get; init; }
@@ -160,6 +176,9 @@ public sealed record PageSnapshot
     public string SeoCanonicalUrl { get; init; } = "";
     public bool SeoNoindex { get; init; }
     public bool InSitemap { get; init; } = true;
+    /// <summary><c>default</c>, <c>none</c> or a part id; null: the snapshot is of before Phase 4 (the stored snapshot is never rewritten; a reader takes null as <c>default</c>).</summary>
+    public string? Header { get; init; }
+    public string? Footer { get; init; }
 
     public JsonObject SeoJson() => new()
     {
@@ -185,6 +204,9 @@ public sealed record PageRecord
     public string SeoCanonicalUrl { get; init; } = "";
     public bool SeoNoindex { get; init; }
     public bool InSitemap { get; init; } = true;
+    /// <summary><c>default</c> (the site's), <c>none</c> or the id of a part of kind header / footer. The row stores the text <c>default</c>, never null (a row of before Phase 4 reads <c>default</c>).</summary>
+    public string Header { get; init; } = "default";
+    public string Footer { get; init; } = "default";
     /// <summary><c>item</c>: served once per row of <see cref="ItemCollection"/>, at <c>&lt;path&gt;/&lt;key&gt;</c>; else <c>page</c>.</summary>
     public string Kind { get; init; } = "page";
     /// <summary><c>&lt;source&gt;/&lt;collection&gt;</c> of an item page; empty otherwise.</summary>
@@ -202,7 +224,7 @@ public sealed record PageRecord
     public PageSnapshot Snapshot() => new()
     {
         Title = Title, Slug = Slug, Layout = Layout, Document = Document, SeoTitle = SeoTitle, SeoDescription = SeoDescription,
-        SeoOgImageMediaId = SeoOgImageMediaId, SeoCanonicalUrl = SeoCanonicalUrl, SeoNoindex = SeoNoindex, InSitemap = InSitemap,
+        SeoOgImageMediaId = SeoOgImageMediaId, SeoCanonicalUrl = SeoCanonicalUrl, SeoNoindex = SeoNoindex, InSitemap = InSitemap, Header = Header, Footer = Footer,
     };
 
     /// <summary><c>draft</c>, <c>published</c> (the published revision is the current one) or <c>changed</c>.</summary>
@@ -211,10 +233,32 @@ public sealed record PageRecord
 
 public sealed record RevisionRecord(string PageId, int Revision, PageSnapshot Snapshot, string CreatedAt, string? CreatedBy);
 
+/// <summary>The key of a revision: the page and its revision number (see <see cref="ISiteStore.GetRevisionsAsync"/>).</summary>
+public sealed record RevisionKey(string PageId, int Revision);
+
 /// <summary>A revision without its snapshot (the list).</summary>
 public sealed record RevisionSummary(int Revision, string CreatedAt, string? CreatedBy);
 
 public sealed record MenuRecord(string Id, string SiteId, string Name, JsonArray Items, string UpdatedAt);
+
+/// <summary>
+/// A part of a site (Phase 4): a header, a footer or a shared section (rendered by the engine), or a snippet or template (library items). <see cref="Document"/> is a page document
+/// (<c>{ version, blocks }</c>). The name is stored trimmed and NFC (the service), unique per site and kind by the service's name key, not by the store.
+/// </summary>
+public sealed record PartRecord
+{
+    public string Id { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    /// <summary>One of <see cref="SiteConstants.PartKinds"/>; never changes.</summary>
+    public string Kind { get; init; } = "shared";
+    public string Name { get; init; } = "";
+    public JsonObject Document { get; init; } = new() { ["version"] = 1, ["blocks"] = new JsonArray() };
+    public int Revision { get; init; } = 1;
+    public string CreatedAt { get; init; } = "";
+    public string UpdatedAt { get; init; } = "";
+    public string? CreatedBy { get; init; }
+    public string? UpdatedBy { get; init; }
+}
 
 public sealed record FormRecord
 {
@@ -289,6 +333,8 @@ public sealed record VersionRecord
     public IReadOnlyList<SiteRoute> Routes { get; init; } = [];
     public int FileCount { get; init; }
     public string Note { get; init; } = "";
+    /// <summary>What the build skipped or replaced (the engine's warnings), cleaned by the service; empty for a version of before Phase 4.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
 public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag);
