@@ -16,8 +16,6 @@ public sealed partial class SiteService
 
     private sealed record BuildFile(string Path, string ContentType, string Content, JsonNode? Status);
 
-    private static string MediaUrl(MediaRecord m) => $"{SiteConstants.PublicPrefix}/media/{m.Id}/{m.FileName}";
-
     private static List<string> ReadIdList(JsonObject body, string field)
     {
         var value = body[field];
@@ -87,7 +85,7 @@ public sealed partial class SiteService
         }
         var menus = await Store.ListMenusAsync(site.Id);
         var forms = await Store.ListFormsAsync(site.Id);
-        var media = await Store.AllMediaAsync(site.Id);
+        var media = (await UsableMediaAsync(site.Id)).Values.ToList();
         var allParts = await Store.ListPartsAsync(site.Id);
         var partIndex = allParts.ToDictionary(p => p.Id);
         var partKinds = allParts.Where(p => SiteConstants.BundlePartKinds.Contains(p.Kind)).ToDictionary(p => p.Id, p => p.Kind);
@@ -158,7 +156,7 @@ public sealed partial class SiteService
         var chosenIds = chosen.Keys.ToHashSet();
         var bundleMedia = new JsonObject();
         foreach (var m in media.Where(m => usedMedia.Contains(m.Id)))
-            bundleMedia[m.Id] = new JsonObject { ["url"] = MediaUrl(m), ["alt"] = m.Alt, ["width"] = m.Width, ["height"] = m.Height, ["contentType"] = m.ContentType };
+            bundleMedia[m.Id] = new JsonObject { ["url"] = MediaUrl(m, true), ["alt"] = m.Alt, ["width"] = m.Width, ["height"] = m.Height, ["contentType"] = m.ContentType };
         var bundlePages = chosen.Values.Select(c => new
         {
             c.Page.Id, Path = paths[c.Page.Id],
@@ -471,8 +469,8 @@ public sealed partial class SiteService
         foreach (var mediaId in used)
         {
             var media = await Store.GetMediaAsync(mediaId);
-            var bytes = media != null && media.SiteId == site.Id ? await Files.GetAsync(mediaId) : null;
-            if (media != null && bytes != null) entries.Add(new SiteZipEntry($"{SiteConstants.PublicPrefix[1..]}/media/{media.Id}/{media.FileName}", bytes));
+            var bytes = media != null && media.SiteId == site.Id ? await MediaBytesAsync(media) : null;
+            if (media != null && bytes != null) entries.Add(new SiteZipEntry($"{SiteConstants.PublicPrefix[1..]}/media/{media.Id}/{UrlName(media)}", bytes));
         }
         var slug = SiteSlug.Slugify(site.Name);
         return new SiteExport($"{(slug == "" ? "site" : slug)}-v{version.Number.ToString(CultureInfo.InvariantCulture)}.zip", SiteZip.Zip(entries, DateTimeOffset.Parse(version.CreatedAt, CultureInfo.InvariantCulture)));

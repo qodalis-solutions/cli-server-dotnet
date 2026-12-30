@@ -86,7 +86,7 @@ public static class SiteModelBuilderExtensions
     }
 
     /// <summary>Compares a column case-sensitively (MySQL's Oracle provider ignores <c>UseCollation</c>, so its own character set and collation methods are called by name).</summary>
-    private static void CaseSensitive(PropertyBuilder<string> property, string? collation)
+    private static void CaseSensitive(PropertyBuilder property, string? collation)
     {
         if (collation == null) return;
         property.UseCollation(collation);
@@ -129,6 +129,9 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.HeaderMenuId).HasMaxLength(Key);
             e.Property(s => s.FooterMenuId).HasMaxLength(Key);
             e.Property(s => s.HomePageId).HasMaxLength(Key);
+            // the media folder is a path of Files: case sensitive, never doubled (migration step 6 adds it)
+            e.Property(s => s.MediaFolder).HasMaxLength(Path);
+            CaseSensitive(e.Property(s => s.MediaFolder), caseSensitiveCollation);
             e.Property(s => s.DataCollections);
             e.Property(s => s.Header).HasMaxLength(Key);
             e.Property(s => s.Footer).HasMaxLength(Key);
@@ -215,8 +218,14 @@ public static class SiteModelBuilderExtensions
             e.ToTable(Name(Media), schema);
             e.HasKey(m => m.Id);
             e.HasIndex(m => new { m.SiteId, m.CreatedAt });
+            // migration step 6 adds the path and etag columns and these two indexes (the same names on a new and an upgraded database)
+            e.HasIndex(m => new { m.SiteId, m.Path }).IsUnique().HasDatabaseName($"UX_{Name(Media)}_SiteId_Path");
+            e.HasIndex(m => m.Path).HasDatabaseName($"IX_{Name(Media)}_Path");
             e.Property(m => m.Id).HasMaxLength(Key);
             e.Property(m => m.SiteId).HasMaxLength(Key);
+            e.Property(m => m.Path).HasMaxLength(Path).HasDefaultValue("");
+            CaseSensitive(e.Property(m => m.Path), caseSensitiveCollation);
+            e.Property(m => m.Etag).HasMaxLength(100).HasDefaultValue("");
             e.Property(m => m.FileName).HasMaxLength(Short);
             // wider than the Node store's key (32): a content type with a charset ("application/javascript; charset=utf-8") does not fit in it
             e.Property(m => m.ContentType).HasMaxLength(100);

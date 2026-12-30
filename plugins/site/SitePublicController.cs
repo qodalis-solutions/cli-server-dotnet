@@ -8,7 +8,7 @@ namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
 /// The public routes at <c>/api/qd/site/public</c> (anonymous: <c>AddPublicRoute</c>): the uploads of a site and the form posts of its pages.
-/// <c>GET|HEAD /media/{id}/{fileName}</c>: the file, <c>Cache-Control: public, max-age=31536000, immutable</c>, <c>nosniff</c>, <c>Content-Security-Policy: default-src 'none'; sandbox</c>, its ETag.
+/// <c>GET|HEAD /media/{id}/{fileName}</c>: the linked file, read from the file storage by id (the file name is only for the address): <c>ETag</c>, <c>Accept-Ranges</c>, one range (206), <c>nosniff</c>, <c>Content-Security-Policy: default-src 'none'; sandbox</c>, <c>Cache-Control: public, max-age=31536000, immutable</c> only when <c>?v=</c> is the first 8 letters and digits of the file's current etag, else <c>max-age=300</c>; 404 when the id is unknown or the file is missing.
 /// <c>POST /forms/{formId}</c>: <c>application/x-www-form-urlencoded</c> or JSON, at most 64 KB. A browser form gets <c>303</c> back to the page (<c>#&lt;block&gt;-sent</c> or <c>#&lt;block&gt;-error</c>);
 /// a request with <c>Accept: application/json</c> gets <c>201 { "ok": true }</c> or <c>{ error, code, field? }</c> with 400 / 429.
 /// </summary>
@@ -27,15 +27,40 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
     [AcceptVerbs("GET", "HEAD", Route = "media/{id}/{fileName}")]
     public async Task<IActionResult> Media(string id, string fileName, CancellationToken ct)
     {
-        var found = await site.MediaFileAsync(id);
+        var found = await site.OpenMediaAsync(id);
         if (found == null) return SiteHttp.Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
-        var etag = $"\"{found.Media.Id}\"";
-        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        var media = found.Media;
+        var quoted = $"\"{media.Etag}\"";
+        // `?v=` names the version of the file the address was built for: only then may it be cached for good
+        var current = Request.Query.TryGetValue("v", out var v) && v.Count == 1 && v[0] == SiteService.EtagPrefix(media.Etag);
+        Response.ContentType = media.ContentType;
+        Response.Headers.AcceptRanges = "bytes";
+        Response.Headers.CacheControl = current ? "public, max-age=31536000, immutable" : "public, max-age=300";
         Response.Headers.XContentTypeOptions = "nosniff";
         Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
-        Response.Headers.ETag = etag;
-        if (Request.Headers.IfNoneMatch.ToString() == etag) return StatusCode(StatusCodes.Status304NotModified);
-        return File(found.Bytes, found.Media.ContentType);
+        Response.Headers.ETag = quoted;
+        if (Qodalis.Server.FileSystem.FsHttp.EtagMatches(Request.Headers.IfNoneMatch.FirstOrDefault(), media.Etag)) return StatusCode(StatusCodes.Status304NotModified);
+        // If-Range: the range applies only while the file is the one the caller has
+        var ifRange = Request.Headers.IfRange.FirstOrDefault();
+        var rangeHeader = ifRange != null && ifRange != quoted ? null : Request.Headers.Range.FirstOrDefault();
+        var range = Qodalis.Server.FileSystem.FsHttp.ParseRange(rangeHeader, media.Size);
+        if (range.Kind == "unsatisfiable")
+        {
+            Response.Headers["Content-Range"] = $"bytes */{media.Size}";
+            return StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+        }
+        long start = 0, end = media.Size - 1;
+        if (range.Kind == "range")
+        {
+            (start, end) = (range.Start, range.End);
+            Response.StatusCode = StatusCodes.Status206PartialContent;
+            Response.Headers["Content-Range"] = $"bytes {start}-{end}/{media.Size}";
+        }
+        Response.ContentLength = media.Size == 0 ? 0 : end - start + 1;
+        if (HttpMethods.IsHead(Request.Method) || media.Size == 0) return new EmptyResult();
+        await using var stream = await found.Read(start, end, ct);
+        await stream.CopyToAsync(Response.Body, ct);
+        return new EmptyResult();
     }
 
     [HttpPost("forms/{formId}")]

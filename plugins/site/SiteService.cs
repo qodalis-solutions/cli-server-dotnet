@@ -15,7 +15,7 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed partial class SiteService
 {
     private static readonly TimeSpan RoutingTtl = TimeSpan.FromSeconds(5);
-    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections"];
+    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections", "mediaFolder"];
     private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme", "header", "footer"];
     /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
     private const string IpHashPrefix = "qd-site:";
@@ -77,7 +77,6 @@ public sealed partial class SiteService
     }
 
     public ISiteStore Store => _options.Store;
-    public ISiteMediaFiles Files => _options.Files;
     public SiteServiceOptions Options => _options;
     /// <summary>Always <c>client</c> here: the .NET server does not render sites.</summary>
     public string Render => "client";
@@ -235,7 +234,7 @@ public sealed partial class SiteService
     {
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
-        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
+        ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
@@ -252,7 +251,14 @@ public sealed partial class SiteService
         return new JsonObject { ["items"] = Arr(items), ["total"] = all.Count };
     }
 
-    public async Task<JsonObject> GetSiteAsync(string id) => await SiteJsonAsync(await RequireSiteAsync(id));
+    /// <summary>One site, with the read-only <c>mediaFolderResolved</c>: the folder uploads go to right now (null without the Files service or a writable root).</summary>
+    public async Task<JsonObject> GetSiteAsync(string id)
+    {
+        var site = await RequireSiteAsync(id);
+        var json = await SiteJsonAsync(site);
+        json["mediaFolderResolved"] = await MediaFolderResolvedAsync(site);
+        return json;
+    }
 
     private static string? ReadPrefix(JsonObject body)
     {
@@ -362,7 +368,7 @@ public sealed partial class SiteService
     {
         var theme = body["theme"];
         if (theme == null) return null;
-        var fonts = siteId == null ? [] : (await Store.AllMediaAsync(siteId)).Where(m => m.ContentType == "font/woff2").Select(m => m.Id).ToList();
+        var fonts = siteId == null ? [] : (await UsableMediaAsync(siteId)).Values.Where(m => m.ContentType == "font/woff2").Select(m => m.Id).ToList();
         var errors = SiteTheme.Validate(theme, fonts);
         if (errors.Count > 0) throw new SiteException("the theme is not valid", 400, "theme", "invalid_theme", new Dictionary<string, JsonNode?> { ["errors"] = SiteTheme.ErrorsJson(errors) });
         return (JsonObject)theme;
@@ -427,7 +433,7 @@ public sealed partial class SiteService
     {
         "pathPrefix" => s.PathPrefix, "hosts" => Arr(s.Hosts), "baseUrl" => s.BaseUrl, "indexable" => s.Indexable, "dataCollections" => Arr(s.DataCollections),
         "name" => s.Name, "language" => s.Language, "title" => s.Title, "description" => s.Description, "logoMediaId" => s.LogoMediaId, "faviconMediaId" => s.FaviconMediaId,
-        "headerMenuId" => s.HeaderMenuId, "footerMenuId" => s.FooterMenuId, "footerText" => s.FooterText, "theme" => s.Theme.DeepClone(), "header" => s.Header, "footer" => s.Footer,
+        "headerMenuId" => s.HeaderMenuId, "footerMenuId" => s.FooterMenuId, "footerText" => s.FooterText, "mediaFolder" => s.MediaFolder, "theme" => s.Theme.DeepClone(), "header" => s.Header, "footer" => s.Footer,
         _ => null,
     };
 
@@ -488,6 +494,8 @@ public sealed partial class SiteService
                 if (!dataCollections.SequenceEqual(site.DataCollections)) Touch("dataCollections");
                 next = next with { DataCollections = dataCollections };
             }
+            var mediaFolder = ReadMediaFolder(body);
+            if (mediaFolder != null) { if (mediaFolder != site.MediaFolder) Touch("mediaFolder"); next = next with { MediaFolder = mediaFolder }; }
             foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
             {
                 if (!body.ContainsKey(key)) continue;
@@ -513,7 +521,7 @@ public sealed partial class SiteService
             }
             if (touched.Contains("logoMediaId") || touched.Contains("faviconMediaId"))
             {
-                var media = (await Store.AllMediaAsync(site.Id)).ToDictionary(m => m.Id);
+                var media = await UsableMediaAsync(site.Id);
                 foreach (var (key, mediaId) in new[] { ("logoMediaId", next.LogoMediaId), ("faviconMediaId", next.FaviconMediaId) })
                     if (!string.IsNullOrEmpty(mediaId) && !(media.TryGetValue(mediaId, out var m) && m.ContentType.StartsWith("image/", StringComparison.Ordinal)))
                         throw new SiteException($"{key} must be an image of this site", 400, key, "unknown_media");
@@ -564,12 +572,8 @@ public sealed partial class SiteService
     {
         Require(caller, SitePermissions.Admin);
         var site = await RequireSiteAsync(id);
-        var media = await Store.AllMediaAsync(id);
+        // the links go with the site; the files of Files stay where they are
         await Store.DeleteSiteAsync(id);
-        foreach (var m in media)
-        {
-            try { await Files.DeleteAsync(m.Id); } catch (Exception) { /* a file that cannot be removed is left behind */ }
-        }
         await AuditAsync("site.site.delete", caller, $"site:{id}", $"Site \"{site.Name}\" deleted", new() { ["siteId"] = id });
     }
 }

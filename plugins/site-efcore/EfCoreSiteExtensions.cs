@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), MediaOnFilesUpgrade());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -181,4 +181,70 @@ public static class EfCoreSiteExtensions
                     await session.ExecuteAsync($"ALTER TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, type.GetSchema())} DROP COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, column)}");
         }),
     };
+
+    /// <summary>The folder of the placeholder paths step 6 gives the media rows of before the media lived in Files (<c>/.unlinked/&lt;id&gt;/&lt;FileName&gt;</c>): such a link has no file and reads as missing.</summary>
+    public const string UnlinkedFolder = "/.unlinked/";
+
+    /// <summary>
+    /// Migration <c>6</c>, media on Files (the ids follow the Node store's: the .NET store has no step <c>5</c>, the version's <c>siteRevision</c>, yet): <c>MediaFolder</c> (sites, nullable, no default),
+    /// <c>Path</c> and <c>Etag</c> (media, <c>NOT NULL DEFAULT ''</c>, so the rows of before stay), each added only when the table lacks it; every media row whose <c>Path</c> is <c>''</c> then gets the
+    /// placeholder <c>/.unlinked/&lt;Id&gt;/&lt;FileName&gt;</c> (SQLite <c>||</c>, the others <c>CONCAT</c>) and keeps the empty <c>Etag</c>; last the indexes <c>UX_&lt;table&gt;_SiteId_Path</c> (unique) and
+    /// <c>IX_&lt;table&gt;_Path</c>, created when missing. Re-runnable after a failure part way. A new database has all of it from migration 1 (the model), an upgraded one ends the same.
+    /// <c>Down</c> drops the two indexes, then <c>Etag</c> and <c>Path</c> (on SQL Server their default constraints first), then <c>MediaFolder</c>; the rows stay without the new columns.
+    /// </summary>
+    private static QdMigration MediaOnFilesUpgrade() => new()
+    {
+        Id = "6",
+        Name = "media on Files: the path and etag of a link, the media folder of a site",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            if (db.Model.FindEntityType(typeof(SiteEntity))?.GetTableName() is { } sites)
+                await QdEfStoreSchema.EnsureColumnsAsync(db, sites, [nameof(SiteEntity.MediaFolder)], session.CancellationToken);
+            var media = db.Model.FindEntityType(typeof(SiteMediaEntity));
+            if (media?.GetTableName() is { } table)
+            {
+                await QdEfStoreSchema.EnsureColumnsAsync(db, table, [nameof(SiteMediaEntity.Path), nameof(SiteMediaEntity.Etag)], session.CancellationToken);
+                var t = QdSqlSchema.QuoteTable(session.Dialect, table, media.GetSchema());
+                var path = QdSqlSchema.QuoteIdent(session.Dialect, nameof(SiteMediaEntity.Path));
+                var id = QdSqlSchema.QuoteIdent(session.Dialect, nameof(SiteMediaEntity.Id));
+                var name = QdSqlSchema.QuoteIdent(session.Dialect, nameof(SiteMediaEntity.FileName));
+                var placeholder = session.Dialect == QdSqlDialects.Sqlite ? $"'{UnlinkedFolder}' || {id} || '/' || {name}" : $"CONCAT('{UnlinkedFolder}', {id}, '/', {name})";
+                await session.ExecuteAsync($"UPDATE {t} SET {path} = {placeholder} WHERE {path} = ''");
+            }
+            await QdEfStoreSchema.EnsureIndexesAsync(db, session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var model = lease.Context.Model;
+            if (model.FindEntityType(typeof(SiteMediaEntity)) is { } media && media.GetTableName() is { } table)
+            {
+                var schema = media.GetSchema();
+                foreach (var index in new[] { $"UX_{table}_SiteId_Path", $"IX_{table}_Path" })
+                    if (await QdSqlSchema.IndexExistsAsync(session, table, index, schema))
+                        await session.ExecuteAsync(session.Dialect is QdSqlDialects.SqlServer or QdSqlDialects.MySql
+                            ? $"DROP INDEX {QdSqlSchema.QuoteIdent(session.Dialect, index)} ON {QdSqlSchema.QuoteTable(session.Dialect, table, schema)}"
+                            : $"DROP INDEX {QdSqlSchema.QuoteTable(session.Dialect, index, schema)}");
+                foreach (var column in new[] { nameof(SiteMediaEntity.Etag), nameof(SiteMediaEntity.Path) })
+                    await DropColumnAsync(session, table, schema, column);
+            }
+            if (model.FindEntityType(typeof(SiteEntity)) is { } sites && sites.GetTableName() is { } siteTable)
+                await DropColumnAsync(session, siteTable, sites.GetSchema(), nameof(SiteEntity.MediaFolder));
+        }),
+    };
+
+    /// <summary>Drops a column when the table has it (on SQL Server its default constraint first).</summary>
+    private static async Task DropColumnAsync(QdSqlSession session, string table, string? schema, string column)
+    {
+        if (!await QdSqlSchema.ColumnExistsAsync(session, table, column, schema)) return;
+        var quoted = QdSqlSchema.QuoteTable(session.Dialect, table, schema);
+        if (session.Dialect == QdSqlDialects.SqlServer)
+            await session.ExecuteAsync(
+                "DECLARE @c sysname; SELECT @c = d.name FROM sys.default_constraints d JOIN sys.columns col ON d.parent_object_id = col.object_id AND d.parent_column_id = col.column_id " +
+                $"WHERE d.parent_object_id = OBJECT_ID(N'{quoted.Replace("'", "''")}') AND col.name = N'{column}'; IF @c IS NOT NULL EXEC(N'ALTER TABLE {quoted.Replace("'", "''")} DROP CONSTRAINT [' + @c + N']');");
+        await session.ExecuteAsync($"ALTER TABLE {quoted} DROP COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, column)}");
+    }
 }

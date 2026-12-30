@@ -18,6 +18,13 @@ public sealed record SiteMediaType(string ContentType, string Extension, bool Im
     /// <summary>A font is at most this big (exactly 2 MiB is accepted).</summary>
     public const int MaxFontBytes = 2 * 1024 * 1024;
 
+    /// <summary>The folder of the placeholder path migration step 6 gives a media row of before the media lived in Files: <c>/.unlinked/&lt;id&gt;/&lt;FileName&gt;</c>. Such a link has no file and always reads as <c>missing</c>.</summary>
+    public const string UnlinkedFolder = "/.unlinked/";
+
+    /// <summary>The type of a content type this class names, or null.</summary>
+    public static SiteMediaType? OfContentType(string contentType) =>
+        new[] { Png, Jpeg, Gif, Webp, Avif, Pdf, Woff2 }.FirstOrDefault(t => t.ContentType == contentType);
+
     /// <summary>Every accepted content type (<c>GET /info</c> <c>mediaTypes</c>).</summary>
     public static readonly IReadOnlyList<string> All = [Png.ContentType, Jpeg.ContentType, Gif.ContentType, Webp.ContentType, Avif.ContentType, Pdf.ContentType, Woff2.ContentType];
 

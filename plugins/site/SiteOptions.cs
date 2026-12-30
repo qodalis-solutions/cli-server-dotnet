@@ -21,9 +21,6 @@ public sealed class SiteOptions
     /// <summary>How long rows of dynamic data are kept per process, in seconds; 0: not at all (default 30; setting <c>dataCacheSeconds</c>).</summary>
     public int DataCacheSeconds { get; set; } = 30;
 
-    /// <summary>Where uploads are kept on disk, one file per upload. Null: <c>&lt;data folder&gt;/site/media</c>, except with the in-memory store, which keeps them in memory (setting <c>mediaDir</c>).</summary>
-    public string? MediaDir { get; set; }
-
     /// <summary>Whether this process purges old form submissions (a job of the jobs plugin, else a timer). Default true.</summary>
     public bool Background { get; set; } = true;
 }

@@ -20,6 +20,8 @@ public static class SiteLimits
     public const int MaxPagesPerSite = 2000;
     public const int MaxDepth = 4;
     public const int MaxHosts = 20;
+    /// <summary>The longest path of Files a link or a media folder holds.</summary>
+    public const int MaxMediaPathLength = 400;
     public const int MaxMenuItems = 50;
     public const int MaxFormFields = 30;
     public const int MaxSelectOptions = 50;
@@ -146,6 +148,8 @@ public sealed record SiteRecord
     public string? HeaderMenuId { get; init; }
     public string? FooterMenuId { get; init; }
     public string FooterText { get; init; } = "";
+    /// <summary>The folder of Files uploads from the site go to ('' : the default <c>&lt;first writable root&gt;/site-media/&lt;slug&gt;</c>).</summary>
+    public string MediaFolder { get; init; } = "";
     public bool Indexable { get; init; } = true;
     /// <summary>The theme tokens (the engine's <c>ThemeTokens</c>) as JSON.</summary>
     public JsonObject Theme { get; init; } = new();
@@ -308,18 +312,47 @@ public sealed record SubmissionRecord
     public string Status { get; init; } = "new";
 }
 
+/// <summary>A file of Files linked to a site (the bytes stay in the file storage).</summary>
 public sealed record MediaRecord
 {
     public string Id { get; init; } = "";
     public string SiteId { get; init; } = "";
+    /// <summary>The path of the file in Files (<c>/data/site-media/blog/logo.png</c>); follows the file when it is moved or renamed.</summary>
+    public string Path { get; init; } = "";
+    /// <summary>The name of the file (the last segment of <see cref="Path"/>): the last part of the public address.</summary>
     public string FileName { get; init; } = "";
     public string ContentType { get; init; } = "";
+    /// <summary>The etag of the file when it was linked or last refreshed.</summary>
+    public string Etag { get; init; } = "";
     public long Size { get; init; }
     public int? Width { get; init; }
     public int? Height { get; init; }
     public string Alt { get; init; } = "";
     public string CreatedAt { get; init; } = "";
     public string? CreatedBy { get; init; }
+}
+
+/// <summary>
+/// What a refresh of a link changes (never the alt text, which a person edits): the file moved, was renamed or was overwritten. A null field is left as it is;
+/// <see cref="SetDimensions"/> says <see cref="Width"/> and <see cref="Height"/> (which may be null) are written.
+/// </summary>
+public sealed record MediaPatch
+{
+    public string? Path { get; init; }
+    public string? FileName { get; init; }
+    public string? ContentType { get; init; }
+    public string? Etag { get; init; }
+    public long? Size { get; init; }
+    public bool SetDimensions { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+
+    /// <summary>The record with the patch applied.</summary>
+    public MediaRecord Apply(MediaRecord m) => m with
+    {
+        Path = Path ?? m.Path, FileName = FileName ?? m.FileName, ContentType = ContentType ?? m.ContentType, Etag = Etag ?? m.Etag, Size = Size ?? m.Size,
+        Width = SetDimensions ? Width : m.Width, Height = SetDimensions ? Height : m.Height,
+    };
 }
 
 public sealed record VersionRecord

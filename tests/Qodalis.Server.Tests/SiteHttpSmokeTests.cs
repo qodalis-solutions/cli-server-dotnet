@@ -198,11 +198,11 @@ public sealed class SiteHttpSmokeTests
         var created = await h.Client.PostAsync(url, Upload(SiteTestHost.Png, "x.bin"));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var media = JsonNode.Parse(await created.Content.ReadAsStringAsync())!;
-        Assert.Equal(("image/png", "x.png"), (media["contentType"]!.GetValue<string>(), media["fileName"]!.GetValue<string>()));
+        Assert.Equal(("image/png", "x.png"), (media["mime"]!.GetValue<string>(), media["name"]!.GetValue<string>()));
 
         var file = await h.Client.GetAsync(media["url"]!.GetValue<string>());
         Assert.Equal(SiteTestHost.Png, await file.Content.ReadAsByteArrayAsync());
-        Assert.Equal("public, max-age=31536000, immutable", file.Headers.CacheControl!.ToString());
+        Assert.Equal("public, max-age=300", file.Headers.CacheControl!.ToString());
         Assert.Equal("nosniff", file.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("default-src 'none'; sandbox", file.Headers.GetValues("Content-Security-Policy").Single());
         var etag = file.Headers.ETag!.ToString();
@@ -221,7 +221,7 @@ public sealed class SiteHttpSmokeTests
         var bigBody = JsonNode.Parse(await big.Content.ReadAsStringAsync())!;
         Assert.Equal(("too_large", "file"), (bigBody["code"]!.GetValue<string>(), bigBody["field"]!.GetValue<string>()));
         var noFile = await h.Client.PostAsync(url, new StringContent("{}", Encoding.UTF8, "application/json"));
-        Assert.Equal("file", JsonNode.Parse(await noFile.Content.ReadAsStringAsync())!["field"]!.GetValue<string>());
+        Assert.Equal("path", JsonNode.Parse(await noFile.Content.ReadAsStringAsync())!["field"]!.GetValue<string>());
     }
 
     [Fact]

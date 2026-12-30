@@ -91,11 +91,20 @@ public interface ISiteStore
     /// <summary>Removes the form's submissions created before <paramref name="before"/>, except the approved ones (they are published content); returns how many.</summary>
     Task<int> PurgeSubmissionsAsync(string formId, string before, CancellationToken ct = default);
 
-    // Media (the bytes are kept by the service's <see cref="ISiteMediaFiles"/>)
+    // Media (links to files of the filesystem plugin; the bytes stay there)
     Task<MediaRecord?> GetMediaAsync(string id, CancellationToken ct = default);
+    /// <summary>The link of the site at that path (case sensitive).</summary>
+    Task<MediaRecord?> GetMediaByPathAsync(string siteId, string path, CancellationToken ct = default);
+    /// <summary>Every link, of every site, at one of the paths.</summary>
+    Task<IReadOnlyList<MediaRecord>> MediaAtPathsAsync(IReadOnlyList<string> paths, CancellationToken ct = default);
+    /// <summary>Every link at <paramref name="folder"/> or below it (a prefix query on the folder and a <c>/</c>).</summary>
+    Task<IReadOnlyList<MediaRecord>> MediaUnderAsync(string folder, CancellationToken ct = default);
+    /// <summary>Updates only the columns of the patch (never the alt text), so it needs no lock.</summary>
+    Task PatchMediaAsync(string id, MediaPatch patch, CancellationToken ct = default);
     Task<SitePage<MediaRecord>> ListMediaAsync(string siteId, string? q, int skip, int take, CancellationToken ct = default);
     /// <summary>Every media of the site (for the bundle and the usage checks).</summary>
     Task<IReadOnlyList<MediaRecord>> AllMediaAsync(string siteId, CancellationToken ct = default);
+    /// <summary>A new link with an id that exists, or a path the site already links, throws <see cref="SiteStoreConflictException"/> (<c>media</c> / <c>media path</c>).</summary>
     Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default);
     Task DeleteMediaAsync(string id, CancellationToken ct = default);
 
@@ -133,12 +142,4 @@ public interface ISiteStore
     /// <summary>Inserts; a redirect from the same path already there throws <see cref="SiteStoreConflictException"/>.</summary>
     Task SaveRedirectAsync(RedirectRecord redirect, CancellationToken ct = default);
     Task DeleteRedirectAsync(string id, CancellationToken ct = default);
-}
-
-/// <summary>The bytes of uploads, by media id (a folder on disk, or memory in tests).</summary>
-public interface ISiteMediaFiles
-{
-    Task PutAsync(string id, byte[] bytes, CancellationToken ct = default);
-    Task<byte[]?> GetAsync(string id, CancellationToken ct = default);
-    Task DeleteAsync(string id, CancellationToken ct = default);
 }

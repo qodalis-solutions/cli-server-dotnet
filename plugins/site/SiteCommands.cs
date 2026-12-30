@@ -545,7 +545,7 @@ internal sealed class DataSetsList : SiteProcessor
 
 internal sealed class MediaProcessor : SiteProcessor
 {
-    public MediaProcessor(SiteService service, IServiceProvider services) : base(service, services, "media", "Uploads: list, rm")
+    public MediaProcessor(SiteService service, IServiceProvider services) : base(service, services, "media", "Files of Files linked to a site: list, rm")
     {
         Processors = [new MediaList(service, services), new MediaRm(service, services)];
     }
@@ -555,7 +555,7 @@ internal sealed class MediaProcessor : SiteProcessor
 
 internal sealed class MediaList : SiteProcessor
 {
-    public MediaList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the uploads of a site")
+    public MediaList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the files of Files linked to a site")
     {
         TakesValue();
         RequiredPermissions = [SitePermissions.Read];
@@ -570,14 +570,14 @@ internal sealed class MediaList : SiteProcessor
         if (Text(command, "q") is { Length: > 0 } q) query["q"] = q;
         var result = await Service.ListMediaAsync(siteId, query);
         if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No uploads.", [Col.Code("Id"), Col.Text("File"), Col.Text("Type"), Col.Number("Bytes"), Col.Text("Alt")],
-            m => [S(m["id"]), S(m["fileName"]), S(m["contentType"]), N(m["size"]), S(m["alt"])], page);
+        return Table(output, result, "No files linked.", [Col.Code("Id"), Col.Text("Path"), Col.Text("Type"), Col.Number("Bytes"), Col.Text("Status"), Col.Text("Alt")],
+            m => [S(m["id"]), S(m["path"]), S(m["mime"]), N(m["size"]), S(m["status"]), S(m["alt"])], page);
     }
 }
 
 internal sealed class MediaRm : SiteProcessor
 {
-    public MediaRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Deletes uploads (refused while a page or the site uses them)")
+    public MediaRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Unlinks files from a site (the files stay in Files; refused while a page or the site uses them)")
     {
         TakesValue();
         RequiredPermissions = [SitePermissions.Edit];
@@ -586,9 +586,9 @@ internal sealed class MediaRm : SiteProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
     {
         var ids = Positionals(command);
-        if (ids.Count == 0) throw new SiteException("name the uploads: site media rm <id>...");
+        if (ids.Count == 0) throw new SiteException("name the files: site media rm <id>...");
         foreach (var id in ids) await Service.DeleteMediaAsync(id, caller);
-        output.Success($"Deleted {ids.Count} upload(s).");
+        output.Success($"Unlinked {ids.Count} file(s).");
         return 0;
     }
 }

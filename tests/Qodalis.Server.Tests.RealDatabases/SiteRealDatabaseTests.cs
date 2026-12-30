@@ -573,12 +573,10 @@ public class SiteRealDatabaseTests
     private static async Task<(SiteTestHost Host, SiteApi Api, Func<Task> Cleanup)> StartHttpAsync(SiteEngine e)
     {
         var (cs, drop) = await SiteRealDb.NewDatabaseAsync(e);
-        var media = Path.Combine(Path.GetTempPath(), $"qd-site-media-{Guid.NewGuid():N}");
-        var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs)), options: o => o.MediaDir = media);
+        var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs)));
         return (host, new SiteApi(host), async () =>
         {
             await host.DisposeAsync();
-            try { Directory.Delete(media, true); } catch (IOException) { /* a temp folder */ } catch (UnauthorizedAccessException) { /* a temp folder */ }
             await drop();
         });
     }

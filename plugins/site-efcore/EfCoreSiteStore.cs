@@ -245,14 +245,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static SiteRecord ToSite(SiteEntity e) => new()
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
-        LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, Indexable = e.Indexable,
+        LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
         Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
-        LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, Indexable = s.Indexable,
+        LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
         Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
@@ -325,13 +325,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     private static MediaRecord ToMedia(SiteMediaEntity e) => new()
     {
-        Id = e.Id, SiteId = e.SiteId, FileName = e.FileName, ContentType = e.ContentType, Size = e.Size, Width = e.Width, Height = e.Height, Alt = e.Alt, CreatedAt = D(e.CreatedAt),
+        Id = e.Id, SiteId = e.SiteId, Path = e.Path, Etag = e.Etag, FileName = e.FileName, ContentType = e.ContentType, Size = e.Size, Width = e.Width, Height = e.Height, Alt = e.Alt, CreatedAt = D(e.CreatedAt),
         CreatedBy = e.CreatedBy,
     };
 
     private static SiteMediaEntity Row(MediaRecord m) => new()
     {
-        Id = m.Id, SiteId = m.SiteId, FileName = m.FileName, ContentType = m.ContentType, Size = m.Size, Width = m.Width, Height = m.Height, Alt = m.Alt, CreatedAt = m.CreatedAt,
+        Id = m.Id, SiteId = m.SiteId, Path = m.Path, Etag = m.Etag, FileName = m.FileName, ContentType = m.ContentType, Size = m.Size, Width = m.Width, Height = m.Height, Alt = m.Alt, CreatedAt = m.CreatedAt,
         CreatedBy = m.CreatedBy,
     };
 
@@ -638,6 +638,45 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task<IReadOnlyList<MediaRecord>> AllMediaAsync(string siteId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<MediaRecord>>(async db =>
         (await db.Set<SiteMediaEntity>().Where(m => m.SiteId == siteId).OrderBy(m => m.Id).ToListAsync(ct)).Select(ToMedia).ToList(), ct);
+
+    public Task<MediaRecord?> GetMediaByPathAsync(string siteId, string path, CancellationToken ct = default) =>
+        ReadAsync(async db => (await db.Set<SiteMediaEntity>().FirstOrDefaultAsync(m => m.SiteId == siteId && m.Path == path, ct)) is { } e ? ToMedia(e) : null, ct);
+
+    public async Task<IReadOnlyList<MediaRecord>> MediaAtPathsAsync(IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        var found = new List<MediaRecord>();
+        // chunks, so a long list stays under a database's limit of parameters
+        foreach (var part in paths.Chunk(200))
+        {
+            var chunk = part;
+            found.AddRange(await ReadAsync(async db => (await db.Set<SiteMediaEntity>().Where(m => chunk.Contains(m.Path)).ToListAsync(ct)).Select(ToMedia).ToList(), ct));
+        }
+        return found;
+    }
+
+    public Task<IReadOnlyList<MediaRecord>> MediaUnderAsync(string folder, CancellationToken ct = default)
+    {
+        var prefix = folder.EndsWith('/') ? folder : folder + "/";
+        // an exact, case-sensitive prefix: % and _ are ordinary characters, and the filter runs on the rows the database narrowed by the path
+        var like = prefix.Replace("!", "!!").Replace("%", "!%").Replace("_", "!_") + "%";
+        return ReadAsync<IReadOnlyList<MediaRecord>>(async db =>
+            (await db.Set<SiteMediaEntity>().Where(m => m.Path == folder || EF.Functions.Like(m.Path, like, "!")).ToListAsync(ct))
+                .Where(m => m.Path == folder || m.Path.StartsWith(prefix, StringComparison.Ordinal)).Select(ToMedia).ToList(), ct);
+    }
+
+    public Task PatchMediaAsync(string id, MediaPatch patch, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        var row = await db.Set<SiteMediaEntity>().FirstOrDefaultAsync(m => m.Id == id, ct);
+        if (row == null) return;
+        var next = ToMedia(row);
+        db.ChangeTracker.Clear();
+        var changed = Row(patch.Apply(next));
+        var entry = db.Set<SiteMediaEntity>().Attach(changed);
+        // only the columns of the patch: never the alt text
+        foreach (var name in new[] { nameof(SiteMediaEntity.Path), nameof(SiteMediaEntity.FileName), nameof(SiteMediaEntity.ContentType), nameof(SiteMediaEntity.Etag), nameof(SiteMediaEntity.Size), nameof(SiteMediaEntity.Width), nameof(SiteMediaEntity.Height) })
+            entry.Property(name).IsModified = true;
+        await db.SaveChangesAsync(ct);
+    }, ct);
 
     public Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default) => TxAsync(db => SaveRowAsync(db, Row(media), create, ct), ct);
 

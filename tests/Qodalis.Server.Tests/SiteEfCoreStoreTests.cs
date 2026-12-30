@@ -351,7 +351,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
 
     private static MediaRecord NewMedia(string id, string fileName, int minute, string alt = "", string siteId = "S1") => new()
     {
-        Id = id, SiteId = siteId, FileName = fileName, ContentType = "image/png", Size = 5_000_000_000, Width = 10, Height = 20, Alt = alt, CreatedAt = At(minute), CreatedBy = "ann",
+        Id = id, SiteId = siteId, Path = "/m/" + id + "/" + fileName, Etag = "etag-" + id, FileName = fileName, ContentType = "image/png", Size = 5_000_000_000, Width = 10, Height = 20, Alt = alt, CreatedAt = At(minute), CreatedBy = "ann",
     };
 
     [Fact]
@@ -375,6 +375,24 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
         Assert.Equal(["M1", "M2", "M3"], (await _store.AllMediaAsync("S1")).Select(m => m.Id));
         var media = (await _store.GetMediaAsync("M1"))!;
         Assert.Equal((5_000_000_000, 10, 20, "ann"), (media.Size, media.Width, media.Height, media.CreatedBy));
+    }
+
+    [Fact]
+    public async Task Media_IsFoundByPath_UnderAFolder_AndPatched_OnePathPerSite()
+    {
+        await _store.SaveMediaAsync(NewMedia("M1", "a.png", 1) with { Path = "/pics/a.png" }, true);
+        await _store.SaveMediaAsync(NewMedia("M2", "b.png", 2) with { Path = "/pics/deep/b_%.png" }, true);
+        await _store.SaveMediaAsync(NewMedia("M3", "c.png", 3) with { Path = "/picsx/c.png" }, true);
+        await _store.SaveMediaAsync(NewMedia("M4", "a.png", 4, siteId: "S2") with { Path = "/pics/a.png" }, true);
+        Assert.Equal("M1", (await _store.GetMediaByPathAsync("S1", "/pics/a.png"))!.Id);
+        Assert.Null(await _store.GetMediaByPathAsync("S1", "/PICS/a.png"));
+        Assert.Equal(["M1", "M2", "M4"], (await _store.MediaUnderAsync("/pics")).Select(m => m.Id).Order());
+        Assert.Equal(["M2"], (await _store.MediaUnderAsync("/pics/deep/b_%.png")).Select(m => m.Id));
+        Assert.Equal(["M1", "M4"], (await _store.MediaAtPathsAsync(["/pics/a.png", "/nope"])).Select(m => m.Id).Order());
+        await Assert.ThrowsAsync<SiteStoreConflictException>(() => _store.SaveMediaAsync(NewMedia("M5", "z.png", 5) with { Path = "/pics/a.png" }, true));
+        await _store.PatchMediaAsync("M1", new MediaPatch { Path = "/moved/a2.png", FileName = "a2.png", ContentType = "image/png", Etag = "new", Size = 7, SetDimensions = true, Width = null, Height = null });
+        var patched = (await _store.GetMediaAsync("M1"))!;
+        Assert.Equal(("/moved/a2.png", "a2.png", "new", 7L, (int?)null), (patched.Path, patched.FileName, patched.Etag, patched.Size, patched.Width));
     }
 
     [Fact]
@@ -582,7 +600,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             ["QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteParts", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteVersionFiles", "QdSiteVersions"],
             Names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
-            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
+            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
              "HomePageId", "DataCollections", "Header", "Footer", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
             Names("SELECT name FROM pragma_table_info('QdSiteSites')").Order().ToArray());
         Assert.Contains("IX_QdSitePages_SiteId_ParentId_Slug", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));

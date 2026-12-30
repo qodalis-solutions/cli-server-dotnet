@@ -9,7 +9,8 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed class SiteServiceOptions
 {
     public required ISiteStore Store { get; init; }
-    public required ISiteMediaFiles Files { get; init; }
+    /// <summary>The file service of the filesystem plugin (<c>filesystem.files</c>), looked up on every use; null: the plugin is not there (503 <c>files_unavailable</c>, the links read <c>missing</c>).</summary>
+    public required Func<Qodalis.Server.FileSystem.FileService?> Files { get; init; }
     public string Version { get; init; } = "";
     /// <summary>The .NET server never renders a site (the Console builds it and uploads the files): <c>client</c>, whatever is set here.</summary>
     public string Render { get; init; } = "client";
@@ -50,9 +51,6 @@ public sealed record SiteUpload(byte[] Bytes, string FileName);
 
 /// <summary>A zip of a version and its name.</summary>
 public sealed record SiteExport(string FileName, byte[] Bytes);
-
-/// <summary>An upload with its record, for the public route.</summary>
-public sealed record SiteMediaFile(MediaRecord Media, byte[] Bytes);
 
 /// <summary>The outcome of a visitor's form post: where to send the visitor and whether it was stored (spam is kept as such).</summary>
 public sealed record SiteFormResult(FormRecord Form, SiteRecord Site, string PagePath, string? BlockId, bool Spam);

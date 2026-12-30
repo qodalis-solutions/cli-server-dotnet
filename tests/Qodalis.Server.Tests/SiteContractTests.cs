@@ -109,7 +109,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         await A.PostForm(Id(form), new() { ["a"] = "x" });
         var submission = (await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!;
         var summary = (await A.Get($"/sites/{siteId}/pages")).Items[0]!;
-        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "dataCollections", "description", "faviconMediaId", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
+        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "dataCollections", "description", "faviconMediaId", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "mediaFolder", "mediaFolderResolved", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
         Assert.Equal(Sorted("childCount", "id", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(summary));
         var fullPage = (await A.Get($"/pages/{Id(page)}")).Body!;
         Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "footer", "header", "id", "inSitemap", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
@@ -118,7 +118,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
         Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
-        Assert.Equal(Sorted("alt", "contentType", "createdAt", "createdBy", "fileName", "height", "id", "siteId", "size", "url", "width"), Keys(media));
+        Assert.Equal(Sorted("alt", "createdAt", "createdBy", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width"), Keys(media));
         Assert.Equal(Sorted("auto", "createdAt", "fromPath", "id", "siteId", "toPath"), Keys(redirect));
         foreach (var id in new[] { siteId, home, Id(page), Id(menu), Id(form), Id(media), Id(redirect), Id(version), Id(submission) }) Assert.Matches(Ulid, id);
         foreach (var t in new[] { Id(site, "createdAt"), Id(page, "updatedAt"), Id(version, "createdAt"), Id(media, "createdAt"), Id(redirect, "createdAt"), Id(submission, "createdAt") }) Assert.Matches(Iso, t);
@@ -361,13 +361,13 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var site = await A.Site();
         var siteId = Id(site);
         var png = await A.Upload(siteId, SiteTestHost.Png, "x.bin", new() { ["alt"] = "ok" });
-        Assert.Equal((201, "image/png", "x.png"), (png.Status, png.Body!["contentType"]!.GetValue<string>(), png.Body["fileName"]!.GetValue<string>()));
+        Assert.Equal((201, "image/png", "x.png"), (png.Status, png.Body!["mime"]!.GetValue<string>(), png.Body["name"]!.GetValue<string>()));
         var svg = await A.Upload(siteId, System.Text.Encoding.UTF8.GetBytes("<svg/>"), "a.svg", new() { ["alt"] = "x" });
         Assert.Equal((415, "unsupported_type"), (svg.Status, svg.Code));
         var noAlt = await A.Upload(siteId, SiteTestHost.Png, "a.png", new());
         Assert.Equal((400, "alt"), (noAlt.Status, noAlt.Field));
         var file = await A.Fetch(png.Body["url"]!.GetValue<string>());
-        Assert.Equal("public, max-age=31536000, immutable", file.Header("Cache-Control"));
+        Assert.Equal("public, max-age=300", file.Header("Cache-Control"));
         Assert.Equal("nosniff", file.Header("X-Content-Type-Options"));
         Assert.Equal("default-src 'none'; sandbox", file.Header("Content-Security-Policy"));
     }

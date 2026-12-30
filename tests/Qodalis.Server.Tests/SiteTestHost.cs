@@ -146,6 +146,19 @@ public sealed class SiteTestHost : IAsyncDisposable
     public RecordingNotifications Notes { get; }
     public SiteStoreSpy? Spy { get; }
     public SiteService Service => Host.Services.GetRequiredService<SiteService>();
+    /// <summary>The file service of the server (the one the routes use): files are put in and read back through it.</summary>
+    public Qodalis.Server.FileSystem.FileService Files => Host.Services.GetRequiredService<Qodalis.Server.FileSystem.FileService>();
+
+    /// <summary>Writes straight into the storage, as someone editing the disk or the bucket would: the usage hooks of the API do not run.</summary>
+    public async Task PutFileAsync(string path, byte[] bytes)
+    {
+        await Task.Delay(4); // the etag of a storage may be size + modified time
+        var parent = path[..path.LastIndexOf('/')];
+        if (parent.Length > 0) await Files.Provider.MkdirAsync(parent, true);
+        await Files.Provider.UploadFileAsync(path, bytes);
+    }
+
+    public Task DropFileAsync(string path) => Files.Provider.RemoveAsync(path);
     public IAuditStore Audit => Host.Services.GetRequiredService<IAuditStore>();
 
     /// <summary>The audit events recorded so far, newest first.</summary>
@@ -159,7 +172,10 @@ public sealed class SiteTestHost : IAsyncDisposable
         Action<IApplicationBuilder>? beforeRouting = null,
         Action<IApplicationBuilder>? afterRouting = null,
         string? persistDir = null,
-        bool kestrel = false)
+        bool kestrel = false,
+        bool files = true,
+        Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null,
+        Action<Qodalis.Server.Plugin.FileSystem.FileSystemOptions>? fileSystem = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -167,7 +183,6 @@ public sealed class SiteTestHost : IAsyncDisposable
         var spyHolder = new SiteStoreSpy?[1];
         // persistDir: the database and the uploads live in a folder of the test, which keeps them (a restart finds them)
         var dbFile = persistDir != null ? Path.Combine(persistDir, "site.db") : Path.Combine(Path.GetTempPath(), $"qd-site-test-{Guid.NewGuid():N}.db");
-        var mediaDir = persistDir != null ? Path.Combine(persistDir, "media") : Path.Combine(Path.GetTempPath(), $"qd-site-media-{Guid.NewGuid():N}");
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
             if (kestrel) web.UseKestrel().UseUrls("http://127.0.0.1:0");
@@ -180,22 +195,19 @@ public sealed class SiteTestHost : IAsyncDisposable
                     c.ConfigureNotifications(n => n.Persist = false);
                     c.AddAudit();
                     foreach (var h in new[] { "demo.example.com", "a.example.com", "b.example.com", "c.example.com" }) c.ServerOptions.AllowedHosts.Add(h);
+                    // the media of a site are files of Files: the filesystem plugin (in memory unless a storage is given) is always there, except where a test leaves it out
+                    if (files) c.AddFileSystem(o =>
+                    {
+                        if (storage != null) o.Provider = storage;
+                        fileSystem?.Invoke(o);
+                    });
                     qd?.Invoke(c);
                     if (store == SiteStoreKind.Sqlite)
                     {
-                        if (persistDir == null)
-                        {
-                            cleanup.Add(dbFile);
-                            cleanup.Add(mediaDir);
-                        }
+                        if (persistDir == null) cleanup.Add(dbFile);
                         c.AddSiteEfCore(o => o.UseSqlite($"Data Source={dbFile}"));
                     }
-                    else if (spyOnStore) c.Services.AddSingleton<ISiteMediaFiles>(new MemorySiteMediaFiles());
-                    c.AddSite(o =>
-                    {
-                        options?.Invoke(o);
-                        if (store == SiteStoreKind.Sqlite) o.MediaDir ??= mediaDir;
-                    });
+                    c.AddSite(options);
                     if (spyOnStore)
                     {
                         var descriptor = c.Services.Last(d => d.ServiceType == typeof(ISiteStore));
@@ -638,9 +650,9 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null)
     {
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage);
         return A = new SiteApi(H);
     }
 

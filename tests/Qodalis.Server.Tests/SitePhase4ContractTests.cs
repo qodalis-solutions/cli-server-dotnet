@@ -293,7 +293,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         var (site, _) = await StartSite();
         var siteId = Id(site);
         var font = await A.Upload(siteId, Woff2, "brand.woff2", new());
-        Assert.Equal((201, "font/woff2", "brand.woff2"), (font.Status, font["contentType"].GetValue<string>(), font["fileName"].GetValue<string>()));
+        Assert.Equal((201, "font/woff2", "brand.woff2"), (font.Status, font["mime"].GetValue<string>(), font["name"].GetValue<string>()));
         Assert.Equal(413, (await A.Upload(siteId, [.. "wOF2"u8.ToArray(), .. new byte[2 * 1024 * 1024]], "big.woff2", new())).Status);
         Assert.Contains("font/woff2", (await A.Get("/info"))["mediaTypes"].Strings());
         var image = await A.Upload(siteId, SiteTestHost.Png, "p.png");

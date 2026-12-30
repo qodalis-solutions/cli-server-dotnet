@@ -276,17 +276,28 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     [HttpGet("sites/{id}/media")]
     public async Task<IActionResult> ListMedia(string id) => Json(await site.ListMediaAsync(id, Q));
 
-    /// <summary>One file in the multipart field <c>file</c> and the text fields <c>alt</c>, <c>width</c>, <c>height</c>; 413 over <c>maxUploadMb</c>.</summary>
+    /// <summary>
+    /// <c>application/json</c> <c>{ path, alt?, width?, height? }</c>: links a file of Files (201, or 200 with the existing link; needs <c>site:edit</c> and <c>files:read</c>). <c>multipart/form-data</c>
+    /// with one file in the field <c>file</c> and the text fields <c>alt</c>, <c>width</c>, <c>height</c>: stores it in the site's media folder and links it (201, or 200 when the path already had a
+    /// link of the site: that link is refreshed); 413 over <c>maxUploadMb</c>.
+    /// </summary>
     [HttpPost("sites/{id}/media")]
-    public async Task<IActionResult> UploadMedia(string id, CancellationToken ct)
+    public async Task<IActionResult> LinkOrUploadMedia(string id, CancellationToken ct)
     {
         var caller = Caller;
-        // no file is read for a caller who may not upload
+        // The permissions first: a caller without them gets 403 and no body is read
         site.Require(caller, SitePermissions.Edit);
-        // Kestrel stops a body at 30 MB unless told otherwise: `maxUploadMb` decides (the file, and 2 MB for the fields and the multipart framing)
-        RaiseBodyLimit(site.MaxUploadBytes + 2 * 1024 * 1024);
-        var (file, fields) = await ReadUploadAsync(ct);
-        return Json(await site.UploadMediaAsync(id, file, fields, caller), 201);
+        if (Request.ContentType?.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            // Kestrel stops a body at 30 MB unless told otherwise: `maxUploadMb` decides (the file, and 2 MB for the fields and the multipart framing)
+            RaiseBodyLimit(site.MaxUploadBytes + 2 * 1024 * 1024);
+            var (file, fields) = await ReadUploadAsync(ct);
+            var uploaded = await site.UploadMediaAsync(id, file, fields, caller);
+            return Json(uploaded.Item, uploaded.Created ? 201 : 200);
+        }
+        site.Require(caller, SiteService.FilesReadPermission);
+        var linked = await site.LinkMediaAsync(id, await Body(ct), caller);
+        return Json(linked.Item, linked.Created ? 201 : 200);
     }
 
     /// <summary>Lets this request's body be at least <paramref name="bytes"/> long (the server's own limit stays when it is higher already).</summary>

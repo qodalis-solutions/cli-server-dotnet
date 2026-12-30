@@ -35,13 +35,19 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_settings_are_the_seven_of_the_entry_in_order_with_their_defaults_and_limits()
+    public void The_settings_are_the_six_of_the_entry_in_order_with_their_defaults_and_limits_the_uploads_directory_is_gone_the_media_are_files_of_Files()
     {
         var settings = SitePluginEntry.Settings;
-        Assert.Equal(["mediaDir", "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds"], settings.Select(s => s.Key));
+        Assert.Equal(["maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds"], settings.Select(s => s.Key));
         string DefaultOf(string key) => (settings.First(s => s.Key == key).Default as JsonNode)?.ToJsonString() ?? settings.First(s => s.Key == key).Default?.ToString() ?? "";
-        Assert.Equal(["\"\"", "10", "60", "10", "20"], new[] { "mediaDir", "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(k => DefaultOf(k) is "" ? "\"\"" : DefaultOf(k)));
-        Assert.All(settings.Where(s => s.Key is "mediaDir" or "maxUploadMb"), s => Assert.True(s.RequiresRestart));
+        Assert.Equal(["10", "60", "10", "20"], new[] { "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(DefaultOf));
+        Assert.All(settings.Where(s => s.Key is "maxUploadMb"), s => Assert.True(s.RequiresRestart));
+    }
+
+    [Fact]
+    public void Requires_the_filesystem_plugin_the_media_of_a_site_are_files_of_Files()
+    {
+        Assert.Equal(new Dictionary<string, string> { ["filesystem"] = "*" }, new SitePluginEntry().Requires);
     }
 
     [Theory]
@@ -71,20 +77,29 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         Assert.Contains(qdOptions.RoutePermissions, r => r.Public && r.Path == "/api/qd/site/public");
     }
 
+    /// <summary>The storage of the data folder's <c>files</c>, which survives a restart (the media of a site are files of Files).</summary>
+    private static Qodalis.Server.Plugin.FileSystem.IFileStorageProvider FilesIn(string dir)
+    {
+        var files = Path.Combine(dir, "files");
+        Directory.CreateDirectory(files);
+        return new Qodalis.Server.Plugin.FileSystem.OsFileStorageProvider(new Qodalis.Server.Plugin.FileSystem.OsProviderOptions { AllowedPaths = [files] });
+    }
+
     [Fact]
-    public async Task Keeps_sites_pages_uploads_and_published_versions_across_a_restart_uploads_are_files_under_the_media_folder()
+    public async Task Keeps_sites_pages_links_and_published_versions_across_a_restart_the_uploaded_file_is_a_file_of_Files_in_the_media_folder_of_the_site()
     {
         var dir = TempDir();
-        _host = await SiteTestHost.StartAsync(store: SiteStoreKind.Sqlite, persistDir: dir);
+        _host = await SiteTestHost.StartAsync(store: SiteStoreKind.Sqlite, persistDir: dir, storage: FilesIn(dir));
         var a = new SiteApi(_host);
         var site = await a.Site("""{ "name": "Persistent", "pathPrefix": "/p" }""");
         var image = await a.Upload(Id(site), SiteTestHost.Png, "pic.png", new() { ["alt"] = "Pic" });
         Assert.Equal(201, image.Status);
         await a.Publish(Id(site), [Id(site, "homePageId")]);
-        Assert.Equal([image.Id], Directory.GetFileSystemEntries(Path.Combine(dir, "media")).Select(Path.GetFileName));
+        Assert.EndsWith("/site-media/persistent/pic.png", image["path"].GetValue<string>());
+        Assert.Equal(["pic.png"], Directory.GetFileSystemEntries(Path.Combine(dir, "files", "site-media", "persistent")).Select(Path.GetFileName));
         await _host.DisposeAsync();
 
-        _host = await SiteTestHost.StartAsync(store: SiteStoreKind.Sqlite, persistDir: dir);
+        _host = await SiteTestHost.StartAsync(store: SiteStoreKind.Sqlite, persistDir: dir, storage: FilesIn(dir));
         a = new SiteApi(_host);
         var list = await a.Get("/sites");
         list.Body.AssertHolds("""{ "total": 1, "items": [{ "name": "Persistent" }] }""");
@@ -94,13 +109,10 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_options_drive_it_mediaDir_maxUploadMb_and_cacheSeconds()
+    public async Task The_options_drive_it_maxUploadMb_and_cacheSeconds()
     {
-        var dir = TempDir();
-        var media = Path.Combine(dir, "uploads");
         _host = await SiteTestHost.StartAsync(o =>
         {
-            o.MediaDir = media;
             o.MaxUploadMb = 1;
             o.CacheSeconds = 7;
         }, store: SiteStoreKind.Sqlite);
@@ -109,7 +121,8 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         var big = SiteTestHost.Png.Concat(new byte[1024 * 1024]).ToArray();
         Assert.Equal(413, (await a.Upload(Id(site), big, "big.png")).Status);
         var ok = await a.Upload(Id(site), SiteTestHost.Png, "ok.png");
-        Assert.Equal([ok.Id], Directory.GetFileSystemEntries(media).Select(Path.GetFileName));
+        Assert.Equal(201, ok.Status);
+        Assert.Equal("file", (await _host.Files.StatAsync("/site-media/s/ok.png")).Type);
         await a.Publish(Id(site), [Id(site, "homePageId")]);
         Assert.Equal("public, max-age=7", (await a.Fetch("/s")).Header("Cache-Control"));
     }

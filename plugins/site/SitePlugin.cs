@@ -16,7 +16,7 @@ using Qodalis.Server.Models;
 using Qodalis.Server.Plugin.Site;
 using Qodalis.Server.Plugins;
 
-[assembly: QdPlugin(typeof(SitePluginEntry), Id = "site")]
+[assembly: QdPlugin(typeof(SitePluginEntry), Id = "site", Order = 60)]
 
 namespace Qodalis.Server.Plugin.Site;
 
@@ -29,14 +29,12 @@ namespace Qodalis.Server.Plugin.Site;
 /// </summary>
 public sealed class SitePluginEntry : IQdPluginEntry
 {
+    /// <summary>The media of a site are files of Files: the filesystem plugin must be there (and loaded before this one).</summary>
+    public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["filesystem"] = "*" };
+
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
-        new()
-        {
-            Key = "mediaDir", Label = "Uploads directory", Description = "Where uploaded files are kept; empty: <data folder>/site/media", Type = QdConfigEntryTypes.String, Default = "",
-            RequiresRestart = true, Validation = new QdConfigValidation { Max = 500 },
-        },
         new()
         {
             Key = "maxUploadMb", Unit = "MB", Label = "Largest upload", Description = "The largest file a site accepts as an upload", Type = QdConfigEntryTypes.Number, Default = 10,
@@ -77,7 +75,6 @@ public sealed class SitePluginEntry : IQdPluginEntry
         });
         context.Builder.AddSite(o =>
         {
-            if (settings.Text("mediaDir") is { Length: > 0 } dir) o.MediaDir = Path.IsPathRooted(dir) ? dir : Path.GetFullPath(Path.Combine(context.ServerDataDir, dir));
             o.MaxUploadMb = settings.Number("maxUploadMb", 10);
             o.CacheSeconds = (int)settings.Number("cacheSeconds", 60);
             o.SubmissionsPerHour = (int)settings.Number("submissionsPerHour", 10);
@@ -143,7 +140,6 @@ public static class QdBuilderSiteExtensions
         builder.Services.AddSingleton(options);
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ISiteStore, InMemorySiteStore>();
-        builder.Services.TryAddSingleton<ISiteMediaFiles>(sp => CreateMediaFiles(sp, options));
         builder.Services.AddSingleton(sp => CreateService(sp, options));
         builder.Services.AddHostedService<SiteBackground>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, SiteServing.StartupFilter>());
@@ -163,22 +159,6 @@ public static class QdBuilderSiteExtensions
         return builder;
     }
 
-    /// <summary>Uses <typeparamref name="T"/> (constructed through DI, singleton) to keep the bytes of uploads, before or after <see cref="AddSite"/>.</summary>
-    public static QdBuilder SetSiteMediaFiles<T>(this QdBuilder builder) where T : class, ISiteMediaFiles
-    {
-        builder.Services.RemoveAll<ISiteMediaFiles>();
-        builder.Services.AddSingleton<ISiteMediaFiles, T>();
-        return builder;
-    }
-
-    /// <summary>Uploads: in memory with the in-memory store (unless a directory is set), else files under the directory or <c>&lt;data folder&gt;/site/media</c>.</summary>
-    private static ISiteMediaFiles CreateMediaFiles(IServiceProvider sp, SiteOptions options)
-    {
-        if (options.MediaDir == null && sp.GetRequiredService<ISiteStore>() is InMemorySiteStore) return new MemorySiteMediaFiles();
-        var dataDir = sp.GetService<QdServerPlugins>()?.DataDir ?? QdServerPluginsOptions.ResolveDataDir();
-        return new DiskSiteMediaFiles(options.MediaDir ?? Path.Combine(dataDir, "site", "media"));
-    }
-
     private static SiteService CreateService(IServiceProvider sp, SiteOptions options)
     {
         var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Site");
@@ -186,7 +166,7 @@ public static class QdBuilderSiteExtensions
         return new SiteService(new SiteServiceOptions
         {
             Store = sp.GetRequiredService<ISiteStore>(),
-            Files = sp.GetRequiredService<ISiteMediaFiles>(),
+            Files = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.FileSystem.FileService>(Qodalis.Server.FileSystem.FileService.ServiceName),
             Version = (assemblyVersion ??= typeof(SiteService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "3.2.0"),
             MaxUploadMb = options.MaxUploadMb,
             CacheSeconds = options.CacheSeconds,

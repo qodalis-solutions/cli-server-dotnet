@@ -26,6 +26,7 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
     private readonly CancellationTokenSource _stop = new();
     private IDisposable? _subscription;
     private IDisposable? _dataSubscription;
+    private IDisposable? _fileUsage;
     private Task? _loop;
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -33,6 +34,9 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         // A live site at the root wins over the Console redirect of "/" (the plugin service server.root), whatever order the plugins are mounted in
         services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name)?.AddOwner(async context =>
             SiteServing.PickSite(await service.RoutingTableAsync(context.RequestAborted), SiteServing.HostnameOf(await SiteServing.ResolveHostAsync(context)), "/") != null);
+        // The files of Files the sites link to: the filesystem plugin asks this provider where a file is used and tells it when a file moves or changes
+        _fileUsage = services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugin.FileSystem.FileUsageRegistry>(Qodalis.Server.Plugin.FileSystem.FileUsageRegistry.ServiceName)
+            ?.Register(new SiteFileUsage(service, logger));
         // Another copy of the server changed something: the routing table is read again
         _subscription = services.GetService<IQdEventBus>()?.Subscribe(SiteConstants.ChangedEvent, (_, _) =>
         {
@@ -75,6 +79,7 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
     {
         _subscription?.Dispose();
         _dataSubscription?.Dispose();
+        _fileUsage?.Dispose();
         try
         {
             await _stop.CancelAsync();
@@ -105,5 +110,34 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         catch (OperationCanceledException)
         {
         }
+    }
+}
+
+/// <summary>
+/// The site plugin's registration with the filesystem plugin (<c>filesystem.usage</c>, id <c>site</c>): where a file is linked by a site, and the hooks that keep a link at its file
+/// (<c>OnMoved</c> patches the path, <c>OnChanged</c> refreshes the link; a removed file leaves the link, which then reads <c>missing</c>). A hook never throws: a failure is logged.
+/// </summary>
+internal sealed class SiteFileUsage(SiteService service, ILogger logger) : Qodalis.Server.Plugin.FileSystem.IFileUsageProvider
+{
+    public string Plugin => "site";
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<Qodalis.Server.Plugin.FileSystem.FileUsage>>> UsagesAsync(IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        await service.FileUsagesAsync([.. paths.Select(SiteService.NormalizeFilePath)]);
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<Qodalis.Server.Plugin.FileSystem.FileUsage>>?> UsagesUnderAsync(string folder, CancellationToken ct = default) =>
+        await service.FileUsagesUnderAsync(SiteService.NormalizeFilePath(folder));
+
+    public async Task OnMovedAsync(string from, string to, CancellationToken ct = default)
+    {
+        try { await service.FileMovedAsync(from, to); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning("site: following the move of {From} failed: {Message}", from, ex.Message); }
+    }
+
+    public Task OnRemovedAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+
+    public async Task OnChangedAsync(string path, CancellationToken ct = default)
+    {
+        try { await service.FileChangedAsync(path); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning("site: refreshing the links of {Path} failed: {Message}", path, ex.Message); }
     }
 }

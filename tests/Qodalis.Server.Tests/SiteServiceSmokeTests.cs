@@ -9,7 +9,7 @@ public class SiteServiceSmokeTests
 {
     private static readonly SiteCaller Admin = SiteCaller.System;
 
-    private static SiteService NewService() => new(new SiteServiceOptions { Store = new InMemorySiteStore(), Files = new MemorySiteMediaFiles() });
+    private static SiteService NewService() => new(new SiteServiceOptions { Store = new InMemorySiteStore(), Files = () => null });
 
     private static JsonObject Obj(string json) => (JsonObject)JsonNode.Parse(json)!;
 

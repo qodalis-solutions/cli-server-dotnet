@@ -375,6 +375,32 @@ public sealed class InMemorySiteStore : ISiteStore
         lock (_lock) return Done(_media.TryGetValue(id, out var m) ? m : null);
     }
 
+    public Task<MediaRecord?> GetMediaByPathAsync(string siteId, string path, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_media.Values.FirstOrDefault(m => m.SiteId == siteId && m.Path == path));
+    }
+
+    public Task<IReadOnlyList<MediaRecord>> MediaAtPathsAsync(IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        var wanted = paths.ToHashSet(StringComparer.Ordinal);
+        lock (_lock) return Done<IReadOnlyList<MediaRecord>>(_media.Values.Where(m => wanted.Contains(m.Path)).ToList());
+    }
+
+    public Task<IReadOnlyList<MediaRecord>> MediaUnderAsync(string folder, CancellationToken ct = default)
+    {
+        var prefix = folder.EndsWith('/') ? folder : folder + "/";
+        lock (_lock) return Done<IReadOnlyList<MediaRecord>>(_media.Values.Where(m => m.Path == folder || m.Path.StartsWith(prefix, StringComparison.Ordinal)).ToList());
+    }
+
+    public Task PatchMediaAsync(string id, MediaPatch patch, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_media.TryGetValue(id, out var m)) _media[id] = patch.Apply(m);
+        }
+        return Task.CompletedTask;
+    }
+
     public Task<SitePage<MediaRecord>> ListMediaAsync(string siteId, string? q, int skip, int take, CancellationToken ct = default)
     {
         lock (_lock)
@@ -397,6 +423,7 @@ public sealed class InMemorySiteStore : ISiteStore
         lock (_lock)
         {
             if (create && _media.ContainsKey(media.Id)) throw new SiteStoreConflictException("media");
+            if (_media.Values.Any(m => m.Id != media.Id && m.SiteId == media.SiteId && m.Path == media.Path)) throw new SiteStoreConflictException("media path");
             _media[media.Id] = media;
         }
         return Task.CompletedTask;

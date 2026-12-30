@@ -19,6 +19,8 @@ public class SiteEntity
     public string? HeaderMenuId { get; set; }
     public string? FooterMenuId { get; set; }
     public string FooterText { get; set; } = "";
+    /// <summary>The folder of Files uploads go to; null or empty: the default (migration step 6 adds the column, nullable, no default).</summary>
+    public string? MediaFolder { get; set; }
     public bool Indexable { get; set; }
     public string Theme { get; set; } = "{}";
     public string HomePageId { get; set; } = "";
@@ -146,11 +148,15 @@ public class SiteSubmissionEntity
     public string Status { get; set; } = "";
 }
 
-/// <summary>A row of <c>QdSiteMedia</c> (the bytes are kept elsewhere).</summary>
+/// <summary>A row of <c>QdSiteMedia</c>: a link to a file of Files (the bytes stay there).</summary>
 public class SiteMediaEntity
 {
     public string Id { get; set; } = "";
     public string SiteId { get; set; } = "";
+    /// <summary>The path in Files, case sensitive (migration step 6 adds the column, <c>NOT NULL DEFAULT ''</c>; a row of before has <c>/.unlinked/&lt;id&gt;/&lt;FileName&gt;</c>).</summary>
+    public string Path { get; set; } = "";
+    /// <summary>The etag of the file when it was linked or last refreshed (migration step 6, <c>NOT NULL DEFAULT ''</c>).</summary>
+    public string Etag { get; set; } = "";
     public string FileName { get; set; } = "";
     public string ContentType { get; set; } = "";
     public long Size { get; set; }

@@ -143,8 +143,8 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
 
         var media = (await A.Upload(_siteId, SiteTestHost.Png, "pic.png")).Body!;
         Assert.Matches(@"pic\.png", (await Run($"site media list {_siteId}")).Plain);
-        Assert.Contains("No uploads", (await Run($"site media list {_siteId} --q nothing")).Plain);
-        Assert.Matches("Deleted 1 upload", (await Run($"site media rm {Id(media)}")).Plain);
+        Assert.Contains("No files linked", (await Run($"site media list {_siteId} --q nothing")).Plain);
+        Assert.Matches("Unlinked 1 file", (await Run($"site media rm {Id(media)}")).Plain);
 
         Assert.Matches("has no live version", (await Run($"site export {_siteId}")).Plain);
         await A.Publish(_siteId, [_home, _about]);

@@ -166,7 +166,7 @@ public sealed partial class SiteService
     /// <summary>What the validator needs to know of a site: its media, forms and pages, the collections it may use and its item pages (the engine's <c>refs</c>).</summary>
     public async Task<SiteRefs> DataRefsOfAsync(SiteRecord site, IReadOnlyList<PageRecord>? pages = null)
     {
-        var media = await Store.AllMediaAsync(site.Id);
+        var media = (await UsableMediaAsync(site.Id)).Values;
         var forms = await Store.ListFormsAsync(site.Id);
         pages ??= await Store.ListPagesAsync(site.Id);
         var allowed = await Data.AllowedAsync(site);
@@ -219,8 +219,7 @@ public sealed partial class SiteService
             if (id == "") id = null;
             if (id != null)
             {
-                var media = await Store.GetMediaAsync(id);
-                if (media == null || media.SiteId != siteId || !media.ContentType.StartsWith("image/", StringComparison.Ordinal))
+                if (!(await UsableMediaAsync(siteId)).TryGetValue(id, out var media) || !media.ContentType.StartsWith("image/", StringComparison.Ordinal))
                     throw new SiteException("seo.ogImageMediaId must be an image of this site", 400, "seo.ogImageMediaId", "unknown_media");
             }
             seo = seo with { OgImageMediaId = id };
