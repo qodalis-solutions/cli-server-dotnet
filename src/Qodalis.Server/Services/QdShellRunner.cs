@@ -89,6 +89,9 @@ public sealed class QdShellRunner : IDisposable
     }
 
     /// <summary>Replaces the lookup of the authentication bridge (the server-access check), to prove that a missing one refuses.</summary>
+    /// <summary>Runs right after the process started (tests make it fail to prove that nothing is left behind).</summary>
+    internal Action? AfterStartForTests { get; set; }
+
     internal void UseAuthBridgeForTests(Func<IQdAuthBridge?> bridge) => _bridge = bridge;
 
     /// <summary>Running commands, background and foreground.</summary>
@@ -213,8 +216,8 @@ public sealed class QdShellRunner : IDisposable
         var marker = ShellProcessTree.NewMarker();
         var maxDuration = options.MaxDuration is { } m && m > TimeSpan.Zero ? m : (TimeSpan?)null;
         var limit = background
-            ? maxDuration ?? BackgroundDefault
-            : Min(request.Timeout is { } t && t > TimeSpan.Zero ? t : DefaultTimeout, maxDuration ?? TimeSpan.MaxValue);
+            ? Min(maxDuration ?? BackgroundDefault, MaxTimeout)
+            : Min(Min(request.Timeout is { } t && t > TimeSpan.Zero ? t : DefaultTimeout, maxDuration ?? MaxTimeout), MaxTimeout);
 
         // The slot is taken in the registry the terminals use: the person's limit and the total count both kinds together
         var slot = _registry.TryRegister(ownerKey, options.MaxSessionsPerUser, options.MaxSessions,
@@ -235,7 +238,7 @@ public sealed class QdShellRunner : IDisposable
         _setup.BuildEnvironment(psi.Environment, shell, 80, 24, marker);
 
         var job = new Job($"cmd-{Interlocked.Increment(ref _nextId)}", ownerKey, caller, request.Command, cwd, background, marker, QdToolOriginScope.Current, slot);
-        Process process;
+        Process? process = null;
         try
         {
             process = new Process { StartInfo = psi, EnableRaisingEvents = true };
@@ -243,34 +246,52 @@ public sealed class QdShellRunner : IDisposable
         }
         catch (Exception ex)
         {
+            try { process?.Dispose(); } catch (InvalidOperationException) { }
             slot.Dispose();
             _logger.LogError("Shell command spawn failed: {Failure}", QdLogSafe.Failure(ex));
             throw new QdShellRunException("spawn_failed", "Failed to start the shell");
         }
-        job.Process = process;
-        try { process.StandardInput.Close(); } catch (IOException) { /* it exited already */ }
-        // The terminals' registry also ends a command: a session that ends, the server that stops
-        slot.OnTerminate = (_, _, _) => job.Kill(killed: true);
-        job.Terminator = () => ShellProcessTree.Terminate(process, marker, _logger);
-        _jobs[job.Id] = job;
-        if (background) _ = WriteAuditAsync("shell.start", job, new() { ["id"] = job.Id, ["cwd"] = cwd });
 
-        job.Done = SuperviseAsync(job, process, limit);
-        return job;
+        try
+        {
+            AfterStartForTests?.Invoke();
+            job.Process = process;
+            try { process.StandardInput.Close(); } catch (IOException) { /* it exited already */ }
+            // The terminals' registry also ends a command: a session that ends, the server that stops
+            slot.OnTerminate = (_, _, _) => job.Kill(killed: true);
+            job.Terminator = () => ShellProcessTree.Terminate(process, marker, _logger);
+            _jobs[job.Id] = job;
+            if (background) _ = WriteAuditAsync("shell.start", job, new() { ["id"] = job.Id, ["cwd"] = cwd });
+
+            job.Done = SuperviseAsync(job, process, limit);
+            return job;
+        }
+        catch (Exception ex)
+        {
+            // Whatever failed between the start and the wait: never a running process, a taken slot or a job nobody waits for
+            ShellProcessTree.KillNow(process, marker, _logger);
+            _jobs.TryRemove(job.Id, out var _);
+            slot.Dispose();
+            try { process.Dispose(); } catch (InvalidOperationException) { }
+            _logger.LogError("Shell command setup failed: {Failure}", QdLogSafe.Failure(ex));
+            throw new QdShellRunException("spawn_failed", "Failed to start the shell");
+        }
     }
 
     private async Task SuperviseAsync(Job job, Process process, TimeSpan limit)
     {
         var decoders = new[] { new Utf8Reader(job.Ring, 0), new Utf8Reader(job.Ring, 1) };
         var readers = Task.WhenAll(decoders[0].PumpAsync(process.StandardOutput.BaseStream), decoders[1].PumpAsync(process.StandardError.BaseStream));
-        using var timeout = new CancellationTokenSource(limit);
-        using var onTimeout = timeout.Token.Register(() =>
-        {
-            job.TimedOut = true;
-            job.Kill(killed: false);
-        });
+        CancellationTokenSource? timeout = null;
+        CancellationTokenRegistration onTimeout = default;
         try
         {
+            timeout = new CancellationTokenSource(limit);
+            onTimeout = timeout.Token.Register(() =>
+            {
+                job.TimedOut = true;
+                job.Kill(killed: false);
+            });
             await process.WaitForExitAsync().ConfigureAwait(false);
             job.ExitCode = job.Terminated ? null : process.ExitCode;
             // A child the shell left running may hold the pipes: give them a moment, then end what is left
@@ -282,11 +303,13 @@ public sealed class QdShellRunner : IDisposable
         {
             _logger.LogError("Shell command failed: {Failure}", QdLogSafe.Failure(ex));
             job.Ring.Write("failed to start the shell\n"u8.ToArray(), 1);
+            ShellProcessTree.KillNow(process, job.Marker, _logger);
         }
         finally
         {
             foreach (var d in decoders) d.End();
             onTimeout.Dispose(); // the limit no longer applies; cancelling it here would count as a timeout
+            timeout?.Dispose();
             job.FinishedAt = DateTime.UtcNow;
             job.Running = false;
             job.Slot.Dispose();
@@ -322,6 +345,9 @@ public sealed class QdShellRunner : IDisposable
             ShellProcessTree.KillNow(job.Process, job.Marker, _logger);
         }
     }
+
+    /// <summary>The longest a command may run when the shell has no <c>MaxDuration</c> (also the most a tool call can ask for).</summary>
+    public static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(1);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 

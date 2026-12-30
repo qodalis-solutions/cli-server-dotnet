@@ -36,7 +36,7 @@ public sealed class ShellMcpToolProvider(QdShellRunner runner) : IMcpToolProvide
                 {
                     ["command"] = Command(),
                     ["cwd"] = Cwd(),
-                    ["timeoutSeconds"] = new JsonObject { ["type"] = "integer", ["description"] = "Kill the command after this many seconds (default 60)", ["minimum"] = 1 },
+                    ["timeoutSeconds"] = new JsonObject { ["type"] = "integer", ["description"] = "Kill the command after this many seconds (default 60, at most 86400)", ["minimum"] = 1, ["maximum"] = 86400 },
                 }, "command"),
                 RequiredPermissions = required,
                 Annotations = McpToolAnnotations.Destructive,
