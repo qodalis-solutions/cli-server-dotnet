@@ -323,7 +323,7 @@ public sealed partial class SiteService
         var publish = ReadIdList(body, "publish");
         var unpublish = ReadIdList(body, "unpublish");
         var note = SiteValidation.Text(body, "note", 500) ?? "";
-        var (site, version) = await LockedAsync($"publish:{siteId}", async () =>
+        var (site, version, published) = await LockedAsync($"publish:{siteId}", async () =>
         {
             var site = await RequireSiteAsync(siteId);
             var made = await MakeBundleAsync(site, publish, unpublish, false);
@@ -384,15 +384,16 @@ public sealed partial class SiteService
                 if (ex.What == "version number") throw new SiteException("another publish was made at the same moment; try again", 409, null, "conflict");
                 throw new SiteException($"the version could not be saved: a {ex.What} exists already", 409, null, "conflict");
             }
-            return (site, version);
+            var pathOf = routes.GroupBy(r => r.PageId).ToDictionary(g => g.Key, g => g.First().Path);
+            var published = publish.Where(id => made.PageIds.Contains(id) && made.Pages[id].PublishedRevision != made.Revisions[id])
+                .Select(id => (PageId: id, made.Pages[id].Title, Path: pathOf.GetValueOrDefault(id), Revision: made.Revisions[id])).ToList();
+            return (site, version, published);
         });
         await AuditAsync("site.publish", caller, $"site:{siteId}", $"Site \"{site.Name}\" published as version {version.Number}",
             new() { ["siteId"] = siteId, ["versionId"] = version.Id, ["number"] = version.Number });
-        if (_options.PublishEvent != null)
-        {
-            try { await _options.PublishEvent(SiteConstants.PublishedEvent, new JsonObject { ["siteId"] = siteId, ["versionId"] = version.Id, ["number"] = version.Number }); }
-            catch (Exception ex) { _logger?.LogWarning("site: publishing the event failed: {Message}", ex.Message); }
-        }
+        await EmitAsync(SiteConstants.PublishedEvent, site, new JsonObject { ["versionId"] = version.Id, ["number"] = version.Number, ["note"] = version.Note });
+        foreach (var page in published)
+            await EmitAsync(SiteConstants.PagePublishedEvent, site, new JsonObject { ["pageId"] = page.PageId, ["title"] = page.Title, ["path"] = page.Path, ["revision"] = page.Revision, ["versionId"] = version.Id });
         return VersionJson(version, version.Id);
     }
 

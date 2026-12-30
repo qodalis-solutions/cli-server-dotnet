@@ -34,8 +34,10 @@ public sealed class SiteServiceOptions
     public Func<AuditEntry, Task>? Audit { get; init; }
     /// <summary>Called after every change (an audited action): the plugin drops its routing table's copies and publishes <c>site:changed</c> from it.</summary>
     public Func<string, IReadOnlyDictionary<string, object?>?, Task>? Changed { get; init; }
-    /// <summary>Publishes <c>site:published</c> and <c>site:form-submitted</c>.</summary>
+    /// <summary>Publishes the site events (<c>site:published</c>, <c>site:form-submitted</c>, <c>site:page-saved</c>, ...).</summary>
     public Func<string, JsonObject, Task>? PublishEvent { get; init; }
+    /// <summary>The flows plugin's scopes service (<c>IFlowsScopes</c>), looked up on every use; null: the flows plugin is not there. Deleting a site disables the flows scoped to it.</summary>
+    public Func<Qodalis.Server.Abstractions.Flows.IFlowsScopes?>? FlowScopes { get; init; }
     /// <summary>The notifications of the server (null: none).</summary>
     public Func<IQdNotifications?>? Notifications { get; init; }
     /// <summary>The server's <c>server.hosts</c> service (looked up on every use; null: the server does not publish it, so a host name is never "not allowed").</summary>

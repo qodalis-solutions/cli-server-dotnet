@@ -66,6 +66,10 @@ public static class SiteConstants
     public const string ChangedEvent = "site:changed";
     public const string PublishedEvent = "site:published";
     public const string FormSubmittedEvent = "site:form-submitted";
+    public const string PageSavedEvent = "site:page-saved";
+    public const string PagePublishedEvent = "site:page-published";
+    public const string ThemeAppliedEvent = "site:theme-applied";
+    public const string AddressChangedEvent = "site:address-changed";
     public const string EventSource = "Qodalis.Server.Plugin.Site";
 }
 

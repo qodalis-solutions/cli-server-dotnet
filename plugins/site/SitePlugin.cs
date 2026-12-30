@@ -141,6 +141,8 @@ public static class QdBuilderSiteExtensions
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ISiteStore, InMemorySiteStore>();
         builder.Services.AddSingleton(sp => CreateService(sp, options));
+        // The steps site.publish, site.page.unpublish, site.rebuild and site.submission.mark for the flows plugin (this plugin does not reference it; nothing reads them without it)
+        builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new SiteFlowSteps(() => sp.GetRequiredService<SiteService>()));
         builder.Services.AddHostedService<SiteBackground>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, SiteServing.StartupFilter>());
         builder.AddProcessor<SiteCommands>();
@@ -192,6 +194,7 @@ public static class QdBuilderSiteExtensions
                 if (sp.GetService<IAuditStore>() is { } store) await store.LogAsync(entry);
             },
             Notifications = () => sp.GetService<IQdNotifications>(),
+            FlowScopes = () => sp.GetService<Qodalis.Server.Abstractions.Flows.IFlowsScopes>(),
             Hosts = () => sp.GetService<QdPluginServices>()?.Get<QdServerHosts>(QdServerHosts.Name),
             Root = () => sp.GetService<QdPluginServices>()?.Get<QdServerRoot>(QdServerRoot.Name),
             ErrorPages = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.ErrorPages.QdErrorPages>(Qodalis.Server.ErrorPages.QdErrorPages.Name),
@@ -220,6 +223,9 @@ public static class QdBuilderSiteExtensions
         JsonValue v when v.TryGetValue<long>(out var l) => l,
         JsonValue v when v.TryGetValue<bool>(out var b) => b,
         null => null,
+        // an object or a list goes out as a structure (the data of a form post, the hosts of a site), not as its text
+        JsonObject o => o.ToDictionary(p => p.Key, p => ValueOf(p.Value)),
+        JsonArray a => a.Select(ValueOf).ToList(),
         _ => node.ToJsonString(),
     };
 }

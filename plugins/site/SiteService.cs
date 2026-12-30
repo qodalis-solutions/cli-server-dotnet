@@ -562,18 +562,37 @@ public sealed partial class SiteService
         });
         if (touched.Count == 0) return await SiteJsonAsync(site);
         await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
+        if (touched.Contains("theme")) await EmitAsync(SiteConstants.ThemeAppliedEvent, next, new JsonObject { ["themeId"] = "base" });
+        // This server does not render, so a live site is never rebuilt here (rebuilt is false; rebuildNeeded tells the client)
+        if (touched.Contains("pathPrefix") || touched.Contains("hosts"))
+            await EmitAsync(SiteConstants.AddressChangedEvent, next, new JsonObject
+            {
+                ["pathPrefix"] = next.PathPrefix, ["hosts"] = new JsonArray([.. next.Hosts.Select(h => (JsonNode?)h)]), ["previousPathPrefix"] = site.PathPrefix,
+                ["previousHosts"] = new JsonArray([.. site.Hosts.Select(h => (JsonNode?)h)]), ["rebuilt"] = false,
+            });
         var json = await SiteJsonAsync(next);
         json["rebuilt"] = false;
         if (rebuildNeeded) json["rebuildNeeded"] = true;
         return json;
     }
 
-    public async Task DeleteSiteAsync(string id, SiteCaller caller)
+    /// <summary>Deletes a site; answers how many flows scoped to it were disabled (0 without the flows plugin).</summary>
+    public async Task<int> DeleteSiteAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Admin);
         var site = await RequireSiteAsync(id);
         // the links go with the site; the files of Files stay where they are
         await Store.DeleteSiteAsync(id);
-        await AuditAsync("site.site.delete", caller, $"site:{id}", $"Site \"{site.Name}\" deleted", new() { ["siteId"] = id });
+        var disabledFlows = 0;
+        try
+        {
+            if (_options.FlowScopes?.Invoke() is { } scopes) disabledFlows = await scopes.DisableScopeAsync("site", id, caller.Name ?? "system");
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("site: disabling the flows of the deleted site failed: {Message}", ex.Message);
+        }
+        await AuditAsync("site.site.delete", caller, $"site:{id}", $"Site \"{site.Name}\" deleted{(disabledFlows > 0 ? $"; {disabledFlows} flow(s) disabled" : "")}", new() { ["siteId"] = id, ["disabledFlows"] = disabledFlows });
+        return disabledFlows;
     }
 }

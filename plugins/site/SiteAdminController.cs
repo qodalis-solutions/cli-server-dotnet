@@ -64,8 +64,9 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     [HttpDelete("sites/{id}")]
     public async Task<IActionResult> DeleteSite(string id)
     {
-        await site.DeleteSiteAsync(id, Caller);
-        return NoContent();
+        // 204, or 200 with how many flows scoped to the site were disabled (only when there were some)
+        var disabledFlows = await site.DeleteSiteAsync(id, Caller);
+        return disabledFlows > 0 ? Json(new JsonObject { ["disabledFlows"] = disabledFlows }) : NoContent();
     }
 
     // ---------------------------------------------------------------- pages and revisions

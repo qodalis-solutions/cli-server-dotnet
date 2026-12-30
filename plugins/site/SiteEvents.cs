@@ -33,7 +33,19 @@ internal static class SiteEvents
         .Add(Qodalis.Server.Abstractions.Site.SiteDataConstants.DataChangedEvent, "Rows of a data source changed (a data set, approved submissions, articles, ...): every copy of the server drops the rows it kept", "Site",
             audience: QdEventAudienceSpec.Internal, triggers: false, publishable: true, schema: QdEventPolicy.Fields("source", "collection"), sample: Sample("""{"source":"content","collection":"articles"}"""))
         .Add(SiteConstants.PublishedEvent, "A site was published: a new version is live", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
-            schema: QdEventPolicy.Fields("siteId", "versionId", "number:integer"), sample: Sample("""{"siteId":"01H...","versionId":"01H...","number":3}"""))
+            schema: QdEventPolicy.Fields("siteId", "siteName", "versionId", "number:integer", "note"), sample: Sample("""{"siteId":"01H...","siteName":"Company","versionId":"01H...","number":3,"note":""}"""))
         .Add(SiteConstants.FormSubmittedEvent, "A visitor submitted a form of a site (spam is not reported)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Forms),
-            schema: QdEventPolicy.Fields("siteId", "formId", "submissionId"), sample: Sample("""{"siteId":"01H...","formId":"01H...","submissionId":"01H..."}"""));
+            schema: QdEventPolicy.Fields("siteId", "siteName", "formId", "formName", "submissionId", "data:object", "pagePath"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","formId":"01H...","formName":"Contact","submissionId":"01H...","data":{"email":"ana@example.com"},"pagePath":"/contact"}"""))
+        .Add(SiteConstants.PageSavedEvent, "A page of a site was created, saved or restored (a draft: it is not live until published)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "pageId", "title", "slug", "revision:integer", "action"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","pageId":"01H...","title":"About","slug":"about","revision":4,"action":"update"}"""))
+        .Add(SiteConstants.PagePublishedEvent, "A page went live with a publish of its site", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "pageId", "title", "path", "revision:integer", "versionId"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","pageId":"01H...","title":"About","path":"/about","revision":4,"versionId":"01H..."}"""))
+        .Add(SiteConstants.ThemeAppliedEvent, "The look (theme) of a site was changed", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "themeId"), sample: Sample("""{"siteId":"01H...","siteName":"Company","themeId":"base"}"""))
+        .Add(SiteConstants.AddressChangedEvent, "The address of a site (its path or hosts) was changed", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "pathPrefix", "hosts:array", "previousPathPrefix", "previousHosts:array", "rebuilt:boolean"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","pathPrefix":"/shop","hosts":[],"previousPathPrefix":"","previousHosts":[],"rebuilt":false}"""));
 }

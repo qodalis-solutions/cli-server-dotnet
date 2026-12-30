@@ -142,9 +142,22 @@ GET|POST /sites/{id}/media (JSON link: path, alt?, width?, height? | multipart: 
 GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
 ```
 
-Events: `site:changed` (internal), `site:published` (`{ siteId, versionId, number }`), `site:form-submitted` (`{ siteId, formId,
-submissionId }`), the last two usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
+Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
+`site:published` (`versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
+`site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
+`site:theme-applied` (`themeId`, `base` until themes exist) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
+render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
 `site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.delete`, `site.media.*`, `site.redirect.*`.
+
+## Flows
+
+With the flows plugin the site plugin shares the steps `site.publish` (`site:publish`), `site.page.unpublish` (`site:publish`), `site.rebuild` (`site:publish`) and `site.submission.mark` (`site:forms`, `status` `read` or `spam`)
+as an `IFlowStepProvider` (nothing reads them without the flows plugin; the site plugin works the same without it). A step runs as the flow, so the flow must grant its permission, and the service checks it again for
+the run's identity. A missing site, page or submission, or a bad setting, is `config_error`; a 403 and anything else `step_error`. **This server never renders**: `site.publish`, `site.page.unpublish` and
+`site.rebuild` check the site, the pages and the permission and then fail with the code `render_on_client` (as `POST /sites/{id}/publish` answers 409 `render_on_client`); a version is built by the Console or
+`site-engine publish` and uploaded to `POST /sites/{id}/versions`. `site.submission.mark` works as on Node.
+A flow made for a site carries `scope: { plugin: site, id: <site id> }` (see the flows README). Deleting a site disables the enabled flows with that scope (flows a definition source switches are left):
+`DELETE /sites/{id}` answers `204` as before when none were disabled and `200 { "disabledFlows": n }` when some were; the audit entry says how many. The flows stay.
 
 ## Terminal commands
 

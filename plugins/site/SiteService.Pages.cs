@@ -309,6 +309,7 @@ public sealed partial class SiteService
         };
         await WritePageAsync(page, true, new RevisionRecord(page.Id, 1, page.Snapshot(), now, ActorName(caller)));
         await AuditAsync("site.page.create", caller, $"page:{page.Id}", $"Page \"{title}\" created", new() { ["siteId"] = siteId, ["pageId"] = page.Id });
+        EmitPageSaved(site, page, "create");
         return await PageViewAsync(page);
     }
 
@@ -388,6 +389,7 @@ public sealed partial class SiteService
         await WritePageAsync(next, false, new RevisionRecord(id, next.Revision, next.Snapshot(), now, ActorName(caller)), page.Revision);
         await AuditAsync($"site.page.{action}", caller, $"page:{id}", $"Page \"{next.Title}\" {(action == "restore" ? "restored" : "saved")} (revision {next.Revision})",
             new() { ["siteId"] = site.Id, ["pageId"] = id, ["revision"] = next.Revision });
+        EmitPageSaved(site, next, action);
         return await PageViewAsync(next);
     }
 
@@ -482,6 +484,7 @@ public sealed partial class SiteService
         CheckSlug(slug, page.ParentId, page.ParentId != "" ? paths.GetValueOrDefault(page.ParentId, "/") : "/");
         await WritePageAsync(copy, true, new RevisionRecord(copy.Id, 1, copy.Snapshot(), now, ActorName(caller)));
         await AuditAsync("site.page.create", caller, $"page:{copy.Id}", $"Page \"{copy.Title}\" created by duplicating \"{page.Title}\"", new() { ["siteId"] = site.Id, ["pageId"] = copy.Id, ["from"] = id });
+        EmitPageSaved(site, copy, "create");
         return await PageViewAsync(copy);
     }
 

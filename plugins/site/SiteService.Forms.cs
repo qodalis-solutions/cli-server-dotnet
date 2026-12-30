@@ -230,11 +230,10 @@ public sealed partial class SiteService
         });
         if (!spam)
         {
-            if (_options.PublishEvent != null)
+            await EmitAsync(SiteConstants.FormSubmittedEvent, site, new JsonObject
             {
-                try { await _options.PublishEvent(SiteConstants.FormSubmittedEvent, new JsonObject { ["siteId"] = site.Id, ["formId"] = form.Id, ["submissionId"] = submission.Id }); }
-                catch (Exception ex) { _logger?.LogWarning("site: publishing the event failed: {Message}", ex.Message); }
-            }
+                ["formId"] = form.Id, ["formName"] = form.Name, ["submissionId"] = submission.Id, ["data"] = submission.Data.DeepClone(), ["pagePath"] = pagePath,
+            });
             if (form.Notify) NotifySubmission(site, form, submission);
         }
         return new SiteFormResult(form, site, pagePath, blockId, spam);
