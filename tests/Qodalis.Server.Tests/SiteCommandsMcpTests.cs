@@ -13,7 +13,7 @@ namespace Qodalis.Server.Tests;
 
 /// <summary>
 /// The site plugin's terminal commands and MCP tools: output, paging, errors, read-only, the client-render server, permissions (port of the Node
-/// <c>site-commands-mcp.test.ts</c>). This server never renders, so the commands that publish always answer where to publish; the ten tools include the two of dynamic data.
+/// <c>site-commands-mcp.test.ts</c>). This server never renders, so the commands that publish always answer where to publish; the twelve tools include the two of dynamic data.
 /// </summary>
 public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
@@ -42,6 +42,24 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     private static JsonNode JsonOf(string text) => JsonNode.Parse(text[text.IndexOfAny(['{', '['])..])!;
+
+    [Fact]
+    public async Task Parts_list_paged_kind_q_json_show_with_the_usage_and_rm_a_part_in_use_is_refused()
+    {
+        await StartSite();
+        var header = (await A.Post($"/sites/{_siteId}/parts", """{ "kind": "header", "name": "Top bar" }""")).Body!;
+        var shared = (await A.Post($"/sites/{_siteId}/parts", """{ "kind": "shared", "name": "Signup" }""")).Body!;
+        Assert.Matches("Top bar", (await Run($"site parts list {_siteId}")).Plain);
+        Assert.Equal(["Signup"], JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site parts list {_siteId} --kind shared --json")).Text)["items"]!.AsArray().Select(p => p!["name"]!.GetValue<string>()));
+        Assert.Equal(1, JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site parts list {_siteId} --q top --json")).Text)["total"]!.GetValue<int>());
+        Assert.Matches("name the site", (await Run("site parts list")).Plain);
+        await A.Put($"/sites/{_siteId}", new JsonObject { ["header"] = Id(header) });
+        var shown = (await Run($"site parts show {Id(header)}")).Plain;
+        Assert.Matches(@"Top bar \(header\)", shown);
+        Assert.Matches("site header", shown);
+        Assert.Matches("in use", (await Run($"site parts rm {Id(header)}")).Plain);
+        Assert.Matches("Deleted 1", (await Run($"site parts rm {Id(shared)}")).Plain);
+    }
 
     [Fact]
     public async Task Sites_list_a_table_with_the_address_and_state_paging_json_empty_state()
@@ -174,7 +192,7 @@ public sealed class SiteCommandsSqliteTests() : SiteCommandsTests(SiteStoreKind.
 public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
     private static readonly string[] Own =
-        ["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_publish", "site_sites_list"];
+        ["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_publish", "site_sites_list"];
 
     private string _siteId = "";
     private string _home = "";
@@ -210,14 +228,28 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
-    public async Task Lists_the_ten_tools_the_reading_ones_are_read_only_the_writing_ones_are_not()
+    public async Task Lists_the_twelve_tools_the_reading_ones_are_read_only_the_writing_ones_are_not()
     {
         await StartMcp();
         var list = await Tools();
         Assert.Equal(Own, list.Select(t => t.GetProperty("name").GetString()!).Order(StringComparer.Ordinal));
         bool? ReadOnly(string name) => list.First(t => t.GetProperty("name").GetString() == name).TryGetProperty("annotations", out var a) && a.TryGetProperty("readOnlyHint", out var r) ? r.GetBoolean() : null;
-        foreach (var name in new[] { "site_sites_list", "site_pages_list", "site_page_get", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list" }) Assert.True(ReadOnly(name), name);
+        foreach (var name in new[] { "site_sites_list", "site_pages_list", "site_page_get", "site_parts_list", "site_part_get", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list" }) Assert.True(ReadOnly(name), name);
         foreach (var name in new[] { "site_page_create", "site_page_update", "site_publish" }) Assert.NotEqual(true, ReadOnly(name));
+    }
+
+    [Fact]
+    public async Task Parts_list_filters_and_pages_part_get_answers_the_document_revision_and_usage()
+    {
+        await StartMcp();
+        var header = (await A.Post($"/sites/{_siteId}/parts", """{ "kind": "header", "name": "Top" }""")).Body!;
+        await A.Post($"/sites/{_siteId}/parts", """{ "kind": "footer", "name": "Bottom" }""");
+        await A.Put($"/sites/{_siteId}", new JsonObject { ["header"] = Id(header) });
+        var list = await Call("site_parts_list", new { siteId = _siteId, kind = "footer" });
+        Assert.Equal(["Bottom"], list.Structured!["items"]!.AsArray().Select(p => p!["name"]!.GetValue<string>()));
+        var one = await Call("site_part_get", new { id = Id(header) });
+        one.Structured.AssertHolds($$"""{ "id": "{{Id(header)}}", "revision": 1, "usage": { "siteFields": ["header"] } }""");
+        Assert.True((await Call("site_part_get", new { id = "NOPE" })).IsError);
     }
 
     [Fact]
@@ -291,8 +323,8 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
             await A.SendAsync(HttpMethod.Post, "/api/v1/qd/users", new { name = role, email = $"{role}@test.com", password = "pass1234", groups = new[] { $"{role}-group" } }, root);
             tokens[role] = (await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = role, password = "pass1234" }))["token"].GetValue<string>();
         }
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames(tokens["reader"]));
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_sites_list"], await ToolNames(tokens["editor"]));
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list"], await ToolNames(tokens["reader"]));
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list"], await ToolNames(tokens["editor"]));
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
         Assert.Equal(["site_form_submissions_list"], await ToolNames(tokens["forms"]));
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
@@ -310,7 +342,7 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     public async Task A_read_only_server_leaves_out_the_three_writing_tools()
     {
         await StartMcp(mcp: false, qd: c => c.AddMcp(o => o.ReadOnly = true));
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames());
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list"], await ToolNames());
     }
 
     [Fact]
