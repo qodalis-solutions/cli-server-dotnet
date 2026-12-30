@@ -23,20 +23,20 @@ public readonly struct Opt<T>
 /// <summary>A change to a conversation: the fields to write; a null clears an optional one. The last number of its events is the event store's alone.</summary>
 public sealed class AiConversationPatch
 {
-    public Opt<string> UserName { get; init; }
-    public Opt<string> Title { get; init; }
-    public Opt<string> Status { get; init; }
-    public Opt<System.Text.Json.Nodes.JsonObject> Auth { get; init; }
-    public Opt<string?> OwnerId { get; init; }
-    public Opt<string?> LeaseUntil { get; init; }
-    public Opt<string> ProviderType { get; init; }
-    public Opt<string> Model { get; init; }
-    public Opt<List<string>> Grants { get; init; }
-    public Opt<List<string>> LoadedTools { get; init; }
-    public Opt<string?> Summary { get; init; }
-    public Opt<int?> SummaryUpTo { get; init; }
-    public Opt<AiUsage> Tokens { get; init; }
-    public Opt<string> UpdatedAt { get; init; }
+    public Opt<string> UserName { get; set; }
+    public Opt<string> Title { get; set; }
+    public Opt<string> Status { get; set; }
+    public Opt<System.Text.Json.Nodes.JsonObject> Auth { get; set; }
+    public Opt<string?> OwnerId { get; set; }
+    public Opt<string?> LeaseUntil { get; set; }
+    public Opt<string> ProviderType { get; set; }
+    public Opt<string> Model { get; set; }
+    public Opt<List<string>> Grants { get; set; }
+    public Opt<List<string>> LoadedTools { get; set; }
+    public Opt<string?> Summary { get; set; }
+    public Opt<int?> SummaryUpTo { get; set; }
+    public Opt<AiUsage> Tokens { get; set; }
+    public Opt<string> UpdatedAt { get; set; }
 }
 
 /// <summary>What a write to a conversation requires of it first: a status, an owner (a null owner: nobody owns it), or both; a field left out is not checked.</summary>

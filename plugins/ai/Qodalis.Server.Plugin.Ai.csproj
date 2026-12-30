@@ -24,6 +24,9 @@
     <None Include="README.md" Pack="True" PackagePath="\" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="assistant-guide.json" LogicalName="assistant-guide.json" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Qodalis.Server.Tests" />
   </ItemGroup>
   <ItemGroup>
