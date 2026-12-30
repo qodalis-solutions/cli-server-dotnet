@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json.Nodes;
 using Qodalis.Server.Abstractions;
+using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
 using Qodalis.Server.Services;
 using Qodalis.Server.Tools;
 
@@ -67,20 +69,68 @@ public class ToolClassesTests
         await using var s = await ToolClassesServer.StartAsync();
         var vectors = AiVectors.ToolClasses();
         var registry = s.Services.GetRequiredService<ICliCommandRegistry>();
+        var wrong = Violations(registry.Processors, vectors);
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>
+    /// Every command of the trees whose effective class (by the production rule: <see cref="CommandsMcpToolProvider.CommandAnnotations"/> and
+    /// <see cref="QdTools.ClassOf"/>) is read where the vectors say it changes something. The names are the tool names of the path.
+    /// </summary>
+    internal static List<string> Violations(IEnumerable<ICliCommandProcessor> roots, IReadOnlyDictionary<string, string> vectors)
+    {
         var wrong = new List<string>();
 
-        void Walk(ICliCommandProcessor p, string path, bool? readOnly, bool? destructive)
+        void Walk(ICliCommandProcessor p, List<string> path, McpToolAnnotations? inherited)
         {
-            var name = path.ToLowerInvariant();
-            var ro = p.ReadOnly ?? readOnly;
-            var de = p.Destructive ?? destructive;
-            var effective = de == true ? "destructive" : ro == true ? "read" : "change";
-            if (effective == "read" && vectors.TryGetValue(name, out var want) && want != "read")
+            var annotations = CommandsMcpToolProvider.CommandAnnotations(p, inherited);
+            var name = CommandsMcpToolProvider.ToolName(path);
+            if (QdTools.ClassOf(annotations) == QdToolClass.Read && vectors.TryGetValue(name, out var want) && want != "read")
                 wrong.Add($"{name}: read-only, the vectors say {want}");
             foreach (var c in p.Processors ?? [])
-                if (!string.IsNullOrWhiteSpace(c.Command)) Walk(c, path + "_" + c.Command, p.Destructive == true ? null : ro, de);
+                if (!string.IsNullOrWhiteSpace(c.Command)) Walk(c, [.. path, c.Command], annotations);
         }
-        foreach (var r in registry.Processors) Walk(r, r.Command, null, null);
-        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        foreach (var r in roots) Walk(r, [r.Command], null);
+        return wrong;
+    }
+
+    private sealed class Fake : CliCommandProcessor
+    {
+        public Fake(string command, bool? readOnly = null, bool? destructive = null, params ICliCommandProcessor[] children)
+        {
+            Command = command;
+            ReadOnly = readOnly;
+            Destructive = destructive;
+            if (children.Length > 0) Processors = children;
+        }
+
+        public override string Command { get; set; }
+        public override string Description { get; set; } = "fake";
+        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => Task.FromResult("ok");
+    }
+
+    private static readonly Dictionary<string, string> FakeVectors = new() { ["fk_look"] = "read", ["fk_edit"] = "change", ["fk_wipe"] = "destructive" };
+
+    [Fact]
+    public void The_guard_flags_a_changing_sub_command_that_inherits_a_read_only_mark()
+    {
+        var broken = new Fake("fk", readOnly: true, children: [new Fake("look"), new Fake("edit"), new Fake("wipe")]);
+        Assert.Equal(["fk_edit: read-only, the vectors say change", "fk_wipe: read-only, the vectors say destructive"], Violations([broken], FakeVectors));
+    }
+
+    [Fact]
+    public void A_sub_command_that_says_it_is_not_read_only_is_not_read_only_and_the_guard_agrees()
+    {
+        var tree = new Fake("fk", readOnly: true, children: [new Fake("look"), new Fake("edit", readOnly: false), new Fake("wipe", readOnly: false, destructive: true)]);
+        Assert.Empty(Violations([tree], FakeVectors));
+        Assert.Equal(QdToolClass.Change, QdTools.ClassOf(CommandsMcpToolProvider.CommandAnnotations(tree.Processors!.First(c => c.Command == "edit"), CommandsMcpToolProvider.CommandAnnotations(tree, null))));
+    }
+
+    [Fact]
+    public void A_read_only_sub_command_of_a_destructive_parent_is_checked_by_the_production_rule()
+    {
+        var tree = new Fake("fk", destructive: true, children: [new Fake("look", readOnly: true), new Fake("edit", readOnly: true)]);
+        // edit is read-only by its own mark although the vectors say change: the guard reports it
+        Assert.Equal(["fk_edit: read-only, the vectors say change"], Violations([tree], FakeVectors));
     }
 }

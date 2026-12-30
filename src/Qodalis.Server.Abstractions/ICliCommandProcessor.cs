@@ -45,8 +45,8 @@ public interface ICliCommandProcessor
 
     /// <summary>
     /// <c>true</c> when the command (and, unless they say otherwise, its sub-commands) only reads: it writes nothing on the server. The commands
-    /// provider turns it into the tool's <c>readOnlyHint</c>. Mark only a command whose sub-commands all read: a sub-command that changes
-    /// something cannot take the mark back. A command cannot be both <see cref="ReadOnly"/> and <see cref="Destructive"/>.
+    /// provider turns it into the tool's <c>readOnlyHint</c>. Mark only a command whose sub-commands all read, or set <c>false</c> on the sub-command that changes
+    /// something: <c>false</c> ends the inheritance, so it is never read-only. A command cannot be both <see cref="ReadOnly"/> and <see cref="Destructive"/>.
     /// </summary>
     bool? ReadOnly => null;
 
