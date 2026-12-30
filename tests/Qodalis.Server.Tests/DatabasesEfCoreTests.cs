@@ -128,6 +128,21 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AStoresSchema_OnABrandNewEmptyDatabaseWhoseConnectionIsAlreadyOpen_CreatesAllItsTables()
+    {
+        // A migration session hands the store an open connection: the database is known to be there, so the schema step does not ask the provider's creator and still makes every table
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var db = new TwoTablesDbContext(new DbContextOptionsBuilder<TwoTablesDbContext>().UseSqlite(connection).Options);
+
+        await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>());
+        await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>());
+
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM \"Notes\""));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM \"Tags\""));
+    }
+
+    [Fact]
     public async Task ShowsAppliesAndRollsBackADbContextsMigrations_KeepingEfsHistory()
     {
         var migrations = await StartAsync(m => m.AddEfCore<MigrationNotesDbContext>("app"));
