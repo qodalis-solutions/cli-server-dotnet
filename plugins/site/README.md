@@ -80,6 +80,13 @@ and `Referrer-Policy: strict-origin-when-cross-origin`; `Cache-Control` is `publ
 `public, max-age=31536000, immutable` under `/assets/`. The routing table (sites, prefixes, hosts, live version) is kept for
 5 seconds and dropped on every write and on the internal event `site:changed`, so other copies of the server follow.
 
+**Dynamic data.** A built file may hold regions (`<!--qs:list {json}-->`, `<!--qs:item {json}-->`) that this server fills on every request (`SiteTemplate.Fill`) with the rows
+of the collections the site may use (`dataCollections`, its own forms' public fields). The order is file, static child page, redirect, item page (`<parent path>/<key>`, the file
+`<parent path>/[key]`, a key matching `[A-Za-z0-9._~-]{1,200}` and not only dots), 404. A filled response has `Cache-Control: public, max-age=<min(cacheSeconds, dataCacheSeconds)>`
+and the ETag of the filled body (304 on `If-None-Match`); an item without a row is the site's 404, one whose source is down (or whose collection is not allowed) is 503 with
+`Retry-After: 30` and `Cache-Control: no-store`. The bundle and its stamp carry `collections` and each page's `kind` and `itemCollection`. The demo's build is made by
+`scripts/build-demo-site.sh` with the real engine.
+
 ## Public routes (`/api/qd/site/public`, no sign-in)
 
 - `GET /media/{id}/{fileName}`: the uploaded file (`immutable`, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`).
