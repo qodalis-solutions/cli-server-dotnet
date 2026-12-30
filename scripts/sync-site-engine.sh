@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies what this repo takes from the site engine (@qodalis/site-engine): the block catalogue, the page templates and the default theme
 # (all three embedded in the plugin),
-# the validation and normalization vectors (embedded in the tests) and the engine's version.
+# the vectors (validation, normalization, data, markdown-lite, template, render; embedded in the tests) and the engine's version.
 #   scripts/sync-site-engine.sh [path-to-site-engine]      (default: ../site-engine, a sibling checkout)
 # Needs the engine built (dist/catalog.json): run `npm run build` there first.
 set -euo pipefail
@@ -10,7 +10,13 @@ engine="${1:-../site-engine}"
 [ -f "$engine/dist/catalog.json" ] || { echo "missing $engine/dist/catalog.json: build the engine first (npm run build)" >&2; exit 1; }
 mkdir -p plugins/site tests/Qodalis.Server.Tests/site-vectors
 cp "$engine/dist/catalog.json" plugins/site/catalog.json
-cp "$engine/vectors/validation.json" "$engine/vectors/normalize.json" tests/Qodalis.Server.Tests/site-vectors/
+vectors=tests/Qodalis.Server.Tests/site-vectors
+rm -rf "$vectors"
+mkdir -p "$vectors/data" "$vectors/template" "$vectors/render"
+cp "$engine/vectors/validation.json" "$engine/vectors/normalize.json" "$engine/vectors/markdown-lite.json" "$vectors/"
+cp "$engine/vectors/data/"*.json "$vectors/data/"
+cp "$engine/vectors/template/"*.json "$vectors/template/"
+cp "$engine/vectors/render/"*.json "$vectors/render/"
 node -e 'process.stdout.write(require(process.argv[1]).version + "\n")' "$(cd "$engine" && pwd)/package.json" > plugins/site/engine-version.txt
 node -e '
 const e = require(process.argv[1] + "/dist/index.js");

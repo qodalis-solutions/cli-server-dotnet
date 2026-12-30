@@ -10,7 +10,7 @@ public sealed class SiteField
 {
     public string Name { get; init; } = "";
     public string Label { get; init; } = "";
-    /// <summary>string, text, markdown, number, boolean, anchor, select, media, link, form or list.</summary>
+    /// <summary>string, text, markdown, number, boolean, anchor, select, media, link, form, collection, datafield or list.</summary>
     public string Type { get; init; } = "";
     public bool Required { get; init; }
     public int? MaxLength { get; init; }
@@ -19,7 +19,20 @@ public sealed class SiteField
     public IReadOnlyList<string>? Options { get; init; }
     public IReadOnlyList<SiteField>? ItemFields { get; init; }
     public int? MaxItems { get; init; }
+    /// <summary>The field's default when it holds a text (a select's default); read by <see cref="RequiredWhen"/>.</summary>
+    public string? Default { get; init; }
+    /// <summary><c>false</c>: <c>{{field}}</c> tokens are never made in this setting (it holds an address, or something the server reads).</summary>
+    public bool? Tokens { get; init; }
+    /// <summary>A <c>datafield</c>: the name of the field of the same block that holds the collection; null: the item page's collection.</summary>
+    public string? CollectionFrom { get; init; }
+    /// <summary>A <c>datafield</c>: only collection fields of these types are accepted (null: any).</summary>
+    public IReadOnlyList<string>? FieldTypes { get; init; }
+    /// <summary>Required when the setting <c>Field</c> of the same block (its default when absent) is one of <c>Values</c>.</summary>
+    public SiteRequiredWhen? RequiredWhen { get; init; }
 }
+
+/// <summary>A conditional <c>required</c> of a field.</summary>
+public sealed record SiteRequiredWhen(string Field, IReadOnlyList<string> Values);
 
 /// <summary>One block type of the catalogue.</summary>
 public sealed class SiteBlockDefinition
@@ -29,6 +42,8 @@ public sealed class SiteBlockDefinition
     public bool Container { get; init; }
     /// <summary>Null: any block except a <c>section</c>.</summary>
     public IReadOnlyList<string>? AllowedChildren { get; init; }
+    /// <summary>True for <c>data-text</c> and <c>data-image</c>: only an item page may hold the block.</summary>
+    public bool ItemPageOnly { get; init; }
     public IReadOnlyList<SiteField> Fields { get; init; } = [];
 }
 
@@ -83,6 +98,7 @@ public sealed class SiteCatalog
         Type = Str(o, "type") ?? "",
         Title = Str(o, "title") ?? "",
         Container = o["container"]?.GetValueKind() == JsonValueKind.True,
+        ItemPageOnly = o["itemPageOnly"]?.GetValueKind() == JsonValueKind.True,
         AllowedChildren = o["allowedChildren"] is JsonArray a ? a.Select(x => x!.GetValue<string>()).ToList() : null,
         Fields = Fields(o["fields"]),
     };
@@ -102,6 +118,13 @@ public sealed class SiteCatalog
         Options = o["options"] is JsonArray opts ? opts.Select(x => ((JsonObject)x!)["value"]!.GetValue<string>()).ToList() : null,
         ItemFields = o["itemFields"] is JsonArray ? Fields(o["itemFields"]) : null,
         MaxItems = Int(o, "maxItems"),
+        Default = Str(o, "default"),
+        Tokens = o["tokens"]?.GetValueKind() == JsonValueKind.False ? false : null,
+        CollectionFrom = Str(o, "collectionFrom"),
+        FieldTypes = o["fieldTypes"] is JsonArray ft ? ft.Select(x => x!.GetValue<string>()).ToList() : null,
+        RequiredWhen = o["requiredWhen"] is JsonObject rw && Str(rw, "field") is { } rf && rw["values"] is JsonArray rv
+            ? new SiteRequiredWhen(rf, rv.Select(x => x!.GetValue<string>()).ToList())
+            : null,
     };
 
     private static string? Str(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

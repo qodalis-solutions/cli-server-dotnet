@@ -287,22 +287,33 @@ public static class SiteDocuments
         public HashSet<string> Ids = new(StringComparer.Ordinal);
         public HashSet<string> Anchors = new(StringComparer.Ordinal);
         public HashSet<string>? Media, Forms, Pages;
+        public IReadOnlyDictionary<string, SiteCollectionInfo>? Collections;
+        public IReadOnlyDictionary<string, string>? ItemPages;
+        public SitePageContext Page = new();
+        public SiteBlockDefinition? Def;
+        public JsonObject? Settings;
+        public bool PagedSeen;
         public void Add(string path, string code, string message, string? blockId = null) => Errors.Add(new SiteValidationError(path, blockId, code, message));
     }
 
     /// <summary>
     /// The problems of a document, in document order then catalogue field order. Run <see cref="Normalize"/> first and validate
-    /// its result. <paramref name="refs"/> switches on the <c>unknown_media</c>, <c>unknown_form</c> and <c>unknown_page</c> checks.
+    /// its result. <paramref name="refs"/> switches on the <c>unknown_*</c> checks (a kind missing from it is an empty list: every id of that
+    /// kind is unknown; without <c>Collections</c> no collection is known). <paramref name="page"/> is the page that holds the document
+    /// (null: an ordinary page); when given, the page's own errors (<c>kind</c>, <c>itemCollection</c>) come first.
     /// </summary>
-    public static IReadOnlyList<SiteValidationError> Validate(JsonNode? document, SiteCatalog catalog, SiteRefs? refs = null)
+    public static IReadOnlyList<SiteValidationError> Validate(JsonNode? document, SiteCatalog catalog, SiteRefs? refs = null, SitePageContext? page = null)
     {
-        var ctx = new Ctx { Catalog = catalog };
+        var ctx = new Ctx { Catalog = catalog, Page = page ?? new SitePageContext() };
         if (refs != null)
         {
+            ctx.Collections = refs.Collections ?? new Dictionary<string, SiteCollectionInfo>();
+            ctx.ItemPages = refs.ItemPages;
             ctx.Media = new HashSet<string>(refs.MediaIds, StringComparer.Ordinal);
             ctx.Forms = new HashSet<string>(refs.FormIds, StringComparer.Ordinal);
             ctx.Pages = new HashSet<string>(refs.PageIds, StringComparer.Ordinal);
         }
+        if (page != null) ValidatePage(ctx, page);
         if (document is not JsonObject doc)
         {
             ctx.Add("", "invalid_document", "The document must be an object.");
@@ -327,6 +338,52 @@ public static class SiteDocuments
         }
         for (var i = 0; i < blocks.Count; i++) ValidateBlock(ctx, blocks[i], $"blocks[{i}]", 1, null);
         return ctx.Errors;
+    }
+
+    private static void ValidatePage(Ctx ctx, SitePageContext page)
+    {
+        var kind = page.Kind;
+        var kindText = AsString(kind);
+        if (kind != null && kindText != "page" && kindText != "item")
+        {
+            ctx.Add("kind", "invalid_option", "A page is a page or an item page.");
+            return;
+        }
+        if (kindText != "item") return;
+        var c = page.ItemCollection;
+        if (IsAbsent(c)) ctx.Add("itemCollection", "required", "An item page needs a collection.");
+        else if (AsString(c) is not { } id) ctx.Add("itemCollection", "invalid_type", "The collection must be text.");
+        else if (!IsCollectionId(id) || (ctx.Collections != null && !ctx.Collections.ContainsKey(id)))
+            ctx.Add("itemCollection", "unknown_collection", "The collection does not exist.");
+        else if (ctx.Collections != null && string.IsNullOrEmpty(ctx.Collections[id].KeyField))
+            ctx.Add("itemCollection", "not_an_item_collection", "The collection has no key field, so it cannot have item pages.");
+    }
+
+    private static bool IsLower(char c) => c is >= 'a' and <= 'z';
+    private static bool IsAsciiLetter(char c) => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z';
+    private static bool IsAsciiDigit(char c) => c is >= '0' and <= '9';
+
+    /// <summary><c>[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,63}</c>, the whole value.</summary>
+    internal static bool IsCollectionId(string s)
+    {
+        var slash = s.IndexOf('/');
+        if (slash < 1 || slash > 32 || s.Length - slash - 1 is < 1 or > 64) return false;
+        if (!IsLower(s[0])) return false;
+        for (var i = 1; i < slash; i++)
+            if (!(IsAsciiLowerOrDigit(s[i]) || s[i] == '-')) return false;
+        if (!IsAsciiLowerOrDigit(s[slash + 1])) return false;
+        for (var i = slash + 2; i < s.Length; i++)
+            if (!(IsAsciiLowerOrDigit(s[i]) || s[i] == '-')) return false;
+        return true;
+    }
+
+    /// <summary><c>[A-Za-z][A-Za-z0-9_]{0,63}</c>, the whole value.</summary>
+    internal static bool IsFieldName(string s)
+    {
+        if (s.Length is < 1 or > 64 || !IsAsciiLetter(s[0])) return false;
+        for (var i = 1; i < s.Length; i++)
+            if (!(IsAsciiLetter(s[i]) || IsAsciiDigit(s[i]) || s[i] == '_')) return false;
+        return true;
     }
 
     private static int CountBlocks(JsonArray top)
@@ -369,6 +426,8 @@ public static class SiteDocuments
             ctx.Add($"{path}.type", "unknown_block", "Unknown block type.", blockId);
             return;
         }
+        if (def.ItemPageOnly && AsString(ctx.Page.Kind) != "item")
+            ctx.Add($"{path}.type", "item_block_outside_item_page", $"A {def.Type} block belongs on an item page.", blockId);
         if (parent != null)
         {
             var allowed = parent.AllowedChildren != null ? parent.AllowedChildren.Contains(def.Type) : def.Type != "section";
@@ -388,11 +447,18 @@ public static class SiteDocuments
         if (settingsNode is not JsonObject settings)
             ctx.Add($"{path}.settings", "invalid_document", "A block must have settings (an object).", blockId);
         else
+        {
+            ctx.Def = def;
+            ctx.Settings = settings;
             foreach (var field in def.Fields)
             {
                 settings.TryGetPropertyValue(field.Name, out var value);
                 ValidateField(ctx, field, value, $"{path}.settings.{field.Name}", blockId);
             }
+            if (def.Type == "data-list") CheckDataList(ctx, settings, $"{path}.settings", blockId);
+            ctx.Def = null;
+            ctx.Settings = null;
+        }
 
         if (block.TryGetPropertyValue("children", out var childrenNode))
         {
@@ -407,13 +473,49 @@ public static class SiteDocuments
         }
     }
 
+    private static void CheckDataList(Ctx ctx, JsonObject settings, string path, string? blockId)
+    {
+        if (settings.TryGetPropertyValue("paged", out var paged) && paged?.GetValueKind() == JsonValueKind.True)
+        {
+            if (ctx.PagedSeen) ctx.Add($"{path}.paged", "multiple_paged_lists", "A page can have only one paged list.", blockId);
+            ctx.PagedSeen = true;
+        }
+        settings.TryGetPropertyValue("linkTo", out var linkTo);
+        settings.TryGetPropertyValue("itemPage", out var itemPage);
+        if (AsString(linkTo) == "item" && ctx.ItemPages != null && itemPage is JsonObject link
+            && AsString(link["type"]) == "page" && AsString(link["pageId"]) is { Length: > 0 } pageId)
+        {
+            var known = ctx.Pages == null || ctx.Pages.Contains(pageId);
+            settings.TryGetPropertyValue("collection", out var collection);
+            if (known && !(ctx.ItemPages.TryGetValue(pageId, out var of) && AsString(collection) == of))
+                ctx.Add($"{path}.itemPage.pageId", "not_an_item_collection", "The linked page is not an item page of this collection.", blockId);
+        }
+    }
+
+    /// <summary>The collection a <c>datafield</c> reads from, or null when it cannot be told.</summary>
+    private static string? FieldCollection(Ctx ctx, SiteField field)
+    {
+        if (field.CollectionFrom != null)
+            return ctx.Settings != null && ctx.Settings.TryGetPropertyValue(field.CollectionFrom, out var v) ? AsString(v) : null;
+        return AsString(ctx.Page.Kind) == "item" ? AsString(ctx.Page.ItemCollection) : null;
+    }
+
+    private static bool IsRequired(Ctx ctx, SiteField field)
+    {
+        if (field.Required) return true;
+        if (field.RequiredWhen is not { } w || ctx.Settings == null || ctx.Def == null) return false;
+        ctx.Settings.TryGetPropertyValue(w.Field, out var v);
+        if (IsAbsent(v)) return ctx.Def.Fields.FirstOrDefault(f => f.Name == w.Field)?.Default is { } d && w.Values.Contains(d);
+        return AsString(v) is { } s && w.Values.Contains(s);
+    }
+
     private static bool IsAbsent(JsonNode? v) => v == null || (v is JsonValue jv && jv.GetValueKind() == JsonValueKind.String && jv.GetValue<string>().Length == 0);
 
     private static void ValidateField(Ctx ctx, SiteField field, JsonNode? value, string path, string? blockId)
     {
         if (IsAbsent(value) || (field.Type == "list" && value is JsonArray { Count: 0 }))
         {
-            if (field.Required) ctx.Add(path, "required", $"{field.Label} is required.", blockId);
+            if (IsRequired(ctx, field)) ctx.Add(path, "required", $"{field.Label} is required.", blockId);
             return;
         }
         switch (field.Type)
@@ -453,6 +555,24 @@ public static class SiteDocuments
                 var known = field.Type == "media" ? ctx.Media : ctx.Forms;
                 if (known != null && !known.Contains(r))
                     ctx.Add(path, field.Type == "media" ? "unknown_media" : "unknown_form", $"{field.Label} does not exist.", blockId);
+                return;
+            }
+            case "collection":
+                if (AsString(value) is not { } cid) ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId);
+                else if (!IsCollectionId(cid) || (ctx.Collections != null && !ctx.Collections.ContainsKey(cid)))
+                    ctx.Add(path, "unknown_collection", $"{field.Label} does not exist.", blockId);
+                return;
+            case "datafield":
+            {
+                if (AsString(value) is not { } name) { ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId); return; }
+                if (!IsFieldName(name)) { ctx.Add(path, "unknown_field", $"{field.Label} is not a field name.", blockId); return; }
+                var id = FieldCollection(ctx, field);
+                if (id != null && ctx.Collections != null && ctx.Collections.TryGetValue(id, out var info))
+                {
+                    var f = info.Fields.FirstOrDefault(x => x.Name == name);
+                    if (f == null || (field.FieldTypes != null && !field.FieldTypes.Contains(f.Type)))
+                        ctx.Add(path, "unknown_field", $"{field.Label} is not a usable field of the collection.", blockId);
+                }
                 return;
             }
             case "link":

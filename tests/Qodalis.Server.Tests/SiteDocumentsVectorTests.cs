@@ -35,16 +35,29 @@ public class SiteDocumentsVectorTests
         var c = Case("validation", name);
         var catalog = c["catalog"] is { } own ? SiteCatalog.FromNode(own) : Standard;
         SiteRefs? refs = c["refs"] is JsonObject r
-            ? new SiteRefs(Ids(r["mediaIds"]), Ids(r["formIds"]), Ids(r["pageIds"]))
+            ? new SiteRefs(Ids(r["mediaIds"]), Ids(r["formIds"]), Ids(r["pageIds"]), Collections(r["collections"]), ItemPages(r["itemPages"]))
             : null;
-        var actual = SiteDocuments.Validate(c["document"], catalog, refs).Select(e => (e.Path, e.Code)).ToList();
+        SitePageContext? page = c["page"] is JsonObject p ? new SitePageContext(p["kind"]?.DeepClone(), p["itemCollection"]?.DeepClone()) : null;
+        var actual = SiteDocuments.Validate(c["document"], catalog, refs, page).Select(e => (e.Path, e.Code)).ToList();
         Assert.Equal(Expected(c["errors"]!), actual);
     }
+
+    private static IReadOnlyDictionary<string, SiteCollectionInfo>? Collections(JsonNode? n) => n is JsonObject o
+        ? o.ToDictionary(
+            kv => kv.Key,
+            kv => new SiteCollectionInfo(
+                kv.Value!["keyField"]?.GetValue<string>(),
+                ((JsonArray)kv.Value["fields"]!).Select(f => new SiteCollectionField(f!["name"]!.GetValue<string>(), f["type"]!.GetValue<string>())).ToList()))
+        : null;
+
+    private static IReadOnlyDictionary<string, string>? ItemPages(JsonNode? n) => n is JsonObject o
+        ? o.ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<string>())
+        : null;
 
     private static IEnumerable<string> Ids(JsonNode? n) => n is JsonArray a ? a.Select(x => x!.GetValue<string>()) : [];
 
     [Fact]
-    public void Validation_vectors_are_all_there() => Assert.True(Load("validation").Count >= 160);
+    public void Validation_vectors_are_all_there() => Assert.True(Load("validation").Count == 273);
 
     [Theory]
     [MemberData(nameof(NormalizeCases))]
