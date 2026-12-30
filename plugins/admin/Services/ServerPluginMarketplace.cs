@@ -101,6 +101,11 @@ public sealed class InstalledServerPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Auto { get; init; }
 
+    /// <summary>Where its setup wizard stands (<c>pending</c>, <c>skipped</c> or <c>done</c>); absent for a plugin without setup (and installs from before the wizard).</summary>
+    [JsonPropertyName("setup")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Setup { get; init; }
+
     // What an install, update or removal answers (202)
 
     [JsonPropertyName("restartRequired")]
@@ -128,7 +133,7 @@ public sealed class InstalledServerPlugin
         UpdateAvailable = updateAvailable ?? UpdateAvailable, RestartRequired = restartRequired ?? RestartRequired,
         Changed = changed ?? Changed, PreviousVersion = previousVersion ?? PreviousVersion,
         Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides, Dependencies = Dependencies,
-        Dependents = Dependents, Auto = Auto, Installed = installed ?? Installed,
+        Dependents = Dependents, Auto = Auto, Setup = Setup, Installed = installed ?? Installed,
     };
 }
 
@@ -179,6 +184,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     private readonly Func<IQdServerRestart?> _restart;
     private readonly Func<IAuditStore?> _audit;
     private readonly Func<IQdEventBus?> _bus;
+    private readonly Func<Qodalis.Server.Abstractions.Secrets.IQdSecrets?> _secrets;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
     private readonly HttpClient _http;
@@ -203,7 +209,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         Func<IAuditStore?>? audit = null,
         Func<IQdEventBus?>? bus = null,
         ILogger? logger = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Func<Qodalis.Server.Abstractions.Secrets.IQdSecrets?>? secrets = null)
     {
         options.Validate();
         Url = (options.Url ?? ConsoleMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
@@ -215,6 +222,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         _restart = restart ?? (() => null);
         _audit = audit ?? (() => null);
         _bus = bus ?? (() => null);
+        _secrets = secrets ?? (() => null);
         _logger = logger ?? NullLogger.Instance;
         _time = time ?? TimeProvider.System;
         _http = new HttpClient(options.HttpHandler ?? new SocketsHttpHandler(), disposeHandler: options.HttpHandler == null)
@@ -694,6 +702,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Dependencies = dependencies is { Count: > 0 } ? dependencies.Select(d => d.Clone()).ToList() : null,
             Dependents = dependents.Count > 0 ? dependents : null,
             Auto = record.Auto == true ? true : null,
+            Setup = record.Setup?.State,
         };
     }
 
@@ -823,6 +832,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             await RunStepsAsync(steps, actor, installed, cancellationToken);
             var record = await InstallPackageAsync(plugin, own, target, actor, cancellationToken);
             if (current.Auto == true) record.Auto = true;
+            // Updating keeps where the wizard stands (a new version that asks for more shows needs-configuration; the wizard reopens by hand)
+            record.Setup = current.Setup;
             _plugins.Save(_plugins.Records().Select(r => r.Name == record.Name ? record : r).ToList());
             // The old version's files stay while this process may run them: removed unless they are loaded
             if (LoadedOf(current.Name)?.Version != current.Version) DeleteVersion(current.Package, current.Version);
@@ -852,6 +863,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                     $"has dependents: {string.Join(", ", dependents.Select(d => d.Name))} require {current.Name} (force to remove it anyway)",
                     details: new JsonObject { ["code"] = "has-dependents", ["dependents"] = System.Text.Json.JsonSerializer.SerializeToNode(dependents) });
             _plugins.Save(_plugins.Records().Where(r => r.Name != current.Name).ToList());
+            await ForgetSetupAsync(current.Name);
             var loaded = LoadedOf(current.Name);
             if (loaded == null) DeleteVersion(current.Package, current.Version);
             var restartRequired = SyncRestart(current.Name, $"Remove {current.Name} {current.Version}");
@@ -1060,6 +1072,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         var staging = $"{finalDir}.{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.tmp";
         Directory.CreateDirectory(staging);
         Dictionary<string, string> files;
+        JsonObject? manifest = null;
         try
         {
             var server = ServerVersion;
@@ -1107,6 +1120,13 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                     queue.Enqueue(dependency);
                 }
                 Extract(zip, folder, staging, package);
+                // The setup wizard's manifest (qodalis.json at the package's root) is kept with the plugin's files (hashed with them)
+                if (QdPluginManifestFile.ReadFrom(zip, reason => _logger.LogWarning("[qd-admin] {Package}: {Reason}", package, reason)) is { } manifestBytes
+                    && QdPluginManifestFile.Parse(manifestBytes, reason => _logger.LogWarning("[qd-admin] {Package}: {Reason}", package, reason)) is { } parsed)
+                {
+                    manifest = parsed;
+                    await File.WriteAllBytesAsync(Path.Combine(staging, QdPluginManifestFile.FileName), manifestBytes, cancellationToken);
+                }
                 seen.Add(package);
             }
 
@@ -1195,11 +1215,11 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             throw;
         }
 
-        return NewRecord(plugin, target, package, version, integrity, files, actor);
+        return NewRecord(plugin, target, package, version, integrity, files, actor, manifest);
     }
 
     private QdServerPluginRecord NewRecord(JsonObject plugin, JsonObject target, string package, string version, string integrity, Dictionary<string, string> files,
-        ConsoleMarketplaceActor actor)
+        ConsoleMarketplaceActor actor, JsonObject? manifest = null)
     {
         var title = new[] { Str(plugin, "title"), Str(plugin, "name") }.First(t => !string.IsNullOrWhiteSpace(t))!.Trim();
         var description = Str(plugin, "description");
@@ -1221,6 +1241,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Optional = declared.Optional,
             RequiresCapability = declared.Capabilities,
             Provides = declared.Provides,
+            // Written as pending when the package's manifest says the plugin needs setup; a plugin without the file has none
+            Setup = manifest != null && QdPluginSetup.Plan(manifest).HasSetup
+                ? new QdPluginSetupRecord { State = QdPluginSetupStates.Pending, At = _time.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), By = actor.UserName }
+                : null,
         };
     }
 
@@ -1302,6 +1326,73 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             if (pending) restart.MarkRequired(new QdRestartRequirementInput(id, "plugins", description));
         }
         return pending;
+    }
+
+    // ---------------------------------------------------------------- setup wizard
+
+    /// <summary>The installed record of a plugin.</summary>
+    internal QdServerPluginRecord? InstalledRecord(string name) => RecordOf(name);
+
+    /// <summary>The <c>qodalis.json</c> of an installed plugin (read from its folder, so it is there before the plugin ever loads); null when there is none or it is unreadable.</summary>
+    internal JsonObject? PackageManifest(QdServerPluginRecord record) =>
+        QdPluginManifestFile.ReadFrom(_plugins.VersionDir(record.Package, record.Version), reason => _logger.LogWarning("[qd-admin] {Package}: {Reason}", record.Package, reason));
+
+    /// <summary>What this process loaded for an installed plugin (whatever its status), null when it did not load it.</summary>
+    internal QdServerPluginState? LoadedState(string name) => LoadedOf(name);
+
+    /// <summary>True when the installed list differs from what this process runs for the plugin (a restart brings it in).</summary>
+    internal bool RestartPendingFor(string name) => RestartPending(name);
+
+    /// <summary>Runs a change of the installed list after the changes in progress, one at a time (the setup wizard's state shares it with installs).</summary>
+    internal Task<T> RunExclusiveAsync<T>(Func<Task<T>> action) => ExclusiveAsync(action);
+
+    /// <summary>The audit log and nothing else: what a plugin's setup records (the keys, never a value).</summary>
+    internal async Task AuditSetupAsync(ConsoleMarketplaceActor actor, QdServerPluginRecord record, IDictionary<string, object?> properties, string details)
+    {
+        if (_audit() is not { } audit) return;
+        try
+        {
+            var all = new Dictionary<string, object?> { ["name"] = record.Name, ["package"] = record.Package, ["version"] = record.Version };
+            foreach (var (key, value) in properties) all[key] = value;
+            await audit.LogAsync(new AuditEntry
+            {
+                Timestamp = _time.GetUtcNow().ToUnixTimeMilliseconds(),
+                Event = SetupEvent,
+                Username = actor.UserName,
+                UserId = actor.UserId,
+                ActorId = actor.UserId,
+                Actor = actor.UserName,
+                Target = record.Name,
+                Details = details,
+                Properties = all,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("[qd-admin] audit of a server plugin setup failed: {Failure}", QdLogSafe.Failure(ex));
+        }
+    }
+
+    /// <summary>The audit event of a plugin's setup.</summary>
+    public const string SetupEvent = "server.plugin.setup";
+
+    /// <summary>Removes the kept setup answers of a plugin and every <c>setup:&lt;id&gt;:*</c> secret in the vault.</summary>
+    private async Task ForgetSetupAsync(string name)
+    {
+        try
+        {
+            await _plugins.SetupAnswers.DeleteAsync(name);
+            if (_secrets() is { } vault)
+            {
+                var prefix = QdPluginSetup.SecretPrefix(name);
+                var page = await vault.ListAsync(new Qodalis.Server.Abstractions.Secrets.QdSecretFilter { Owner = name, Size = 200 });
+                foreach (var item in page.Items.Where(i => i.Name.StartsWith(prefix, StringComparison.Ordinal))) await vault.DeleteAsync(item.Name);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("[qd-admin] removing the setup answers of a plugin failed: {Failure}", QdLogSafe.Failure(ex));
+        }
     }
 
     private async Task ChangedAsync(string action, QdServerPluginRecord record, ConsoleMarketplaceActor actor, string? previousVersion)
