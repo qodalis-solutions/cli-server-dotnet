@@ -540,6 +540,9 @@ public sealed class SiteApi
 /// <summary>JSON helpers of the site tests.</summary>
 public static class SiteJson
 {
+    /// <summary>Asserts that <paramref name="actual"/> holds what <paramref name="expectedJson"/> says (see <see cref="Holds"/>), showing both on failure.</summary>
+    public static void AssertHolds(this JsonNode? actual, string expectedJson) => Assert.True(actual.Holds(expectedJson), $"expected to hold {expectedJson}\nactual {actual?.ToJsonString()}");
+
     /// <summary>Adds the keys of <paramref name="json"/> (an object as text) to <paramref name="target"/>, replacing the ones it has.</summary>
     public static JsonObject MergeWith(this JsonObject target, string? json)
     {
@@ -559,6 +562,22 @@ public static class SiteJson
     public static string[] Strings(this JsonNode? node) => node!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
 
     public static bool Same(this JsonNode? actual, string expectedJson) => JsonNode.DeepEquals(actual, JsonNode.Parse(expectedJson));
+
+    /// <summary>Whether <paramref name="actual"/> holds everything <paramref name="expectedJson"/> says (the Node tests' <c>toMatchObject</c>): objects by the expected keys, arrays element by element, the rest equal.</summary>
+    public static bool Holds(this JsonNode? actual, string expectedJson) => Holds(actual, JsonNode.Parse(expectedJson));
+
+    private static bool Holds(JsonNode? actual, JsonNode? expected)
+    {
+        switch (expected)
+        {
+            case JsonObject o:
+                return actual is JsonObject a && o.All(p => a.ContainsKey(p.Key) && Holds(a[p.Key], p.Value));
+            case JsonArray e:
+                return actual is JsonArray b && b.Count == e.Count && e.Select((x, i) => Holds(b[i], x)).All(x => x);
+            default:
+                return JsonNode.DeepEquals(actual, expected);
+        }
+    }
 }
 
 /// <summary>The base of the store-parameterized site tests: a host per test on <paramref name="kind"/>, disposed after it.</summary>
