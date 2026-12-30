@@ -24,10 +24,10 @@ public static class SiteModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QdSiteSites</c>, … with the default prefix).</summary>
     public const string Sites = "SiteSites", Pages = "SitePages", Revisions = "SiteRevisions", Menus = "SiteMenus", Forms = "SiteForms", Submissions = "SiteSubmissions",
-        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets";
+        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets", Parts = "SiteParts";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets, Parts];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddSiteSchema</c>).</summary>
     public const string MigrationSource = "qd-site";
@@ -58,7 +58,15 @@ public static class SiteModelBuilderExtensions
         (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Note)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.CreatedBy)), (typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath)),
         (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name)), (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Source)), (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.KeyField)),
         (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)),
+        // Phase 4 (migration step 4 creates them at these widths; step 3 never touches them): the part name and the two names of who wrote it
+        (typeof(SitePartEntity), nameof(SitePartEntity.Name)), (typeof(SitePartEntity), nameof(SitePartEntity.CreatedBy)), (typeof(SitePartEntity), nameof(SitePartEntity.UpdatedBy)),
     ];
+
+    /// <summary>
+    /// The entities that exist since migration step 4: step 3 (widening) leaves them alone, because a database that reaches step 3 does not have them yet and step 4 creates them
+    /// at the widths of the model. The header, footer and warnings columns are ASCII ids or JSON and are not in <see cref="CodePointColumns"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<Type> Step4Entities = [typeof(SitePartEntity)];
 
     /// <summary>Tests only: builds the model with the SQL Server widths without the SQL Server provider (its package is not referenced by the tests, so a test of a missing provider stays true).</summary>
     public static readonly AsyncLocal<bool> ForceSqlServerWidths = new();
@@ -122,6 +130,8 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.FooterMenuId).HasMaxLength(Key);
             e.Property(s => s.HomePageId).HasMaxLength(Key);
             e.Property(s => s.DataCollections);
+            e.Property(s => s.Header).HasMaxLength(Key);
+            e.Property(s => s.Footer).HasMaxLength(Key);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
@@ -150,6 +160,8 @@ public static class SiteModelBuilderExtensions
             e.Property(p => p.UpdatedBy).HasMaxLength(Short);
             e.Property(p => p.Kind).HasMaxLength(Key);
             e.Property(p => p.ItemCollection).HasMaxLength(Short);
+            e.Property(p => p.Header).HasMaxLength(Key);
+            e.Property(p => p.Footer).HasMaxLength(Key);
         });
         modelBuilder.Entity<SiteRevisionEntity>(e =>
         {
@@ -223,6 +235,7 @@ public static class SiteModelBuilderExtensions
             e.Property(v => v.CreatedBy).HasMaxLength(Short);
             e.Property(v => v.EngineVersion).HasMaxLength(Key);
             e.Property(v => v.Note).HasMaxLength(Title);
+            e.Property(v => v.Warnings);
         });
         modelBuilder.Entity<SiteVersionFileEntity>(e =>
         {
@@ -256,6 +269,21 @@ public static class SiteModelBuilderExtensions
             e.Property(d => d.KeyField).HasMaxLength(Short);
             e.Property(d => d.CreatedAt).HasMaxLength(Time);
             e.Property(d => d.UpdatedAt).HasMaxLength(Time);
+        });
+        modelBuilder.Entity<SitePartEntity>(e =>
+        {
+            e.ToTable(Name(Parts), schema);
+            e.HasKey(p => p.Id);
+            // the same index as Node's IX_<table>_SiteId_Kind (EF's default name)
+            e.HasIndex(p => new { p.SiteId, p.Kind });
+            e.Property(p => p.Id).HasMaxLength(Key);
+            e.Property(p => p.SiteId).HasMaxLength(Key);
+            e.Property(p => p.Kind).HasMaxLength(Key);
+            e.Property(p => p.Name).HasMaxLength(Short);
+            e.Property(p => p.CreatedAt).HasMaxLength(Time);
+            e.Property(p => p.UpdatedAt).HasMaxLength(Time);
+            e.Property(p => p.CreatedBy).HasMaxLength(Short);
+            e.Property(p => p.UpdatedBy).HasMaxLength(Short);
         });
         if (IsSqlServer(modelBuilder))
             foreach (var (entity, name) in CodePointColumns)

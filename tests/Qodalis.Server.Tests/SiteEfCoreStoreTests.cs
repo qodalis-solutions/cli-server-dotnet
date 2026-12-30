@@ -579,14 +579,12 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             return [.. names];
         }
         Assert.Equal(
-            ["QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteVersionFiles", "QdSiteVersions"],
+            ["QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteParts", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteVersionFiles", "QdSiteVersions"],
             Names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
-            ["Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
-             "HomePageId", "DataCollections", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt"],
-            Names("SELECT name FROM pragma_table_info('QdSiteSites') ORDER BY cid").Order().OrderBy(n => Array.IndexOf(
-                ["Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
-                 "HomePageId", "DataCollections", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt"], n)));
+            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
+             "HomePageId", "DataCollections", "Header", "Footer", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
+            Names("SELECT name FROM pragma_table_info('QdSiteSites')").Order().ToArray());
         Assert.Contains("IX_QdSitePages_SiteId_ParentId_Slug", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));
         Assert.Contains("IX_QdSiteVersions_SiteId_Number", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));
         Assert.Contains("IX_QdSiteRedirects_SiteId_FromPath", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));

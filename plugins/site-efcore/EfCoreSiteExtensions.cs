@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects and data sets tables", configure, DynamicDataUpgrade(), WidenCodePointColumns());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -118,6 +118,8 @@ public static class EfCoreSiteExtensions
             await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
             foreach (var (entity, name) in SiteModelBuilderExtensions.CodePointColumns)
             {
+                // the columns of step 4 are made at their width by step 4 (a database that is at step 3 does not have them)
+                if (SiteModelBuilderExtensions.Step4Entities.Contains(entity)) continue;
                 var type = lease.Context.Model.FindEntityType(entity);
                 var property = type?.FindProperty(name);
                 if (type?.GetTableName() is not { } table || property?.GetMaxLength() is not { } width) continue;
@@ -135,5 +137,48 @@ public static class EfCoreSiteExtensions
             }
         }),
         Down = QdMigrationStep.FromCode(_ => Task.CompletedTask),
+    };
+
+    /// <summary>The columns step 4 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>): nullable, a row of before reads <c>null</c> / <c>default</c> / no warnings.</summary>
+    private static readonly (Type Entity, string Column)[] Step4Columns =
+    [
+        (typeof(SiteEntity), nameof(SiteEntity.Header)), (typeof(SiteEntity), nameof(SiteEntity.Footer)),
+        (typeof(SitePageEntity), nameof(SitePageEntity.Header)), (typeof(SitePageEntity), nameof(SitePageEntity.Footer)),
+        (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Warnings)),
+    ];
+
+    /// <summary>
+    /// Migration <c>4</c>, Phase 4 (site parts, header and footer choices, warnings of a version): the nullable columns <c>Header</c> and <c>Footer</c> (sites, pages) and <c>Warnings</c> (versions),
+    /// each added only when the table lacks it, and the table <c>QdSiteParts</c> with its index <c>IX_&lt;table&gt;_SiteId_Kind</c>, created only when missing. Re-runnable after a failure part way
+    /// (what is there stays). The columns and the table are made from the model, so on SQL Server the free-text ones (<c>Name</c>, <c>CreatedBy</c>, <c>UpdatedBy</c> of a part) have the doubled
+    /// widths. <c>Down</c> drops the parts table first, then the columns in the reverse order of adding (<c>Warnings</c>, the pages' <c>Footer</c> and <c>Header</c>, the sites' <c>Footer</c> and <c>Header</c>);
+    /// the other columns and every row stay.
+    /// </summary>
+    private static QdMigration PartsUpgrade() => new()
+    {
+        Id = "4",
+        Name = "Site parts, header and footer choices, warnings of a version",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            foreach (var (entity, column) in Step4Columns)
+                if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                    await QdEfStoreSchema.EnsureColumnsAsync(db, table, [column], session.CancellationToken);
+            await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var model = lease.Context.Model;
+            if (model.FindEntityType(typeof(SitePartEntity)) is { } parts && parts.GetTableName() is { } partsTable
+                && await QdSqlSchema.TableExistsAsync(session, partsTable, parts.GetSchema()))
+                await session.ExecuteAsync($"DROP TABLE {QdSqlSchema.QuoteTable(session.Dialect, partsTable, parts.GetSchema())}");
+            foreach (var (entity, column) in Step4Columns.Reverse())
+                if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table
+                    && await QdSqlSchema.ColumnExistsAsync(session, table, column, type.GetSchema()))
+                    await session.ExecuteAsync($"ALTER TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, type.GetSchema())} DROP COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, column)}");
+        }),
     };
 }

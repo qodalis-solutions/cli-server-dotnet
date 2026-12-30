@@ -26,6 +26,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 {
     private const int Chunk = 400;
     private const int FilesPerSave = 100;
+    /// <summary>Keys of <see cref="GetRevisionsAsync"/> per query (Node: chunks of at most 200 keys).</summary>
+    private const int RevisionKeysPerQuery = 200;
 
     private readonly IServiceProvider _services;
     private readonly bool _ensureCreated;
@@ -215,6 +217,9 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     private static string? DOrNull(string? iso) => SiteIds.ToIso(iso);
 
+    /// <summary>An empty id is no id (null), as the service saves it.</summary>
+    private static string? Blank(string? id) => string.IsNullOrEmpty(id) ? null : id;
+
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static JsonNode? Parse(string? text)
@@ -241,14 +246,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, Indexable = s.Indexable,
-        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -258,6 +263,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         SeoOgImageMediaId = e.SeoOgImageMediaId, SeoCanonicalUrl = e.SeoCanonicalUrl, SeoNoindex = e.SeoNoindex, InSitemap = e.InSitemap, Status = e.Status,
         PublishedRevision = e.PublishedRevision, PublishedAt = DOrNull(e.PublishedAt), Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
         CreatedBy = e.CreatedBy, UpdatedBy = e.UpdatedBy, Kind = e.Kind == "item" ? "item" : "page", ItemCollection = e.ItemCollection ?? "",
+        Header = Blank(e.Header) ?? "default", Footer = Blank(e.Footer) ?? "default",
     };
 
     private static SitePageEntity Row(PageRecord p) => new()
@@ -265,14 +271,23 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Id = p.Id, SiteId = p.SiteId, ParentId = p.ParentId, Slug = p.Slug, Title = p.Title, Position = p.Position, Layout = p.Layout, Document = p.Document.ToJsonString(),
         SeoTitle = p.SeoTitle, SeoDescription = p.SeoDescription, SeoOgImageMediaId = p.SeoOgImageMediaId, SeoCanonicalUrl = p.SeoCanonicalUrl, SeoNoindex = p.SeoNoindex,
         InSitemap = p.InSitemap, Status = p.Status, PublishedRevision = p.PublishedRevision, PublishedAt = p.PublishedAt, Revision = p.Revision, CreatedAt = p.CreatedAt,
-        UpdatedAt = p.UpdatedAt, CreatedBy = p.CreatedBy, UpdatedBy = p.UpdatedBy, Kind = p.Kind, ItemCollection = p.ItemCollection == "" ? null : p.ItemCollection,
+        UpdatedAt = p.UpdatedAt, CreatedBy = p.CreatedBy, UpdatedBy = p.UpdatedBy, Kind = p.Kind, ItemCollection = p.ItemCollection == "" ? null : p.ItemCollection, Header = Blank(p.Header) ?? "default", Footer = Blank(p.Footer) ?? "default",
     };
 
-    /// <summary>The snapshot as the Node store keeps it: <c>{ title, slug, layout, document, seo: { title, description, ogImageMediaId, canonicalUrl, noindex }, inSitemap }</c>.</summary>
-    private static string SnapshotText(PageSnapshot s) => new JsonObject
+    /// <summary>
+    /// The snapshot as the Node store keeps it: <c>{ title, slug, layout, document, seo: { title, description, ogImageMediaId, canonicalUrl, noindex }, inSitemap, header?, footer? }</c>
+    /// (<c>header</c> and <c>footer</c> are left out when null, as JSON leaves out an undefined value).
+    /// </summary>
+    private static string SnapshotText(PageSnapshot s)
     {
-        ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = s.Document.DeepClone(), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
-    }.ToJsonString();
+        var o = new JsonObject
+        {
+            ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = s.Document.DeepClone(), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+        };
+        if (s.Header != null) o["header"] = s.Header;
+        if (s.Footer != null) o["footer"] = s.Footer;
+        return o.ToJsonString();
+    }
 
     private static PageSnapshot ToSnapshot(string? text)
     {
@@ -283,6 +298,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
             Title = Str(o["title"]) ?? "", Slug = Str(o["slug"]) ?? "", Layout = Str(o["layout"]) ?? "default", Document = o["document"] as JsonObject ?? new JsonObject(),
             SeoTitle = Str(seo["title"]) ?? "", SeoDescription = Str(seo["description"]) ?? "", SeoOgImageMediaId = Str(seo["ogImageMediaId"]), SeoCanonicalUrl = Str(seo["canonicalUrl"]) ?? "",
             SeoNoindex = seo["noindex"] is JsonValue n && n.TryGetValue<bool>(out var b) && b, InSitemap = o["inSitemap"] is not JsonValue i || !i.TryGetValue<bool>(out var s) || s,
+            Header = Str(o["header"]), Footer = Str(o["footer"]),
         };
     }
 
@@ -323,12 +339,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, SiteId = e.SiteId, Number = e.Number, CreatedAt = D(e.CreatedAt), CreatedBy = e.CreatedBy, EngineVersion = e.EngineVersion,
         Routes = Arr(e.Routes).OfType<JsonObject>().Select(r => new SiteRoute(Str(r["pageId"]) ?? "", Str(r["path"]) ?? "")).ToList(), FileCount = e.FileCount, Note = e.Note,
+        Warnings = Strings(e.Warnings),
     };
 
     private static SiteVersionEntity Row(VersionRecord v) => new()
     {
         Id = v.Id, SiteId = v.SiteId, Number = v.Number, CreatedAt = v.CreatedAt, CreatedBy = v.CreatedBy, EngineVersion = v.EngineVersion,
         Routes = new JsonArray(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path }).ToArray()).ToJsonString(), FileCount = v.FileCount, Note = v.Note,
+        Warnings = Hosts(v.Warnings),
     };
 
     private static VersionFileRecord ToFile(SiteVersionFileEntity e) => new(e.Path, e.ContentType, e.Status, e.Content ?? "", e.ETag);
@@ -363,6 +381,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         await db.Set<SiteMediaEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteFormEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteMenuEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
+        await db.Set<SitePartEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SitePageEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteEntity>().Where(x => x.Id == id).ExecuteDeleteAsync(ct);
     }, ct);
@@ -459,6 +478,60 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task<RevisionRecord?> GetRevisionAsync(string pageId, int revision, CancellationToken ct = default) =>
         ReadAsync(async db => (await db.Set<SiteRevisionEntity>().FirstOrDefaultAsync(r => r.PageId == pageId && r.Revision == revision, ct)) is { } e ? ToRevision(e) : null, ct);
+
+    /// <summary>Several revisions in chunks of at most 200 keys (one query per chunk): each chunk is <c>(PageId = a AND Revision = n) OR ...</c>, so the cost is the chunks, never the pages.</summary>
+    public Task<IReadOnlyList<RevisionRecord>> GetRevisionsAsync(IReadOnlyList<RevisionKey> keys, CancellationToken ct = default) => ReadAsync<IReadOnlyList<RevisionRecord>>(async db =>
+    {
+        var found = new List<RevisionRecord>();
+        foreach (var chunk in keys.Distinct().Chunk(RevisionKeysPerQuery))
+        {
+            // (PageId = a AND Revision = n) OR (...): exactly the keys asked for, so a page's other (up to 50) revisions and their documents are never read
+            var r = System.Linq.Expressions.Expression.Parameter(typeof(SiteRevisionEntity), "r");
+            System.Linq.Expressions.Expression? any = null;
+            foreach (var key in chunk)
+            {
+                var (pageId, revision) = (key.PageId, key.Revision);
+                System.Linq.Expressions.Expression<Func<SiteRevisionEntity, bool>> one = x => x.PageId == pageId && x.Revision == revision;
+                var term = System.Linq.Expressions.Expression.Invoke(one, r);
+                any = any == null ? term : System.Linq.Expressions.Expression.OrElse(any, term);
+            }
+            var where = System.Linq.Expressions.Expression.Lambda<Func<SiteRevisionEntity, bool>>(any!, r);
+            found.AddRange((await db.Set<SiteRevisionEntity>().Where(where).ToListAsync(ct)).Select(ToRevision));
+        }
+        return found;
+    }, ct);
+
+    // ---------------------------------------------------------------- parts
+
+    private static PartRecord ToPart(SitePartEntity e) => new()
+    {
+        Id = e.Id, SiteId = e.SiteId, Kind = e.Kind, Name = e.Name, Document = Obj(e.Document, new JsonObject { ["version"] = 1, ["blocks"] = new JsonArray() }), Revision = e.Revision,
+        CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt), CreatedBy = e.CreatedBy, UpdatedBy = e.UpdatedBy,
+    };
+
+    private static SitePartEntity Row(PartRecord p) => new()
+    {
+        Id = p.Id, SiteId = p.SiteId, Kind = p.Kind, Name = p.Name, Document = p.Document.ToJsonString(), Revision = p.Revision, CreatedAt = p.CreatedAt, UpdatedAt = p.UpdatedAt,
+        CreatedBy = p.CreatedBy, UpdatedBy = p.UpdatedBy,
+    };
+
+    /// <summary>The parts of a site sorted in process by kind, name (UTF-16 code unit order) and id, so the order is the one of every store whatever the database's collation.</summary>
+    public Task<IReadOnlyList<PartRecord>> ListPartsAsync(string siteId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<PartRecord>>(async db =>
+        (await db.Set<SitePartEntity>().Where(p => p.SiteId == siteId).ToListAsync(ct)).Select(ToPart)
+            .OrderBy(p => p.Kind, StringComparer.Ordinal).ThenBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.Id, StringComparer.Ordinal).ToList(), ct);
+
+    public Task<int> CountPartsAsync(string siteId, CancellationToken ct = default) => ReadAsync(db => db.Set<SitePartEntity>().CountAsync(p => p.SiteId == siteId, ct), ct);
+
+    public Task<PartRecord?> GetPartAsync(string id, CancellationToken ct = default) =>
+        ReadAsync(async db => (await db.Set<SitePartEntity>().FirstOrDefaultAsync(p => p.Id == id, ct)) is { } e ? ToPart(e) : null, ct);
+
+    public Task SavePartAsync(PartRecord part, bool create, int? expectedRevision = null, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        if (!create && expectedRevision != null) await LockRevisionAsync<SitePartEntity>(db, p => p.Id == part.Id, p => p.Revision, expectedRevision.Value, ct);
+        await SaveRowAsync(db, Row(part), create, ct);
+    }, ct);
+
+    public Task DeletePartAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SitePartEntity>().Where(p => p.Id == id).ExecuteDeleteAsync(ct), ct);
 
     // ---------------------------------------------------------------- menus
 

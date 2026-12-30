@@ -10,6 +10,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private readonly Dictionary<string, PageRecord> _pages = new();
     private readonly Dictionary<(string PageId, int Revision), RevisionRecord> _revisions = new();
     private readonly Dictionary<string, MenuRecord> _menus = new();
+    private readonly Dictionary<string, PartRecord> _parts = new();
     private readonly Dictionary<string, FormRecord> _forms = new();
     private readonly Dictionary<string, SubmissionRecord> _submissions = new();
     private readonly Dictionary<string, MediaRecord> _media = new();
@@ -29,11 +30,12 @@ public sealed class InMemorySiteStore : ISiteStore
     private static PageRecord Copy(PageRecord p) => p with { Document = Clone(p.Document) };
     private static PageSnapshot Copy(PageSnapshot s) => s with { Document = Clone(s.Document) };
     private static RevisionRecord Copy(RevisionRecord r) => r with { Snapshot = Copy(r.Snapshot) };
+    private static PartRecord Copy(PartRecord p) => p with { Document = Clone(p.Document) };
     private static MenuRecord Copy(MenuRecord m) => m with { Items = Clone(m.Items) };
     private static FormRecord Copy(FormRecord f) => f with { Fields = Clone(f.Fields), PublicFields = f.PublicFields.ToList() };
     private static DatasetRecord Copy(DatasetRecord d) => d with { Fields = d.Fields.ToList() };
     private static SubmissionRecord Copy(SubmissionRecord s) => s with { Data = Clone(s.Data) };
-    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList() };
+    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList() };
 
     private static SitePage<T> Slice<T>(List<T> all, int skip, int take, Func<T, T> copy) =>
         new(all.Skip(skip).Take(take).Select(copy).ToList(), all.Count);
@@ -71,6 +73,7 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             foreach (var p in _pages.Values.Where(x => x.SiteId == id).ToList()) DeletePageCore(p.Id);
             foreach (var m in _menus.Values.Where(x => x.SiteId == id).ToList()) _menus.Remove(m.Id);
+            foreach (var m in _parts.Values.Where(x => x.SiteId == id).ToList()) _parts.Remove(m.Id);
             foreach (var f in _forms.Values.Where(x => x.SiteId == id).ToList()) DeleteFormCore(f.Id);
             foreach (var m in _media.Values.Where(x => x.SiteId == id).ToList()) _media.Remove(m.Id);
             foreach (var v in _versions.Values.Where(x => x.SiteId == id).ToList()) { _versions.Remove(v.Id); _versionFiles.Remove(v.Id); }
@@ -181,6 +184,49 @@ public sealed class InMemorySiteStore : ISiteStore
     public Task<RevisionRecord?> GetRevisionAsync(string pageId, int revision, CancellationToken ct = default)
     {
         lock (_lock) return Done(_revisions.TryGetValue((pageId, revision), out var r) ? Copy(r) : null);
+    }
+
+    public Task<IReadOnlyList<RevisionRecord>> GetRevisionsAsync(IReadOnlyList<RevisionKey> keys, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<RevisionRecord>>(keys.Distinct().Where(k => _revisions.ContainsKey((k.PageId, k.Revision))).Select(k => Copy(_revisions[(k.PageId, k.Revision)])).ToList());
+    }
+
+    // ---------------------------------------------------------------- parts
+
+    public Task<IReadOnlyList<PartRecord>> ListPartsAsync(string siteId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<PartRecord>>(_parts.Values.Where(p => p.SiteId == siteId)
+                .OrderBy(p => p.Kind, StringComparer.Ordinal).ThenBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.Id, StringComparer.Ordinal).Select(Copy).ToList());
+    }
+
+    public Task<int> CountPartsAsync(string siteId, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_parts.Values.Count(p => p.SiteId == siteId));
+    }
+
+    public Task<PartRecord?> GetPartAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_parts.TryGetValue(id, out var p) ? Copy(p) : null);
+    }
+
+    public Task SavePartAsync(PartRecord part, bool create, int? expectedRevision = null, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _parts.TryGetValue(part.Id, out var current);
+            if (create && current != null) throw new SiteStoreConflictException("part");
+            if (!create && expectedRevision != null && current?.Revision != expectedRevision) throw new SiteRevisionConflictException();
+            _parts[part.Id] = Copy(part);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeletePartAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) _parts.Remove(id);
+        return Task.CompletedTask;
     }
 
     // ---------------------------------------------------------------- menus

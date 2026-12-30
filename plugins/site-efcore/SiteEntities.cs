@@ -24,6 +24,9 @@ public class SiteEntity
     public string HomePageId { get; set; } = "";
     /// <summary>A JSON array of strings; null on a row written before dynamic data (step 2 adds the column without a default).</summary>
     public string? DataCollections { get; set; }
+    /// <summary>The header part pages use by default; null: the built-in one (migration step 4 adds the column).</summary>
+    public string? Header { get; set; }
+    public string? Footer { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
     public string CreatedAt { get; set; } = "";
@@ -58,6 +61,24 @@ public class SitePageEntity
     /// <summary><c>page</c> or <c>item</c>; null on a row written before dynamic data.</summary>
     public string? Kind { get; set; }
     public string? ItemCollection { get; set; }
+    /// <summary><c>default</c>, <c>none</c> or a part id; null on a row written before Phase 4, read as <c>default</c> (migration step 4 adds the column).</summary>
+    public string? Header { get; set; }
+    public string? Footer { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteParts</c> (Phase 4): a header, footer, shared section, snippet or template of a site.</summary>
+public class SitePartEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Document { get; set; } = "{}";
+    public int Revision { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string? UpdatedBy { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteRevisions</c>: a snapshot of a page (key: page, revision).</summary>
@@ -153,6 +174,8 @@ public class SiteVersionEntity
     public string Routes { get; set; } = "[]";
     public int FileCount { get; set; }
     public string Note { get; set; } = "";
+    /// <summary>A JSON array of strings (the build's warnings); null on a row written before Phase 4 (migration step 4 adds the column).</summary>
+    public string? Warnings { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteVersionFiles</c> (key: version, path).</summary>

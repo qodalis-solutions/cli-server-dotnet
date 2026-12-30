@@ -39,12 +39,35 @@ public interface ISiteStore
     // Revisions
     Task<SitePage<RevisionSummary>> ListRevisionsAsync(string pageId, int skip, int take, CancellationToken ct = default);
     Task<RevisionRecord?> GetRevisionAsync(string pageId, int revision, CancellationToken ct = default);
+    /// <summary>
+    /// Several revisions at once: the ones that exist, in no set order (callers match them by <see cref="RevisionRecord.PageId"/> and <see cref="RevisionRecord.Revision"/>); keys that do not exist are
+    /// left out, an empty list gives an empty answer. The EF store reads them in chunks of at most 200 keys (one query per chunk). The usage and bundle scans of the service load the published
+    /// revisions of many pages with this and never with one <see cref="GetRevisionAsync"/> per page (Node: <c>getRevisions</c>).
+    /// </summary>
+    Task<IReadOnlyList<RevisionRecord>> GetRevisionsAsync(IReadOnlyList<RevisionKey> keys, CancellationToken ct = default);
 
     // Menus
     Task<IReadOnlyList<MenuRecord>> ListMenusAsync(string siteId, CancellationToken ct = default);
     Task<MenuRecord?> GetMenuAsync(string id, CancellationToken ct = default);
     Task SaveMenuAsync(MenuRecord menu, bool create, CancellationToken ct = default);
     Task DeleteMenuAsync(string id, CancellationToken ct = default);
+
+    // Parts (Phase 4: headers, footers, shared sections, snippets, templates; Node: listParts, getPart, savePart, deletePart)
+    /// <summary>
+    /// Every part of the site (at most <see cref="SiteLimits.MaxParts"/> by the service's limit), with its document, ordered by kind, then name in UTF-16 code unit order
+    /// (<c>string.CompareOrdinal</c>), then id: the same on every store whatever the database's collation. The service filters by kind and searches names; it also sorts for its list
+    /// (name, then id).
+    /// </summary>
+    Task<IReadOnlyList<PartRecord>> ListPartsAsync(string siteId, CancellationToken ct = default);
+    /// <summary>The parts of the site (the service checks <see cref="SiteLimits.MaxParts"/> with it, best effort across processes).</summary>
+    Task<int> CountPartsAsync(string siteId, CancellationToken ct = default);
+    Task<PartRecord?> GetPartAsync(string id, CancellationToken ct = default);
+    /// <summary>
+    /// Inserts (<paramref name="create"/>; an id that exists throws <see cref="SiteStoreConflictException"/> <c>part</c>) or updates. An update with <paramref name="expectedRevision"/> only applies when
+    /// the stored revision is that one, else throws <see cref="SiteRevisionConflictException"/> (also when the part is gone). The store does not enforce a unique name: the service does, under its lock.
+    /// </summary>
+    Task SavePartAsync(PartRecord part, bool create, int? expectedRevision = null, CancellationToken ct = default);
+    Task DeletePartAsync(string id, CancellationToken ct = default);
 
     // Forms and submissions
     Task<IReadOnlyList<FormRecord>> ListFormsAsync(string siteId, CancellationToken ct = default);
