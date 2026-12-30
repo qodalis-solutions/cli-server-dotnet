@@ -187,7 +187,7 @@ public static class QdBuilderSiteExtensions
         {
             Store = sp.GetRequiredService<ISiteStore>(),
             Files = sp.GetRequiredService<ISiteMediaFiles>(),
-            Version = (assemblyVersion ??= typeof(SiteService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "3.1.1"),
+            Version = (assemblyVersion ??= typeof(SiteService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "3.2.0"),
             MaxUploadMb = options.MaxUploadMb,
             CacheSeconds = options.CacheSeconds,
             SubmissionsPerHour = options.SubmissionsPerHour,
