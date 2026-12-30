@@ -24,6 +24,17 @@ public static class AiJson
 
     public static JsonObject ToObject<T>(T value) => JsonSerializer.SerializeToNode(value, Options)!.AsObject();
 
+    /// <summary>A copy of the node that JSON can carry: a number that is not finite (NaN, the infinities) becomes null, as <c>JSON.stringify</c> writes it. Never throws.</summary>
+    public static JsonNode? Sanitize(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Sanitize(p.Value)))),
+        JsonArray a => new JsonArray([.. a.Select(Sanitize)]),
+        JsonValue v when v.TryGetValue<double>(out var d) && !double.IsFinite(d) => null,
+        JsonValue v when v.TryGetValue<float>(out var f) && !float.IsFinite(f) => null,
+        _ => node.DeepClone(),
+    };
+
     /// <summary>The node of a stored JSON text; <paramref name="fallback"/> when the text is empty or broken.</summary>
     public static JsonNode? Parse(string? text, JsonNode? fallback = null)
     {

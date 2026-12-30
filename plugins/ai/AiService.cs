@@ -26,7 +26,12 @@ public sealed class AiService
 
     public bool Started => _store is not null;
 
+    /// <summary>The turn runner (null until the plugin has started).</summary>
+    public AiTurnRunner? Runner { get; private set; }
+
     internal void SetStore(IAiStore store) => _store = store;
+
+    internal void SetRunner(AiTurnRunner runner) => Runner = runner;
 
     /// <summary>Joins a model provider (the provider plugins call it while they start).</summary>
     public void RegisterProvider(IQdAiProvider provider) => Providers.Register(provider);

@@ -215,7 +215,22 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         }
         await store.ReadyAsync();
         service.SetStore(store);
+        // The tool service exists from the start of the host (not while the plugin registers)
+        var tools = services.GetService<Qodalis.Server.Tools.IQdTools>();
+        if (tools is null)
+        {
+            logger.LogWarning("ai: the tool service is not available: the assistant cannot run turns");
+            return;
+        }
+        service.SetRunner(new AiTurnRunner(new AiTurnDeps
+        {
+            Store = store, Tools = tools, Providers = service.Providers, Settings = () => service.Settings, Connection = () => connections.ForSetting("connection"), Logger = logger,
+            Bus = services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>(),
+        }));
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (service.Runner is { } runner) await runner.DisposeAsync();
+    }
 }
