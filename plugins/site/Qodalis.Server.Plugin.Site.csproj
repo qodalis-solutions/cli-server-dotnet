@@ -34,5 +34,7 @@
     <!-- The block catalogue and the version of the site engine it was copied from (scripts/sync-site-engine.sh) -->
     <EmbeddedResource Include="catalog.json" LogicalName="site.catalog.json" />
     <EmbeddedResource Include="engine-version.txt" LogicalName="site.engine-version.txt" />
+    <EmbeddedResource Include="templates.json" LogicalName="site.templates.json" />
+    <EmbeddedResource Include="default-theme.json" LogicalName="site.default-theme.json" />
   </ItemGroup>
 </Project>
