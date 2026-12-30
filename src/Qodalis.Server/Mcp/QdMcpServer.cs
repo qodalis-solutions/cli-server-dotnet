@@ -85,8 +85,8 @@ public sealed partial class QdMcpServer
         var list = new List<IMcpToolProvider>
         {
             new ServerInfoProvider(this),
-            new FileSystemMcpToolProvider(services.GetRequiredService<IFileStorageProvider>(),
-                enabled: services.GetService<FileSystemOptions>() != null),
+            new FileSystemMcpToolProvider(services.GetService<Qodalis.Server.FileSystem.FileService>(),
+                enabled: services.GetService<FileSystemOptions>() != null, logger),
             new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
                 services.GetRequiredService<IDataExplorerExecutorService>(),
                 services.GetService<IDataExplorerWorkbench>(),

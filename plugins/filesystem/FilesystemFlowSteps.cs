@@ -9,7 +9,12 @@ namespace Qodalis.Server.Plugin.FileSystem;
 /// they go through the server's file storage, so its own path rules (allowed folders, read-only storage) apply as for the API. The flow must grant <c>files:read</c> /
 /// <c>files:write</c>.
 /// </summary>
-public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage) : IFlowStepProvider
+/// <param name="storage">The file storage.</param>
+/// <param name="writer">
+/// Writes through the server's file service (name rules, canonical paths, usage hooks): path, bytes, overwrite. Without it the step writes straight
+/// to the storage (the storage's own path rules only).
+/// </param>
+public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage, Func<string, byte[], bool, CancellationToken, Task>? writer = null) : IFlowStepProvider
 {
     /// <summary>The most a <c>filesystem.read</c> returns.</summary>
     public const int MaxReadBytes = 1024 * 1024;
@@ -156,6 +161,11 @@ public sealed class FilesystemFlowSteps(Func<IFileStorageProvider> storage) : IF
         {
             var files = storage();
             var overwrite = ctx.Config["overwrite"] is JsonValue o && o.TryGetValue<bool>(out var on) && on;
+            if (writer != null)
+            {
+                await writer(path, bytes, overwrite, ct);
+                return FlowStepResult.Next("out", new JsonObject { ["size"] = bytes.Length });
+            }
             if (!overwrite && await files.ExistsAsync(path, ct)) throw new FlowStepException("step_error", $"{path} exists (set overwrite to replace it)", new JsonObject { ["code"] = "exists" });
             await files.WriteFileAsync(path, bytes, ct);
             return FlowStepResult.Next("out", new JsonObject { ["size"] = bytes.Length });

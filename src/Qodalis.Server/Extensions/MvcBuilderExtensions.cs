@@ -266,7 +266,12 @@ public static class MvcBuilderExtensions
         }
         // The flows plugin lists filesystem.read and filesystem.write when it is mounted and a file storage is set (they go through the same storage, so the same path rules)
         if (qdBuilder.FileStorageProvider != null)
-            builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new FilesystemFlowSteps(sp.GetRequiredService<IFileStorageProvider>));
+            builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new FilesystemFlowSteps(
+                sp.GetRequiredService<IFileStorageProvider>,
+                // through the file service when the API is on (name rules, canonical paths, usage hooks)
+                sp.GetService<Qodalis.Server.FileSystem.FileService>() is { } files
+                    ? (path, bytes, overwrite, ct) => files.WriteAsync(path, bytes, overwrite ? new Qodalis.Server.FileSystem.FsWritePrecondition { Unconditional = true } : new Qodalis.Server.FileSystem.FsWritePrecondition { IfNoneMatch = "*" }, ct)
+                    : null));
 
         // Register DataExplorer services (always register so the controller can resolve)
         builder.Services.AddSingleton<DataExplorerRegistry>(sp =>
