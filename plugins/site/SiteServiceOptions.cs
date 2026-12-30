@@ -1,0 +1,46 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Qodalis.Server.Abstractions.Audit;
+using Qodalis.Server.Abstractions.Notifications;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>What <see cref="SiteService"/> needs; the fields of the Node plugin's <c>SiteServiceOptions</c>.</summary>
+public sealed class SiteServiceOptions
+{
+    public required ISiteStore Store { get; init; }
+    public required ISiteMediaFiles Files { get; init; }
+    public string Version { get; init; } = "";
+    /// <summary>The .NET server never renders a site (the Console builds it and uploads the files): <c>client</c>, whatever is set here.</summary>
+    public string Render { get; init; } = "client";
+    /// <summary>Setting <c>maxUploadMb</c> (default 10).</summary>
+    public double MaxUploadMb { get; init; } = 10;
+    /// <summary>Setting <c>cacheSeconds</c> (default 60).</summary>
+    public int CacheSeconds { get; init; } = 60;
+    /// <summary>Setting <c>submissionsPerHour</c> (default 10).</summary>
+    public int SubmissionsPerHour { get; init; } = 10;
+    /// <summary>Setting <c>keepVersions</c> (default 20).</summary>
+    public int KeepVersions { get; init; } = 20;
+    /// <summary>Writes an audit entry (the service fills event, user, target, details and properties).</summary>
+    public Func<AuditEntry, Task>? Audit { get; init; }
+    /// <summary>Called after every change (an audited action): the plugin drops its routing table's copies and publishes <c>site:changed</c> from it.</summary>
+    public Func<string, IReadOnlyDictionary<string, object?>?, Task>? Changed { get; init; }
+    /// <summary>Publishes <c>site:published</c> and <c>site:form-submitted</c>.</summary>
+    public Func<string, JsonObject, Task>? PublishEvent { get; init; }
+    /// <summary>The notifications of the server (null: none).</summary>
+    public Func<IQdNotifications?>? Notifications { get; init; }
+    public TimeProvider? TimeProvider { get; init; }
+    public ILogger? Logger { get; init; }
+}
+
+/// <summary>An upload of a file (multipart): the bytes and the name the client gave.</summary>
+public sealed record SiteUpload(byte[] Bytes, string FileName);
+
+/// <summary>A zip of a version and its name.</summary>
+public sealed record SiteExport(string FileName, byte[] Bytes);
+
+/// <summary>An upload with its record, for the public route.</summary>
+public sealed record SiteMediaFile(MediaRecord Media, byte[] Bytes);
+
+/// <summary>The outcome of a visitor's form post: where to send the visitor and whether it was stored (spam is kept as such).</summary>
+public sealed record SiteFormResult(FormRecord Form, SiteRecord Site, string PagePath, string? BlockId, bool Spam);

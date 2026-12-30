@@ -1,0 +1,423 @@
+using System.Text.Json.Nodes;
+
+namespace Qodalis.Server.Plugin.Site;
+
+public sealed partial class SiteService
+{
+    /// <summary>Paths of every page of a site, from the slugs given by <paramref name="slugOf"/> (the current ones by default).</summary>
+    private static Dictionary<string, string> PathsOf(IReadOnlyList<PageRecord> pages, Func<PageRecord, string>? slugOf = null)
+    {
+        slugOf ??= p => p.Slug;
+        var byId = pages.ToDictionary(p => p.Id);
+        var paths = new Dictionary<string, string>();
+        string Resolve(PageRecord p, int depth)
+        {
+            if (paths.TryGetValue(p.Id, out var known)) return known;
+            byId.TryGetValue(p.ParentId, out var parent);
+            var path = p.ParentId == "" || parent == null || depth > SiteLimits.MaxDepth + 2
+                ? SiteIds.JoinPath("/", slugOf(p))
+                : SiteIds.JoinPath(Resolve(parent, depth + 1), slugOf(p));
+            paths[p.Id] = path;
+            return path;
+        }
+        foreach (var p in pages) Resolve(p, 0);
+        return paths;
+    }
+
+    /// <summary>The pages in tree order (a parent, then its children by position).</summary>
+    private static List<PageRecord> TreeOrder(IReadOnlyList<PageRecord> pages)
+    {
+        var children = new Dictionary<string, List<PageRecord>>();
+        foreach (var p in pages)
+        {
+            if (!children.TryGetValue(p.ParentId, out var list)) children[p.ParentId] = list = [];
+            list.Add(p);
+        }
+        foreach (var list in children.Values) list.Sort((a, b) => a.Position != b.Position ? a.Position.CompareTo(b.Position) : string.CompareOrdinal(a.Slug, b.Slug) < 0 ? -1 : 1);
+        var result = new List<PageRecord>();
+        void Walk(string parent)
+        {
+            if (!children.TryGetValue(parent, out var list)) return;
+            foreach (var p in list)
+            {
+                result.Add(p);
+                Walk(p.Id);
+            }
+        }
+        Walk("");
+        return result;
+    }
+
+    private static int DepthOf(Dictionary<string, PageRecord> pages, PageRecord page)
+    {
+        var depth = 1;
+        for (var p = page; p.ParentId != "" && depth < 20; depth++)
+        {
+            if (!pages.TryGetValue(p.ParentId, out var parent)) break;
+            p = parent;
+        }
+        return depth;
+    }
+
+    private static JsonObject Summary(PageRecord p, string path, int childCount) => new()
+    {
+        ["id"] = p.Id, ["siteId"] = p.SiteId, ["parentId"] = p.ParentId == "" ? null : p.ParentId, ["slug"] = p.Slug, ["path"] = path, ["title"] = p.Title,
+        ["position"] = p.Position, ["layout"] = p.Layout, ["state"] = p.State(), ["publishedAt"] = p.PublishedAt, ["updatedAt"] = p.UpdatedAt, ["updatedBy"] = p.UpdatedBy,
+        ["childCount"] = childCount,
+    };
+
+    private static JsonObject PageJson(PageRecord p, string path, int childCount)
+    {
+        var o = Summary(p, path, childCount);
+        o["document"] = Clone(p.Document);
+        o["seo"] = p.SeoJson();
+        o["inSitemap"] = p.InSitemap;
+        o["revision"] = p.Revision;
+        o["publishedRevision"] = p.PublishedRevision;
+        o["createdAt"] = p.CreatedAt;
+        o["createdBy"] = p.CreatedBy;
+        return o;
+    }
+
+    private async Task<JsonObject> PageViewAsync(PageRecord page)
+    {
+        var pages = await Store.ListPagesAsync(page.SiteId);
+        var paths = PathsOf(pages);
+        var fresh = pages.FirstOrDefault(p => p.Id == page.Id) ?? page;
+        return PageJson(fresh, paths.TryGetValue(page.Id, out var path) ? path : SiteIds.JoinPath("/", page.Slug), pages.Count(p => p.ParentId == page.Id));
+    }
+
+    public async Task<JsonObject> ListPagesAsync(string siteId, IReadOnlyDictionary<string, string?>? query)
+    {
+        await RequireSiteAsync(siteId);
+        var parent = SiteValidation.QueryString(query, "parent");
+        var state = SiteValidation.QueryString(query, "state");
+        if (state != null && state is not ("draft" or "published" or "changed")) throw new SiteException("state must be one of: draft, published, changed", 400, "state");
+        var q = SiteValidation.QueryString(query, "q")?.ToLowerInvariant();
+        var (_, size, skip) = SiteValidation.PageParams(query);
+        var pages = await Store.ListPagesAsync(siteId);
+        var paths = PathsOf(pages);
+        var counts = new Dictionary<string, int>();
+        foreach (var p in pages) counts[p.ParentId] = counts.GetValueOrDefault(p.ParentId) + 1;
+        var filtered = TreeOrder(pages).Where(p =>
+            (parent == null || (parent == "root" ? p.ParentId == "" : p.ParentId == parent))
+            && (state == null || p.State() == state)
+            && (q == null || p.Title.ToLowerInvariant().Contains(q) || paths.GetValueOrDefault(p.Id, "").ToLowerInvariant().Contains(q))).ToList();
+        return new JsonObject
+        {
+            ["items"] = Arr(filtered.Skip(skip).Take(size).Select(p => (JsonNode?)Summary(p, paths.GetValueOrDefault(p.Id, "/"), counts.GetValueOrDefault(p.Id)))),
+            ["total"] = filtered.Count,
+        };
+    }
+
+    public async Task<JsonObject> GetPageAsync(string id) => await PageViewAsync((await RequirePageAsync(id)).Page);
+
+    /// <summary>The slug is checked against the reserved names at the root, the pattern, and the path length.</summary>
+    private static void CheckSlug(string slug, string parentId, string parentPath)
+    {
+        if (!SiteSlug.IsValid(slug)) throw new SiteException("slug must be 1 to 100 characters from a-z, 0-9 and hyphens", 400, "slug");
+        if (parentId == "" && SiteConstants.ReservedRootSlugs.Contains(slug)) throw new SiteException($"\"{slug}\" is reserved at the root of a site", 400, "slug", "reserved_slug");
+        if (SiteIds.JoinPath(parentPath, slug).Length > SiteLimits.MaxPathLength)
+            throw new SiteException($"the page path is longer than {SiteLimits.MaxPathLength} characters", 400, "slug", "path_too_long");
+    }
+
+    private async Task<SiteRefs> RefsOfAsync(string siteId)
+    {
+        var media = await Store.AllMediaAsync(siteId);
+        var forms = await Store.ListFormsAsync(siteId);
+        var pages = await Store.ListPagesAsync(siteId);
+        return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList());
+    }
+
+    private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };
+
+    /// <summary>Normalizes a document and checks it against the catalogue and the site's own references (400 <c>invalid_document</c> with <c>errors</c>).</summary>
+    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value)
+    {
+        if (value is not JsonObject)
+            throw new SiteException("document must be an object", 400, "document", "invalid_document",
+                ErrorsExtra([new SiteValidationError("", null, "invalid_document", "document must be an object")]));
+        var catalog = SiteCatalog.Load();
+        var doc = SiteDocuments.Normalize(value, catalog)!;
+        var errors = SiteDocuments.Validate(doc, catalog, await RefsOfAsync(siteId));
+        if (errors.Count > 0) throw new SiteException("the document is not valid", 400, "document", "invalid_document", ErrorsExtra(errors));
+        return (JsonObject)doc;
+    }
+
+    private sealed record Seo(string Title, string Description, string? OgImageMediaId, string CanonicalUrl, bool Noindex);
+
+    private async Task<Seo> ReadSeoAsync(string siteId, JsonObject body, Seo current)
+    {
+        if (!body.ContainsKey("seo")) return current;
+        if (body["seo"] is not JsonObject s) throw new SiteException("seo must be an object", 400, "seo");
+        var seo = current;
+        var title = SiteValidation.Text(s, "title", 200);
+        if (s.ContainsKey("title")) seo = seo with { Title = title ?? "" };
+        var description = SiteValidation.Text(s, "description", 500);
+        if (s.ContainsKey("description")) seo = seo with { Description = description ?? "" };
+        var canonical = SiteValidation.Text(s, "canonicalUrl", 700);
+        if (s.ContainsKey("canonicalUrl"))
+        {
+            if (!string.IsNullOrEmpty(canonical) && !SiteValidation.IsAbsoluteHttpUrl(canonical)) throw new SiteException("canonicalUrl must be an absolute http or https URL", 400, "seo.canonicalUrl");
+            seo = seo with { CanonicalUrl = canonical ?? "" };
+        }
+        var noindex = SiteValidation.Boolean(s, "noindex");
+        if (noindex != null) seo = seo with { Noindex = noindex.Value };
+        if (s.ContainsKey("ogImageMediaId"))
+        {
+            var raw = s["ogImageMediaId"];
+            if (raw != null && SiteValidation.AsString(raw) == null) throw new SiteException("seo.ogImageMediaId must be an id or null", 400, "seo.ogImageMediaId");
+            var id = SiteValidation.AsString(raw);
+            if (id == "") id = null;
+            if (id != null)
+            {
+                var media = await Store.GetMediaAsync(id);
+                if (media == null || media.SiteId != siteId || !media.ContentType.StartsWith("image/", StringComparison.Ordinal))
+                    throw new SiteException("seo.ogImageMediaId must be an image of this site", 400, "seo.ogImageMediaId", "unknown_media");
+            }
+            seo = seo with { OgImageMediaId = id };
+        }
+        return seo;
+    }
+
+    private static string? ReadLayout(JsonObject body) => SiteValidation.OneOf(body, "layout", SiteConstants.PageLayouts);
+
+    public async Task<JsonObject> CreatePageAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Edit);
+        var site = await RequireSiteAsync(siteId);
+        var title = SiteValidation.Text(body, "title", 200, required: true)!;
+        var pages = await Store.ListPagesAsync(siteId);
+        if (pages.Count >= SiteLimits.MaxPagesPerSite) throw new SiteException($"a site has at most {SiteLimits.MaxPagesPerSite} pages", 409, null, "too_many_pages");
+        var byId = pages.ToDictionary(p => p.Id);
+        var parentRaw = body["parentId"];
+        if (parentRaw != null && SiteValidation.AsString(parentRaw) == null) throw new SiteException("parentId must be a page id or null", 400, "parentId");
+        var parentId = SiteValidation.AsString(parentRaw) ?? "";
+        PageRecord? parent = null;
+        if (parentId != "") byId.TryGetValue(parentId, out parent);
+        if (parentId != "" && parent == null) throw new SiteException("the parent page does not exist in this site", 400, "parentId", "unknown_page");
+        if (parent != null && parent.Id == site.HomePageId) throw new SiteException("the home page cannot have child pages", 400, "parentId", "home_page");
+        if (parent != null && DepthOf(byId, parent) + 1 > SiteLimits.MaxDepth) throw new SiteException($"pages are at most {SiteLimits.MaxDepth} levels deep", 400, "parentId", "too_deep");
+        var paths = PathsOf(pages);
+        var parentPath = parent != null ? paths[parent.Id] : "/";
+        var siblings = pages.Where(p => p.ParentId == parentId).ToList();
+        string slug;
+        var slugNode = body["slug"];
+        if (slugNode != null && SiteValidation.AsString(slugNode) != "")
+        {
+            slug = SiteValidation.Text(body, "slug", 100, required: true)!;
+            CheckSlug(slug, parentId, parentPath);
+            if (siblings.Any(p => p.Slug == slug)) throw new SiteException("another page in this place has this slug", 409, "slug", "slug_taken");
+        }
+        else
+        {
+            slug = SiteSlug.Unique(SiteSlug.Slugify(title), s => siblings.Any(p => p.Slug == s) || (parentId == "" && SiteConstants.ReservedRootSlugs.Contains(s)));
+            CheckSlug(slug, parentId, parentPath);
+        }
+        var layout = ReadLayout(body) ?? "default";
+        JsonObject document;
+        if (body.ContainsKey("document")) document = await CheckDocumentAsync(siteId, body["document"]);
+        else
+        {
+            var templateId = SiteValidation.Text(body, "template", 50) ?? "blank";
+            var template = SiteTheme.Templates.FirstOrDefault(t => t.Id == (templateId == "" ? "blank" : templateId))
+                ?? throw new SiteException($"template must be one of: {string.Join(", ", SiteTheme.Templates.Select(t => t.Id))}", 400, "template");
+            document = await CheckDocumentAsync(siteId, template.Document.DeepClone());
+        }
+        var seo = await ReadSeoAsync(siteId, body, new Seo("", "", null, "", false));
+        var inSitemap = SiteValidation.Boolean(body, "inSitemap") ?? true;
+        var now = Iso();
+        var page = new PageRecord
+        {
+            Id = NewId(), SiteId = siteId, ParentId = parentId, Slug = slug, Title = title, Position = siblings.Aggregate(0, (m, p) => Math.Max(m, p.Position + 1)), Layout = layout,
+            Document = document, SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl,
+            SeoNoindex = seo.Noindex, InSitemap = inSitemap, Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now, CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
+        };
+        await WritePageAsync(page, true, new RevisionRecord(page.Id, 1, page.Snapshot(), now, ActorName(caller)));
+        await AuditAsync("site.page.create", caller, $"page:{page.Id}", $"Page \"{title}\" created", new() { ["siteId"] = siteId, ["pageId"] = page.Id });
+        return await PageViewAsync(page);
+    }
+
+    private async Task WritePageAsync(PageRecord page, bool create, RevisionRecord? revision, int? expectedRevision = null)
+    {
+        try
+        {
+            await Store.SavePageAsync(page, create, revision, SiteLimits.MaxRevisions, expectedRevision);
+        }
+        catch (SiteRevisionConflictException)
+        {
+            throw new SiteException("the page was changed by someone else; reload it", 409, "revision", "conflict");
+        }
+        catch (SiteStoreConflictException)
+        {
+            throw new SiteException("another page in this place has this slug", 409, "slug", "slug_taken");
+        }
+    }
+
+    public async Task<JsonObject> UpdatePageAsync(string id, JsonNode? bodyNode, SiteCaller caller) => await UpdatePageCoreAsync(id, bodyNode, caller, "update");
+
+    private async Task<JsonObject> UpdatePageCoreAsync(string id, JsonNode? bodyNode, SiteCaller caller, string action)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Edit);
+        var (page, site) = await RequirePageAsync(id);
+        var expected = SiteValidation.Integer(body, "revision", 1, 2_000_000_000) ?? throw new SiteException("revision is required", 400, "revision");
+        if (expected != page.Revision) throw new SiteException("the page was changed by someone else; reload it", 409, "revision", "conflict");
+        var next = page with { Document = (JsonObject)page.Document.DeepClone() };
+        var title = SiteValidation.Text(body, "title", 200, required: body.ContainsKey("title"));
+        if (!string.IsNullOrEmpty(title)) next = next with { Title = title };
+        if (body["slug"] != null)
+        {
+            var slug = SiteValidation.Text(body, "slug", 100)!;
+            if (page.Id == site.HomePageId)
+            {
+                if (slug != "") throw new SiteException("the slug of the home page cannot be changed", 400, "slug", "home_page");
+            }
+            else if (slug != page.Slug)
+            {
+                var pages = await Store.ListPagesAsync(site.Id);
+                var paths = PathsOf(pages);
+                var parentPath = page.ParentId != "" ? paths.GetValueOrDefault(page.ParentId, "/") : "/";
+                CheckSlug(slug, page.ParentId, parentPath);
+                if (pages.Any(p => p.Id != page.Id && p.ParentId == page.ParentId && p.Slug == slug)) throw new SiteException("another page in this place has this slug", 409, "slug", "slug_taken");
+                next = next with { Slug = slug };
+            }
+        }
+        var layout = ReadLayout(body);
+        if (layout != null) next = next with { Layout = layout };
+        if (body.ContainsKey("document")) next = next with { Document = await CheckDocumentAsync(site.Id, body["document"]) };
+        var seo = await ReadSeoAsync(site.Id, body, new Seo(page.SeoTitle, page.SeoDescription, page.SeoOgImageMediaId, page.SeoCanonicalUrl, page.SeoNoindex));
+        next = next with { SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl, SeoNoindex = seo.Noindex };
+        var inSitemap = SiteValidation.Boolean(body, "inSitemap");
+        if (inSitemap != null) next = next with { InSitemap = inSitemap.Value };
+        var now = Iso();
+        next = next with { Revision = page.Revision + 1, UpdatedAt = now, UpdatedBy = ActorName(caller) };
+        await WritePageAsync(next, false, new RevisionRecord(id, next.Revision, next.Snapshot(), now, ActorName(caller)), page.Revision);
+        await AuditAsync($"site.page.{action}", caller, $"page:{id}", $"Page \"{next.Title}\" {(action == "restore" ? "restored" : "saved")} (revision {next.Revision})",
+            new() { ["siteId"] = site.Id, ["pageId"] = id, ["revision"] = next.Revision });
+        return await PageViewAsync(next);
+    }
+
+    public async Task DeletePageAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Edit);
+        var (page, site) = await RequirePageAsync(id);
+        if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be deleted", 409, null, "home_page");
+        var pages = await Store.ListPagesAsync(site.Id);
+        if (pages.Any(p => p.ParentId == id)) throw new SiteException("the page has child pages; move or delete them first", 409, null, "has_children");
+        if (page.Status == "published") throw new SiteException("the page is published; unpublish it first", 409, null, "published");
+        await Store.DeletePageAsync(id);
+        await AuditAsync("site.page.delete", caller, $"page:{id}", $"Page \"{page.Title}\" deleted", new() { ["siteId"] = site.Id, ["pageId"] = id });
+    }
+
+    public async Task<JsonObject> MovePageAsync(string id, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Edit);
+        var (page, site) = await RequirePageAsync(id);
+        if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be moved", 400, null, "home_page");
+        var parentRaw = body["parentId"];
+        if (parentRaw != null && SiteValidation.AsString(parentRaw) == null) throw new SiteException("parentId must be a page id or null", 400, "parentId");
+        var parentId = SiteValidation.AsString(parentRaw) ?? "";
+        var position = SiteValidation.Integer(body, "position", 0, 100_000) ?? int.MaxValue;
+        var pages = await Store.ListPagesAsync(site.Id);
+        var byId = pages.ToDictionary(p => p.Id);
+        PageRecord? parent = null;
+        if (parentId != "") byId.TryGetValue(parentId, out parent);
+        if (parentId != "" && parent == null) throw new SiteException("the parent page does not exist in this site", 400, "parentId", "unknown_page");
+        if (parent != null && parent.Id == site.HomePageId) throw new SiteException("the home page cannot have child pages", 400, "parentId", "home_page");
+        for (var p = parent; p != null; p = p.ParentId != "" ? byId.GetValueOrDefault(p.ParentId) : null)
+            if (p.Id == page.Id) throw new SiteException("a page cannot be moved into itself or its own descendants", 400, "parentId", "invalid_parent");
+        int Height(PageRecord p, int depth) => pages.Where(c => c.ParentId == p.Id).Aggregate(depth, (m, c) => Math.Max(m, Height(c, depth + 1)));
+        if ((parent != null ? DepthOf(byId, parent) : 0) + Height(page, 1) > SiteLimits.MaxDepth) throw new SiteException($"pages are at most {SiteLimits.MaxDepth} levels deep", 400, "parentId", "too_deep");
+        var paths = PathsOf(pages);
+        var parentPath = parent != null ? paths[parent.Id] : "/";
+        CheckSlug(page.Slug, parentId, parentPath);
+        if (pages.Any(p => p.Id != page.Id && p.ParentId == parentId && p.Slug == page.Slug)) throw new SiteException("another page in the new place has this slug", 409, "slug", "slug_taken");
+        static List<PageRecord> Order(IEnumerable<PageRecord> list) => list.OrderBy(p => p.Position).ThenBy(p => p.Slug, StringComparer.Ordinal).ToList();
+        var target = Order(pages.Where(p => p.ParentId == parentId && p.Id != page.Id));
+        target.Insert(Math.Min(position, target.Count), page);
+        var moves = target.Select((p, i) => new PageMove(p.Id, parentId, i, p.Id == page.Id && page.ParentId != parentId)).ToList();
+        if (page.ParentId != parentId)
+        {
+            var i = 0;
+            foreach (var p in Order(pages.Where(p => p.ParentId == page.ParentId && p.Id != page.Id))) moves.Add(new PageMove(p.Id, page.ParentId, i++, false));
+        }
+        try
+        {
+            await Store.MovePagesAsync(moves, Iso(), ActorName(caller));
+        }
+        catch (SiteStoreConflictException)
+        {
+            throw new SiteException("another page in the new place has this slug", 409, "slug", "slug_taken");
+        }
+        await AuditAsync("site.page.move", caller, $"page:{id}", $"Page \"{page.Title}\" moved",
+            new() { ["siteId"] = site.Id, ["pageId"] = id, ["parentId"] = parentId == "" ? null : parentId, ["position"] = Math.Min(position, target.Count - 1) });
+        return await PageViewAsync(page);
+    }
+
+    public async Task<JsonObject> DuplicatePageAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Edit);
+        var (page, site) = await RequirePageAsync(id);
+        if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be duplicated", 400, null, "home_page");
+        var pages = await Store.ListPagesAsync(site.Id);
+        if (pages.Count >= SiteLimits.MaxPagesPerSite) throw new SiteException($"a site has at most {SiteLimits.MaxPagesPerSite} pages", 409, null, "too_many_pages");
+        var siblings = pages.Where(p => p.ParentId == page.ParentId).ToList();
+        var slug = SiteSlug.Unique(page.Slug, s => siblings.Any(p => p.Slug == s));
+        var now = Iso();
+        var copyTitle = $"{page.Title} (copy)";
+        var copy = page with
+        {
+            Document = (JsonObject)page.Document.DeepClone(), Id = NewId(), Slug = slug, Title = copyTitle.Length > 200 ? copyTitle[..200] : copyTitle,
+            Position = siblings.Aggregate(0, (m, p) => Math.Max(m, p.Position + 1)), Status = "draft", PublishedRevision = null, PublishedAt = null, Revision = 1,
+            CreatedAt = now, UpdatedAt = now, CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
+        };
+        var paths = PathsOf(pages);
+        CheckSlug(slug, page.ParentId, page.ParentId != "" ? paths.GetValueOrDefault(page.ParentId, "/") : "/");
+        await WritePageAsync(copy, true, new RevisionRecord(copy.Id, 1, copy.Snapshot(), now, ActorName(caller)));
+        await AuditAsync("site.page.create", caller, $"page:{copy.Id}", $"Page \"{copy.Title}\" created by duplicating \"{page.Title}\"", new() { ["siteId"] = site.Id, ["pageId"] = copy.Id, ["from"] = id });
+        return await PageViewAsync(copy);
+    }
+
+    public async Task<JsonObject> ListRevisionsAsync(string id, IReadOnlyDictionary<string, string?>? query)
+    {
+        await RequirePageAsync(id);
+        var (_, size, skip) = SiteValidation.PageParams(query);
+        var result = await Store.ListRevisionsAsync(id, skip, size);
+        return new JsonObject
+        {
+            ["items"] = Arr(result.Items.Select(r => (JsonNode?)new JsonObject { ["revision"] = r.Revision, ["createdAt"] = r.CreatedAt, ["createdBy"] = r.CreatedBy })),
+            ["total"] = result.Total,
+        };
+    }
+
+    public async Task<JsonObject> GetRevisionAsync(string id, int revision)
+    {
+        await RequirePageAsync(id);
+        var r = await Store.GetRevisionAsync(id, revision) ?? throw new SiteException("revision not found", 404);
+        var s = r.Snapshot;
+        return new JsonObject
+        {
+            ["revision"] = r.Revision, ["createdAt"] = r.CreatedAt, ["createdBy"] = r.CreatedBy,
+            ["snapshot"] = new JsonObject
+            {
+                ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = Clone(s.Document), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+            },
+        };
+    }
+
+    /// <summary>A restore is an update from the snapshot (a new revision).</summary>
+    public async Task<JsonObject> RestoreRevisionAsync(string id, int revision, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Edit);
+        var (page, _) = await RequirePageAsync(id);
+        var r = await Store.GetRevisionAsync(id, revision) ?? throw new SiteException("revision not found", 404);
+        var s = r.Snapshot;
+        return await UpdatePageCoreAsync(id, new JsonObject
+        {
+            ["revision"] = page.Revision, ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = Clone(s.Document), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+        }, caller, "restore");
+    }
+}

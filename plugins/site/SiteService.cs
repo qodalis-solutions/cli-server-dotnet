@@ -1,0 +1,411 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Qodalis.Server.Abstractions.Audit;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>
+/// The rules of the site plugin: sites, pages, menus, forms, uploads, publishing, redirects and visitor form posts. The port of the Node plugin's
+/// <c>service.ts</c>: the same checks, codes, messages and answer shapes (every answer is a <see cref="JsonNode"/> with the keys of the Node answer;
+/// errors are <see cref="SiteException"/>). The .NET server never renders a site: <see cref="PublishAsync"/> answers 409 <c>render_on_client</c>
+/// and a build comes in through <see cref="CreateVersionAsync"/>.
+/// </summary>
+public sealed partial class SiteService
+{
+    private static readonly TimeSpan RoutingTtl = TimeSpan.FromSeconds(5);
+    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable"];
+    private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme"];
+    /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
+    private const string IpHashPrefix = "qd-site:";
+    private const int MaxActorLength = 200;
+    private static readonly Regex PrefixPattern = new(@"^(/[a-z0-9][a-z0-9-]{0,62}){1,3}\z", RegexOptions.Compiled);
+    private static readonly Regex HostPattern = new(@"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\z", RegexOptions.Compiled);
+    private static readonly Regex IdPattern = new(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.Compiled);
+
+    private readonly SiteServiceOptions _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger? _logger;
+    private readonly object _routingLock = new();
+    private (DateTimeOffset At, IReadOnlyList<RoutingEntry> Table)? _routing;
+    private readonly Dictionary<string, KeyLock> _locks = new();
+
+    public SiteService(SiteServiceOptions options)
+    {
+        _options = options;
+        _time = options.TimeProvider ?? TimeProvider.System;
+        _logger = options.Logger;
+    }
+
+    public ISiteStore Store => _options.Store;
+    public ISiteMediaFiles Files => _options.Files;
+    public SiteServiceOptions Options => _options;
+    /// <summary>Always <c>client</c> here: the .NET server does not render sites.</summary>
+    public string Render => "client";
+    public long MaxUploadBytes => (long)Math.Round(_options.MaxUploadMb * 1024 * 1024, MidpointRounding.AwayFromZero);
+    public int CacheSeconds => _options.CacheSeconds;
+
+    private DateTimeOffset Now => _time.GetUtcNow();
+    private string Iso() => SiteIds.Iso(Now);
+    private static string NewId() => SiteIds.NewId();
+    private static string? ActorName(SiteCaller caller) => string.IsNullOrEmpty(caller.Name) ? null : caller.Name.Length > MaxActorLength ? caller.Name[..MaxActorLength] : caller.Name;
+
+    // ---------------------------------------------------------------- plumbing
+
+    private sealed class KeyLock
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int Users;
+    }
+
+    /// <summary>One at a time per key (publishing and address changes of a site, a form's rate limit), in this process.</summary>
+    private async Task<T> LockedAsync<T>(string key, Func<Task<T>> fn)
+    {
+        KeyLock entry;
+        lock (_locks)
+        {
+            if (!_locks.TryGetValue(key, out entry!)) _locks[key] = entry = new KeyLock();
+            entry.Users++;
+        }
+        await entry.Semaphore.WaitAsync();
+        try
+        {
+            return await fn();
+        }
+        finally
+        {
+            entry.Semaphore.Release();
+            lock (_locks)
+                if (--entry.Users == 0) _locks.Remove(key);
+        }
+    }
+
+    /// <summary>Forgets the routing table (every write, and the event of another copy).</summary>
+    public void InvalidateRouting()
+    {
+        lock (_routingLock) _routing = null;
+    }
+
+    /// <summary>The sites that have an active version, at most 5 seconds old.</summary>
+    public async Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default)
+    {
+        lock (_routingLock)
+            if (_routing is { } cached && Now - cached.At < RoutingTtl) return cached.Table;
+        var table = await Store.RoutingTableAsync(ct);
+        lock (_routingLock) _routing = (Now, table);
+        return table;
+    }
+
+    private async Task AuditAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
+    {
+        InvalidateRouting();
+        properties ??= new();
+        if (_options.Changed != null)
+        {
+            try { await _options.Changed(evt, properties); }
+            catch (Exception ex) { _logger?.LogWarning("site: change hook failed: {Message}", ex.Message); }
+        }
+        if (_options.Audit == null) return;
+        try
+        {
+            var username = caller.Name ?? "system";
+            await _options.Audit(new AuditEntry
+            {
+                Timestamp = Now.ToUnixTimeMilliseconds(), Event = evt, Username = username, UserId = caller.UserId, Actor = username, ActorId = caller.UserId,
+                Target = target, Details = details, Properties = properties,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("site: audit failed: {Message}", ex.Message);
+        }
+    }
+
+    /// <summary>Throws 403 when the caller lacks the permission.</summary>
+    public void Require(SiteCaller caller, string permission)
+    {
+        if (!caller.Can(permission)) throw new SiteException($"forbidden: missing permission {permission}", 403);
+    }
+
+    /// <summary>The controller checks <c>site:publish</c> before it reads a build upload (up to 20 MB).</summary>
+    public void RequirePublish(SiteCaller caller) => Require(caller, SitePermissions.Publish);
+
+    private static void RequireField(SiteCaller caller, string permission, string field)
+    {
+        if (!caller.Can(permission)) throw new SiteException($"forbidden: changing {field} needs permission {permission}", 403, field);
+    }
+
+    private static JsonObject Body(JsonNode? body) => body as JsonObject ?? throw new SiteException("the body must be a JSON object");
+
+    private static bool ValidId(string id) => IdPattern.IsMatch(id);
+
+    private async Task<SiteRecord> RequireSiteAsync(string id)
+    {
+        var site = ValidId(id) ? await Store.GetSiteAsync(id) : null;
+        return site ?? throw new SiteException("site not found", 404);
+    }
+
+    private async Task<(PageRecord Page, SiteRecord Site)> RequirePageAsync(string id)
+    {
+        var page = ValidId(id) ? await Store.GetPageAsync(id) : null;
+        if (page == null) throw new SiteException("page not found", 404);
+        return (page, await RequireSiteAsync(page.SiteId));
+    }
+
+    private static JsonObject Paged<T>(IReadOnlyList<T> all, IReadOnlyDictionary<string, string?>? query, Func<T, JsonNode?> map)
+    {
+        var (_, size, skip) = SiteValidation.PageParams(query);
+        return new JsonObject { ["items"] = Arr(all.Skip(skip).Take(size).Select(map)), ["total"] = all.Count };
+    }
+
+    private static JsonArray Arr(IEnumerable<JsonNode?> items) => new(items.ToArray());
+    private static JsonArray Arr(IEnumerable<string> items) => new(items.Select(i => (JsonNode?)i).ToArray());
+    private static JsonNode? Clone(JsonNode? node) => node?.DeepClone();
+
+    // ---------------------------------------------------------------- info
+
+    private static readonly Lazy<JsonNode> CatalogJson = new(() =>
+    {
+        using var stream = typeof(SiteService).Assembly.GetManifestResourceStream("site.catalog.json") ?? throw new InvalidOperationException("The embedded site catalogue is missing.");
+        using var reader = new StreamReader(stream);
+        return SiteDocuments.Parse(reader.ReadToEnd())!;
+    });
+
+    /// <summary><c>GET /info</c>.</summary>
+    public JsonObject Info() => new()
+    {
+        ["engine"] = 1, ["engineVersion"] = SiteCatalog.EngineVersion(), ["render"] = Render, ["maxUploadBytes"] = MaxUploadBytes,
+        ["mediaTypes"] = Arr(SiteMediaType.All),
+    };
+
+    /// <summary><c>GET /catalog</c>: the engine's block catalogue.</summary>
+    public JsonNode Catalog() => CatalogJson.Value.DeepClone();
+
+    /// <summary>Counts for the overview and the sidebar badge.</summary>
+    public async Task<JsonObject> StatsAsync(CancellationToken ct = default)
+    {
+        var sites = await Store.CountSitesAsync(ct);
+        var pages = await Store.CountPagesAsync(null, ct);
+        var news = await Store.NewSubmissionCountAsync(ct);
+        return new JsonObject { ["sites"] = sites, ["pages"] = pages, ["newSubmissions"] = news };
+    }
+
+    // ---------------------------------------------------------------- sites
+
+    private async Task<JsonObject> SiteJsonAsync(SiteRecord s) => new()
+    {
+        ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
+        ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
+        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["activeVersionId"] = s.ActiveVersionId,
+        ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt, ["pageCount"] = await Store.CountPagesAsync(s.Id),
+        ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
+    };
+
+    public async Task<JsonObject> ListSitesAsync(IReadOnlyDictionary<string, string?>? query)
+    {
+        var (_, size, skip) = SiteValidation.PageParams(query);
+        var all = await Store.ListSitesAsync();
+        var items = new List<JsonNode?>();
+        foreach (var s in all.Skip(skip).Take(size)) items.Add(await SiteJsonAsync(s));
+        return new JsonObject { ["items"] = Arr(items), ["total"] = all.Count };
+    }
+
+    public async Task<JsonObject> GetSiteAsync(string id) => await SiteJsonAsync(await RequireSiteAsync(id));
+
+    private static string? ReadPrefix(JsonObject body)
+    {
+        var value = SiteValidation.Text(body, "pathPrefix", 200);
+        if (value == null) return null;
+        if (value == "") return "";
+        if (!PrefixPattern.IsMatch(value)) throw new SiteException("pathPrefix must be empty or 1 to 3 segments like /blog (lowercase letters, digits and hyphens)", 400, "pathPrefix");
+        var first = value.Split('/')[1];
+        if (SiteConstants.ReservedPrefixSegments.Contains(first)) throw new SiteException($"pathPrefix cannot start with /{first}", 400, "pathPrefix", "reserved_prefix");
+        return value;
+    }
+
+    private static List<string>? ReadHosts(JsonObject body)
+    {
+        if (!body.ContainsKey("hosts")) return null;
+        var value = body["hosts"];
+        if (value == null) return [];
+        if (value is not JsonArray list) throw new SiteException("hosts must be a list of host names", 400, "hosts");
+        var result = new List<string>();
+        foreach (var node in list)
+        {
+            var item = SiteValidation.AsString(node) ?? throw new SiteException("hosts must be a list of host names", 400, "hosts");
+            var host = SiteValidation.JsTrim(item).ToLowerInvariant();
+            if (host == "" || host.Length > 253 || !HostPattern.IsMatch(host)) throw new SiteException($"\"{item}\" is not a host name (lowercase, without port)", 400, "hosts");
+            if (!result.Contains(host)) result.Add(host);
+        }
+        if (result.Count > SiteLimits.MaxHosts) throw new SiteException($"at most {SiteLimits.MaxHosts} hosts", 400, "hosts");
+        return result;
+    }
+
+    private static string? ReadBaseUrl(JsonObject body)
+    {
+        var value = SiteValidation.Text(body, "baseUrl", 500);
+        if (string.IsNullOrEmpty(value)) return body.ContainsKey("baseUrl") ? "" : null;
+        if (!SiteValidation.IsAbsoluteHttpUrl(value) || value.EndsWith('/')) throw new SiteException("baseUrl must be an absolute http or https URL without a trailing slash", 400, "baseUrl");
+        return value;
+    }
+
+    /// <summary>Two sites conflict when their prefixes are equal and either has no hosts or they share a host.</summary>
+    private async Task CheckAddressAsync(string? id, string pathPrefix, IReadOnlyList<string> hosts)
+    {
+        foreach (var other in await Store.ListSitesAsync())
+        {
+            if (other.Id == id || other.PathPrefix != pathPrefix) continue;
+            if (other.Hosts.Count == 0 || hosts.Count == 0 || other.Hosts.Any(hosts.Contains))
+                throw new SiteException("another site already has this address (path prefix and hosts)", 409, "pathPrefix", "address_taken");
+        }
+    }
+
+    private static JsonObject? ReadTheme(JsonObject body)
+    {
+        var theme = body["theme"];
+        if (theme == null) return null;
+        var errors = SiteTheme.Validate(theme);
+        if (errors.Count > 0) throw new SiteException("the theme is not valid", 400, "theme", "invalid_theme", new Dictionary<string, JsonNode?> { ["errors"] = SiteTheme.ErrorsJson(errors) });
+        return (JsonObject)theme;
+    }
+
+    public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Admin);
+        var name = SiteValidation.Text(body, "name", 200, required: true)!;
+        var pathPrefix = ReadPrefix(body) ?? "";
+        var hosts = ReadHosts(body) ?? [];
+        var baseUrl = ReadBaseUrl(body) ?? "";
+        var language = SiteValidation.Language(SiteValidation.Text(body, "language", 35)) ?? "en";
+        var titleText = SiteValidation.Text(body, "title", 200);
+        var title = string.IsNullOrEmpty(titleText) ? name : titleText;
+        var description = SiteValidation.Text(body, "description", 500) ?? "";
+        var indexable = SiteValidation.Boolean(body, "indexable") ?? true;
+        var theme = ReadTheme(body) is { } t ? (JsonObject)t.DeepClone() : SiteTheme.DefaultTheme();
+        var now = Iso();
+        var site = await LockedAsync("addresses", async () =>
+        {
+            await CheckAddressAsync(null, pathPrefix, hosts);
+            var homeId = NewId();
+            var siteId = NewId();
+            var home = new PageRecord
+            {
+                Id = homeId, SiteId = siteId, ParentId = "", Slug = "", Title = name, Position = 0, Layout = "default",
+                Document = (JsonObject)SiteTheme.Templates.First(x => x.Id == "blank").Document.DeepClone(),
+                Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now, CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
+            };
+            var record = new SiteRecord
+            {
+                Id = siteId, Name = name, PathPrefix = pathPrefix, Hosts = hosts, BaseUrl = baseUrl, Language = language, Title = title, Description = description,
+                Indexable = indexable, Theme = theme, HomePageId = homeId, Revision = 1, CreatedAt = now, UpdatedAt = now,
+            };
+            await Store.SaveSiteAsync(record, true);
+            await Store.SavePageAsync(home, true, new RevisionRecord(homeId, 1, home.Snapshot(), now, ActorName(caller)), SiteLimits.MaxRevisions);
+            return record;
+        });
+        await AuditAsync("site.site.create", caller, $"site:{site.Id}", $"Site \"{name}\" created", new() { ["siteId"] = site.Id });
+        return await SiteJsonAsync(site);
+    }
+
+    public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        var site = await RequireSiteAsync(id);
+        var touched = new List<string>();
+        void Touch(string key) { if (!touched.Contains(key)) touched.Add(key); }
+        var next = site with { Hosts = site.Hosts.ToList(), Theme = (JsonObject)site.Theme.DeepClone() };
+
+        var name = SiteValidation.Text(body, "name", 200, required: body.ContainsKey("name"));
+        if (name != null) { if (name != site.Name) Touch("name"); next = next with { Name = name }; }
+        var prefix = ReadPrefix(body);
+        if (prefix != null) { if (prefix != site.PathPrefix) Touch("pathPrefix"); next = next with { PathPrefix = prefix }; }
+        var hosts = ReadHosts(body);
+        if (hosts != null) { if (!hosts.SequenceEqual(site.Hosts)) Touch("hosts"); next = next with { Hosts = hosts }; }
+        var baseUrl = ReadBaseUrl(body);
+        if (baseUrl != null) { if (baseUrl != site.BaseUrl) Touch("baseUrl"); next = next with { BaseUrl = baseUrl }; }
+        var language = SiteValidation.Language(SiteValidation.Text(body, "language", 35));
+        if (language != null) { if (language != site.Language) Touch("language"); next = next with { Language = language }; }
+        var title = SiteValidation.Text(body, "title", 200, required: body.ContainsKey("title"));
+        if (title != null) { if (title != site.Title) Touch("title"); next = next with { Title = title }; }
+        var description = SiteValidation.Text(body, "description", 500);
+        if (description != null) { if (description != site.Description) Touch("description"); next = next with { Description = description }; }
+        var footerText = SiteValidation.Text(body, "footerText", 2000, keepWhitespace: true);
+        if (footerText != null) { if (footerText != site.FooterText) Touch("footerText"); next = next with { FooterText = footerText }; }
+        var indexable = SiteValidation.Boolean(body, "indexable");
+        if (indexable != null) { if (indexable != site.Indexable) Touch("indexable"); next = next with { Indexable = indexable.Value }; }
+        var theme = ReadTheme(body);
+        if (theme != null)
+        {
+            if (SiteBundles.CanonicalJson(theme) != SiteBundles.CanonicalJson(site.Theme)) Touch("theme");
+            next = next with { Theme = (JsonObject)theme.DeepClone() };
+        }
+        foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
+        {
+            if (!body.ContainsKey(key)) continue;
+            var raw = body[key];
+            if (raw != null && SiteValidation.AsString(raw) == null) throw new SiteException($"{key} must be an id or null", 400, key);
+            var value = SiteValidation.AsString(raw);
+            if (value == "") value = null;
+            var current = key switch { "logoMediaId" => site.LogoMediaId, "faviconMediaId" => site.FaviconMediaId, "headerMenuId" => site.HeaderMenuId, _ => site.FooterMenuId };
+            if (value != current) Touch(key);
+            next = key switch
+            {
+                "logoMediaId" => next with { LogoMediaId = value },
+                "faviconMediaId" => next with { FaviconMediaId = value },
+                "headerMenuId" => next with { HeaderMenuId = value },
+                _ => next with { FooterMenuId = value },
+            };
+        }
+        // The permission is checked per changed field: the address and indexing need site:admin, everything else site:design
+        foreach (var key in touched)
+        {
+            if (AdminFields.Contains(key)) RequireField(caller, SitePermissions.Admin, key);
+            else if (DesignFields.Contains(key)) RequireField(caller, SitePermissions.Design, key);
+        }
+        if (touched.Contains("logoMediaId") || touched.Contains("faviconMediaId"))
+        {
+            var media = (await Store.AllMediaAsync(site.Id)).ToDictionary(m => m.Id);
+            foreach (var (key, mediaId) in new[] { ("logoMediaId", next.LogoMediaId), ("faviconMediaId", next.FaviconMediaId) })
+                if (!string.IsNullOrEmpty(mediaId) && !(media.TryGetValue(mediaId, out var m) && m.ContentType.StartsWith("image/", StringComparison.Ordinal)))
+                    throw new SiteException($"{key} must be an image of this site", 400, key, "unknown_media");
+        }
+        foreach (var (key, menuId) in new[] { ("headerMenuId", next.HeaderMenuId), ("footerMenuId", next.FooterMenuId) })
+            if (touched.Contains(key) && !string.IsNullOrEmpty(menuId) && (await Store.GetMenuAsync(menuId))?.SiteId != site.Id)
+                throw new SiteException($"{key} must be a menu of this site", 400, key, "unknown_menu");
+        var expected = body.ContainsKey("revision") ? SiteValidation.Integer(body, "revision", 1, 2_000_000_000) : null;
+        if (expected != null && expected != site.Revision) throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
+        if (touched.Count == 0) return await SiteJsonAsync(site);
+        next = next with { Revision = site.Revision + 1, UpdatedAt = Iso() };
+        var saved = next;
+        await LockedAsync("addresses", async () =>
+        {
+            if (touched.Contains("pathPrefix") || touched.Contains("hosts")) await CheckAddressAsync(site.Id, saved.PathPrefix, saved.Hosts);
+            try
+            {
+                await Store.SaveSiteAsync(saved, false, site.Revision);
+            }
+            catch (SiteRevisionConflictException)
+            {
+                throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
+            }
+            return 0;
+        });
+        await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
+        return await SiteJsonAsync(next);
+    }
+
+    public async Task DeleteSiteAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Admin);
+        var site = await RequireSiteAsync(id);
+        var media = await Store.AllMediaAsync(id);
+        await Store.DeleteSiteAsync(id);
+        foreach (var m in media)
+        {
+            try { await Files.DeleteAsync(m.Id); } catch (Exception) { /* a file that cannot be removed is left behind */ }
+        }
+        await AuditAsync("site.site.delete", caller, $"site:{id}", $"Site \"{site.Name}\" deleted", new() { ["siteId"] = id });
+    }
+}
