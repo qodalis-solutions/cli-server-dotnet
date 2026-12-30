@@ -27,6 +27,14 @@ public sealed partial class SiteService
         return list.Select(x => SiteValidation.AsString(x)!).Distinct().ToList();
     }
 
+    /// <summary><c>{ "&lt;source&gt;/&lt;collection&gt;": info }</c> of what the site may use (the bundle's <c>collections</c>; its keys are sorted by the canonical JSON of the stamp).</summary>
+    private static JsonObject BundleCollections(IReadOnlyDictionary<string, OfferedCollection> allowed)
+    {
+        var result = new JsonObject();
+        foreach (var c in allowed.Values.OrderBy(c => c.Id, StringComparer.Ordinal)) result[c.Id] = SiteData.Info(c);
+        return result;
+    }
+
     /// <summary>A page link to a page that is not published is left out of a menu.</summary>
     private static JsonArray KeepMenuItems(JsonArray items, HashSet<string> chosen)
     {
@@ -78,13 +86,15 @@ public sealed partial class SiteService
         var menus = await Store.ListMenusAsync(site.Id);
         var forms = await Store.ListFormsAsync(site.Id);
         var media = await Store.AllMediaAsync(site.Id);
-        var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList());
+        // what the site may use is worked out once: the validation and the bundle see the same collections
+        var allowed = await Data.AllowedAsync(site);
+        var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages));
         var catalog = SiteCatalog.Load();
         var errors = new JsonArray();
         var usedMedia = new HashSet<string>(new[] { site.LogoMediaId, site.FaviconMediaId }.Where(x => !string.IsNullOrEmpty(x))!);
         foreach (var c in chosen.Values)
         {
-            foreach (var e in SiteDocuments.Validate(c.Snapshot.Document, catalog, refs))
+            foreach (var e in SiteDocuments.Validate(c.Snapshot.Document, catalog, refs, new SitePageContext(c.Page.Kind, c.Page.ItemCollection == "" ? null : c.Page.ItemCollection)))
             {
                 var o = SiteTheme.ErrorJson(e);
                 o["pageId"] = c.Page.Id;
@@ -105,6 +115,7 @@ public sealed partial class SiteService
             {
                 ["id"] = c.Page.Id, ["path"] = paths[c.Page.Id], ["title"] = c.Snapshot.Title, ["layout"] = c.Snapshot.Layout, ["document"] = Clone(c.Snapshot.Document),
                 ["seo"] = c.Snapshot.SeoJson(), ["inSitemap"] = c.Snapshot.InSitemap, ["updatedAt"] = c.UpdatedAt,
+                ["kind"] = c.Page.Kind, ["itemCollection"] = c.Page.Kind == "item" ? c.Page.ItemCollection : null,
             },
         }).OrderBy(p => p.Path, StringComparer.Ordinal).ToList();
         var bundle = new JsonObject
@@ -124,8 +135,11 @@ public sealed partial class SiteService
                 ["successMessage"] = f.SuccessMessage, ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel,
             })),
             ["media"] = bundleMedia,
+            ["collections"] = BundleCollections(allowed),
         };
-        return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id), bundlePages.ToDictionary(p => p.Id, p => p.Path));
+        // an item page's own path (its name in the tree, which the bundle holds) is in no address: its route is <parent path>/[key]
+        return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id),
+            bundlePages.ToDictionary(p => p.Id, p => chosen[p.Id].Page.Kind == "item" ? ItemAddress(p.Path) : p.Path));
     }
 
     /// <summary><c>POST /sites/{id}/bundle</c>: the bundle a client renders (with its stamp), or with <c>draft</c> the whole site at the current revisions (no stamp).</summary>
@@ -205,7 +219,9 @@ public sealed partial class SiteService
         var paths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var f in files)
         {
-            if (!BuildPath.IsMatch(f.Path) || f.Path.Contains("//") || f.Path.Length > SiteLimits.MaxPathLength || f.Path.Split('/').Contains("..")) throw Bad($"the file path \"{f.Path}\" is not allowed");
+            // an item page's file ends in the segment [key] (and only that segment may hold brackets)
+            var shown = f.Path.EndsWith("/[key]", StringComparison.Ordinal) ? (f.Path[..^"/[key]".Length] is { Length: > 0 } head ? head : "/") : f.Path;
+            if (!BuildPath.IsMatch(shown) || f.Path.Contains("//") || f.Path.Length > SiteLimits.MaxPathLength || f.Path.Split('/').Contains("..")) throw Bad($"the file path \"{f.Path}\" is not allowed");
             if (!paths.Add(f.Path)) throw Bad($"the file path \"{f.Path}\" appears twice");
             var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]).ToLowerInvariant();
             if (!BuildTypes.Contains(type)) throw Bad($"the content type of {f.Path} must be one of: {string.Join(", ", BuildTypes)}");
@@ -255,7 +271,7 @@ public sealed partial class SiteService
             var toDelete = redirects.Where(r => livePaths.Contains(r.FromPath)).Select(r => r.Id).ToHashSet();
             var moved = new Dictionary<string, string>();
             foreach (var r in routes)
-                if (oldPath.TryGetValue(r.PageId, out var was) && was != "" && was != r.Path) moved[was] = r.Path;
+                if (oldPath.TryGetValue(r.PageId, out var was) && was != "" && was != r.Path && !was.EndsWith("/[key]", StringComparison.Ordinal) && !r.Path.EndsWith("/[key]", StringComparison.Ordinal)) moved[was] = r.Path;
             foreach (var (from, to) in moved)
             {
                 if (livePaths.Contains(from)) continue;
@@ -343,8 +359,14 @@ public sealed partial class SiteService
     public async Task<JsonObject> ActivateVersionAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Publish);
-        var (version, site) = await RequireVersionAsync(id);
-        await Store.SetActiveVersionAsync(site.Id, version.Id, Iso());
+        var first = await RequireVersionAsync(id);
+        // serialised with publish (and other activations) of the same site; the version is read again inside the lock, so a publish that pruned it is a 404, not a dangling active version
+        var (version, site) = await LockedAsync($"publish:{first.Site.Id}", async () =>
+        {
+            var current = await RequireVersionAsync(id);
+            await Store.SetActiveVersionAsync(current.Site.Id, current.Version.Id, Iso());
+            return current;
+        });
         await AuditAsync("site.version.activate", caller, $"version:{id}", $"Version {version.Number} of \"{site.Name}\" activated", new() { ["siteId"] = site.Id, ["versionId"] = id, ["number"] = version.Number });
         return VersionJson(version, version.Id);
     }

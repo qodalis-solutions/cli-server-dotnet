@@ -153,32 +153,22 @@ public sealed partial class SiteService
         if (pages.Any(p => p.Kind == "item" && p.ParentId == parentId && p.Id != exceptId)) throw new SiteException("this place already has an item page", 409, field, "item_page_exists");
     }
 
-    /// <summary>The collections a site may use (as the bundle has them) and its item pages (page id to collection): what the engine's validation needs besides <see cref="SiteRefs"/>.</summary>
-    public sealed record SiteDataRefs(JsonObject Collections, IReadOnlyDictionary<string, string> ItemPages);
+    /// <summary>The collections a site may use as the validator knows them (id to key field and public fields).</summary>
+    public static Dictionary<string, SiteRefCollection> RefCollections(IEnumerable<OfferedCollection> allowed) =>
+        allowed.ToDictionary(c => c.Id, c => new SiteRefCollection(string.IsNullOrEmpty(c.KeyField) ? null : c.KeyField, c.Fields.Select(f => new SiteRefField(f.Name, Qodalis.Server.Abstractions.Site.SiteFieldTypes.Name(f.Type))).ToList()), StringComparer.Ordinal);
 
-    /// <summary>The page the document belongs to: an ordinary page or an item page of a collection.</summary>
-    public sealed record SitePageContext(string Kind, string? ItemCollection);
+    /// <summary>The item pages of a list of pages: page id to the collection.</summary>
+    public static Dictionary<string, string> ItemPagesOf(IEnumerable<PageRecord> pages) =>
+        pages.Where(p => p.Kind == "item" && p.ItemCollection != "").ToDictionary(p => p.Id, p => p.ItemCollection, StringComparer.Ordinal);
 
-    /// <summary>The dynamic refs of a site: the collections it may use and its item pages.</summary>
-    public async Task<SiteDataRefs> DataRefsOfAsync(SiteRecord site, IReadOnlyList<PageRecord>? pages = null)
+    /// <summary>What the validator needs to know of a site: its media, forms and pages, the collections it may use and its item pages (the engine's <c>refs</c>).</summary>
+    public async Task<SiteRefs> DataRefsOfAsync(SiteRecord site, IReadOnlyList<PageRecord>? pages = null)
     {
+        var media = await Store.AllMediaAsync(site.Id);
+        var forms = await Store.ListFormsAsync(site.Id);
         pages ??= await Store.ListPagesAsync(site.Id);
-        return new SiteDataRefs(await Data.BundleCollectionsAsync(site), pages.Where(p => p.Kind == "item" && p.ItemCollection != "").ToDictionary(p => p.Id, p => p.ItemCollection));
-    }
-
-    /// <summary>
-    /// The one place a document is checked with what the dynamic blocks need (the collections a site may use, its item pages and the page's kind and collection). It passes them on to
-    /// the engine's validator once <c>SiteDocuments.Validate</c> takes them.
-    /// </summary>
-    private static IReadOnlyList<SiteValidationError> ValidateDocument(JsonNode document, SiteCatalog catalog, SiteRefs refs, SiteDataRefs data, SitePageContext? page) =>
-        SiteDocuments.Validate(document, catalog, refs);
-
-    private async Task<SiteRefs> RefsOfAsync(string siteId)
-    {
-        var media = await Store.AllMediaAsync(siteId);
-        var forms = await Store.ListFormsAsync(siteId);
-        var pages = await Store.ListPagesAsync(siteId);
-        return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList());
+        var allowed = await Data.AllowedAsync(site);
+        return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages));
     }
 
     private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };
@@ -192,7 +182,8 @@ public sealed partial class SiteService
         var catalog = SiteCatalog.Load();
         var doc = SiteDocuments.Normalize(value, catalog)!;
         var site = await Store.GetSiteAsync(siteId);
-        var errors = ValidateDocument(doc, catalog, await RefsOfAsync(siteId), site == null ? new SiteDataRefs(new JsonObject(), new Dictionary<string, string>()) : await DataRefsOfAsync(site), page);
+        var refs = site == null ? new SiteRefs([], [], []) : await DataRefsOfAsync(site);
+        var errors = SiteDocuments.Validate(doc, catalog, refs, page);
         if (errors.Count > 0) throw new SiteException("the document is not valid", 400, "document", "invalid_document", ErrorsExtra(errors));
         return (JsonObject)doc;
     }
