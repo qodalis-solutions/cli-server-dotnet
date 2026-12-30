@@ -349,6 +349,16 @@ public class ConfigProvidersTests
         }
     }
 
+    [Fact]
+    public async Task Filesystem_ZipLimitsStayWithinTheFormat()
+    {
+        await using var host = await ConfigTestHost.StartAsync(qd => qd.AddFileSystem());
+        // the zip writer has no ZIP64 (as on the Node server): at most 65 535 entries and 4 GiB
+        Assert.Equal(400, (await Assert.ThrowsAsync<QdConfigException>(() => host.Config.UpdateAsync("filesystem", "filesystem", R("{\"maxZipEntries\":65536}"), All))).Status);
+        Assert.Equal(400, (await Assert.ThrowsAsync<QdConfigException>(() => host.Config.UpdateAsync("filesystem", "filesystem", R("{\"maxZipBytes\":4294967297}"), All))).Status);
+        await host.Config.UpdateAsync("filesystem", "filesystem", R("{\"maxZipEntries\":65535,\"maxZipBytes\":4294967296}"), All);
+    }
+
     // ---------------------------------------------------------------- jobs
 
     [Fact]
