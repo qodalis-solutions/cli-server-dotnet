@@ -1324,16 +1324,40 @@ public sealed partial class DockerService : IDisposable
         var groups = containers.Where(c => !string.IsNullOrEmpty(c.Stack)).GroupBy(c => c.Stack!).ToList();
         var byProject = ByProject(all);
         var stacks = groups.Select(g => StackWithContainers(h, g.Key, g.ToList(), byProject.GetValueOrDefault(g.Key) ?? [], unavailable).Stack).ToList();
-        // a folder of a root with a compose file is a stack even without containers; a project whose containers are all hidden is not
-        var projects = ProjectsOf(all);
-        foreach (var (name, file) in DockerCompose.Discover(ComposeRootsFor(h)))
-            if (!projects.Contains(name) && !ForbiddenFolder(Path.GetDirectoryName(file.Path)!)) stacks.Add(DownStackOf(name, file, unavailable));
+        // a folder of a root with a compose file is a stack even without containers; a project whose containers are all hidden is not, nor is a folder whose file runs as a project of another name
+        var roots = ComposeRootsFor(h);
+        foreach (var (name, _) in DockerCompose.Discover(roots))
+        {
+            var file = DownStackFile(name, roots, all);
+            if (file != null && !ForbiddenFolder(Path.GetDirectoryName(file.Path)!)) stacks.Add(DownStackOf(name, file, unavailable));
+        }
         return new StacksResponse(h.Name, SortBy(stacks, s => s.Name));
     }
 
     /// <summary>The compose projects that have containers at all, hidden ones included.</summary>
     private static HashSet<string> ProjectsOf(List<JsonNode> all) =>
         all.Select(c => DockerShapes.LabelsOf(c).GetValueOrDefault(DockerShapes.ComposeProject)).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToHashSet();
+
+    /// <summary>
+    /// The compose file of the down stack that a root's folder <paramref name="name"/> stands for, or null: a project of that name has containers (hidden ones too),
+    /// no root has a compose file there, or the file is already the compose file of a project with containers under another name
+    /// (<c>name:</c> in the file or <c>-p</c>), so the folder is not a second, down stack.
+    /// </summary>
+    private FoundComposeFile? DownStackFile(string name, List<string> roots, List<JsonNode> all)
+    {
+        if (ProjectsOf(all).Contains(name)) return null;
+        var found = RootComposeFile(name, roots);
+        if (found == null) return null;
+        var claimed = all.Any(c =>
+        {
+            var labels = DockerShapes.LabelsOf(c);
+            var project = labels.GetValueOrDefault(DockerShapes.ComposeProject);
+            if (string.IsNullOrEmpty(project) || project == name) return false;
+            var files = (labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles) ?? "").Split(',').Select(f => f.Trim()).Where(f => f.Length > 0);
+            return files.Any(f => f == found.Path || RealOrText(f) == found.Real);
+        });
+        return claimed ? null : found;
+    }
 
     private async Task<List<DockerContainer>> StackContainersAsync(DockerHostContext h, string name, CancellationToken ct)
     {
@@ -1361,7 +1385,7 @@ public sealed partial class DockerService : IDisposable
         else
         {
             // no containers at all: a down stack (a project whose containers are all hidden does not exist)
-            var found = ProjectsOf(all).Contains(name) ? null : RootComposeFile(name, roots);
+            var found = DownStackFile(name, roots, all);
             if (found == null) throw new DockerEngineException(404, $"no such stack: {name}");
             stack = DownStackOf(name, found, unavailable);
             real = found.Real;
