@@ -292,7 +292,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         {
             // Kestrel stops a body at 30 MB unless told otherwise: `maxUploadMb` decides (the file, and 2 MB for the fields and the multipart framing)
             RaiseBodyLimit(site.MaxUploadBytes + 2 * 1024 * 1024);
-            var (file, fields) = await ReadUploadAsync(ct);
+            var (file, fields) = await ReadUploadAsync(site.MaxUploadBytes, ct);
             var uploaded = await site.UploadMediaAsync(id, file, fields, caller);
             return Json(uploaded.Item, uploaded.Created ? 201 : 200);
         }
@@ -307,7 +307,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature && feature.MaxRequestBodySize < bytes) feature.MaxRequestBodySize = bytes;
     }
 
-    private async Task<(SiteUpload? File, JsonObject Fields)> ReadUploadAsync(CancellationToken ct)
+    private async Task<(SiteUpload? File, JsonObject Fields)> ReadUploadAsync(long limit, CancellationToken ct)
     {
         var fields = new JsonObject();
         if (!Request.HasFormContentType && !(Request.ContentType?.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) ?? false)) return (null, fields);
@@ -328,7 +328,6 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
                 {
                     if (name != "file") throw new SiteException($"the upload is not valid: Unexpected field", 400, name);
                     if (file != null) throw new SiteException("the upload is not valid: Too many files", 400);
-                    var limit = site.MaxUploadBytes;
                     using var buffer = new MemoryStream();
                     var chunk = new byte[64 * 1024];
                     int read;
@@ -370,6 +369,84 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     public async Task<IActionResult> DeleteMedia(string id)
     {
         await site.DeleteMediaAsync(id, Caller);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- themes
+
+    /// <summary>
+    /// Installed themes. Reading needs <c>site:read</c> (the route gate); check, upload, download and remove need <c>site:themes</c>, checked before a body is read (403 before 400 and 413).
+    /// The one place the permission of these routes is named is <see cref="ThemesPermission"/>.
+    /// </summary>
+    private const string ThemesPermission = SitePermissions.Themes;
+
+    private static bool Flag(IReadOnlyDictionary<string, string?> query, string name) =>
+        query.TryGetValue(name, out var value) && value is not null && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<SiteUpload?> ReadThemeUploadAsync(CancellationToken ct)
+    {
+        // The permission first: a caller without it gets 403 and no body is read
+        site.Require(Caller, ThemesPermission);
+        RaiseBodyLimit(SiteService.MaxThemeUploadBytes + 2 * 1024 * 1024);
+        return (await ReadUploadAsync(SiteService.MaxThemeUploadBytes, ct)).File;
+    }
+
+    [HttpGet("themes")]
+    public async Task<IActionResult> ListThemes() => Json(await site.ListThemesAsync(Q));
+
+    [HttpPost("themes/check")]
+    public async Task<IActionResult> CheckTheme(CancellationToken ct)
+    {
+        var file = await ReadThemeUploadAsync(ct);
+        return Json(await site.CheckThemeAsync(file, Caller));
+    }
+
+    [HttpPost("themes/upload")]
+    public async Task<IActionResult> UploadTheme(CancellationToken ct)
+    {
+        var file = await ReadThemeUploadAsync(ct);
+        var query = Q;
+        var (theme, created) = await site.UploadThemeAsync(file, Caller, Flag(query, "replace"), Flag(query, "downgrade"));
+        return Json(theme, created ? 201 : 200);
+    }
+
+    [HttpGet("themes/{id}/sites")]
+    public async Task<IActionResult> ListThemeSites(string id) => Json(await site.ListThemeSitesAsync(id, Q));
+
+    [HttpGet("themes/{id}")]
+    public async Task<IActionResult> GetTheme(string id) => Json(await site.GetThemeAsync(id));
+
+    /// <summary>A file of a package a browser may be sent: always sandboxed and never sniffed, so an SVG opened in a tab runs nothing, also on the Console's origin.</summary>
+    [HttpGet("themes/{id}/files/{**path}")]
+    public async Task<IActionResult> GetThemeFile(string id, string? path)
+    {
+        var file = await site.GetThemeFileAsync(id, path ?? "");
+        var etag = $"\"{file.Hash[..32]}\"";
+        Response.Headers.ContentType = file.ContentType;
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+        Response.Headers.CacheControl = "private, no-cache";
+        Response.Headers.ETag = etag;
+        if ((Request.Headers.IfNoneMatch.ToString()).Split(',').Any(t => (t.Trim().StartsWith("W/", StringComparison.Ordinal) ? t.Trim()[2..] : t.Trim()) == etag)) return StatusCode(304);
+        Response.ContentLength = file.Bytes.Length;
+        await Response.Body.WriteAsync(file.Bytes);
+        return new EmptyResult();
+    }
+
+    [HttpGet("themes/{id}/download")]
+    public async Task<IActionResult> DownloadTheme(string id)
+    {
+        site.Require(Caller, ThemesPermission);
+        var export = await site.DownloadThemeAsync(id, Caller);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"{export.FileName}\"";
+        return File(export.Bytes, "application/zip");
+    }
+
+    [HttpDelete("themes/{id}")]
+    public async Task<IActionResult> DeleteTheme(string id)
+    {
+        site.Require(Caller, ThemesPermission);
+        await site.RemoveThemeAsync(id, Caller);
         return NoContent();
     }
 
