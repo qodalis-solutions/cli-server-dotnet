@@ -23,8 +23,12 @@ public abstract class SiteDataPagesFormsTests(SiteStoreKind kind) : SiteTestBase
 
     private async Task StartSite(Action<SiteOptions>? options = null, FakeSiteSource? source = null)
     {
-        await Start(options, SiteDataHost.With(null, source ?? new FakeLookupSource()));
+        var fake = source ?? new FakeLookupSource();
+        // a second collection with a key, so a page can change its collection
+        fake.Offered = [fake.Offered[0], fake.Offered[0] with { Id = "other", Label = "Other" }];
+        await Start(options, SiteDataHost.With(null, fake));
         _siteId = Id(await A.Site());
+        await A.Put($"/sites/{_siteId}", new { dataCollections = new[] { "fake/items", "fake/other" } });
     }
 
     private async Task<JsonNode> NewForm(string publicFields = "[\"name\", \"msg\"]")

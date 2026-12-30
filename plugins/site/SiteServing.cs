@@ -193,7 +193,13 @@ public static partial class SiteServing
         }
         var rel = path[site.PathPrefix.Length..];
         if (rel.Length == 0) rel = "/";
-        var file = unsafePath ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, rel, ct);
+        // an item page's own file (<parent path>/[key]) is a template: it is never sent as it is
+        var file = unsafePath || rel.EndsWith("/[key]", StringComparison.Ordinal) ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, rel, ct);
+        if (file != null && RegionCollections(file) is { } fileCollections)
+        {
+            await SendFilledAsync(context, service, site, file, fileCollections, null, path + search, maxAge);
+            return;
+        }
         if (file != null)
         {
             BaseHeaders(response, rel.StartsWith("/assets/", StringComparison.Ordinal) ? "public, max-age=31536000, immutable" : maxAge);
@@ -203,11 +209,7 @@ public static partial class SiteServing
                 response.StatusCode = StatusCodes.Status304NotModified;
                 return;
             }
-            var type = (file.ContentType.StartsWith("text/", StringComparison.Ordinal) || file.ContentType.StartsWith("application/xml", StringComparison.Ordinal))
-                       && !file.ContentType.Contains("charset", StringComparison.OrdinalIgnoreCase)
-                ? $"{file.ContentType}; charset=utf-8"
-                : file.ContentType;
-            await Write(response, file.Status == 0 ? 200 : file.Status, type, file.Content, HttpMethods.IsHead(request.Method), ct);
+            await Write(response, file.Status == 0 ? 200 : file.Status, TypeOf(file), file.Content, HttpMethods.IsHead(request.Method), ct);
             return;
         }
         var redirect = unsafePath ? null : await service.Store.FindRedirectAsync(site.SiteId, rel, ct);
@@ -222,6 +224,18 @@ public static partial class SiteServing
                 return;
             }
         }
+        if (!unsafePath)
+        {
+            // an item page: <parent path>/<key>, filled with the row of that key (the order is file, static child, redirect, item, 404)
+            var slash = rel.LastIndexOf('/');
+            var key = rel[(slash + 1)..];
+            var template = slash >= 0 && SiteData.IsSiteKey(key) ? await service.Store.GetVersionFileAsync(site.ActiveVersionId, $"{rel[..slash]}/[key]", ct) : null;
+            if (template != null && RegionCollections(template) is { } templateCollections)
+            {
+                await SendFilledAsync(context, service, site, template, templateCollections, key, path + search, maxAge);
+                return;
+            }
+        }
         if (site.PathPrefix == "" && site.Hosts.Count == 0)
         {
             await next();
@@ -231,6 +245,12 @@ public static partial class SiteServing
         BaseHeaders(response, maxAge);
         await Write(response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(request.Method), ct);
     }
+
+    private static string TypeOf(VersionFileRecord file) =>
+        (file.ContentType.StartsWith("text/", StringComparison.Ordinal) || file.ContentType.StartsWith("application/xml", StringComparison.Ordinal))
+        && !file.ContentType.Contains("charset", StringComparison.OrdinalIgnoreCase)
+            ? $"{file.ContentType}; charset=utf-8"
+            : file.ContentType;
 
     private static void Redirect(HttpResponse response, string location)
     {

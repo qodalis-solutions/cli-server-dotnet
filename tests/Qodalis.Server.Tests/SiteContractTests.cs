@@ -177,9 +177,9 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var made = await A.BundleOf(siteId, ids);
         var bundle = made["bundle"]!;
         Assert.Matches("^[0-9a-f]{64}$", made["stamp"]!.GetValue<string>());
-        Assert.Equal(Sorted("engine", "forms", "media", "menus", "pages", "site"), Keys(bundle));
+        Assert.Equal(Sorted("collections", "engine", "forms", "media", "menus", "pages", "site"), Keys(bundle));
         Assert.Equal(Sorted("baseUrl", "basePath", "description", "faviconMediaId", "footerMenuId", "footerText", "headerMenuId", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "theme", "title"), Keys(bundle["site"]!));
-        Assert.Equal(new[] { "document", "id", "inSitemap", "layout", "path", "seo", "title", "updatedAt" }, Keys(bundle["pages"]![0]!));
+        Assert.Equal(new[] { "document", "id", "inSitemap", "itemCollection", "kind", "layout", "path", "seo", "title", "updatedAt" }, Keys(bundle["pages"]![0]!));
         var (files, routes) = Build(bundle);
         var stale = await A.Post($"/sites/{siteId}/versions", new JsonObject { ["stamp"] = new string('f', 64), ["publish"] = JsonNode.Parse(Json(ids)), ["files"] = files, ["routes"] = routes });
         Assert.Equal(Res.Err(409, "stale", "stamp"), stale.Error);

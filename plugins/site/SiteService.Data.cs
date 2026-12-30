@@ -25,7 +25,7 @@ public sealed partial class SiteService
 
     private static JsonObject FieldJson(SiteCollectionField f) => new() { ["name"] = f.Name, ["label"] = f.Label, ["type"] = SiteFieldTypes.Name(f.Type) };
 
-    private static JsonNode? RowJson(SiteRow row)
+    internal static JsonNode? RowJson(SiteRow row)
     {
         var json = new JsonObject();
         foreach (var (k, v) in row)
