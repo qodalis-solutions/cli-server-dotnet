@@ -50,6 +50,22 @@ public sealed class QdPrincipal
     /// </summary>
     public QdPrincipalFlow? Flow { get; internal init; }
 
+    /// <summary>
+    /// Set while a tool runs on behalf of something other than the person's own request (the assistant): the audit store copies it into every
+    /// entry written during the call as <c>metadata.via</c> and <c>metadata.viaId</c>.
+    /// </summary>
+    public QdToolOrigin? Origin { get; init; }
+
+    /// <summary>A copy of this caller that carries <paramref name="origin"/> (a flow caller stays one).</summary>
+    public QdPrincipal WithOrigin(QdToolOrigin? origin) =>
+        new(UserId, UserName, Permissions, SessionId, TokenId)
+        {
+            ServerAccessGranted = ServerAccessGranted,
+            Groups = Groups,
+            Flow = Flow,
+            Origin = origin,
+        };
+
     public bool Can(string permission) => QdPermissionMatcher.HasPermission(Permissions, permission);
 }
 

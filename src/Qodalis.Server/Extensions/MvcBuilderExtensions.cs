@@ -192,6 +192,14 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<Qodalis.Server.Abstractions.Commands.ICliPluginCommandExecutor, CliPluginCommandExecutor>();
         builder.Services.TryAddSingleton<CliPromptBroker>();
         builder.Services.AddSingleton<IQdServerInfoService, QdServerInfoService>();
+        // The tool service: the plugin service `tools` as well as IQdTools (the MCP endpoint and the assistant use it, the endpoint may be off)
+        builder.Services.AddSingleton(sp =>
+        {
+            var tools = ActivatorUtilities.CreateInstance<Qodalis.Server.Tools.QdTools>(sp);
+            qdBuilder.PluginServices.Set(Qodalis.Server.Tools.QdTools.PluginService, tools);
+            return tools;
+        });
+        builder.Services.AddSingleton<Qodalis.Server.Tools.IQdTools>(sp => sp.GetRequiredService<Qodalis.Server.Tools.QdTools>());
         builder.Services.AddSingleton<QdMcpServer>();
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)
         builder.Services.TryAddSingleton(sp => QdServerInstance.From(sp.GetRequiredService<QdServerOptions>()));

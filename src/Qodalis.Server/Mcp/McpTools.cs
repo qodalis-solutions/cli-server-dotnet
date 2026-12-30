@@ -3,7 +3,10 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Models;
 using Qodalis.Server.Security;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Mcp;
 
@@ -62,6 +65,9 @@ public sealed class McpToolResult
 
     public bool IsError { get; init; }
 
+    /// <summary>The result as output blocks (a command's outputs), for the assistant; the MCP endpoint sends only <see cref="Text"/> and <see cref="Structured"/>.</summary>
+    public IReadOnlyList<CliServerOutput>? Blocks { get; init; }
+
     public static McpToolResult Ok(string text, JsonObject? structured = null) =>
         new() { Text = text, Structured = structured };
 
@@ -111,6 +117,15 @@ public sealed class McpToolDefinition
     public McpToolAnnotations? Annotations { get; init; }
 
     /// <summary>
+    /// The class of a call, when it depends on more than the annotations (on the arguments, or on the state of the server). Wins over
+    /// <see cref="Annotations"/>.
+    /// </summary>
+    public Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolClass>>? ClassifyAsync { get; init; }
+
+    /// <summary>A dry run of a call as output blocks; it must change nothing. Absent when the tool has none.</summary>
+    public Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>>? PreviewAsync { get; init; }
+
+    /// <summary>
     /// Runs the tool. Arguments were validated against <see cref="InputSchema"/> first. Exceptions become
     /// <c>isError: true</c> results with the message.
     /// </summary>
@@ -126,6 +141,9 @@ public interface IMcpToolProvider
 {
     /// <summary>Feature name reported by the <c>server_info</c> tool (e.g. <c>jobs</c>); null for none.</summary>
     string? Feature => null;
+
+    /// <summary>The name reported for the provider by the tool service (its feature, else its type's name).</summary>
+    string Name => Feature ?? GetType().Name;
 
     /// <summary>The provider's tools (empty when its feature is disabled).</summary>
     Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken);
