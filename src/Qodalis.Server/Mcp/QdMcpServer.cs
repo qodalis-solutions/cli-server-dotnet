@@ -13,6 +13,7 @@ using Qodalis.Server.Models;
 using Qodalis.Server.Security;
 using Qodalis.Server.Services;
 using Qodalis.Server.Secrets;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Mcp;
 
@@ -55,47 +56,17 @@ public sealed partial class QdMcpServer
 
     private static readonly JsonSerializerOptions OutputJson = McpJson.Options;
 
-    private readonly ICliCommandRegistry _registry;
-    private readonly ICliCommandExecutorService _executor;
-    private readonly IQdServerInfoService _serverInfo;
+    private readonly QdTools _tools;
     private readonly QdServerOptions _serverOptions;
     private readonly ILogger<QdMcpServer> _logger;
     private readonly IServiceProvider _services;
-    private readonly IReadOnlyList<IMcpToolProvider> _providers;
-    private readonly ConcurrentDictionary<string, byte> _warnedCollisions = new();
 
-    public QdMcpServer(
-        ICliCommandRegistry registry,
-        ICliCommandExecutorService executor,
-        IQdServerInfoService serverInfo,
-        QdServerOptions serverOptions,
-        ILogger<QdMcpServer> logger,
-        IServiceProvider services,
-        IEnumerable<IMcpToolProvider> providers)
+    public QdMcpServer(QdTools tools, QdServerOptions serverOptions, ILogger<QdMcpServer> logger, IServiceProvider services)
     {
-        _registry = registry;
-        _executor = executor;
-        _serverInfo = serverInfo;
+        _tools = tools;
         _serverOptions = serverOptions;
         _logger = logger;
         _services = services;
-
-        // Order = collision priority: built-in feature tools, then plugin providers (registration order),
-        // then command tools.
-        var list = new List<IMcpToolProvider>
-        {
-            new ServerInfoProvider(this),
-            new FileSystemMcpToolProvider(services.GetService<Qodalis.Server.FileSystem.FileService>(),
-                enabled: services.GetService<FileSystemOptions>() != null, logger),
-            new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
-                services.GetRequiredService<IDataExplorerExecutorService>(),
-                services.GetService<IDataExplorerWorkbench>(),
-                services.GetService<DataExplorerSavedQueryHost>(),
-                services.GetService<DataExplorerSchemaCache>()),
-        };
-        list.AddRange(providers);
-        list.Add(new CommandsMcpToolProvider(registry, executor, logger));
-        _providers = list;
     }
 
     private McpOptions Options => _serverOptions.Mcp ?? new McpOptions();
@@ -109,59 +80,24 @@ public sealed partial class QdMcpServer
     /// Every tool of every provider (before visibility filtering), with the providers' feature names.
     /// On a name collision the first tool wins (a warning is logged once per name).
     /// </summary>
-    public async Task<(List<McpToolDefinition> Tools, List<string> Features)> CollectToolsAsync(McpToolContext context,
-        CancellationToken cancellationToken)
-    {
-        var tools = new List<McpToolDefinition>();
-        var features = new List<string>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var provider in _providers)
-        {
-            IReadOnlyList<McpToolDefinition> provided;
-            try
-            {
-                provided = await provider.GetToolsAsync(context, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError("MCP tool provider {Provider} failed: {Failure}", provider.GetType().Name, QdLogSafe.Failure(ex));
-                continue;
-            }
-
-            if (provided.Count > 0 && provider.Feature != null && !features.Contains(provider.Feature))
-                features.Add(provider.Feature);
-            foreach (var tool in provided)
-            {
-                if (names.Add(tool.Name)) tools.Add(tool);
-                else if (_warnedCollisions.TryAdd(tool.Name, 0))
-                    _logger.LogWarning("MCP tool name collision: '{Tool}' from {Provider} is skipped (the first one wins)",
-                        tool.Name, provider.GetType().Name);
-            }
-        }
-        return (tools, features);
-    }
+    public Task<(List<McpToolDefinition> Tools, List<string> Features)> CollectToolsAsync(McpToolContext context,
+        CancellationToken cancellationToken) => _tools.CollectToolsAsync(context, cancellationToken);
 
     /// <summary>
-    /// Tools visible to the caller: allowed by <see cref="McpOptions.Tools"/> / <see cref="McpOptions.Exclude"/>
-    /// and covered by the caller's permissions (a caller who is not signed in: on a server without authentication, every
-    /// tool but those that install plugins or change settings, see <see cref="CliCommandPermissions.SignInRequired"/>).
+    /// Tools visible to the caller: the ones the tool service lets the caller use (<see cref="QdTools"/>: the caller's permissions) that are
+    /// also allowed by <see cref="McpOptions.Tools"/> / <see cref="McpOptions.Exclude"/> / <see cref="McpOptions.ReadOnly"/>.
     /// </summary>
     public async Task<List<McpToolDefinition>> VisibleToolsAsync(McpToolContext context, CancellationToken cancellationToken) =>
-        (await CollectToolsAsync(context, cancellationToken)).Tools.Where(t => IsVisible(t, context.Principal)).ToList();
+        (await _tools.VisibleEntriesAsync(context, cancellationToken)).Where(e => AllowedByEndpoint(e.Tool)).Select(e => e.Tool).ToList();
 
-    private bool IsVisible(McpToolDefinition tool, QdPrincipal? principal)
+    // The endpoint's own filters; who may use a tool is the tool service's
+    private bool AllowedByEndpoint(McpToolDefinition tool)
     {
         var options = Options;
         if (options.Tools is { Count: > 0 } allow && !allow.Any(p => MatchesPattern(tool.Name, p))) return false;
         if (options.Exclude is { Count: > 0 } deny && deny.Any(p => MatchesPattern(tool.Name, p))) return false;
         if (options.ReadOnly && tool.Annotations?.ReadOnlyHint != true) return false;
-        if (principal == null)
-        {
-            // Without sign-in: nothing on a protected server; on an unprotected one all but installing and changing settings
-            return !_serverOptions.RequireAuthentication &&
-                   CliCommandPermissions.RefusedAnonymously(_serverOptions, tool.RequiredPermissions).Count == 0;
-        }
-        return CliCommandPermissions.Missing(principal, tool.RequiredPermissions).Count == 0;
+        return true;
     }
 
     /// <summary>Exact name, or a prefix when the pattern ends with <c>*</c> (case-insensitive).</summary>
@@ -302,8 +238,8 @@ public sealed partial class QdMcpServer
         var tool = (await VisibleToolsAsync(context, cancellationToken)).FirstOrDefault(t => t.Name == name);
         if (tool == null)
         {
-            if (Options.ReadOnly && (await CollectToolsAsync(context, cancellationToken)).Tools
-                    .Any(t => t.Name == name && t.Annotations?.ReadOnlyHint != true))
+            if (Options.ReadOnly && (await _tools.VisibleEntriesAsync(context, cancellationToken))
+                    .Any(e => e.Tool.Name == name && e.Tool.Annotations?.ReadOnlyHint != true))
                 throw new JsonRpcException(InvalidParams, $"Tool {name} is not available: the MCP endpoint is read-only");
             throw new JsonRpcException(InvalidParams, $"Unknown tool: {name}");
         }
@@ -312,54 +248,8 @@ public sealed partial class QdMcpServer
         if (invalid != null)
             throw new JsonRpcException(InvalidParams, $"Invalid arguments for tool {name}: {invalid}");
 
-        try
-        {
-            return (await tool.CallAsync(args, context, cancellationToken)).ToJson();
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug("MCP tool {Tool} failed: {Failure}", name, QdLogSafe.Failure(ex));
-            return McpToolResult.Error($"Error executing command: {ex.Message}").ToJson();
-        }
-    }
-
-    /// <summary>The <c>server_info</c> tool: version, capabilities, enabled features, registered command names.</summary>
-    private sealed class ServerInfoProvider(QdMcpServer server) : IMcpToolProvider
-    {
-        public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<McpToolDefinition>>(
-            [
-                new McpToolDefinition
-                {
-                    Name = "server_info",
-                    Description = "Show the server version, capabilities, enabled features and registered commands",
-                    InputSchema = McpSchema.Object(),
-                    Annotations = McpToolAnnotations.ReadOnly,
-                    CallAsync = server.ServerInfoAsync,
-                },
-            ]);
-    }
-
-    private async Task<McpToolResult> ServerInfoAsync(JsonObject args, McpToolContext context, CancellationToken ct)
-    {
-        var (_, features) = await CollectToolsAsync(context, ct);
-        if (_serverOptions.EnableShell) features.Add("shell");
-        if (_serverOptions.RequireAuthentication) features.Add("authentication");
-        features.Insert(0, "mcp");
-
-        var structured = new JsonObject
-        {
-            ["name"] = ServerName,
-            ["version"] = PackageVersion,
-            ["capabilities"] = JsonSerializer.SerializeToNode(_serverInfo.GetCapabilities(), _serverInfo.GetCapabilities().GetType(), McpJson.Options),
-            ["features"] = new JsonArray(features.Select(f => (JsonNode)f).ToArray()),
-            ["commands"] = new JsonArray(_registry.Processors.Select(p => (JsonNode)p.Command).ToArray()),
-        };
-        return McpToolResult.Ok(McpJson.Pretty(structured), structured);
+        // Looked up, permission-checked and run by the tool service, as the request's caller
+        return (await _tools.CallAsync(context.Principal, name, args, new QdToolCallOptions { HttpContext = context.HttpContext }, cancellationToken)).ToJson();
     }
 
     private static string Quote(string value) => QdValueHelpers.QuoteShellWord(value);
@@ -416,7 +306,7 @@ public sealed partial class QdMcpServer
         JsonObject? structured = null;
         if (outputs.Count == 1 && outputs[0] is JsonOutput json && ToNode(json.Value) is JsonObject obj)
             structured = obj;
-        return new McpToolResult { Text = RenderText(outputs), Structured = structured, IsError = response.ExitCode != 0 };
+        return new McpToolResult { Text = RenderText(outputs), Structured = structured, IsError = response.ExitCode != 0, Blocks = outputs };
     }
 
     /// <summary>

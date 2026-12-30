@@ -37,8 +37,21 @@ public sealed class QdEventAuditStore : IAuditStore
     /// <inheritdoc />
     public async Task LogAsync(AuditEntry entry)
     {
+        StampOrigin(entry);
         await Inner.LogAsync(entry);
         if (_events != null) await _events.PublishAsync(RecordedEvent, entry, Audience);
+    }
+
+    /// <summary>
+    /// Every entry written while a tool call with an origin runs (the assistant's) says so: <c>metadata.via</c> and <c>metadata.viaId</c>.
+    /// A <c>via</c> the entry already carries is kept; without an origin the entry is left as it is.
+    /// </summary>
+    private static void StampOrigin(AuditEntry entry)
+    {
+        if (QdToolOriginScope.Current is not { } origin || entry.Metadata?.Via != null) return;
+        var metadata = entry.Metadata ??= new AuditMetadata();
+        metadata.Via = origin.Kind;
+        metadata.ViaId = origin.Id;
     }
 
     /// <inheritdoc />

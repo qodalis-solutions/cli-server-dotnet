@@ -115,4 +115,14 @@ public class AuditMetadata
     [JsonPropertyName("origin")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Origin { get; set; }
+
+    /// <summary>What made the call that wrote this entry when it was not the person's own request (<c>ai</c>: the assistant).</summary>
+    [JsonPropertyName("via")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Via { get; set; }
+
+    /// <summary>Which one made it (the assistant's conversation), when <see cref="Via"/> says so.</summary>
+    [JsonPropertyName("viaId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ViaId { get; set; }
 }
