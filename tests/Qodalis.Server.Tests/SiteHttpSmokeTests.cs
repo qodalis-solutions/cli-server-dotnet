@@ -100,9 +100,11 @@ public sealed class SiteHttpSmokeTests
             Assert.False(response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther, path);
             Assert.Null(response.Headers.Location);
         }
-        // the normal case on a site with no prefix: the home page, and the request goes on for an unknown path
+        // the normal case on a site with no prefix: the home page, and for an unknown path the request goes on and, no route serving it, the site answers its own 404
         Assert.Equal(HttpStatusCode.OK, (await h.RawGetAsync("/")).StatusCode);
-        Assert.False((await h.RawGetAsync("/nothing-here")).Headers.Contains("Content-Security-Policy"));
+        var unknown = await h.RawGetAsync("/nothing-here");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(SiteTestHost.Csp, unknown.Headers.GetValues("Content-Security-Policy").Single());
 
         // a hosted site answers its own 404 (with the CSP) instead of passing the request on
         var hosted = await h.CreateSiteAsync("Hosted", "/h", ["demo.example.com"]);

@@ -114,7 +114,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var fullPage = (await A.Get($"/pages/{Id(page)}")).Body!;
         Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "footer", "header", "id", "inSitemap", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
         Assert.Equal(Sorted("canonicalUrl", "description", "noindex", "ogImageMediaId", "title"), Keys(fullPage["seo"]!));
-        Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId", "warnings"), Keys(version));
+        Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId", "siteRevision", "warnings"), Keys(version));
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
         Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
