@@ -210,6 +210,10 @@ public sealed partial class SiteService
         return last[dot..] switch { ".css" => "text/css", ".xml" => "application/xml", ".txt" => "text/plain", _ => null };
     }
 
+    /// <summary>What is stored and served as a build file's content type: the one its path implies with <c>; charset=utf-8</c> (every file of a site is text read as UTF-8); the parameters of the claimed type are ignored (rule 14c).</summary>
+    internal static string StoredContentType(string path, string claimed) =>
+        $"{ImpliedContentType(path) ?? SiteValidation.JsTrim(claimed.Split(';')[0]).ToLowerInvariant()}; charset=utf-8";
+
     /// <summary>The checks of a build ("Publishing" in the spec): files, paths, types, content of HTML, statuses, routes.</summary>
     private static void CheckBuild(IReadOnlyList<BuildFile> files, IReadOnlyList<SiteRoute> routes, BundleResult bundle)
     {
@@ -300,7 +304,7 @@ public sealed partial class SiteService
                 {
                     SiteId = siteId,
                     Version = version,
-                    Files = files.Select(f => new VersionFileRecord(f.Path, f.ContentType, f.Status != null ? 404 : 200, f.Content, $"\"{SiteBundles.Sha256(f.Content)[..32]}\"")).ToList(),
+                    Files = files.Select(f => new VersionFileRecord(f.Path, StoredContentType(f.Path, f.ContentType), f.Status != null ? 404 : 200, f.Content, $"\"{SiteBundles.Sha256(f.Content)[..32]}\"")).ToList(),
                     // The revision a page is published at is the one its bundle held, never a later read of the page
                     Publish = publish.Where(id => made.PageIds.Contains(id) && made.Pages[id].PublishedRevision != made.Revisions[id])
                         .Select(id => new PublishPageChange(id, made.Revisions[id], now)).ToList(),
