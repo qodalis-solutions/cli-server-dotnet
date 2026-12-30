@@ -22,7 +22,8 @@ internal sealed class UsersGroupDirectory(UsersService users, IUserStore userSto
     {
         try
         {
-            var user = await userStore.GetUserAsync(caller.UserId) ?? throw UsersApiException.Forbidden("forbidden: the signed-in account was not found");
+            // The static admin (no stored account) is only a name for the audit entry, as on the Node server
+            var user = (string.IsNullOrEmpty(caller.UserId) ? null : await userStore.GetUserAsync(caller.UserId)) ?? new User { Id = caller.UserId, Name = caller.UserName };
             var context = new UsersAuthContext { User = user, Permissions = [.. caller.Permissions], SessionId = caller.SessionId ?? $"setup-{caller.UserId}" };
             var group = await users.GetGroupOrThrowAsync(groupName);
             var merged = group.Permissions.Concat(permissions).Distinct(StringComparer.Ordinal).ToList();

@@ -536,7 +536,7 @@ public sealed class PluginSetupService(PluginSetupDeps deps)
             else if (grants[permission].Any(g => g.Equals(AdminGroup, StringComparison.OrdinalIgnoreCase))) errors[permission] = "the admin group cannot be changed";
         }
         if (errors.Count > 0) throw new ConsoleMarketplaceException(400, "validation failed", errors);
-        if (caller.Principal == null) throw new ConsoleMarketplaceException(403, "forbidden: grants need a signed-in account");
+        var principal = caller.Principal ?? new QdPrincipal(caller.Actor.UserId ?? string.Empty, caller.Actor.UserName, caller.Permissions);
         // Group by group: the service replaces a group's list, so read it and add (never remove)
         var byGroup = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var permission in names)
@@ -553,7 +553,7 @@ public sealed class PluginSetupService(PluginSetupDeps deps)
                 var group = await directory.GetGroupAsync(groupName) ?? throw new ConsoleMarketplaceException(404, "group not found");
                 var merged = group.Permissions.Concat(add).Distinct(StringComparer.Ordinal).ToList();
                 if (merged.Count == group.Permissions.Count) continue;
-                await directory.AddPermissionsAsync(group.Name, add, caller.Principal);
+                await directory.AddPermissionsAsync(group.Name, add, principal);
                 done.AddRange(add.Select(p => $"{p}->{groupName}"));
             }
             catch (QdGroupDirectoryException ex)

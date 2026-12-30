@@ -14,6 +14,7 @@ using Qodalis.Server.Abstractions.Secrets;
 using Qodalis.Server.Abstractions.Security;
 using Qodalis.Server.Extensions;
 using Qodalis.Server.Plugin.Admin.Extensions;
+using Qodalis.Server.Plugin.Users.Extensions;
 using Qodalis.Server.Plugin.Admin.Services;
 using Qodalis.Server.Plugins;
 using Qodalis.Server.Security;
@@ -668,6 +669,16 @@ public class PluginSetupWizardTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_static_admin_may_grant_too()
+    {
+        var groups = new GroupsFake();
+        var (_, client, token, _) = await InstalledAsync(groups: groups);
+        var res = await Send(client, token, HttpMethod.Put, SetupUrl, new { grants = new Dictionary<string, string[]> { ["probe:read"] = ["viewers"] } });
+        Assert.Equal(200, res.Status);
+        Assert.Contains("probe:read", groups.Groups["viewers"]);
+    }
+
+    [Fact]
     public async Task A_grant_is_refused_for_an_undeclared_permission_one_the_caller_lacks_a_missing_groups_update_the_admin_group_and_a_missing_group()
     {
         var groups = new GroupsFake();
@@ -680,5 +691,35 @@ public class PluginSetupWizardTests : IAsyncLifetime
         Assert.Equal(400, await Put("poor:admin:access,plugins:install,groups:update,groups:read", "probe:read", "viewers"));
         Assert.Equal(404, await Put(Installer, "probe:read", "ghosts"));
         Assert.Equal(["admin:access"], groups.Groups["viewers"]);
+    }
+
+    [Fact]
+    public async Task The_real_group_directory_of_the_users_plugin_adds_a_permission_the_caller_holds_and_refuses_the_admin_group()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddQd(qd => qd.AddUsers(_ => { }));
+        await using var provider = services.BuildServiceProvider();
+        var directory = provider.GetRequiredService<IQdGroupDirectory>();
+        var groupStore = provider.GetRequiredService<Qodalis.Server.Plugin.Users.Stores.IGroupStore>();
+        await groupStore.CreateGroupAsync(new Qodalis.Server.Plugin.Users.Models.Group { Name = "viewers", Permissions = ["admin:access"] });
+        await groupStore.CreateGroupAsync(new Qodalis.Server.Plugin.Users.Models.Group { Name = "admin", Permissions = ["*"] });
+
+        // as the static admin (no stored account), holding everything: adds, keeps what the group held
+        await directory.AddPermissionsAsync("viewers", ["probe:read"], new QdPrincipal(string.Empty, "admin", ["*"]));
+        Assert.Equal(["admin:access", "probe:read"], (await directory.GetGroupAsync("viewers"))!.Permissions.Order());
+        // a caller who does not hold the permission cannot hand it out
+        var refused = await Assert.ThrowsAsync<QdGroupDirectoryException>(() =>
+            directory.AddPermissionsAsync("viewers", ["probe:write"], new QdPrincipal("u1", "installer", ["groups:update", "probe:read"])));
+        Assert.Equal(403, refused.Status);
+        Assert.DoesNotContain("probe:write", (await directory.GetGroupAsync("viewers"))!.Permissions);
+        // the admin group never changes
+        var admin = await Assert.ThrowsAsync<QdGroupDirectoryException>(() =>
+            directory.AddPermissionsAsync("admin", ["probe:read"], new QdPrincipal(string.Empty, "admin", ["*"])));
+        Assert.Equal(409, admin.Status);
+        // a group that does not exist
+        var ghost = await Assert.ThrowsAsync<QdGroupDirectoryException>(() =>
+            directory.AddPermissionsAsync("ghosts", ["probe:read"], new QdPrincipal(string.Empty, "admin", ["*"])));
+        Assert.Equal(404, ghost.Status);
     }
 }
