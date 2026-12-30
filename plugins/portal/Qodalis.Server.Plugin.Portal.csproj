@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Portal</RootNamespace>
-    <Version>3.1.0</Version>
+    <Version>3.1.1</Version>
     <Description>Portal plugin for Qodalis Server: the prebuilt documentation site (guides and API reference) at one mount</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
