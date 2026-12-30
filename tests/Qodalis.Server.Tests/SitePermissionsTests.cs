@@ -31,7 +31,7 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
         ["admin"] = ["commands:execute", "site:read", "site:admin"],
         // a role with the permission of the action but not site:read is refused by the route gate
         ["writeOnly"] = ["commands:execute", "site:edit", "site:publish", "site:forms", "site:admin"],
-        ["everything"] = ["commands:execute", "site:read", "site:edit", "site:publish", "site:design", "site:forms", "site:admin"],
+        ["everything"] = ["commands:execute", "site:read", "site:edit", "site:publish", "site:design", "site:forms", "site:admin", "site:themes"],
     };
 
     private const string UsersApi = "/api/v1/qd";
@@ -111,11 +111,11 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
     }
 
     [Fact]
-    public async Task The_six_permissions_are_in_the_catalog_group_Site_with_their_texts()
+    public async Task The_seven_permissions_are_in_the_catalog_group_Site_with_their_texts()
     {
         await Start();
         var entries = H.Host.Services.GetRequiredService<IQdPermissionCatalog>().All.Where(p => p.Group == "Site").ToList();
-        Assert.Equal(["site:read cli", "site:edit cli", "site:publish cli", "site:design cli", "site:forms cli", "site:admin cli"], entries.Select(p => $"{p.Name} {p.Surface.ToString().ToLowerInvariant()}"));
+        Assert.Equal(["site:read cli", "site:edit cli", "site:publish cli", "site:design cli", "site:forms cli", "site:admin cli", "site:themes cli"], entries.Select(p => $"{p.Name} {p.Surface.ToString().ToLowerInvariant()}"));
         Assert.All(entries, p => Assert.True(p.Description.Length > 10));
     }
 

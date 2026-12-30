@@ -12,6 +12,8 @@ public static class SitePermissions
     public const string Design = "site:design";
     public const string Forms = "site:forms";
     public const string Admin = "site:admin";
+    /// <summary>Install, upload, update, download and remove themes (a theme can run its own scripts on the pages of a site).</summary>
+    public const string Themes = "site:themes";
 }
 
 /// <summary>Limits of the spec ("Data model", "Publishing"), shared by the service and the tests.</summary>

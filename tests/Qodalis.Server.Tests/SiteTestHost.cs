@@ -209,7 +209,12 @@ public sealed class SiteTestHost : IAsyncDisposable
                         if (persistDir == null) cleanup.Add(dbFile);
                         c.AddSiteEfCore(o => o.UseSqlite($"Data Source={dbFile}"));
                     }
-                    c.AddSite(options);
+                    c.AddSite(o =>
+                    {
+                        // the ten embedded themes are installed at every start of a real server; a test installs the ones it needs
+                        o.BundledThemes = [];
+                        options?.Invoke(o);
+                    });
                     if (spyOnStore)
                     {
                         var descriptor = c.Services.Last(d => d.ServiceType == typeof(ISiteStore));

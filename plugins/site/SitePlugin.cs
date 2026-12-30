@@ -65,6 +65,11 @@ public sealed class SitePluginEntry : IQdPluginEntry
             Key = "dataCacheSeconds", Unit = "seconds", Label = "Data cache seconds", Description = "How long the rows of dynamic data are kept per process (0: not at all)", Type = QdConfigEntryTypes.Number, Default = 30,
             Validation = new QdConfigValidation { Min = 0, Max = 86400 },
         },
+        new()
+        {
+            Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow",
+            Validation = new QdConfigValidation { Options = ["allow", "official", "deny"] },
+        },
     ];
 
     public void Register(QdPluginContext context)
@@ -81,6 +86,8 @@ public sealed class SitePluginEntry : IQdPluginEntry
             o.KeepVersions = (int)settings.Number("keepVersions", 20);
             o.DataMaxRows = (int)settings.Number("dataMaxRows", 1000);
             o.DataCacheSeconds = (int)settings.Number("dataCacheSeconds", 30);
+            var themeScripts = settings.Text("themeScripts");
+            if (themeScripts is "allow" or "official" or "deny") o.ThemeScripts = themeScripts;
         });
     }
 }
@@ -130,7 +137,8 @@ public static class QdBuilderSiteExtensions
             .Add(SitePermissions.Publish, "Publish and unpublish pages, activate versions, manage redirects")
             .Add(SitePermissions.Design, "Change a site's name, texts, logo, favicon, header and footer menus and theme")
             .Add(SitePermissions.Forms, "Read, mark, delete and export form submissions")
-            .Add(SitePermissions.Admin, "Create and delete sites, set their address, delete versions, export a version"));
+            .Add(SitePermissions.Admin, "Create and delete sites, set their address, delete versions, export a version")
+            .Add(SitePermissions.Themes, "Install, upload, update, download and remove themes (a theme can run its own scripts on the pages of a site)"));
         // every route needs site:read; the service checks the finer permission of each action
         builder.AddRoutePermission(SiteAdminController.Prefix, SitePermissions.Read, SitePermissions.Read);
         // the uploads of a site and the form posts of its visitors
@@ -176,6 +184,9 @@ public static class QdBuilderSiteExtensions
             KeepVersions = options.KeepVersions,
             DataMaxRows = options.DataMaxRows,
             DataCacheSeconds = options.DataCacheSeconds,
+            ThemeScripts = options.ThemeScripts,
+            BundledThemes = options.BundledThemes,
+            ServerSegments = options.ServerSegments,
             Sources = () =>
             {
                 var plugins = sp.GetService<QdPluginServices>();

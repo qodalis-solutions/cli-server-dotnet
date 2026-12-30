@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies what this repo takes from the site engine (@qodalis/site-engine): the block catalogue, the page templates and the default theme
-# (all three embedded in the plugin),
+# (all three embedded in the plugin), the ten bundled themes (packed into plugins/site/bundled-themes, embedded),
 # the vectors (validation, normalization, parts, theme, warnings, data, markdown-lite, template, render, site-theme; embedded in the tests) and the engine's version.
 #   scripts/sync-site-engine.sh [path-to-site-engine]      (default: ../site-engine, a sibling checkout)
 # Needs the engine built (dist/catalog.json): run `npm run build` there first.
@@ -26,4 +26,15 @@ const fs = require("fs");
 fs.writeFileSync("plugins/site/templates.json", JSON.stringify(e.templates, null, 2) + "\n");
 fs.writeFileSync("plugins/site/default-theme.json", JSON.stringify(e.defaultTheme, null, 2) + "\n");
 ' "$(cd "$engine" && pwd)"
+# the ten bundled themes, packed with the engine's own command (embedded in the plugin as bundled-themes/<id>-<version>.zip, installed at start)
+if [ -f "$engine/dist/bin.js" ]; then
+  rm -rf plugins/site/bundled-themes
+  mkdir -p plugins/site/bundled-themes
+  for id in harbor lumen quill atlas ember folio market summit verde manual; do
+    [ -f "$engine/themes/$id/theme.json" ] || { echo "missing theme $engine/themes/$id" >&2; exit 1; }
+    node "$engine/dist/bin.js" theme pack "$engine/themes/$id" --out plugins/site/bundled-themes > /dev/null
+  done
+else
+  echo "warning: $engine/dist/bin.js is missing, the bundled themes were not packed" >&2
+fi
 echo "site engine $(cat plugins/site/engine-version.txt) synced from $engine"

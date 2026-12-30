@@ -26,6 +26,12 @@ public sealed class SiteServiceOptions
     public int DataMaxRows { get; init; } = 1000;
     /// <summary>Setting <c>dataCacheSeconds</c> (default 30; 0: no cache).</summary>
     public int DataCacheSeconds { get; init; } = 30;
+    /// <summary>Setting <c>themeScripts</c>: <c>allow</c> (default), <c>official</c> or <c>deny</c>.</summary>
+    public string ThemeScripts { get; init; } = "allow";
+    /// <summary>The packed themes installed at start; null: the embedded ones, empty: none.</summary>
+    public IReadOnlyList<SiteBundledPack>? BundledThemes { get; init; }
+    /// <summary>The first path segments the server answers itself besides the fixed ones (Node: the plugin service <c>server.mounts</c>, which the .NET core does not publish yet); looked up on use.</summary>
+    public Func<IReadOnlyList<string>>? ServerSegments { get; init; }
     /// <summary>The sources other plugins share (<c>site.sources:&lt;id&gt;</c>), looked up when needed.</summary>
     public Func<IReadOnlyList<Qodalis.Server.Abstractions.Site.ISiteDataSource>>? Sources { get; init; }
     /// <summary>The data explorer service, when the server has one.</summary>

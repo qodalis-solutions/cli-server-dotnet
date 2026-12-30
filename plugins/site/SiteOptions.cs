@@ -21,6 +21,15 @@ public sealed class SiteOptions
     /// <summary>How long rows of dynamic data are kept per process, in seconds; 0: not at all (default 30; setting <c>dataCacheSeconds</c>).</summary>
     public int DataCacheSeconds { get; set; } = 30;
 
+    /// <summary>Whether the scripts of installed themes run on the sites: <c>allow</c> (default), <c>official</c> (bundled and Plugin store themes only) or <c>deny</c> (setting <c>themeScripts</c>).</summary>
+    public string ThemeScripts { get; set; } = "allow";
+
+    /// <summary>The packed themes installed at start when missing or older (<c>&lt;id&gt;-&lt;version&gt;.zip</c>). Null (default): the ten themes embedded in this package; an empty list: none.</summary>
+    public IReadOnlyList<SiteBundledPack>? BundledThemes { get; set; }
+
+    /// <summary>The first path segments the server answers itself besides <c>api</c>, <c>ws</c>, <c>qd</c> and <c>assets</c> (the Console's prefix and the mounts of other plugins): a theme page or link under one is refused. Node reads them from the plugin service <c>server.mounts</c>, which the .NET core does not publish yet.</summary>
+    public Func<IReadOnlyList<string>>? ServerSegments { get; set; }
+
     /// <summary>Whether this process purges old form submissions (a job of the jobs plugin, else a timer). Default true.</summary>
     public bool Background { get; set; } = true;
 }

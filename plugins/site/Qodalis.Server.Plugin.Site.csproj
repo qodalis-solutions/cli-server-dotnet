@@ -46,5 +46,7 @@
     <EmbeddedResource Include="templates.json" LogicalName="site.templates.json" />
     <EmbeddedResource Include="default-theme.json" LogicalName="site.default-theme.json" />
     <EmbeddedResource Include="theme-presets.json" LogicalName="site.theme-presets.json" />
+    <!-- The ten bundled themes, packed from the engine's themes/ folder (scripts/sync-site-engine.sh) -->
+    <EmbeddedResource Include="bundled-themes\*.zip" LogicalName="site.theme.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
