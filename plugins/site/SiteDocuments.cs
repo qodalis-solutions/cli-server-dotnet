@@ -531,6 +531,30 @@ public static class SiteDocuments
     }
 
     // Recursion here is bounded: a block's children are only entered while the depth is at most MaxDepth.
+    /// <summary><c>variant</c> is a block style id of the theme: its form is checked, an id the theme does not have is not an error (a theme can change under a document).</summary>
+    private static void ValidateVariant(Ctx ctx, JsonObject block, string path, string? blockId)
+    {
+        if (block.TryGetPropertyValue("variant", out var variant) && variant != null && !(AsString(variant) is { } v && SiteThemeBlocks.StyleId.IsMatch(v)))
+            ctx.Add($"{path}.variant", "invalid_variant", "A block style id has 1 to 32 characters of a-z, 0-9 and -, and starts with a letter.", blockId);
+    }
+
+    /// <summary>A block whose type has the form of a theme's or plugin's (<c>owner:name</c>) but is not in the catalogue: only the structure is checked.</summary>
+    private static void ValidateForeign(Ctx ctx, JsonObject block, string path, int depth, string? blockId)
+    {
+        ValidateVariant(ctx, block, path, blockId);
+        if (!(block.TryGetPropertyValue("settings", out var settings) && settings is JsonObject)) ctx.Add($"{path}.settings", "invalid_document", "A block must have settings (an object).", blockId);
+        if (block.TryGetPropertyValue("children", out var childrenNode))
+        {
+            if (childrenNode is not JsonArray children) ctx.Add($"{path}.children", "invalid_type", "children must be a list.", blockId);
+            else if (children.Count > 0)
+            {
+                if (depth + 1 > MaxDepth) ctx.Add($"{path}.children", "too_deep", "Blocks can be nested six levels deep.", blockId);
+                else
+                    for (var k = 0; k < children.Count; k++) ValidateBlock(ctx, children[k], $"{path}.children[{k}]", depth + 1, null);
+            }
+        }
+    }
+
     private static void ValidateBlock(Ctx ctx, JsonNode? node, string path, int depth, SiteBlockDefinition? parent)
     {
         if (node is not JsonObject block)
@@ -551,9 +575,16 @@ public static class SiteDocuments
         var def = AsString(typeNode) is { } typeName ? ctx.Catalog.Find(typeName) : null;
         if (def == null)
         {
+            if (AsString(typeNode) is { } own && SiteThemeBlocks.OwnType.IsMatch(own))
+            {
+                // a block of a theme or a plugin the site does not have (any more): the document stays valid, the page leaves the block out
+                ValidateForeign(ctx, block, path, depth, blockId);
+                return;
+            }
             ctx.Add($"{path}.type", "unknown_block", "Unknown block type.", blockId);
             return;
         }
+        ValidateVariant(ctx, block, path, blockId);
         if (def.ItemPageOnly && AsString(ctx.Page.Kind) != "item")
             ctx.Add($"{path}.type", "item_block_outside_item_page", $"A {def.Type} block belongs on an item page.", blockId);
         if (def.Type == "shared" && !string.IsNullOrEmpty(ctx.Page.Part))
@@ -716,6 +747,11 @@ public static class SiteDocuments
                 if (AsString(value) is not { } a) ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId);
                 else if (!IsValidAnchor(a)) ctx.Add(path, "invalid_anchor", $"{field.Label} has 1 to 64 characters of a-z, 0-9 and -, and is not \"main\" or a name ending in -sent or -error.", blockId);
                 else if (!ctx.Anchors.Add(a)) ctx.Add(path, "duplicate_anchor", $"The anchor \"{a}\" is used twice.", blockId);
+                return;
+            case "anchorRef":
+                // a reference: the same name rules as an anchor, but it is not declared, so it never repeats
+                if (AsString(value) is not { } ar) ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId);
+                else if (!IsValidAnchor(ar)) ctx.Add(path, "invalid_anchor", $"{field.Label} has 1 to 64 characters of a-z, 0-9 and -, and is not \"main\" or a name ending in -sent or -error.", blockId);
                 return;
             case "number":
             {

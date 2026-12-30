@@ -66,6 +66,12 @@ public sealed class SiteCatalog
         foreach (var b in blocks) _byType[b.Type] = b;
     }
 
+    /// <summary>This catalogue followed by <paramref name="extra"/> blocks (the own blocks of a theme or a pack; their types hold a colon, so they never clash with the engine's).</summary>
+    internal SiteCatalog Extended(IEnumerable<SiteBlockDefinition> extra) => new(Blocks.Concat(extra).ToList());
+
+    /// <summary>A catalogue of exactly these blocks.</summary>
+    internal SiteCatalog WithBlocks(IReadOnlyList<SiteBlockDefinition> blocks) => new(blocks);
+
     public SiteBlockDefinition? Find(string type) => _byType.GetValueOrDefault(type);
 
     private static readonly Lazy<SiteCatalog> Embedded = new(() =>
