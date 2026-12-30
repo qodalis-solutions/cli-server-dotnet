@@ -3,6 +3,10 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+A database added in code (`AddDatabases`) can keep the EF Core stores of plugins installed from the Plugin store: it is listed before the plugins register, gives them its connection string, and the first one is the default SQL connection while no other default is set.
+
 ## 3.1.1
 
 No changes of their own. This release keeps every Qodalis package on one version: the Node server fixed a crash in its secrets routes, and this server did not have that crash.

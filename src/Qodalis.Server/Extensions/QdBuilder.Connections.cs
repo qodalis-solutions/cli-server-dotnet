@@ -48,6 +48,7 @@ public partial class QdBuilder
                     try { apply(boot); }
                     catch { /* a refused declaration is reported when the real service applies it */ }
                 }
+                foreach (var (name, kind, fallback) in _liveDeclarations) RegisterLive(boot, name, kind, fallback);
                 _boot = boot;
             }
             catch (Exception e)
@@ -57,6 +58,32 @@ public partial class QdBuilder
             }
             return _boot;
         }
+    }
+
+    private readonly List<(string Name, string Kind, bool FallbackDefault)> _liveDeclarations = [];
+
+    private static void RegisterLive(QdConnections connections, string name, string kind, bool fallbackDefault)
+    {
+        try { connections.RegisterExternal(name, "unknown", kind, QdConnectionOrigins.Code, opaque: true, fallbackDefault: fallbackDefault); }
+        catch { /* a record of the same name wins: the plugin reports it when it lists its own */ }
+    }
+
+    /// <summary>
+    /// Declares a connection a plugin holds as a live object and lists once the connections service started; declared here so the plugins that register before that can see it exists
+    /// (they read the read-only copy: an opaque connection of type <c>unknown</c>, origin <c>code</c>). Not applied to the started service: the plugin registers the real record itself then.
+    /// <paramref name="fallbackDefault"/> makes it the default of its kind while no other default is set (the first one declared wins).
+    /// </summary>
+    public QdBuilder DeclareLiveConnection(string name, string kind, bool fallbackDefault = false)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(kind);
+        lock (_pendingConnections)
+        {
+            if (_liveDeclarations.Any(d => d.Name == name)) return this;
+            _liveDeclarations.Add((name, kind, fallbackDefault));
+            if (_boot != null) RegisterLive(_boot, name, kind, fallbackDefault);
+        }
+        return this;
     }
 
     private readonly List<QdPendingUpgrade> _pendingUpgrades = [];

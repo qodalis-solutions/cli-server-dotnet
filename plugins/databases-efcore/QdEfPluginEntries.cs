@@ -64,7 +64,7 @@ public static class QdEfPluginEntries
         new()
         {
             Key = "connection", Label = "Database",
-            Description = $"The SQL connection that keeps this plugin's data (SQLite, PostgreSQL or SQL Server). Empty: its own SQLite file when it already has one ({sqliteFile} in the plugin data folder), else the default SQL connection; None: its own file when it has one, else it needs a connection",
+            Description = $"The SQL connection that keeps this plugin's data (SQLite, PostgreSQL or SQL Server). Empty: its own SQLite file when it already has one ({sqliteFile} in the plugin data folder), else the default SQL connection (the first database the host added in code, while no other default is set); None: its own file when it has one, else it needs a connection",
             Type = QdConfigEntryTypes.Connection, RequiresRestart = true,
             Connection = new QdConfigConnectionDeclaration
             {
@@ -124,11 +124,12 @@ public static class QdEfPluginEntries
     /// Registers an EF Core store's settings (kept in <c>plugin-settings.json</c>, read now: the store is set up while the services are registered) and returns how to configure
     /// its context, or null while the connection is missing (the plugin is then <c>needs-configuration</c>). The database is, in this order:
     /// <list type="number">
-    /// <item>the connection the <c>connection</c> setting names (its type is the dialect; a type without an EF Core dialect needs configuration);</item>
+    /// <item>the connection the <c>connection</c> setting names (its type is the dialect; a type without an EF Core dialect needs configuration). A database the host added in code
+    /// (<c>AddDatabases</c>) counts: it is declared before the plugins register and gives its live connection string once the services started;</item>
     /// <item>the old <c>dialect</c> and <c>connectionString</c> (stored, or code options) while the upgrade step has not turned them into a connection (an empty string: the dialect's driver plugin's connection);</item>
     /// <item><c>none</c>: what the plugin did with nothing configured: its own SQLite file (<paramref name="sqliteFile"/> in its data folder) when that already exists, else it needs configuration;</item>
     /// <item>that file when it already exists (an install keeps the storage it has, whatever the default connection is);</item>
-    /// <item>the default SQL connection;</item>
+    /// <item>the default SQL connection (the first database added in code is the default while no other default is set);</item>
     /// <item>otherwise the plugin needs configuration (<c>settings.connection</c>): the server has no database of its own.</item>
     /// </list>
     /// When the connections cannot be read while the plugin registers (a shared settings store), the connection is resolved when the context is first built.
@@ -158,6 +159,8 @@ public static class QdEfPluginEntries
         if (named.Length > 0 && named != "none")
         {
             if (!context.Connections.CanRead) return (settings, UseOnce(context, named), tables);
+            // A database the host added in code is listed once the services started: its type and connection string are known then
+            if (!context.Connections.Ready && context.Connections.Get(named) is { Opaque: true }) return (settings, UseOnce(context, named), tables);
             var chosen = Describe(context, named);
             if (chosen.Problem != null) return Missing(chosen.Problem);
             QdEfDialects.EnsureInstalled(chosen.Dialect!);
@@ -191,6 +194,7 @@ public static class QdEfPluginEntries
         var fallback = context.Connections.ForSetting("connection");
         // 6. Nothing is configured: the plugin needs configuration (the server has no database of its own)
         if (fallback == null) return Missing("settings.connection");
+        if (fallback.Opaque && !context.Connections.Ready) return (settings, UseOnce(context, ""), tables);
         var described = Describe(context, fallback.Name);
         if (described.Problem != null) return Missing(described.Problem);
         QdEfDialects.EnsureInstalled(described.Dialect!);
@@ -206,9 +210,12 @@ public static class QdEfPluginEntries
         if (record.Kind != "sql" || !QdEfDialects.All.Contains(record.Type))
             return (null, null, $"settings.connection (no driver installed for the {record.Type} type: the connection {name} cannot keep this store)");
         string? connectionString;
-        try { connectionString = context.Connections.Resolve(name)?.ConnectionString; }
+        try { connectionString = record.Opaque ? context.Connections.LiveConnectionString(name) : context.Connections.Resolve(name)?.ConnectionString; }
         catch (Exception e) { return (null, null, $"settings.connection (the connection {name} cannot be resolved: {Qodalis.Server.Secrets.QdLogSafe.Message(e)})"); }
-        if (string.IsNullOrEmpty(connectionString)) return (null, null, $"settings.connection (the connection {name} has no connection string)");
+        if (string.IsNullOrEmpty(connectionString))
+            return (null, null, record.Opaque
+                ? $"settings.connection (the connection {name} is held in code and gives no connection string)"
+                : $"settings.connection (the connection {name} has no connection string)");
         return (record.Type, connectionString, null);
     }
 

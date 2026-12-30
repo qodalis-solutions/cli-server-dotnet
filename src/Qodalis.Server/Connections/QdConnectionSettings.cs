@@ -66,10 +66,17 @@ public sealed class QdPluginConnections(Func<QdConnections?> service, Func<IRead
     public QdResolvedConnection? Resolve(string? name = null, string? kind = null, IReadOnlyList<string>? types = null) => Reading?.Resolve(name, kind, types);
     public QdConnectionRecord? Get(string name) => Reading?.Get(name);
     public QdConnectionRecord? DefaultOf(string kind) => Reading?.DefaultOf(kind);
+
+    /// <summary>True when the default of the kind is only a fallback (see <see cref="QdConnections.DefaultIsFallback"/>).</summary>
+    public bool DefaultIsFallback(string kind) => Reading?.DefaultIsFallback(kind) ?? false;
     public (IReadOnlyList<QdConnectionRecord> Items, int Total) List(int? page = null, int? size = null, string? q = null, string? kind = null, string? type = null) =>
         Started?.List(page, size, q, kind, type) ?? ([], 0);
-    public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, System.Text.Json.Nodes.JsonObject? settings = null, bool isDefault = false, string? description = null) =>
-        (Started ?? throw new InvalidOperationException("the connections service is not started yet")).RegisterExternal(name, type, kind, origin, opaque, settings, isDefault, description);
+    public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, System.Text.Json.Nodes.JsonObject? settings = null, bool isDefault = false, string? description = null,
+        Func<string?>? connectionString = null, bool fallbackDefault = false) =>
+        (Started ?? throw new InvalidOperationException("the connections service is not started yet")).RegisterExternal(name, type, kind, origin, opaque, settings, isDefault, description, connectionString, fallbackDefault);
+
+    /// <summary>The live connection string of an opaque connection a plugin holds (a database added in code), from the started service only; null otherwise.</summary>
+    public string? LiveConnectionString(string name) => Started?.LiveConnectionString(name);
     public IDisposable? OnChange(Action<string, string> listener) => Started?.OnChange(listener);
 
     /// <summary>The connection the plugin's <c>connection</c> setting names (the default of its kind when empty); null for none or an unknown setting.</summary>

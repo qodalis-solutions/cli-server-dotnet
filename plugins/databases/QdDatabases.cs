@@ -79,6 +79,9 @@ public sealed class QdDatabases : IDisposable
     private readonly HashSet<string> _opened = [];
     private readonly HashSet<string> _announced = [];
     private readonly HashSet<string> _hidden;
+
+    /// <summary>The first database added in code that is listed as a connection: the fallback default <c>sql</c> connection (a store with no connection chosen keeps its tables in it).</summary>
+    private readonly string? _firstListed;
     private readonly Dictionary<string, List<IQdMigrationSource>> _pendingSources = [];
     private readonly IServiceProvider _services;
     private readonly QdPluginConnections _connections;
@@ -96,6 +99,7 @@ public sealed class QdDatabases : IDisposable
         _services = services;
         _connections = connections ?? new QdPluginConnections(() => null, () => []);
         _hidden = [.. hidden ?? []];
+        _firstListed = _runners.Keys.FirstOrDefault(name => !_hidden.Contains(name));
         _logger = services.GetService<ILogger<QdDatabases>>();
         ListInHealth();
         Announce();
@@ -166,7 +170,8 @@ public sealed class QdDatabases : IDisposable
             }
             try
             {
-                _connections.RegisterExternal(runner.Name, dialect, "sql", QdConnectionOrigins.Code, opaque: true);
+                _connections.RegisterExternal(runner.Name, dialect, "sql", QdConnectionOrigins.Code, opaque: true,
+                    connectionString: () => runner.ConnectionString, fallbackDefault: runner.Name == _firstListed);
                 lock (_lock) _announced.Add(runner.Name);
             }
             catch (Exception ex)
@@ -255,7 +260,8 @@ public sealed class QdDatabases : IDisposable
     /// <summary>The name of the default <c>sql</c> connection; without one, the only database there is.</summary>
     public string? DefaultName()
     {
-        if (_connections.DefaultOf("sql")?.Name is { Length: > 0 } fromConnections) return fromConnections;
+        // A fallback default (the first database added in code) is only for the stores that need one: with several databases the caller names it, as before
+        if (!_connections.DefaultIsFallback("sql") && _connections.DefaultOf("sql")?.Name is { Length: > 0 } fromConnections) return fromConnections;
         var all = SqlConnections();
         return all.Count == 1 ? all[0].Name : null;
     }

@@ -155,7 +155,10 @@ Every SQL connection of the server (postgres, mysql, mssql, sqlite: the Console'
 `QdDatabases.Database(name)` opens it on first use with the driver of its dialect and keeps it until the connection is changed or deleted;
 `Database()` without a name is the default `sql` connection. The list (`GET /api/v1/qd/databases`, `databases`) shows every SQL connection by name; one nobody
 opened yet carries `opened: false` and no counts. A database added in code (`cli.AddDatabases(d => d.AddDatabase(...))`) is listed as an opaque `sql` connection
-of its dialect (origin `code`, no fields); one whose name is a stored connection's is not (a warning says so). The plugin tests the four types itself ("Test" on the
+of its dialect (origin `code`, no fields); one whose name is a stored connection's is not (a warning says so). It is declared to the builder when `AddDatabases` runs
+(`QdBuilder.DeclareLiveConnection`), so the plugins that register before the connections service started (the EF Core stores installed from the Plugin store) see it exists,
+and it gives them its live connection string (`QdConnections.LiveConnectionString`; `Resolve` still gives none, and no record or API ever shows it). The first database added in code
+is the fallback default `sql` connection: the default while no other default is set (an administrator's choice or a stored default wins; code cannot fix it). The plugin tests the four types itself ("Test" on the
 connection): a missing driver is reported first, then it opens the connection and reads the server's version; failures are described in a sentence and never carry
 the password or the connection string.
 

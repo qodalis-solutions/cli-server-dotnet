@@ -73,6 +73,8 @@ internal sealed class QdConnectionsStartup(QdBuilder builder, QdSecretsRuntime s
             connections.AddUsageProvider(name => QdConnectionSettings.SettingsUsing(registry, connections, name));
             secrets.Vault.AddUsageProvider(name => connections.SecretUsage(name));
             secrets.Vault.AddRenameRewriter(renames => connections.RewriteSecretRefsAsync(renames));
+            // The hooks of the plugins that list objects as connections (the databases plugin) may need the container: a mounted plugin builds its stores right after this
+            builder.RuntimeServices ??= services;
             builder.SetConnections(connections);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
