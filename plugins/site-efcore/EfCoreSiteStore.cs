@@ -339,14 +339,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, SiteId = e.SiteId, Number = e.Number, CreatedAt = D(e.CreatedAt), CreatedBy = e.CreatedBy, EngineVersion = e.EngineVersion,
         Routes = Arr(e.Routes).OfType<JsonObject>().Select(r => new SiteRoute(Str(r["pageId"]) ?? "", Str(r["path"]) ?? "")).ToList(), FileCount = e.FileCount, Note = e.Note,
-        Warnings = Strings(e.Warnings),
+        Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision,
     };
 
     private static SiteVersionEntity Row(VersionRecord v) => new()
     {
         Id = v.Id, SiteId = v.SiteId, Number = v.Number, CreatedAt = v.CreatedAt, CreatedBy = v.CreatedBy, EngineVersion = v.EngineVersion,
         Routes = new JsonArray(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path }).ToArray()).ToJsonString(), FileCount = v.FileCount, Note = v.Note,
-        Warnings = Hosts(v.Warnings),
+        Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision,
     };
 
     private static VersionFileRecord ToFile(SiteVersionFileEntity e) => new(e.Path, e.ContentType, e.Status, e.Content ?? "", e.ETag);

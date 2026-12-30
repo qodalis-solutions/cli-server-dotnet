@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), MediaOnFilesUpgrade());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), SiteRevisionUpgrade(), MediaOnFilesUpgrade());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -182,11 +182,35 @@ public static class EfCoreSiteExtensions
         }),
     };
 
+    /// <summary>
+    /// Migration <c>5</c>, the site revision of a version (landed after step 6, so a database with 1,2,3,4,6 applied still receives it: the runner goes by the ids applied): the nullable
+    /// integer column <c>SiteRevision</c> on the versions table, added only when the table lacks it (re-runnable). A version of before reads without it. <c>Down</c> drops the column when there.
+    /// </summary>
+    private static QdMigration SiteRevisionUpgrade() => new()
+    {
+        Id = "5",
+        Name = "the site revision of a version",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            if (db.Model.FindEntityType(typeof(SiteVersionEntity))?.GetTableName() is { } table)
+                await QdEfStoreSchema.EnsureColumnsAsync(db, table, [nameof(SiteVersionEntity.SiteRevision)], session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            if (lease.Context.Model.FindEntityType(typeof(SiteVersionEntity)) is { } type && type.GetTableName() is { } table)
+                await DropColumnAsync(session, table, type.GetSchema(), nameof(SiteVersionEntity.SiteRevision));
+        }),
+    };
+
     /// <summary>The folder of the placeholder paths step 6 gives the media rows of before the media lived in Files (<c>/.unlinked/&lt;id&gt;/&lt;FileName&gt;</c>): such a link has no file and reads as missing.</summary>
     public const string UnlinkedFolder = "/.unlinked/";
 
     /// <summary>
-    /// Migration <c>6</c>, media on Files (the ids follow the Node store's: the .NET store has no step <c>5</c>, the version's <c>siteRevision</c>, yet): <c>MediaFolder</c> (sites, nullable, no default),
+    /// Migration <c>6</c>, media on Files (the ids follow the Node store's; step <c>5</c>, the version's <c>siteRevision</c>, landed after it): <c>MediaFolder</c> (sites, nullable, no default),
     /// <c>Path</c> and <c>Etag</c> (media, <c>NOT NULL DEFAULT ''</c>, so the rows of before stay), each added only when the table lacks it; every media row whose <c>Path</c> is <c>''</c> then gets the
     /// placeholder <c>/.unlinked/&lt;Id&gt;/&lt;FileName&gt;</c> (SQLite <c>||</c>, the others <c>CONCAT</c>) and keeps the empty <c>Etag</c>; last the indexes <c>UX_&lt;table&gt;_SiteId_Path</c> (unique) and
     /// <c>IX_&lt;table&gt;_Path</c>, created when missing. Re-runnable after a failure part way. A new database has all of it from migration 1 (the model), an upgraded one ends the same.

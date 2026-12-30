@@ -368,6 +368,8 @@ public sealed record VersionRecord
     public string Note { get; init; } = "";
     /// <summary>What the build skipped or replaced (the engine's warnings), cleaned by the service; empty for a version of before Phase 4.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
+    /// <summary>The <c>revision</c> of the site at the moment the version was built; set once when the version is made, never changed (activation and later saves leave it). Null for a version of before the field: the JSON omits it.</summary>
+    public int? SiteRevision { get; init; }
 }
 
 public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag);

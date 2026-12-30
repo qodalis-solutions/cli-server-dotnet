@@ -145,6 +145,8 @@ public sealed class SiteTestHost : IAsyncDisposable
     public ManualTimeProvider Time { get; }
     public RecordingNotifications Notes { get; }
     public SiteStoreSpy? Spy { get; }
+    /// <summary>The SQLite file of the site store (null on the in-memory store): a test may write into it as an older release would have left it.</summary>
+    public string? DbFile { get; private init; }
     public SiteService Service => Host.Services.GetRequiredService<SiteService>();
     /// <summary>The file service of the server (the one the routes use): files are put in and read back through it.</summary>
     public Qodalis.Server.FileSystem.FileService Files => Host.Services.GetRequiredService<Qodalis.Server.FileSystem.FileService>();
@@ -253,7 +255,7 @@ public sealed class SiteTestHost : IAsyncDisposable
         }).StartAsyncOrDispose();
         // the spy exists once the service was built
         _ = host.Services.GetRequiredService<SiteService>();
-        return new SiteTestHost(host, time, notes, spyHolder[0], cleanup);
+        return new SiteTestHost(host, time, notes, spyHolder[0], cleanup) { DbFile = store == SiteStoreKind.Sqlite ? dbFile : null };
     }
 
     public async ValueTask DisposeAsync()

@@ -245,6 +245,7 @@ public static class SiteModelBuilderExtensions
             e.Property(v => v.EngineVersion).HasMaxLength(Key);
             e.Property(v => v.Note).HasMaxLength(Title);
             e.Property(v => v.Warnings);
+            e.Property(v => v.SiteRevision);
         });
         modelBuilder.Entity<SiteVersionFileEntity>(e =>
         {

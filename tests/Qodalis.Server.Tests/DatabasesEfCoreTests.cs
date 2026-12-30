@@ -284,7 +284,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied", "qd-site:3 applied", "qd-site:4 applied", "qd-site:6 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied", "qd-site:3 applied", "qd-site:4 applied", "qd-site:5 applied", "qd-site:6 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'DataCollections'"));
         Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'PublicFields'"));
@@ -296,21 +296,21 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
 
         // L3: rolling back to step 1 drops the data sets table and the four added columns, and keeps the rest
         var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "1" });
-        Assert.Equal(["6", "4", "3", "2"], down.Applied.Select(a => a.Id));
+        Assert.Equal(["6", "5", "4", "3", "2"], down.Applied.Select(a => a.Id));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'DataCollections'"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'PublicFields'"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'QdSiteDatasets'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Name = 'Kept'"));
         // and up again restores them (step 3 is a no-op on SQLite)
-        Assert.Equal(["2", "3", "4", "6"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        Assert.Equal(["2", "3", "4", "5", "6"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'QdSiteDatasets'"));
     }
 
     [Fact]
     public async Task TheSiteSchemaSource_Step6_GivesOldMediaRowsAnUnlinkedPlaceholder_RunsTwice_AndGoesDownKeepingTheRows()
     {
-        // A database of step 4 (.NET has no step 5) with a media row of the old shape: the store wrote it, then the step-6 columns and indexes were cut away
+        // A database of step 5 with a media row of the old shape: the store wrote it, then the step-6 columns and indexes were cut away
         var seeding = ConnectionString;
         {
             var services = new ServiceCollection();
@@ -343,13 +343,80 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal("", (await store.GetSiteAsync("S1"))!.MediaFolder);
 
         // down, then up again: the rows stay, the second run finds nothing to do
-        var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "4" });
+        var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "5" });
         Assert.Equal(["6"], down.Applied.Select(a => a.Id));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteMedia') WHERE name IN ('Path', 'Etag')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'MediaFolder'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteMedia WHERE Id = 'M1'"));
         Assert.Equal(["6"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
         Assert.Equal("/.unlinked/M1/old.png", Scalar("SELECT Path FROM QdSiteMedia WHERE Id = 'M1'"));
+        Assert.Empty((await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied);
+    }
+
+    private async Task SeedVersionAsync(string connection)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddQd(qd => qd.AddSiteEfCore(o => o.UseSqlite(connection)));
+        await using var sp = services.BuildServiceProvider();
+        var seed = sp.GetRequiredService<Qodalis.Server.Plugin.Site.ISiteStore>();
+        await seed.SaveSiteAsync(new Qodalis.Server.Plugin.Site.SiteRecord { Id = "S1", Name = "Kept", PathPrefix = "/kept", CreatedAt = "2026-12-30T10:00:00.000Z", UpdatedAt = "2026-12-30T10:00:00.000Z" }, true);
+        await seed.SaveMediaAsync(new Qodalis.Server.Plugin.Site.MediaRecord { Id = "M1", SiteId = "S1", Path = "/x/old.png", FileName = "old.png", ContentType = "image/png", Etag = "e1", Size = 5, Alt = "Old", CreatedAt = "2026-12-30T10:00:00.000Z" }, true);
+        await seed.CommitPublishAsync(new Qodalis.Server.Plugin.Site.PublishCommit
+        {
+            SiteId = "S1",
+            Version = new Qodalis.Server.Plugin.Site.VersionRecord { Id = "V1", SiteId = "S1", Number = 1, CreatedAt = "2026-12-30T10:00:00.000Z", EngineVersion = "1.0.0", FileCount = 1, Note = "n", SiteRevision = 3 },
+            Files = [new Qodalis.Server.Plugin.Site.VersionFileRecord("/index.html", "text/html", 200, "x", "e")],
+        });
+        SqliteConnection.ClearAllPools();
+    }
+
+    [Fact]
+    public async Task TheSiteSchemaSource_Step5_AddsTheSiteRevisionColumn_ToAStep6Database_WithTheVersionRowKeptAndNull_AndGoesDown()
+    {
+        // A database as step 6 left it: no SiteRevision column (the Node default is NULL: the version reads without it)
+        await SeedVersionAsync(ConnectionString);
+        Sql("ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name = 'SiteRevision'"));
+
+        var migrations = await StartAsync(
+            m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal("qd-site:5 applied", (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}").Single(s => s.StartsWith("qd-site:5")));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name = 'SiteRevision' AND \"notnull\" = 0"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1' AND SiteRevision IS NULL"));
+        var store = _h!.Host.Services.GetRequiredService<Qodalis.Server.Plugin.Site.ISiteStore>();
+        Assert.Null((await store.GetVersionAsync("V1"))!.SiteRevision);
+
+        var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "4" });
+        Assert.Equal(["6", "5"], down.Applied.Select(a => a.Id));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name = 'SiteRevision'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1'"));
+        Assert.Equal(["5", "6"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        Assert.Empty((await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied);
+    }
+
+    [Fact]
+    public async Task TheSiteSchemaSource_ADatabaseWithStepsOneTwoThreeFourAndSixApplied_ReceivesStepFive_KeepingItsRows()
+    {
+        // Step 6 (media on Files) landed before step 5: a database with 1, 2, 3, 4 and 6 applied still gets 5, because the runner goes by the ids applied
+        await SeedVersionAsync(ConnectionString);
+        var migrations = await StartAsync(
+            m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
+        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied", "qd-site:3 applied", "qd-site:4 applied", "qd-site:5 applied", "qd-site:6 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Sql("DELETE FROM QdMigrations WHERE Source = 'qd-site' AND Id = '5'; ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision");
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteMedia WHERE Id = 'M1'"));
+        Assert.Equal("qd-site:5 pending", (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}").Single(s => s.StartsWith("qd-site:5")));
+
+        var up = await migrations.RunAsync("cli", "up", new QdMigrationRunOptions());
+
+        Assert.Equal(["5"], up.Applied.Select(a => a.Id));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name = 'SiteRevision'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1' AND SiteRevision IS NULL"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteMedia WHERE Id = 'M1'"));
+        Assert.Equal("/x/old.png", Scalar("SELECT Path FROM QdSiteMedia WHERE Id = 'M1'"));
         Assert.Empty((await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied);
     }
 

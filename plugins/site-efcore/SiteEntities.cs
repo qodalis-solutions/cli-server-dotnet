@@ -182,6 +182,8 @@ public class SiteVersionEntity
     public string Note { get; set; } = "";
     /// <summary>A JSON array of strings (the build's warnings); null on a row written before Phase 4 (migration step 4 adds the column).</summary>
     public string? Warnings { get; set; }
+    /// <summary>The site's revision when the version was built; null on a row written before migration step 5 added the column.</summary>
+    public int? SiteRevision { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteVersionFiles</c> (key: version, path).</summary>

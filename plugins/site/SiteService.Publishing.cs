@@ -359,7 +359,7 @@ public sealed partial class SiteService
             var version = new VersionRecord
             {
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
-                Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings),
+                Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings), SiteRevision = site.Revision,
             };
             var saved = toSave.Values.ToList();
             try
@@ -396,12 +396,18 @@ public sealed partial class SiteService
         return VersionJson(version, version.Id);
     }
 
-    private static JsonObject VersionJson(VersionRecord v, string? activeId) => new()
+    private static JsonObject VersionJson(VersionRecord v, string? activeId)
     {
-        ["id"] = v.Id, ["siteId"] = v.SiteId, ["number"] = v.Number, ["createdAt"] = v.CreatedAt, ["createdBy"] = v.CreatedBy, ["engineVersion"] = v.EngineVersion,
-        ["fileCount"] = v.FileCount, ["note"] = v.Note, ["warnings"] = Arr(v.Warnings), ["active"] = v.Id == activeId,
-        ["routes"] = Arr(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path })),
-    };
+        var json = new JsonObject
+        {
+            ["id"] = v.Id, ["siteId"] = v.SiteId, ["number"] = v.Number, ["createdAt"] = v.CreatedAt, ["createdBy"] = v.CreatedBy, ["engineVersion"] = v.EngineVersion,
+            ["fileCount"] = v.FileCount, ["note"] = v.Note, ["warnings"] = Arr(v.Warnings), ["active"] = v.Id == activeId,
+            ["routes"] = Arr(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path })),
+        };
+        // a version of before the field has no value: the key is left out
+        if (v.SiteRevision is { } revision) json["siteRevision"] = revision;
+        return json;
+    }
 
     public async Task<JsonObject> ListVersionsAsync(string siteId, IReadOnlyDictionary<string, string?>? query)
     {
