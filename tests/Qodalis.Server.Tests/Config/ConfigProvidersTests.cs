@@ -335,9 +335,11 @@ public class ConfigProvidersTests
             await using var host = await ConfigTestHost.StartAsync(qd => qd.AddFileSystem(o => o.AllowedPaths.Add(root)));
             var view = await host.Config.GetAsync("filesystem", All);
             var fs = Section(view, "filesystem");
-            Assert.Equal((false, null), (fs.Mutable, fs.Version));
+            // the limits of the filesystem API are settings (read per request); where a storage is allowed to go is not
+            Assert.True(fs.Mutable);
             Assert.Equal($"[{JsonSerializer.Serialize(root)}]", Json(ValueOf(fs, "allowedPaths")));
-            Assert.All(fs.Entries, e => Assert.False(e.Mutable));
+            Assert.All(fs.Entries.Where(e => e.Key is "allowedPaths" or "storage" or "roots"), e => Assert.False(e.Mutable));
+            Assert.Contains(fs.Entries, e => e.Key == "maxUploadBytes" && e.Mutable);
             var ex = await Assert.ThrowsAsync<QdConfigException>(() => host.Config.UpdateAsync("filesystem", "filesystem", R("{\"allowedPaths\":[\"/\"]}"), All));
             Assert.Equal(400, ex.Status);
         }
