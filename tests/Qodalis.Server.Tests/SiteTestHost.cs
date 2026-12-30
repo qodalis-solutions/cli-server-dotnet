@@ -381,6 +381,16 @@ public sealed class SiteApi
         return new Res(response, await response.Content.ReadAsByteArrayAsync());
     }
 
+    /// <summary>A visitor's form post with one more request header (a forwarded address).</summary>
+    public async Task<Res> PostFormWithHeader(string formId, Dictionary<string, string> fields, string header, string value)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{SiteTestHost.Public}/forms/{formId}") { Content = new FormUrlEncodedContent(fields) };
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        request.Headers.TryAddWithoutValidation(header, value);
+        var response = await Host.Client.SendAsync(request);
+        return new Res(response, await response.Content.ReadAsByteArrayAsync());
+    }
+
     /// <summary>A visitor's post of a JSON object, answered as JSON.</summary>
     public async Task<Res> PostJsonBody(string formId, string json)
     {
