@@ -19,7 +19,7 @@ public class SiteDocumentsTests
     [Fact]
     public void The_embedded_catalogue_and_engine_version_load()
     {
-        Assert.Equal(18, Catalog.Blocks.Count);
+        Assert.Equal(21, Catalog.Blocks.Count);
         Assert.Matches(@"^\d+\.\d+\.\d+", SiteCatalog.EngineVersion());
     }
 
