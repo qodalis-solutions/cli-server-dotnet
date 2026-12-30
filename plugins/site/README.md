@@ -20,7 +20,7 @@ For a database add `Qodalis.Server.Plugin.Site.EfCore` (`qd.AddSiteEfCore(o => o
 
 A server **without sign-in** refuses host names it does not know before any plugin sees the request, so the hosts of your sites must be in the server's allowed hosts (`AllowedHosts` or `QD_ALLOWED_HOSTS`). The admin plugin's `redirectRoot` should be off when a site is served at `/`.
 
-**Body limits.** An ordinary admin body is JSON of at most 2 MB (413 `too_large`). `POST /sites/{id}/versions` takes a build of up to 26 MB (the permission `site:publish` is checked before the body is read); an upload is multipart with one file field `file`, at most `MaxUploadMb` (413 on `file`); a public form post is at most 64 KB.
+**Body limits.** An ordinary admin body is JSON of at most 2 MB (413 `too_large`). `POST /sites/{id}/versions` takes a build of up to 26 MB (the permission `site:publish` is checked before the body is read); an upload is multipart with one file field `file`, at most `MaxUploadMb` (413 on `file`); a public form post (urlencoded or JSON) is at most 64 KB (a declared length over it is 413 before the body is read). The upload and build routes set Kestrel's request size limit themselves, after the permission check: `MaxUploadMb` is the limit, not Kestrel's 30 MB default.
 
 ## What a site is
 
@@ -68,7 +68,7 @@ Publishing always builds the whole site and makes the result the active version.
 
 ## Serving
 
-One middleware at the server's root (installed by the plugin through an `IStartupFilter`, no call in `Program.cs`), for `GET` and `HEAD`, never for `/api/`, `/ws/` or `/qd/`.
+One middleware at the server's root (installed by the plugin through an `IStartupFilter`, no call in `Program.cs`), for `GET` and `HEAD`, never for `/api/`, `/ws/` or `/qd/`. It runs **first** in the pipeline: a site page does not pass through the host's own middleware (HTTPS redirection, HSTS, `UsePathBase`, the exception handler, response compression); a `Location` it sends is ASCII (non-ASCII targets are percent-encoded, a host is sent as punycode).
 Among the sites with a live version whose prefix matches, a site listing the request's host wins over one with no hosts,
 then the longest prefix; no site: the request goes on to the host application. Inside the site: a trailing slash is a 301 to
 the path without it; a file of the live version is 200 (`ETag`, 304 on `If-None-Match`); else a redirect is a 301 (to the
@@ -90,7 +90,7 @@ and the ETag of the filled body (304 on `If-None-Match`); an item without a row 
 ## Public routes (`/api/qd/site/public`, no sign-in)
 
 - `GET /media/{id}/{fileName}`: the uploaded file (`immutable`, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`).
-- `POST /forms/{formId}` (`application/x-www-form-urlencoded`, at most 64 KB): a filled `website` field is stored as `spam` and
+- `POST /forms/{formId}` (`application/x-www-form-urlencoded` or JSON, at most 64 KB; only the form's declared fields are read): a filled `website` field is stored as `spam` and
   answered as a success; more than `submissionsPerHour` from one hashed address is 429; values are validated against the form;
   unknown fields are dropped. The answer is `303` to the site's prefix + `_page` (when it is a path of the live version, else the
   site's root) + `#<_block>-sent` or `-error`; with `Accept: application/json` it is `201 { ok: true }` or
