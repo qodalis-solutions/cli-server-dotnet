@@ -96,11 +96,14 @@ public sealed class OsFileStorageProviderRootTests : IDisposable
     [Fact]
     public async Task DeleteEndpointAnswers403ForTheRoot()
     {
-        var controller = new FileSystemController(_provider, NullLogger<FileSystemController>.Instance);
+        var controller = new FileSystemController(new Qodalis.Server.FileSystem.FileService(_provider), NullLogger<FileSystemController>.Instance, new FileSystemOptions());
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString("?path=" + Uri.EscapeDataString(_root));
+        controller.ControllerContext = new ControllerContext { HttpContext = http };
 
-        var result = await controller.Delete(_root, CancellationToken.None);
+        var result = await controller.Delete(CancellationToken.None);
 
-        var status = Assert.IsType<ObjectResult>(result);
+        var status = Assert.IsType<JsonResult>(result);
         Assert.Equal(403, status.StatusCode);
         Assert.True(Directory.Exists(_root));
     }

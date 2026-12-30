@@ -113,6 +113,7 @@ public class JsonFileStorageProvider : IFileStorageProvider
                 existing.ContentBase64 = Convert.ToBase64String(content);
                 existing.Size = content.Length;
                 existing.ModifiedAt = DateTime.UtcNow;
+                existing.Revision = ++_counter;
             }
             else
             {
@@ -124,6 +125,7 @@ public class JsonFileStorageProvider : IFileStorageProvider
                     Size = content.Length,
                     CreatedAt = DateTime.UtcNow,
                     ModifiedAt = DateTime.UtcNow,
+                    Revision = ++_counter,
                 });
             }
 

@@ -208,7 +208,18 @@ public sealed class FileService
     /// <summary>The entries of a folder, with <c>mime</c> and <c>etag</c>, filtered and ordered by <paramref name="query"/>.</summary>
     public async Task<List<FileEntry>> ListAsync(string path, FsListQuery? query = null, bool defaultHidden = true, bool defaultOrder = false, CancellationToken ct = default)
     {
-        var entries = (await Provider.ListAsync(path, ct)).Select(Enrich).ToList();
+        List<FileEntry> listed;
+        try
+        {
+            listed = await Provider.ListAsync(path, ct);
+        }
+        catch (FileStorageNotFoundError)
+        {
+            // some storages answer "not found" for a file: it is there, but not a folder
+            if (await Provider.ExistsAsync(path, ct) && (await Provider.StatAsync(path, ct)).Type == "file") throw new FileStorageNotADirectoryError(path);
+            throw;
+        }
+        var entries = listed.Select(Enrich).ToList();
         return ApplyListQuery(entries, query ?? new FsListQuery(), defaultHidden, defaultOrder);
     }
 
@@ -261,7 +272,16 @@ public sealed class FileService
     /// <summary>The metadata of a file or folder; files get <c>etag</c> and <c>mime</c>.</summary>
     public async Task<FileStat> StatAsync(string path, CancellationToken ct = default)
     {
-        var stat = await Provider.StatAsync(path, ct);
+        FileStat stat;
+        try
+        {
+            stat = await Provider.StatAsync(path, ct);
+        }
+        catch (FileStorageNotFoundError) when (FsPaths.Normalize(path) == "/")
+        {
+            // the root of a virtual storage always exists, even when no row holds it
+            return new FileStat { Name = "/", Type = "directory", Modified = DateTime.UtcNow.ToString("o") };
+        }
         if (stat.Type != "file") return stat;
         stat.Mime ??= FileMime.Of(stat.Name);
         stat.Etag ??= await Provider.EtagAsync(path, ct);
@@ -584,12 +604,21 @@ public sealed class FileService
     /// <summary>The upload of before: the file lands exactly at <paramref name="path"/>, replacing what is there.</summary>
     public async Task<(string Path, long Size)> UploadAtAsync(string path, long size, Func<Stream> open, CancellationToken ct = default)
     {
+        var hint = $"'{path}' is a folder: the upload path is the file's full path, folder and file name (e.g. /reports/rates.csv).";
+        if (FsPaths.Normalize(path) == "/") throw new FsApiException(400, "is_a_directory", hint);
         FsPaths.AssertValidName(FsPaths.BaseNameOf(path));
         var max = MaxUploadBytes;
         if (size > max) throw FsApiException.TooLarge($"File too large: the upload limit is {max} bytes", max);
         var existed = _usage.Count > 0 && await Provider.ExistsAsync(path, ct);
-        await using (var stream = open())
+        try
+        {
+            await using var stream = open();
             await Provider.WriteStreamAsync(path, stream, size, ct);
+        }
+        catch (FileStorageIsADirectoryError)
+        {
+            throw new FsApiException(400, "is_a_directory", hint);
+        }
         if (existed) await NotifyAsync([FsPaths.Normalize(path)], ct);
         return (path, size);
     }

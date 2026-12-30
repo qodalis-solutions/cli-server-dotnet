@@ -16,6 +16,28 @@ using Qodalis.Server.Security;
 
 namespace Qodalis.Server.Controllers;
 
+/// <summary>Stops MVC from reading the multipart form before the action: the upload route streams the body itself, so the limits count the bytes while they arrive.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class DisableFormValueModelBindingAttribute : Attribute, IResourceFilter
+{
+    /// <inheritdoc />
+    public void OnResourceExecuting(ResourceExecutingContext context)
+    {
+        for (var i = context.ValueProviderFactories.Count - 1; i >= 0; i--)
+        {
+            if (context.ValueProviderFactories[i] is Microsoft.AspNetCore.Mvc.ModelBinding.FormValueProviderFactory
+                or Microsoft.AspNetCore.Mvc.ModelBinding.FormFileValueProviderFactory
+                or Microsoft.AspNetCore.Mvc.ModelBinding.JQueryFormValueProviderFactory)
+                context.ValueProviderFactories.RemoveAt(i);
+        }
+    }
+
+    /// <inheritdoc />
+    public void OnResourceExecuted(ResourceExecutedContext context)
+    {
+    }
+}
+
 /// <summary>
 /// The filesystem API (roots, list, read, stat, write, download, upload, mkdir, rename, move, copy, delete, zip, search, usage, tickets).
 /// The logic is <see cref="FileService"/>'s (shared with the MCP tools and the commands); the contract is the plugin's <c>CONTRACT.md</c>.
@@ -466,6 +488,7 @@ public class FileSystemController : ControllerBase, IActionFilter
     // ----- upload
     /// <summary><c>POST /upload</c>: one file (the form of before: <c>path</c> is the file's own path) or several, optionally with <c>relativePath</c> and <c>conflict</c>.</summary>
     [HttpPost("upload")]
+    [DisableFormValueModelBinding]
     public async Task<IActionResult> Upload(CancellationToken ct)
     {
         var spooled = new List<(string Name, string Path, long Size)>();
@@ -490,7 +513,7 @@ public class FileSystemController : ControllerBase, IActionFilter
                     var fileName = disposition.FileName.HasValue ? HeaderUtilities.RemoveQuotes(disposition.FileName).Value : disposition.FileNameStar.HasValue ? HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value : null;
                     if (fileName == null)
                     {
-                        using var textReader = new StreamReader(section.Body, Encoding.UTF8);
+                        using var textReader = new StreamReader(section.Body, Encoding.UTF8, false, 1024, leaveOpen: true);
                         var buffer = new char[MaxFieldBytes + 1];
                         var read = await textReader.ReadBlockAsync(buffer, ct);
                         if (read > MaxFieldBytes) throw FsApiException.BadRequest("A form field is too long");
@@ -516,6 +539,7 @@ public class FileSystemController : ControllerBase, IActionFilter
             }
             catch (IOException ex) when (ex is not FileNotFoundException)
             {
+                _logger.LogDebug("Multipart read failed: {Message}", ex.Message);
                 throw FsApiException.BadRequest("The multipart body is not valid");
             }
             string? Field(string key) => fields.TryGetValue(key, out var list) ? Text(list.FirstOrDefault()) : null;

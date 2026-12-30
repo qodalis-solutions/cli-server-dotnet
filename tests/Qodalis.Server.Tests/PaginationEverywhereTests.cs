@@ -1,3 +1,4 @@
+using Qodalis.Server.FileSystem;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -72,8 +73,8 @@ public class PaginationFileSystemAndWsTests
 
         async Task<(int, JsonElement)> Get(string url)
         {
-            var c = WithQuery(new FileSystemController(provider, NullLogger<FileSystemController>.Instance), url);
-            return PagingChecks.Of(await c.ListDirectory("root", CancellationToken.None));
+            var c = WithQuery(new FileSystemController(new FileService(provider), NullLogger<FileSystemController>.Instance, new FileSystemOptions()), url + (url.Contains('?') ? "&" : "?") + "path=root");
+            return PagingChecks.Of(await c.ListDirectory(CancellationToken.None));
         }
         await PagingChecks.CheckAsync(Get, "ls?x=1", 7);
         var (_, first) = await Get("ls?page=1&size=3");
