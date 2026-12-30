@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Nodes;
 using Qodalis.Server.Abstractions;
 using Qodalis.Server.Services;
 using Qodalis.Server.Tools;
@@ -46,6 +47,16 @@ public class ToolClassesTests
             if (got != want) wrong.Add($"{t.Name}: {got}, the vectors say {want}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    [Fact]
+    public async Task ImportingFlowsIsADestructiveCallOnlyWhenItOverwrites()
+    {
+        await using var s = await ToolClassesServer.StartAsync();
+        var admin = ToolClassesServer.Administrator;
+        Assert.Equal(QdToolClass.Change, await s.Tools.ClassifyAsync(admin, "flows_import", new() { ["yaml"] = "x" }));
+        Assert.Equal(QdToolClass.Change, await s.Tools.ClassifyAsync(admin, "flows_import", new() { ["yaml"] = "x", ["overwrite"] = false }));
+        Assert.Equal(QdToolClass.Destructive, await s.Tools.ClassifyAsync(admin, "flows_import", new() { ["yaml"] = "x", ["overwrite"] = true }));
     }
 
     [Fact]

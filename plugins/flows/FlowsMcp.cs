@@ -5,6 +5,7 @@ using Qodalis.Server.Expressions;
 using Qodalis.Server.Mcp;
 using Qodalis.Server.Plugin.Flows.Yaml;
 using Qodalis.Server.Security;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Plugin.Flows;
 
@@ -155,6 +156,8 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     ["overwrite"] = McpSchema.Property("boolean", "Replace the draft of a flow of the same name", JsonValue.Create(false)),
                 }, "yaml"),
                 RequiredPermissions = [FlowsPermissions.Edit],
+                // Replacing the draft of a flow of the same name loses the old draft
+                ClassifyAsync = (args, _, _) => Task.FromResult(args["overwrite"] is JsonValue v && v.TryGetValue<bool>(out var overwrite) && overwrite ? QdToolClass.Destructive : QdToolClass.Change),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await flows.ImportYamlAsync(caller, Take(args, "yaml"), Take(args, "overwrite"), ct))),
             },
             new()
