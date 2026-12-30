@@ -22,6 +22,8 @@ namespace Qodalis.Server.Plugin.Admin.Extensions;
 
 public static class QdBuilderAdminExtensions
 {
+    /// <summary>Where the Console is served.</summary>
+    public const string AdminConsolePrefix = "/qd/admin";
     /// <summary>Path of the Console's color scheme document.</summary>
     public const string AdminThemePath = "/qd/admin/theme.json";
 
@@ -254,6 +256,8 @@ public static class QdBuilderAdminExtensions
         // The plugin service server.root: this plugin says whether `/` goes to the Console, and a plugin that serves `/` (a live site at the root) says it owns the request
         var root = app.ApplicationServices.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name);
         if (root != null) root.ConsoleRedirect = console.RedirectRoot;
+        // The Console's prefix is a mount of the server (plugin service server.mounts)
+        app.ApplicationServices.GetService<Qodalis.Server.Plugins.QdServerMounts>()?.Add(() => [AdminConsolePrefix]);
         app.Use(async (context, next) =>
         {
             var request = context.Request;

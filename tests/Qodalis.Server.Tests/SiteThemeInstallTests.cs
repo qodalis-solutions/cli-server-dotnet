@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Qodalis.Server.Plugin.Site;
@@ -307,6 +309,32 @@ public abstract class SiteThemeInstallTests(SiteStoreKind kind) : SiteTestBase(k
         Assert.Equal(
             [("pages/contact.json", "reserved_address"), ("parts/footer-columns.json", "reserved_address")],
             check["errors"].AsArray().Select(e => (e!["path"]!.GetValue<string>(), e["code"]!.GetValue<string>())).OrderBy(e => e.Item1, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnotherPluginsMount_IsReservedWithoutAnyHostList_TheServerSaysWhichSegmentsItAnswers()
+    {
+        // no ServerSegments: the segments come from the server's own routes (here a route another plugin mounts) and from what a plugin adds (the Console's prefix)
+        string console = "console-x";
+        await Start(afterRouting: app => app.UseEndpoints(e => e.MapGet("/shop-api/orders", () => "orders")),
+            qd: _ => { });
+        H.Host.Services.GetRequiredService<Qodalis.Server.Plugins.QdServerMounts>().Add(() => [$"/{console}/admin"]);
+        var zip = Pack("harbor", (files, _) =>
+        {
+            var contact = JsonNode.Parse(TextOf(files, "pages/contact.json"))!.AsObject();
+            contact["slug"] = "console-x";
+            SetText(files, "pages/contact.json", contact.ToJsonString());
+            SetText(files, "parts/footer-columns.json", TextOf(files, "parts/footer-columns.json").Replace("https://example.com/harborstudio/instagram", "/shop-api/orders"));
+        });
+        var check = await Upload("/themes/check", zip);
+        Assert.Equal(
+            [("pages/contact.json", "reserved_address"), ("parts/footer-columns.json", "reserved_address")],
+            check["errors"].AsArray().Select(e => (e!["path"]!.GetValue<string>(), e["code"]!.GetValue<string>())).OrderBy(e => e.Item1, StringComparer.Ordinal));
+        // the other way round: the Console moves, the old prefix is free again at once
+        console = "elsewhere";
+        var again = await Upload("/themes/check", zip);
+        Assert.DoesNotContain(again["errors"].AsArray(), e => e!["path"]!.GetValue<string>() == "pages/contact.json");
+        Assert.Contains(again["errors"].AsArray(), e => e!["path"]!.GetValue<string>() == "parts/footer-columns.json");
     }
 
     [Fact]

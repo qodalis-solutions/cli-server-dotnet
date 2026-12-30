@@ -186,7 +186,7 @@ public static class QdBuilderSiteExtensions
             DataCacheSeconds = options.DataCacheSeconds,
             ThemeScripts = options.ThemeScripts,
             BundledThemes = options.BundledThemes,
-            ServerSegments = options.ServerSegments,
+            ServerSegments = () => (sp.GetService<QdPluginServices>()?.Get<QdServerMounts>(QdServerMounts.Name)?.Segments() ?? []).Concat(options.ServerSegments?.Invoke() ?? []).ToList(),
             Sources = () =>
             {
                 var plugins = sp.GetService<QdPluginServices>();

@@ -30,7 +30,7 @@ public sealed class SiteServiceOptions
     public string ThemeScripts { get; init; } = "allow";
     /// <summary>The packed themes installed at start; null: the embedded ones, empty: none.</summary>
     public IReadOnlyList<SiteBundledPack>? BundledThemes { get; init; }
-    /// <summary>The first path segments the server answers itself besides the fixed ones (Node: the plugin service <c>server.mounts</c>, which the .NET core does not publish yet); looked up on use.</summary>
+    /// <summary>The first path segments the server answers itself besides the fixed ones (the plugin service <c>server.mounts</c> plus the host's extra list); looked up on use.</summary>
     public Func<IReadOnlyList<string>>? ServerSegments { get; init; }
     /// <summary>The sources other plugins share (<c>site.sources:&lt;id&gt;</c>), looked up when needed.</summary>
     public Func<IReadOnlyList<Qodalis.Server.Abstractions.Site.ISiteDataSource>>? Sources { get; init; }

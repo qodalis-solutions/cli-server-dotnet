@@ -27,7 +27,7 @@ public sealed class SiteOptions
     /// <summary>The packed themes installed at start when missing or older (<c>&lt;id&gt;-&lt;version&gt;.zip</c>). Null (default): the ten themes embedded in this package; an empty list: none.</summary>
     public IReadOnlyList<SiteBundledPack>? BundledThemes { get; set; }
 
-    /// <summary>The first path segments the server answers itself besides <c>api</c>, <c>ws</c>, <c>qd</c> and <c>assets</c> (the Console's prefix and the mounts of other plugins): a theme page or link under one is refused. Node reads them from the plugin service <c>server.mounts</c>, which the .NET core does not publish yet.</summary>
+    /// <summary>An EXTRA list of first path segments a theme page or link may not use, added to what the server really mounts (the plugin service <c>server.mounts</c>, read on every check) and to <c>api</c>, <c>ws</c>, <c>qd</c>, <c>assets</c>.</summary>
     public Func<IReadOnlyList<string>>? ServerSegments { get; set; }
 
     /// <summary>Whether this process purges old form submissions (a job of the jobs plugin, else a timer). Default true.</summary>

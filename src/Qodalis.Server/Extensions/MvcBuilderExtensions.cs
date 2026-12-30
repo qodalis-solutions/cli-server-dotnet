@@ -167,6 +167,8 @@ public static class MvcBuilderExtensions
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, Qodalis.Server.ErrorPages.QdErrorPagesStartupFilter>());
         builder.Services.AddSingleton(sp => new QdServerHosts(sp.GetRequiredService<QdServerOptions>(), sp));
         builder.Services.AddHostedService(sp => new QdServerHostsStartup(sp.GetRequiredService<QdServerHosts>(), qdBuilder.PluginServices));
+        builder.Services.AddSingleton(sp => new QdServerMounts(sp));
+        builder.Services.AddHostedService(sp => new QdServerMountsStartup(sp.GetRequiredService<QdServerMounts>(), qdBuilder.PluginServices));
         // The runtime registry: the builder's extensions when first resolved, then pages added and removed at runtime
         builder.Services.AddSingleton(_ => new QdConsoleExtensions(qdBuilder.ConsoleExtensions));
 

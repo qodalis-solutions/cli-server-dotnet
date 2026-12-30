@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Qodalis.Server.Plugins;
 
@@ -56,6 +59,70 @@ internal sealed class QdServerHostsStartup(QdServerHosts hosts, QdPluginServices
     public Task StartAsync(CancellationToken cancellationToken)
     {
         plugins.Set(QdServerHosts.Name, hosts);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// The plugin service <c>server.mounts</c> (<see cref="Name"/>): the first path segments this server really answers (Node: <c>server.mounts</c>). A plugin that gives the
+/// root of the host to content (the site plugin) refuses theme pages and links under them. Nothing is cached: the list is built on every call, because controllers and
+/// plugins register late. It holds the always-served prefixes (<c>api</c>, <c>ws</c>, <c>qd</c>, <c>assets</c>), the literal first segment of every action and endpoint route,
+/// the public routes of the plugins and what a plugin adds with <see cref="Add"/> (the admin plugin adds the Console's prefix).
+/// </summary>
+public sealed class QdServerMounts(IServiceProvider services)
+{
+    /// <summary>The name the service is shared under.</summary>
+    public const string Name = "server.mounts";
+
+    private static readonly string[] Fixed = ["api", "ws", "qd", "assets"];
+    private readonly List<Func<IEnumerable<string>>> _providers = [];
+
+    /// <summary>Adds a source of mounted paths (<c>/qd/admin</c>, a public prefix), asked on every call to <see cref="Segments"/>, so a setting that moves the mount applies at once.</summary>
+    public void Add(Func<IEnumerable<string>> paths)
+    {
+        lock (_providers) _providers.Add(paths);
+    }
+
+    /// <summary>The first path segments (lower case, no slashes), without duplicates.</summary>
+    public IReadOnlyList<string> Segments()
+    {
+        var all = new HashSet<string>(Fixed, StringComparer.Ordinal);
+        void Take(string? path)
+        {
+            var first = FirstSegment(path);
+            if (first != null) all.Add(first);
+        }
+        foreach (var d in services.GetService<IActionDescriptorCollectionProvider>()?.ActionDescriptors.Items ?? [])
+            Take(d.AttributeRouteInfo?.Template);
+        foreach (var source in services.GetServices<EndpointDataSource>())
+            foreach (var endpoint in source.Endpoints)
+                if (endpoint is RouteEndpoint route) Take(route.RoutePattern.RawText);
+        foreach (var rule in services.GetService<Security.QdServerOptions>()?.RoutePermissions.ToArray() ?? [])
+            if (rule.Public) Take(rule.Path);
+        Func<IEnumerable<string>>[] providers;
+        lock (_providers) providers = [.. _providers];
+        foreach (var provider in providers)
+            foreach (var path in provider()) Take(path);
+        return [.. all];
+    }
+
+    /// <summary>The first segment of a route template or path, when it is a literal (not a parameter or a catch-all).</summary>
+    internal static string? FirstSegment(string? path)
+    {
+        var first = path?.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Split('?')[0];
+        if (string.IsNullOrEmpty(first) || first.StartsWith('{') || first.StartsWith('*') || first.StartsWith('~') || first.Contains('{')) return null;
+        return first.ToLowerInvariant();
+    }
+}
+
+/// <summary>Shares <see cref="QdServerMounts"/> as the plugin service <c>server.mounts</c> once the server starts.</summary>
+internal sealed class QdServerMountsStartup(QdServerMounts mounts, QdPluginServices plugins) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        plugins.Set(QdServerMounts.Name, mounts);
         return Task.CompletedTask;
     }
 
