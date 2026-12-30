@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Extensions;
 using Qodalis.Server.Plugin.Identity;
 using Qodalis.Server.Plugin.Identity.GitHub;
@@ -16,6 +17,9 @@ namespace Qodalis.Server.Plugin.Identity.GitHub;
 public sealed class GitHubIdentityPluginEntry : IQdPluginEntry
 {
     public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["identity"] = "*" };
+
+    /// <summary>Its settings (the plugin's <c>qodalis.json</c> is written from them; code options of the same keys are their defaults).</summary>
+    public static IReadOnlyList<QdConfigSettingDefinition> Settings => GitHubIdentityProvider.SettingDefinitions(new GitHubIdentityOptions());
 
     public void Register(QdPluginContext context)
     {
