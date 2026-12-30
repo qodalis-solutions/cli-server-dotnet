@@ -15,8 +15,26 @@ namespace Qodalis.Server.Plugin.Admin.Controllers;
 [ApiController]
 [Route("api/v1/qd/console")]
 public class ConsoleExtensionsController(QdConsoleExtensions extensions, ConsoleMarketplace? marketplace = null,
-    AdminConfigProviders.ConsoleConfigProvider? console = null) : ControllerBase
+    AdminConfigProviders.ConsoleConfigProvider? console = null, Qodalis.Server.ErrorPages.QdErrorPages? errorPages = null) : ControllerBase
 {
+    /// <summary>
+    /// The built-in error pages (404, 403, 500, 503) with their tokens, in the language of <c>language</c> (else <c>Accept-Language</c>): what the editor of the
+    /// <c>errorPages</c> settings starts from and previews "Reset to default" with.
+    /// </summary>
+    [HttpGet("error-pages/defaults")]
+    public IActionResult ErrorPageDefaults([FromQuery] string? language = null)
+    {
+        Response.Headers.CacheControl = "no-cache";
+        var wanted = language ?? Request.Headers.AcceptLanguage.ToString();
+        var items = Qodalis.Server.ErrorPages.QdErrorPageText.Statuses.Select(status => new
+        {
+            status = (int)status,
+            setting = Qodalis.Server.ErrorPages.QdErrorPageText.SettingOf(status),
+            html = errorPages?.DefaultPage(status, wanted) ?? "",
+        }).ToList();
+        return Ok(new { items, total = items.Count });
+    }
+
     /// <summary>The registered extensions, in registration order.</summary>
     [HttpGet("extensions")]
     public IActionResult List()

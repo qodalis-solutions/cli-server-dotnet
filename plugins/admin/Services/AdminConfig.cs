@@ -49,6 +49,28 @@ public class AdminConfig
         return this;
     }
 
+    /// <summary>The builder's default pages of the server's own error pages, by status (404, 403, 500, 503); a stored setting wins.</summary>
+    public IReadOnlyDictionary<int, string> ErrorPageDefaults => _errorPages;
+
+    private readonly Dictionary<int, string> _errorPages = [];
+
+    /// <summary>
+    /// The default HTML of a page the server answers itself (404, 403, 500 or 503; setting <c>errorPages</c> of the <c>console</c> provider): a value stored from the Console wins over it.
+    /// The tokens <c>{{path}}</c>, <c>{{status}}</c>, <c>{{serverName}}</c> and <c>{{homeUrl}}</c> are filled in escaped; at most 256 KB; no script, iframe, object, embed, base,
+    /// http-equiv or on... attributes (such a page throws here). <c>null</c> takes the default back.
+    /// </summary>
+    public AdminConfig SetErrorPage(int status, string? html)
+    {
+        if (status is not (404 or 403 or 500 or 503)) throw new ArgumentException($"no error page for status {status}", nameof(status));
+        if (html == null) _errorPages.Remove(status);
+        else
+        {
+            if (Qodalis.Server.ErrorPages.QdErrorPageText.Refusal(html) is { } refusal) throw new ArgumentException($"the {status} page {refusal}", nameof(html));
+            _errorPages[status] = html;
+        }
+        return this;
+    }
+
     private readonly ILogger<AdminConfig> _logger;
 
     /// <summary>

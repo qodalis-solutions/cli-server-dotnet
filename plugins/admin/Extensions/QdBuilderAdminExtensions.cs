@@ -97,7 +97,14 @@ public static class QdBuilderAdminExtensions
         // The pages of the Console's menu, by id with their title: what hiddenPages picks from
         builder.AddChoiceProvider("console-pages", request => Task.FromResult<IReadOnlyList<QdConfigChoice>>([.. builder.ConsoleExtensions
             .Select(e => new QdConfigChoice { Value = e.Id, Label = e.Title, Group = e.Group })]), new QdChoiceProviderOptions { Replace = true });
-        builder.Services.AddSingleton(sp => (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console(sp.GetRequiredService<AdminConfig>().RedirectRootByDefault).SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
+        builder.Services.AddSingleton(sp =>
+        {
+            var admin = sp.GetRequiredService<AdminConfig>();
+            var provider = (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console(admin.RedirectRootByDefault).SetStore(admin.LogsConfigStore);
+            foreach (var (status, html) in admin.ErrorPageDefaults)
+                provider.SetRuntimeDefault("errorPages", Qodalis.Server.ErrorPages.QdErrorPageText.SettingOf((Qodalis.Server.ErrorPages.QdErrorPageStatus)status), System.Text.Json.Nodes.JsonValue.Create(html)!);
+            return provider;
+        });
         builder.AddConfigProvider(sp => sp.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>());
         builder.AddRoutePermission("/api/v1/qd/config", QdConfigPermissions.Read, QdConfigPermissions.Write);
 
@@ -245,6 +252,21 @@ public static class QdBuilderAdminExtensions
         // The plugin service server.root: this plugin says whether `/` goes to the Console, and a plugin that serves `/` (a live site at the root) says it owns the request
         var root = app.ApplicationServices.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name);
         if (root != null) root.ConsoleRedirect = console.RedirectRoot;
+        // The server's own pages (server.errorPages): this plugin's settings, the branding name and the start address a page links to
+        if (app.ApplicationServices.GetService<Qodalis.Server.ErrorPages.QdErrorPages>() is { } pages)
+        {
+            pages.Custom = console.ErrorPage;
+            pages.Maintenance = console.Maintenance;
+            pages.ServerName = () => config.Branding?.Name;
+            // `/` while a site or the Console redirect answers it, else the Console
+            pages.HomeUrl = async context =>
+            {
+                var baseUrl = context.Request.PathBase.Value ?? "";
+                if (root?.ConsoleRedirect?.Invoke() == true) return $"{baseUrl}/";
+                if (root != null && await root.OwnedAsync(context)) return $"{baseUrl}/";
+                return $"{baseUrl}/qd/admin/";
+            };
+        }
         app.Use(async (context, next) =>
         {
             var request = context.Request;

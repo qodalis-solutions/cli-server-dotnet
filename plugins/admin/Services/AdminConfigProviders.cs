@@ -134,6 +134,14 @@ public static class AdminConfigProviders
     /// <summary>The <c>console</c> config provider.</summary>
     public sealed class ConsoleConfigProvider(bool redirectRootByDefault = false) : QdStoredConfigProvider(Options(redirectRootByDefault))
     {
+        private static QdConfigSettingDefinition PageSetting(string key, string label, string description) => new()
+        {
+            Key = key, Label = label,
+            Description = $"{description} One HTML document; the tokens {{{{path}}}}, {{{{status}}}}, {{{{serverName}}}} and {{{{homeUrl}}}} are filled in (escaped). At most 256 KB; no script, iframe, object, embed, base, http-equiv or on... attributes. Empty: the built-in page.",
+            Type = QdConfigEntryTypes.String, Default = null, Editor = "html",
+            Validate = value => value is JsonValue v && v.TryGetValue<string>(out var text) ? (text.Length == 0 ? null : Qodalis.Server.ErrorPages.QdErrorPageText.Refusal(text)) : "must be text",
+        };
+
         private static QdStoredConfigProviderOptions Options(bool redirectRootByDefault) => new()
         {
             Id = "console",
@@ -168,6 +176,25 @@ public static class AdminConfigProviders
                 },
                 new QdConfigSectionDefinition
                 {
+                    Id = "errorPages",
+                    Title = "Error pages",
+                    Description = "The pages the server answers itself in a browser: an address nobody serves, no access, an error and maintenance. Under /api and /ws, and for requests that do not accept HTML, the answers stay JSON.",
+                    Settings =
+                    [
+                        PageSetting("notFound", "404 Not found", "Shown for an address nobody serves."),
+                        PageSetting("noAccess", "403 No access", "Shown when the server refuses the visitor."),
+                        PageSetting("serverError", "500 Something went wrong", "Shown when a request fails; it never shows the cause."),
+                        PageSetting("maintenancePage", "503 Maintenance", "Shown to every site and unmatched address while Maintenance is on."),
+                        new QdConfigSettingDefinition
+                        {
+                            Key = "maintenance", Label = "Maintenance",
+                            Description = "While on, every site and unmatched address answers 503 with Retry-After; /qd, /api and /ws keep working.",
+                            Type = QdConfigEntryTypes.Boolean, Default = false,
+                        },
+                    ],
+                },
+                new QdConfigSectionDefinition
+                {
                     Id = "address",
                     Title = "Address",
                     Settings =
@@ -185,6 +212,13 @@ public static class AdminConfigProviders
 
         /// <summary>Whether <c>GET</c> and <c>HEAD</c> of the root address redirect to the Console now (the stored setting, else the builder's default).</summary>
         public bool RedirectRoot() => QdConfigValues.AsBoolean(GetValue("address", "redirectRoot")) ?? false;
+
+        /// <summary>The customized page of a kind now (the stored setting, else the builder's default), or null for the built-in one.</summary>
+        public string? ErrorPage(Qodalis.Server.ErrorPages.QdErrorPageStatus status) =>
+            QdConfigValues.AsString(GetValue("errorPages", Qodalis.Server.ErrorPages.QdErrorPageText.SettingOf(status))) is { } html && !string.IsNullOrWhiteSpace(html) ? html : null;
+
+        /// <summary>Whether maintenance is on now.</summary>
+        public bool Maintenance() => QdConfigValues.AsBoolean(GetValue("errorPages", "maintenance")) ?? false;
 
         /// <summary>The ids hidden now (duplicates removed).</summary>
         public HashSet<string> HiddenPages() =>
