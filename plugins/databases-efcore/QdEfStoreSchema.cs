@@ -69,7 +69,10 @@ public static class QdEfStoreSchema
 
         try
         {
-            if (await db.Database.EnsureCreatedAsync(cancellationToken)) return;
+            // EnsureCreated asks the provider's database creator whether the database exists, and some creators (the MySQL provider of Oracle) open a second connection built
+            // from the connection string of this one, which the driver has stripped of its password once it is open. A connection that is open proves the database exists:
+            // the missing tables are then made from the model, as EnsureCreated would
+            if (!IsOpen(db) && await db.Database.EnsureCreatedAsync(cancellationToken)) return;
             var missing = await MissingTablesAsync(db, cancellationToken);
             if (missing.Count > 0) await CreateTablesAsync(db, missing, cancellationToken);
             // Indexes a rename could not carry over (SQLite) are made again under the model's names
@@ -221,7 +224,10 @@ public static class QdEfStoreSchema
     }
 
     private static async Task<bool> RelationalExistsAsync(DbContext db, CancellationToken ct) =>
-        await db.GetService<IRelationalDatabaseCreator>().ExistsAsync(ct);
+        IsOpen(db) || await db.GetService<IRelationalDatabaseCreator>().ExistsAsync(ct);
+
+    /// <summary>True when the context's connection is already open (a migration session's): the database is there, and nothing needs a second connection to ask.</summary>
+    private static bool IsOpen(DbContext db) => db.Database.GetDbConnection().State == System.Data.ConnectionState.Open;
 
     /// <summary>
     /// The model's tables named with the default prefix (<c>QdFlows</c>) and the 3.0.0 name each had (<c>QcliFlows</c>); none when the store's options

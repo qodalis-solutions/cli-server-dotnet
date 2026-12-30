@@ -43,7 +43,7 @@ public static class SiteRealDb
                 return new MySql.Data.MySqlClient.MySqlConnectionStringBuilder
                 {
                     Server = uri.Host, Port = (uint)(uri.Port > 0 ? uri.Port : 3306), UserID = Uri.UnescapeDataString(user[0]), Password = user.Length > 1 ? Uri.UnescapeDataString(user[1]) : "",
-                    Database = uri.AbsolutePath.Trim('/'), AllowPublicKeyRetrieval = true, PersistSecurityInfo = true,
+                    Database = uri.AbsolutePath.Trim('/'), AllowPublicKeyRetrieval = true,
                 }.ConnectionString;
             default: return value;
         }
@@ -115,7 +115,7 @@ public static class SiteRealDb
                 break;
             case SiteEngine.MySql:
                 await ExecAsync(e, admin, $"CREATE DATABASE `{name}` CHARACTER SET utf8mb4");
-                own = new MySql.Data.MySqlClient.MySqlConnectionStringBuilder(admin) { Database = name, PersistSecurityInfo = true }.ConnectionString;
+                own = new MySql.Data.MySqlClient.MySqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
                 break;
             default:
                 await ExecAsync(e, admin, $"CREATE DATABASE [{name}]");
