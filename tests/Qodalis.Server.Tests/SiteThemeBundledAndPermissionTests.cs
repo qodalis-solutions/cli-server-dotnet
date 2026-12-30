@@ -162,7 +162,7 @@ public sealed class SiteThemeBundledSqliteTests() : SiteThemeBundledTests(SiteSt
 
 /// <summary>
 /// The theme routes on a protected server: reading needs site:read, installing, checking, downloading and removing need site:themes (checked before the upload is read), and 403 comes before 400
-/// (port of the install and remove half of <c>site-themes-permissions.test.ts</c>; apply, preview, export, add and a new site from a theme are not built yet).
+/// (port of <c>site-themes-permissions.test.ts</c>: install and remove, and apply, preview, export, add, a new site from a theme; the previews answer 409 <c>render_on_client</c>, which is not a refusal).
 /// </summary>
 public sealed class SiteThemePermissionsTests : SiteTestBase
 {
@@ -238,6 +238,56 @@ public sealed class SiteThemePermissionsTests : SiteTestBase
                 else Assert.Equal((label, role, 403), (label, role, status));
             }
         }
+    }
+
+    [Fact]
+    public async Task EveryRouteThatPutsAThemeOnASite_AgainstEveryRole()
+    {
+        await StartProtected();
+        var everything = T("everything");
+        Assert.Equal(201, (await UploadAsync(A, "/themes/upload", Pack("harbor"), everything)).Status);
+        var site = (await A.SendAsync(HttpMethod.Post, SiteTestHost.Admin + "/sites", new { name = "Demo", pathPrefix = "/demo" }, everything)).Body!;
+        var id = site["id"]!.GetValue<string>();
+        string[] read = ["reader", "designer", "themes", "designThemes", "admin"];
+        var routes = new List<(string Method, string Path, object? Body, string[] Allowed)>
+        {
+            ("GET", $"/sites/{id}/theme/suggest", null, read),
+            ("POST", $"/sites/{id}/preview", new { pageId = site["homePageId"]!.GetValue<string>() }, read),
+            ("POST", $"/sites/{id}/theme", new { themeId = "harbor", chrome = "keep" }, ["designer", "designThemes"]),
+            ("POST", $"/sites/{id}/theme", new { themeId = "base", chrome = "keep" }, ["designer", "designThemes"]),
+            ("POST", $"/sites/{id}/theme/export", new { id = "x-copy", name = "X", version = "1.0.0", author = "A" }, ["designThemes"]),
+            ("POST", "/themes/harbor/preview", new { page = "about" }, read),
+            ("POST", $"/sites/{id}/theme/add", new { themeId = "harbor", pages = new[] { "contact" } }, []),
+            ("POST", "/sites", new { name = "From theme", pathPrefix = "/from", themeId = "harbor", pages = new[] { "contact" } }, ["admin"]),
+        };
+        foreach (var (method, path, body, allowed) in routes)
+        {
+            var label = $"{method} {path}";
+            Task<Res> Call(string? user) => A.SendAsync(new HttpMethod(method), SiteTestHost.Admin + path, body, user);
+            Assert.Equal((label, 401), (label, (await Call(null)).Status));
+            foreach (var role in Roles.Keys)
+            {
+                var status = (await Call(T(role))).Status;
+                var mayDo = role == "everything" || allowed.Contains(role);
+                if (mayDo) Assert.Equal((label, role, false), (label, role, status is 403 or 401));
+                else Assert.Equal((label, role, 403), (label, role, status));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A403ComesBefore400_ARoleWithoutThePermissionIsRefusedBeforeTheBodyIsLookedAt()
+    {
+        await StartProtected();
+        var site = (await A.SendAsync(HttpMethod.Post, SiteTestHost.Admin + "/sites", new { name = "Demo", pathPrefix = "/demo" }, T("everything"))).Body!;
+        var id = site["id"]!.GetValue<string>();
+        Task<Res> Post(string path, string role, object body) => A.SendAsync(HttpMethod.Post, SiteTestHost.Admin + path, body, T(role));
+        Assert.Equal(403, (await Post($"/sites/{id}/theme", "reader", new { themeId = 12 })).Status);
+        Assert.Equal(400, (await Post($"/sites/{id}/theme", "designer", new { themeId = 12 })).Status);
+        Assert.Equal(403, (await Post($"/sites/{id}/theme/export", "designer", new { id = "BAD" })).Status);
+        Assert.Equal(403, (await Post($"/sites/{id}/theme/export", "themes", new { id = "BAD" })).Status);
+        Assert.Equal(400, (await Post($"/sites/{id}/theme/export", "designThemes", new { id = "BAD" })).Status);
+        Assert.Equal(403, (await Post("/sites", "designer", new { name = "X", themeId = "nope" })).Status);
     }
 
     [Fact]

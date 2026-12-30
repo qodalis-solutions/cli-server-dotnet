@@ -145,7 +145,7 @@ GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
 Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
 `site:published` (`versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
 `site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
-`site:theme-applied` (`themeId`, `base` until themes exist) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
+`site:theme-applied` (`themeId`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
 render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
 `site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.delete`, `site.media.*`, `site.redirect.*`.
 
@@ -175,7 +175,13 @@ without it, it prints what it would do and ends with 1. `--revision <n>` makes a
 
 This server does not render: `site publish`, `site pages publish|unpublish` check the site and the permission, then end with 1 (`render_on_client`) and say to publish from the Console or with
 `site-engine publish`; a version made by the client is listed, shown, activated, deleted and exported as usual. Changing the address of a live site says the client builds it again. Not built here: `site themes ...`
-(this server has no theme store).
+(the routes below exist; the commands are not built yet).
+
+Themes on a site (routes under `/api/v1/qd/site`; the rules are those of the Node plugin's "Themes rules"): `POST /sites/{id}/theme` `{ themeId, scheme?, tokens: theme|keep, chrome: theme|keep, headerMenuId?, footerMenuId?, revision? }`
+or `{ restore }` (`site:design`; never publishes; the answer has `changes`, `addedParts`, `warnings` as `{ code, message, params }`, `unpublished` and `undo`), `GET /sites/{id}/theme/suggest`, `POST /sites/{id}/theme/add`
+`{ themeId?, pages?, sections? }` (`site:edit`), `POST /sites` with `themeId`, `scheme?`, `pages` (`site:admin`), `POST /sites/{id}/theme/export` (`site:design` + `site:themes`). Every change that writes
+several things is all or nothing: what it made is taken back and nothing is audited when it fails. A page or link of a theme under a mount of the server (`SiteOptions.ServerSegments`) is 409 `reserved_address`.
+The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 409 `render_on_client`. Pictures of a package that are SVG are left empty with the warning `media_skipped` until site media take SVG.
 
 | Command | What it does | Permission |
 |---|---|---|

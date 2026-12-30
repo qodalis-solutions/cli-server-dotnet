@@ -470,6 +470,16 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return Json(await site.AddFromThemeAsync(id, await Body(ct), Caller), 201);
     }
 
+    /// <summary>The site as a theme package (<c>site:design</c> and <c>site:themes</c>, checked before the body is read): 201 for a new theme, 200 for a replaced one.</summary>
+    [HttpPost("sites/{id}/theme/export")]
+    public async Task<IActionResult> ExportTheme(string id, CancellationToken ct)
+    {
+        site.Require(Caller, SitePermissions.Design);
+        site.Require(Caller, ThemesPermission);
+        var (theme, created) = await site.ExportThemeAsync(id, await Body(ct), Caller);
+        return Json(theme, created ? 201 : 200);
+    }
+
     /// <summary>This server does not render: 409 <c>render_on_client</c> (the site and the body are checked first).</summary>
     [HttpPost("sites/{id}/preview")]
     public async Task<IActionResult> PreviewSite(string id, CancellationToken ct) => Json(await site.PreviewSiteAsync(id, await Body(ct)));
