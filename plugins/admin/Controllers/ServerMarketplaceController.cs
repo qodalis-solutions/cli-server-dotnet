@@ -24,6 +24,9 @@ namespace Qodalis.Server.Plugin.Admin.Controllers;
 /// <item><c>POST /installed</c> <c>{ name, version?, dependencies? }</c>: 202, the installed plugin with <c>restartRequired</c> and <c>installed</c> (its dependencies first); <c>dependencies: false</c> installs it alone; 409 <c>dependency-conflict</c> with the plan</item>
 /// <item><c>PUT /installed/{name}</c> <c>{ version?, force? }</c>: 202 (200 with <c>changed: false</c> when it already is that version); 409 <c>breaks-dependents</c> with the plan unless <c>force</c></item>
 /// <item><c>DELETE /installed/{name}?force=true</c>: 202, the removed plugin; 409 <c>has-dependents</c> with them unless <c>force</c></item>
+/// <item><c>GET /installed/{name}/setup</c>: the setup wizard's plan and state (<c>plugins:install</c>); 404 <c>no-setup</c> for a plugin without setup</item>
+/// <item><c>PUT /installed/{name}/setup</c> <c>{ values?, grants?, finish? }</c>: saves the answers and grants of a step and answers the fresh view; <c>finish</c> marks it done (400 <c>setup-incomplete</c> with the top-level <c>missing</c> keys while a required setting has no value); 400 with <c>errors</c> per key; 409 <c>needs-load</c> / <c>vault-read-only</c></item>
+/// <item><c>POST /installed/{name}/setup/skip</c>: marks the wizard skipped and answers the fresh view</item>
 /// </list>
 /// </summary>
 [ApiController]
@@ -39,9 +42,15 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         return new ContentResult { StatusCode = status, Content = json, ContentType = "application/json; charset=utf-8" };
     }
 
-    private ContentResult Error(int status, string message, JsonObject? details = null)
+    private ContentResult Error(int status, string message, JsonObject? details = null, IReadOnlyDictionary<string, string>? errors = null)
     {
         var body = new JsonObject { ["error"] = message };
+        if (errors != null)
+        {
+            var map = new JsonObject();
+            foreach (var (key, text) in errors) map[key] = text;
+            body["errors"] = map;
+        }
         foreach (var (key, value) in details ?? []) body[key] = value?.DeepClone();
         return Send(status, body);
     }
@@ -55,7 +64,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (ConsoleMarketplaceException ex)
         {
-            return Error(ex.Status, ex.Message, ex.Details);
+            return Error(ex.Status, ex.Message, ex.Details, ex.Errors);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -106,6 +115,22 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         try
         {
             return JsonNode.Parse(text) as JsonObject ?? throw new ConsoleMarketplaceException(400, "invalid body");
+        }
+        catch (JsonException)
+        {
+            throw new ConsoleMarketplaceException(400, "invalid body");
+        }
+    }
+
+    /// <summary>The body as JSON (null when empty).</summary>
+    private async Task<JsonNode?> RawBodyAsync()
+    {
+        using var reader = new StreamReader(Request.Body);
+        var text = await reader.ReadToEndAsync(HttpContext.RequestAborted);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            return JsonNode.Parse(text);
         }
         catch (JsonException)
         {
@@ -173,10 +198,45 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
             new ServerPluginChangeOptions { Dependencies = dependencies != false }, HttpContext.RequestAborted));
     });
 
+    /// <summary>The caller of a setup request: who they are, what they hold (everything for the static admin) and their language.</summary>
+    private PluginSetupCaller SetupCaller(ConsoleMarketplaceActor actor)
+    {
+        var principal = HttpContext.GetQdPrincipal();
+        var language = Request.Headers.AcceptLanguage.ToString();
+        return new PluginSetupCaller(actor, principal?.Permissions ?? ["*"], string.IsNullOrEmpty(language) ? null : language, principal);
+    }
+
+    private PluginSetupService SetupService() =>
+        services.GetService(typeof(PluginSetupService)) as PluginSetupService ?? throw new ConsoleMarketplaceException(404, "not found");
+
+    /// <summary>The plugin name of <c>{name}/setup</c> (<paramref name="suffix"/> <c>/setup</c> or <c>/setup/skip</c>), null for any other path.</summary>
+    private static string? SetupNameOf(string raw, string suffix)
+    {
+        var name = NameOf(raw);
+        return name.EndsWith(suffix, StringComparison.Ordinal) && name.Length > suffix.Length ? name[..^suffix.Length] : null;
+    }
+
+    [HttpGet("installed/{**name}")]
+    public Task<IActionResult> SetupView(string name) => Run(async _ =>
+    {
+        if (SetupNameOf(name, "/setup") is not { } plugin) return Error(404, "not found");
+        if (Installer(out var denied) is not { } actor) return denied!;
+        return Send(200, await SetupService().ViewAsync(plugin, SetupCaller(actor)));
+    });
+
+    [HttpPost("installed/{**name}")]
+    public Task<IActionResult> SetupSkip(string name) => Run(async _ =>
+    {
+        if (SetupNameOf(name, "/setup/skip") is not { } plugin) return Error(404, "not found");
+        if (Installer(out var denied) is not { } actor) return denied!;
+        return Send(200, await SetupService().SkipAsync(plugin, SetupCaller(actor)));
+    });
+
     [HttpPut("installed/{**name}")]
     public Task<IActionResult> Update(string name) => Run(async m =>
     {
         if (Installer(out var denied) is not { } actor) return denied!;
+        if (SetupNameOf(name, "/setup") is { } setupOf) return Send(200, await SetupService().SaveAsync(setupOf, await RawBodyAsync(), SetupCaller(actor)));
         var body = await BodyAsync();
         var force = BoolField(body, "force");
         var result = await m.UpdatePluginAsync(NameOf(name), Field(body, "version"), actor, new ServerPluginChangeOptions { Force = force == true },
