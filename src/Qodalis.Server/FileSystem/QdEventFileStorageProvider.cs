@@ -107,6 +107,7 @@ public sealed class QdEventFileStorageProvider : IFileStorageProvider
 
     /// <inheritdoc />
     public Task<string> EtagAsync(string path, CancellationToken ct = default) => Inner.EtagAsync(path, ct);
+    public Task<string> IdentityOfAsync(string path, CancellationToken ct = default) => Inner.IdentityOfAsync(path, ct);
 
     /// <inheritdoc />
     public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => Inner.ReadRangeAsync(path, start, end, ct);

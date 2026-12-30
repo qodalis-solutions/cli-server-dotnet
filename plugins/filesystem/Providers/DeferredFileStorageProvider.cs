@@ -38,6 +38,7 @@ public sealed class DeferredFileStorageProvider(string name, Func<IFileStoragePr
     public Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default) => Storage(path).UploadFileAsync(path, content, ct);
     public Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) => Storage("/").RootsAsync(ct);
     public Task<string> EtagAsync(string path, CancellationToken ct = default) => Storage(path).EtagAsync(path, ct);
+    public Task<string> IdentityOfAsync(string path, CancellationToken ct = default) => Storage(path).IdentityOfAsync(path, ct);
     public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => Storage(path).ReadRangeAsync(path, start, end, ct);
     public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => Storage(path).ReadBytesAsync(path, max, ct);
     public Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default) => Storage(path).WriteFileIfAsync(path, content, condition, ct);
@@ -67,6 +68,7 @@ public sealed class ReadOnlyFileStorageProvider(IFileStorageProvider inner) : IF
     public async Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) =>
         [.. (await inner.RootsAsync(ct)).Select(r => new FileRoot { Path = r.Path, Name = r.Name, Writable = false })];
     public Task<string> EtagAsync(string path, CancellationToken ct = default) => inner.EtagAsync(path, ct);
+    public Task<string> IdentityOfAsync(string path, CancellationToken ct = default) => inner.IdentityOfAsync(path, ct);
     public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => inner.ReadRangeAsync(path, start, end, ct);
     public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => inner.ReadBytesAsync(path, max, ct);
     public Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default) => throw new FileStorageReadOnlyError(path);

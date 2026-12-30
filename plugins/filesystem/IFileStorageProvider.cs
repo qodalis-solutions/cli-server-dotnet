@@ -119,6 +119,13 @@ public interface IFileStorageProvider
     /// </summary>
     Task<string> EtagAsync(string path, CancellationToken ct = default) => FileStorageDefaults.EtagAsync(this, path, ct);
 
+    /// <summary>
+    /// The path as the storage really holds it. Default: the path itself. The OS storage answers the real path (symbolic links resolved, the case the
+    /// volume keeps, also when the last segments do not exist yet). Used only to tell that two path strings are one entry (move or copy into itself,
+    /// overwrite onto the source).
+    /// </summary>
+    Task<string> IdentityOfAsync(string path, CancellationToken ct = default) => Task.FromResult(path);
+
     /// <summary>A stream of the bytes <paramref name="start"/> to <paramref name="end"/> (both inclusive, end &lt; size). Default: the full stream, skipped and cut.</summary>
     Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => FileStorageDefaults.ReadRangeAsync(this, path, start, end, ct);
 

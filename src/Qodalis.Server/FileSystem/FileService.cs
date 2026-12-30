@@ -182,7 +182,17 @@ public sealed class FileService
     /// <summary>The usage registry.</summary>
     public FileUsageRegistry Usage => _usage;
 
+    /// <summary>Most entries of a zip: the writer has no ZIP64, so a larger setting is cut to what the format holds.</summary>
+    public const int ZipMaxEntries = 65_535;
+
+    /// <summary>Most bytes of a zip: 32-bit offsets and sizes, no ZIP64 (4 GiB less 64 MiB of room for the headers).</summary>
+    public const long ZipMaxBytes = 4L * 1024 * 1024 * 1024 - 64L * 1024 * 1024;
+
     // ----- limits (live)
+    /// <summary>Most entries of one zip (at most <see cref="ZipMaxEntries"/>).</summary>
+    public int MaxZipEntries => Math.Min(Options.MaxZipEntries, ZipMaxEntries);
+    /// <summary>Most bytes of one zip (at most <see cref="ZipMaxBytes"/>).</summary>
+    public long MaxZipBytes => Math.Min(Options.MaxZipBytes, ZipMaxBytes);
     /// <summary>Largest file of an upload or a write.</summary>
     public long MaxUploadBytes => Options.MaxUploadBytes;
     /// <summary>Largest text file of <c>cat</c>.</summary>
@@ -206,8 +216,9 @@ public sealed class FileService
     }
 
     /// <summary>The entries of a folder, with <c>mime</c> and <c>etag</c>, filtered and ordered by <paramref name="query"/>.</summary>
-    public async Task<List<FileEntry>> ListAsync(string path, FsListQuery? query = null, bool defaultHidden = true, bool defaultOrder = false, CancellationToken ct = default)
+    public async Task<List<FileEntry>> ListAsync(string rawPath, FsListQuery? query = null, bool defaultHidden = true, bool defaultOrder = false, CancellationToken ct = default)
     {
+        var path = FsPaths.Canonical(rawPath);
         List<FileEntry> listed;
         try
         {
@@ -270,8 +281,9 @@ public sealed class FileService
     }
 
     /// <summary>The metadata of a file or folder; files get <c>etag</c> and <c>mime</c>.</summary>
-    public async Task<FileStat> StatAsync(string path, CancellationToken ct = default)
+    public async Task<FileStat> StatAsync(string rawPath, CancellationToken ct = default)
     {
+        var path = FsPaths.Canonical(rawPath);
         FileStat stat;
         try
         {
@@ -289,16 +301,18 @@ public sealed class FileService
     }
 
     /// <summary>A file's stat, refusing a folder (400 <c>is_a_directory</c>).</summary>
-    public async Task<FileStat> StatFileAsync(string path, CancellationToken ct = default)
+    public async Task<FileStat> StatFileAsync(string rawPath, CancellationToken ct = default)
     {
+        var path = FsPaths.Canonical(rawPath);
         var stat = await StatAsync(path, ct);
         if (stat.Type == "directory") throw new FileStorageIsADirectoryError(path);
         return stat;
     }
 
     /// <summary>A text file: 413 <c>too_large</c> over <c>MaxTextBytes</c> (before reading it), 415 <c>not_text</c> when it is not valid UTF-8.</summary>
-    public async Task<(string Content, string Etag)> CatAsync(string path, CancellationToken ct = default)
+    public async Task<(string Content, string Etag)> CatAsync(string rawPath, CancellationToken ct = default)
     {
+        var path = FsPaths.Canonical(rawPath);
         var stat = await StatFileAsync(path, ct);
         var max = MaxTextBytes;
         if (stat.Size > max) throw FsApiException.TooLarge($"The file is {stat.Size} bytes: at most {max} can be read as text", max);
@@ -316,14 +330,15 @@ public sealed class FileService
     }
 
     /// <summary>The first <paramref name="max"/> bytes of a file.</summary>
-    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => Provider.ReadBytesAsync(path, max, ct);
+    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => Provider.ReadBytesAsync(FsPaths.Canonical(path), max, ct);
 
     // ----- writing
     /// <summary>Creates folders (and missing parents); every segment follows the name rules.</summary>
-    public async Task MkdirAsync(string path, CancellationToken ct = default)
+    public async Task MkdirAsync(string rawPath, CancellationToken ct = default)
     {
         // every segment: the ones that do not exist yet are created with the name given here
-        foreach (var segment in FsPaths.Normalize(path).Split('/', StringSplitOptions.RemoveEmptyEntries)) FsPaths.AssertValidName(segment);
+        foreach (var segment in FsPaths.Normalize(rawPath).Split('/', StringSplitOptions.RemoveEmptyEntries)) FsPaths.AssertValidName(segment);
+        var path = FsPaths.Canonical(rawPath);
         try
         {
             await Provider.MkdirAsync(path, true, ct);
@@ -334,6 +349,19 @@ public sealed class FileService
         }
     }
 
+    /// <summary>Every folder a write would create (the parents that do not exist yet) follows the name rules, as <c>mkdir</c> checks them.</summary>
+    private async Task AssertNewParentNamesAsync(string path, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        var folder = FsPaths.ParentOf(path);
+        while (folder != "/" && !await Provider.ExistsAsync(folder, ct))
+        {
+            missing.Add(FsPaths.BaseNameOf(folder));
+            folder = FsPaths.ParentOf(folder);
+        }
+        foreach (var name in missing) FsPaths.AssertValidName(name);
+    }
+
     private static FsApiException PreconditionRequired() =>
         new(428, "precondition_required", "Send If-Match with the etag you read, or If-None-Match: * to create a file");
 
@@ -341,9 +369,11 @@ public sealed class FileService
     /// Writes a file. <c>If-Match</c> (an etag): 412 <c>conflict</c> (with the current <c>etag</c>, null when the file is gone) when it differs;
     /// <c>If-None-Match: *</c>: 409 <c>exists</c> when the file is there; neither (and not <c>Unconditional</c>): 428 <c>precondition_required</c>.
     /// </summary>
-    public async Task<(string Etag, long Size, string Modified)> WriteAsync(string path, byte[] content, FsWritePrecondition precondition, CancellationToken ct = default)
+    public async Task<(string Etag, long Size, string Modified)> WriteAsync(string rawPath, byte[] content, FsWritePrecondition precondition, CancellationToken ct = default)
     {
-        FsPaths.AssertValidName(FsPaths.BaseNameOf(path));
+        FsPaths.AssertValidName(FsPaths.BaseNameOf(rawPath));
+        var path = FsPaths.Canonical(rawPath);
+        await AssertNewParentNamesAsync(path, ct);
         var max = MaxUploadBytes;
         if (content.Length > max) throw FsApiException.TooLarge($"File too large: the upload limit is {max} bytes", max);
         string etag;
@@ -384,9 +414,11 @@ public sealed class FileService
     /// <c>Write</c> for a body too large to hold (a spooled file): the condition is checked under the per-path lock of this process, then the stream is
     /// written. (Small bodies go through <see cref="WriteAsync"/>, which uses a storage's native condition, e.g. S3's.)
     /// </summary>
-    public async Task<(string Etag, long Size, string Modified)> WriteStreamedAsync(string path, long size, Func<Stream> open, FsWritePrecondition precondition, CancellationToken ct = default)
+    public async Task<(string Etag, long Size, string Modified)> WriteStreamedAsync(string rawPath, long size, Func<Stream> open, FsWritePrecondition precondition, CancellationToken ct = default)
     {
-        FsPaths.AssertValidName(FsPaths.BaseNameOf(path));
+        FsPaths.AssertValidName(FsPaths.BaseNameOf(rawPath));
+        var path = FsPaths.Canonical(rawPath);
+        await AssertNewParentNamesAsync(path, ct);
         var max = MaxUploadBytes;
         if (size > max) throw FsApiException.TooLarge($"File too large: the upload limit is {max} bytes", max);
         if (precondition.IfMatch == null && precondition.IfNoneMatch == null && !precondition.Unconditional) throw PreconditionRequired();
@@ -419,7 +451,7 @@ public sealed class FileService
     public async Task<(string Path, string? Warning)> RenameAsync(string path, object? name, CancellationToken ct = default)
     {
         FsPaths.AssertValidName(name);
-        var from = FsPaths.Normalize(path);
+        var from = FsPaths.Canonical(path);
         var dest = FsPaths.Join(FsPaths.ParentOf(from), (string)name!);
         if (dest == from) return (dest, null);
         if (await Provider.ExistsAsync(dest, ct)) throw new FsApiException(409, "exists", $"Path already exists: {dest}");
@@ -433,19 +465,20 @@ public sealed class FileService
         var folder = await TargetFolderAsync(to, ct);
         return await BatchAsync(from, async source =>
         {
-            var src = FsPaths.Normalize(source);
+            var src = FsPaths.Canonical(source, "from");
             var dest = FsPaths.Join(folder, FsPaths.BaseNameOf(src));
             if (src == "/") throw new FsApiException(400, "invalid_target", "The root cannot be moved");
             if (dest == src) return new FsBatchItem { Path = dest };
             var stat = await Provider.StatAsync(src, ct);
-            if (stat.Type == "directory" && FsPaths.IsSameOrInside(src, folder)) throw new FsApiException(400, "invalid_target", "A folder cannot be moved into itself");
+            if (stat.Type == "directory" && await IsInsideAsync(src, folder, ct)) throw new FsApiException(400, "invalid_target", "A folder cannot be moved into itself");
+            string? overwriteWarning = null;
             if (await Provider.ExistsAsync(dest, ct))
             {
                 if (!overwrite) throw new FsApiException(409, "exists", $"Path already exists: {dest}");
-                await Provider.RemoveAsync(dest, true, ct);
-                await NotifyAsync([dest], ct);
+                await AssertOverwritableAsync(src, dest, ct);
+                overwriteWarning = await ClearDestinationAsync(dest, ct);
             }
-            var warning = await RelocateAsync(src, dest, ct);
+            var warning = await RelocateAsync(src, dest, ct) ?? overwriteWarning;
             return new FsBatchItem { Path = dest, Warning = warning };
         }, ct);
     }
@@ -456,10 +489,10 @@ public sealed class FileService
         var folder = await TargetFolderAsync(to, ct);
         return await BatchAsync(from, async source =>
         {
-            var src = FsPaths.Normalize(source);
+            var src = FsPaths.Canonical(source, "from");
             if (src == "/") throw new FsApiException(400, "invalid_target", "The root cannot be copied");
             var stat = await Provider.StatAsync(src, ct);
-            if (stat.Type == "directory" && FsPaths.IsSameOrInside(src, folder)) throw new FsApiException(400, "invalid_target", "A folder cannot be copied into itself");
+            if (stat.Type == "directory" && await IsInsideAsync(src, folder, ct)) throw new FsApiException(400, "invalid_target", "A folder cannot be copied into itself");
             var name = FsPaths.BaseNameOf(src);
             var dest = FsPaths.Join(folder, name);
             string? warning = null;
@@ -467,8 +500,8 @@ public sealed class FileService
             {
                 if (overwrite && dest != src)
                 {
-                    await Provider.RemoveAsync(dest, true, ct);
-                    warning = await NotifyAsync([dest], ct);
+                    await AssertOverwritableAsync(src, dest, ct);
+                    warning = await ClearDestinationAsync(dest, ct);
                 }
                 else
                 {
@@ -485,13 +518,37 @@ public sealed class FileService
         }, ct);
     }
 
+    /// <summary>True when <paramref name="inner"/> is <paramref name="outer"/> or below it, also through links or case variants the storage resolves.</summary>
+    private async Task<bool> IsInsideAsync(string outer, string inner, CancellationToken ct) =>
+        FsPaths.IsSameOrInside(outer, inner)
+        || FsPaths.IsSameOrInside(FsPaths.Normalize(await Provider.IdentityOfAsync(outer, ct)), FsPaths.Normalize(await Provider.IdentityOfAsync(inner, ct)));
+
+    /// <summary>An overwrite deletes the destination first: refused (400 <c>invalid_target</c>) when that would delete the source itself.</summary>
+    private async Task AssertOverwritableAsync(string src, string dest, CancellationToken ct)
+    {
+        if (await IsInsideAsync(dest, src, ct))
+            throw new FsApiException(400, "invalid_target", "The destination is the source or contains it: overwriting would delete the source");
+    }
+
+    /// <summary>
+    /// Removes what an overwrite replaces. A file is replaced: a provider that uses it hears <c>OnChanged</c>. A folder is deleted: the delete guard runs
+    /// (409 <c>in_use</c> when a used file is inside) and the providers hear <c>OnRemoved</c>. Answers the <c>usage_unknown</c> warning.
+    /// </summary>
+    private async Task<string?> ClearDestinationAsync(string dest, CancellationToken ct)
+    {
+        var stat = await Provider.StatAsync(dest, ct);
+        if (stat.Type == "directory") return (await RemoveAsync(dest, true, false, ct)).Warning;
+        await Provider.RemoveAsync(dest, true, ct);
+        return await NotifyAsync([dest], ct);
+    }
+
     /// <summary>
     /// Deletes a file or folder. A used file, or a folder with a used file inside, is refused (409 <c>in_use</c> with the usages) unless <c>force</c>.
     /// <c>recursive</c> defaults to true (what <c>DELETE /rm</c> always did); false: a folder with content is 400 <c>is_a_directory</c>.
     /// </summary>
     public async Task<(string Path, string? Warning)> RemoveAsync(string path, bool recursive = true, bool force = false, CancellationToken ct = default)
     {
-        var target = FsPaths.Normalize(path);
+        var target = FsPaths.Canonical(path);
         if (target == "/") throw new FsApiException(400, "invalid_target", "The root cannot be deleted");
         var stat = await Provider.StatAsync(target, ct);
         string? warning = null;
@@ -541,7 +598,7 @@ public sealed class FileService
     /// </summary>
     public async Task<FsBatchOutcome> UploadAsync(string folder, IReadOnlyList<FsUploadFile> files, FsConflictPolicy conflict, CancellationToken ct = default)
     {
-        var baseFolder = FsPaths.Normalize(folder);
+        var baseFolder = FsPaths.Canonical(folder);
         var stat = await Provider.StatAsync(baseFolder, ct);
         if (stat.Type != "directory") throw new FileStorageNotADirectoryError(baseFolder);
         var outcome = new FsBatchOutcome();
@@ -557,7 +614,7 @@ public sealed class FileService
             {
                 var info = FsErrorInfo.Of(ex);
                 firstError ??= info.Status;
-                if (info.Status >= 500) _logger?.LogError("Upload of {From} failed: {Failure}", from, info.Message);
+                if (info.Status >= 500) _logger?.LogError("Upload of {From} failed: {Failure}", from, info.Detail);
                 outcome.Results.Add(new FsBatchItem { From = from, Error = info.Message, Code = info.Code });
             }
         }
@@ -602,11 +659,13 @@ public sealed class FileService
     }
 
     /// <summary>The upload of before: the file lands exactly at <paramref name="path"/>, replacing what is there.</summary>
-    public async Task<(string Path, long Size)> UploadAtAsync(string path, long size, Func<Stream> open, CancellationToken ct = default)
+    public async Task<(string Path, long Size)> UploadAtAsync(string rawPath, long size, Func<Stream> open, CancellationToken ct = default)
     {
-        var hint = $"'{path}' is a folder: the upload path is the file's full path, folder and file name (e.g. /reports/rates.csv).";
-        if (FsPaths.Normalize(path) == "/") throw new FsApiException(400, "is_a_directory", hint);
-        FsPaths.AssertValidName(FsPaths.BaseNameOf(path));
+        var hint = $"'{rawPath}' is a folder: the upload path is the file's full path, folder and file name (e.g. /reports/rates.csv).";
+        if (FsPaths.Normalize(rawPath) == "/") throw new FsApiException(400, "is_a_directory", hint);
+        FsPaths.AssertValidName(FsPaths.BaseNameOf(rawPath));
+        var path = FsPaths.Canonical(rawPath);
+        await AssertNewParentNamesAsync(path, ct);
         var max = MaxUploadBytes;
         if (size > max) throw FsApiException.TooLarge($"File too large: the upload limit is {max} bytes", max);
         var existed = _usage.Count > 0 && await Provider.ExistsAsync(path, ct);
@@ -619,7 +678,7 @@ public sealed class FileService
         {
             throw new FsApiException(400, "is_a_directory", hint);
         }
-        if (existed) await NotifyAsync([FsPaths.Normalize(path)], ct);
+        if (existed) await NotifyAsync([path], ct);
         return (path, size);
     }
 
@@ -628,7 +687,7 @@ public sealed class FileService
     public async Task<FsSearchOutcome> SearchAsync(string root, string? q, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(q)) throw FsApiException.BadRequest("Missing required query parameter: q", "q");
-        var result = await Provider.SearchAsync(root, q, new SearchOptions { Limit = MaxSearchHits, MaxVisited = Options.MaxVisited, TimeoutMs = Options.SearchTimeoutMs }, ct);
+        var result = await Provider.SearchAsync(FsPaths.Canonical(root), q, new SearchOptions { Limit = MaxSearchHits, MaxVisited = Options.MaxVisited, TimeoutMs = Options.SearchTimeoutMs }, ct);
         var hits = result.Items.Select(h => (Path: h.Path, Entry: Enrich(h.Entry))).ToList();
         hits.Sort((a, b) => ByName(a.Path, b.Path));
         return new FsSearchOutcome { Items = [.. hits.Select(h => EntryJson(h.Entry, h.Path))], Truncated = result.Truncated };
@@ -651,7 +710,7 @@ public sealed class FileService
     {
         var items = new List<FsUsagePath>();
         var unknown = false;
-        foreach (var path in paths.Select(FsPaths.Normalize))
+        foreach (var path in paths.Select(p => FsPaths.Canonical(p, "paths")))
         {
             var merged = new List<FileUsage>();
             if (_usage.Count > 0)
@@ -676,7 +735,7 @@ public sealed class FileService
     /// </summary>
     public async Task<FsZipPlan> PlanZipAsync(IReadOnlyList<string> paths, string? name, CancellationToken ct = default)
     {
-        var selected = paths.Select(FsPaths.Normalize).Distinct().ToList();
+        var selected = paths.Select(p => FsPaths.Canonical(p, "paths")).Distinct().ToList();
         if (selected.Contains("/")) throw new FsApiException(400, "invalid_target", "The root cannot be zipped");
         var archive = "files.zip";
         if (!string.IsNullOrEmpty(name))
@@ -689,15 +748,16 @@ public sealed class FileService
             archive = $"{FsPaths.BaseNameOf(selected[0])}.zip";
         }
         var common = FsPaths.CommonFolder([.. selected.Select(FsPaths.ParentOf)]);
-        var maxEntries = Options.MaxZipEntries;
-        var maxBytes = Options.MaxZipBytes;
+        var maxEntries = MaxZipEntries;
+        var maxBytes = MaxZipBytes;
         var plan = new FsZipPlan { Name = archive };
         var seen = new HashSet<string>(StringComparer.Ordinal);
         long totalBytes = 0;
         FsApiException TooLarge(string what, long limit) => FsApiException.TooLarge($"The zip would have too many {what}: the limit is {limit}", limit);
-        void Add(string zipName, FileEntry entry, string? path)
+        void Add(string rawName, FileEntry entry, string? path)
         {
-            if (!seen.Add(zipName)) return;
+            var zipName = FsPaths.SafeZipName(rawName);
+            if (zipName.Length == 0 || zipName == "/" || !seen.Add(zipName)) return;
             if (plan.Entries.Count >= maxEntries) throw TooLarge("entries", maxEntries);
             if (entry.Type == "file")
             {
@@ -765,7 +825,7 @@ public sealed class FileService
     private async Task<string> TargetFolderAsync(string? to, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(to)) throw FsApiException.BadRequest("Missing required field: to", "to");
-        var folder = FsPaths.Normalize(to);
+        var folder = FsPaths.Canonical(to, "to");
         var stat = await Provider.StatAsync(folder, ct);
         if (stat.Type != "directory") throw new FileStorageNotADirectoryError(folder);
         return folder;
@@ -787,7 +847,7 @@ public sealed class FileService
             {
                 var info = FsErrorInfo.Of(ex);
                 firstError ??= info.Status;
-                if (info.Status >= 500) _logger?.LogError("Failed on {From}: {Failure}", from, info.Message);
+                if (info.Status >= 500) _logger?.LogError("Failed on {From}: {Failure}", from, info.Detail);
                 var failed = new FsBatchItem { From = from, Error = info.Message, Code = info.Code };
                 if (info.Code == "in_use" && info.Extra.TryGetValue("usages", out var usages)) failed.Usages = usages as List<FsUsagePath>;
                 outcome.Results.Add(failed);
@@ -865,7 +925,17 @@ public sealed class FileService
                     map = await provider.UsagesUnderAsync(path, ct);
                     if (map == null)
                     {
-                        below ??= await FilesBelowAsync(path, ct);
+                        if (below == null)
+                        {
+                            var walked = await FilesBelowAsync(path, ct);
+                            below = walked.Files;
+                            if (walked.Truncated)
+                            {
+                                // Used files beyond the walk are not seen: the operation goes through and says so, as for a provider that fails
+                                _logger?.LogWarning("File usage of {Path} could not be checked below {Max} entries (MaxVisited): usage_unknown", path, Options.MaxVisited);
+                                unknown = true;
+                            }
+                        }
                         map = below.Count > 0 ? await provider.UsagesAsync(below, ct) : new Dictionary<string, IReadOnlyList<FileUsage>>();
                     }
                 }
@@ -894,7 +964,7 @@ public sealed class FileService
     }
 
     /// <summary>Every file below a folder (bounded by <c>MaxVisited</c>; symbolic links are not followed).</summary>
-    private async Task<List<string>> FilesBelowAsync(string folder, CancellationToken ct)
+    private async Task<(List<string> Files, bool Truncated)> FilesBelowAsync(string folder, CancellationToken ct)
     {
         var files = new List<string>();
         var queue = new Queue<string>();
@@ -921,6 +991,6 @@ public sealed class FileService
                 else files.Add(path);
             }
         }
-        return files;
+        return (files, queue.Count > 0);
     }
 }

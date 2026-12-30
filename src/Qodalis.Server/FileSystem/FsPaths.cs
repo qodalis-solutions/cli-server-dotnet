@@ -26,21 +26,26 @@ public sealed class FsApiException(int status, string code, string message, IRea
 }
 
 /// <summary>The status, code, message and extra body fields of any error the services can throw.</summary>
-public readonly record struct FsErrorInfo(int Status, string Code, string Message, IReadOnlyDictionary<string, object?> Extra)
+/// <param name="Status">The HTTP status.</param>
+/// <param name="Code">The stable error code.</param>
+/// <param name="Message">What the caller sees: a 500 carries a generic text, never the storage's own (paths, SQL, SDK messages).</param>
+/// <param name="Extra">More fields of the JSON body.</param>
+/// <param name="Detail">The raw text for the server log.</param>
+public readonly record struct FsErrorInfo(int Status, string Code, string Message, IReadOnlyDictionary<string, object?> Extra, string Detail = "")
 {
     private static readonly IReadOnlyDictionary<string, object?> None = new Dictionary<string, object?>();
 
     /// <summary>Describes <paramref name="error"/> as the API answers it.</summary>
     public static FsErrorInfo Of(Exception error) => error switch
     {
-        FsApiException api => new(api.Status, api.Code, api.Message, api.Extra),
-        FileStorageNotFoundError => new(404, "not_found", error.Message, None),
-        FileStoragePermissionError => new(403, "forbidden", error.Message, None),
-        FileStorageNotADirectoryError => new(400, "not_a_directory", error.Message, None),
-        FileStorageIsADirectoryError => new(400, "is_a_directory", error.Message, None),
-        FileStorageExistsError => new(409, "exists", error.Message, None),
-        FileStorageWriteConflictError conflict => new(412, "conflict", error.Message, new Dictionary<string, object?> { ["etag"] = conflict.Etag }),
-        _ => new(500, "internal", error.Message, None),
+        FsApiException api => new(api.Status, api.Code, api.Message, api.Extra, api.Message),
+        FileStorageNotFoundError => new(404, "not_found", error.Message, None, error.Message),
+        FileStoragePermissionError => new(403, "forbidden", error.Message, None, error.Message),
+        FileStorageNotADirectoryError => new(400, "not_a_directory", error.Message, None, error.Message),
+        FileStorageIsADirectoryError => new(400, "is_a_directory", error.Message, None, error.Message),
+        FileStorageExistsError => new(409, "exists", error.Message, None, error.Message),
+        FileStorageWriteConflictError conflict => new(412, "conflict", error.Message, new Dictionary<string, object?> { ["etag"] = conflict.Etag }, error.Message),
+        _ => new(500, "internal", "Internal server error", None, error.Message),
     };
 }
 
@@ -52,6 +57,31 @@ public static partial class FsPaths
     {
         var collapsed = SlashRuns().Replace(path, "/");
         return collapsed.Length > 1 ? collapsed.TrimEnd('/') is { Length: > 0 } trimmed ? trimmed : "/" : collapsed;
+    }
+
+    /// <summary>
+    /// The one form a path takes inside the API: duplicate slashes collapsed, no trailing <c>/</c>. A <c>.</c> or <c>..</c> segment is refused
+    /// (403 <c>forbidden</c>, the code of a path that leaves the storage) on every storage, so no storage resolves it differently from another
+    /// and a path never aliases another by string. An empty path is 400 <c>invalid_request</c>.
+    /// </summary>
+    public static string Canonical(string? path, string field = "path")
+    {
+        if (string.IsNullOrEmpty(path)) throw FsApiException.BadRequest($"Missing required field: {field}", field);
+        var normalized = Normalize(path);
+        if (normalized.Split('/').Any(segment => segment is "." or ".."))
+            throw new FsApiException(403, "forbidden", "Access denied: . and .. segments are not allowed in a path");
+        return normalized;
+    }
+
+    /// <summary>
+    /// An entry name that unpacks inside the target folder: <c>\</c> becomes <c>_</c>, <c>.</c>, <c>..</c> and empty segments are dropped
+    /// (a trailing <c>/</c> stays). Empty when nothing is left.
+    /// </summary>
+    public static string SafeZipName(string name)
+    {
+        var folder = name.EndsWith('/');
+        var parts = name.Replace('\\', '_').Split('/').Where(p => p.Length > 0 && p != "." && p != "..").ToArray();
+        return parts.Length == 0 ? "" : string.Join('/', parts) + (folder ? "/" : "");
     }
 
     /// <summary>The folder of a path (<c>/</c> for a top-level entry).</summary>

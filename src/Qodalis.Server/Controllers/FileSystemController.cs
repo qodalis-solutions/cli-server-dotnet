@@ -405,13 +405,14 @@ public class FileSystemController : ControllerBase, IActionFilter
         Stream? stream = null;
         try
         {
-            var path = RequiredQuery("path");
+            var rawPath = RequiredQuery("path");
             var ticketed = Query("ticket") != null;
             var inline = Query("inline") == "1";
             var attachment = Query("attachment") == "1";
             // checked before the file is looked up: a refused request touches no file (also on a server without sign-in)
             if (ticketed && inline == attachment)
                 throw FsApiException.BadRequest("A download ticket needs exactly one of inline=1 or attachment=1");
+            var path = FsPaths.Canonical(rawPath);
             var stat = await Files.StatFileAsync(path, ct);
             var etag = stat.Etag!;
             var quoted = $"\"{etag}\"";
