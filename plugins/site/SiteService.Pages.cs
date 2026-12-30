@@ -241,10 +241,12 @@ public sealed partial class SiteService
         return page == null ? await fn() : await LockedAsync($"pages:{page.SiteId}", fn);
     }
 
-    public Task<JsonObject> CreatePageAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    public async Task<JsonObject> CreatePageAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {
+        // permission, the site (404), then the lock; the site is read again under it
         Require(caller, SitePermissions.Edit);
-        return LockedAsync($"pages:{siteId}", () => CreatePageUnlockedAsync(siteId, bodyNode, caller));
+        await RequireSiteAsync(siteId);
+        return await LockedAsync($"pages:{siteId}", () => CreatePageUnlockedAsync(siteId, bodyNode, caller));
     }
 
     private async Task<JsonObject> CreatePageUnlockedAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
