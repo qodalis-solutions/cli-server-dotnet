@@ -34,6 +34,8 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         // A live site at the root wins over the Console redirect of "/" (the plugin service server.root), whatever order the plugins are mounted in
         services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name)?.AddOwner(async context =>
             SiteServing.PickSite(await service.RoutingTableAsync(context.RequestAborted), SiteServing.HostnameOf(await SiteServing.ResolveHostAsync(context)), "/") != null);
+        // The root site's own 404 for what no route serves: the server runs its not-found owners after every route (the plugin service server.errorPages)
+        services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.ErrorPages.QdErrorPages>(Qodalis.Server.ErrorPages.QdErrorPages.Name)?.AddNotFoundOwner(SiteServing.NotFoundOwner(service));
         // The files of Files the sites link to: the filesystem plugin asks this provider where a file is used and tells it when a file moves or changes
         _fileUsage = services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugin.FileSystem.FileUsageRegistry>(Qodalis.Server.Plugin.FileSystem.FileUsageRegistry.ServiceName)
             ?.Register(new SiteFileUsage(service, logger));

@@ -42,6 +42,8 @@ public sealed class SiteServiceOptions
     public Func<Qodalis.Server.Plugins.QdServerHosts?>? Hosts { get; init; }
     /// <summary>The server's <c>server.root</c> service (null: none, so the address check has no notes).</summary>
     public Func<Qodalis.Server.Plugins.QdServerRoot?>? Root { get; init; }
+    /// <summary>The server's <c>server.errorPages</c> service: maintenance (503) and the server's pages (null: none, so a root site answers its 404 at once).</summary>
+    public Func<Qodalis.Server.ErrorPages.QdErrorPages?>? ErrorPages { get; init; }
     public TimeProvider? TimeProvider { get; init; }
     public ILogger? Logger { get; init; }
 }

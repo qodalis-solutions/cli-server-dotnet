@@ -194,6 +194,7 @@ public static class QdBuilderSiteExtensions
             Notifications = () => sp.GetService<IQdNotifications>(),
             Hosts = () => sp.GetService<QdPluginServices>()?.Get<QdServerHosts>(QdServerHosts.Name),
             Root = () => sp.GetService<QdPluginServices>()?.Get<QdServerRoot>(QdServerRoot.Name),
+            ErrorPages = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.ErrorPages.QdErrorPages>(Qodalis.Server.ErrorPages.QdErrorPages.Name),
             // The routing table of this copy is dropped by the service before the change is reported done; the event tells the other copies
             Changed = (evt, properties) =>
             {

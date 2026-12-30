@@ -334,13 +334,15 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
     }
 
     [Fact]
-    public async Task T5b_choosing_the_site_the_host_listing_site_wins_then_the_longest_prefix_a_site_with_no_prefix_and_no_hosts_passes_unknown_paths_on()
+    public async Task T5b_choosing_the_site_the_host_listing_site_wins_then_the_longest_prefix_a_site_with_no_prefix_and_no_hosts_answers_its_own_404_for_what_no_route_serves()
     {
         await Start();
         var one = await A.Site("""{ "name": "Plain", "pathPrefix": "" }""");
         await A.Publish(Id(one), [Id(one, "homePageId")]);
         Assert.Equal(200, (await A.Fetch("/")).Status);
-        Assert.NotEqual(SiteTestHost.Csp, (await A.Fetch("/unknown-path")).Header("Content-Security-Policy"));
+        // a root site has the server's not-found handler answer its own 404 page (it still hands the request on first, so a route of another plugin can serve it)
+        var unknown = await A.Fetch("/unknown-path");
+        Assert.Equal((404, SiteTestHost.Csp), (unknown.Status, unknown.Header("Content-Security-Policy")));
         // the same prefix as another site is a conflict when either has no hosts; another prefix is fine, and the site listing the host wins
         Assert.Equal("address_taken", (await A.Post("/sites", """{ "name": "Clash", "pathPrefix": "", "hosts": ["demo.example.com"] }""")).Code);
         var hosted = await A.Site("""{ "name": "Hosted", "pathPrefix": "/x", "hosts": ["demo.example.com"] }""");
@@ -348,8 +350,8 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var res = await A.Fetch("/x/unknown-path", "demo.example.com");
         Assert.Equal((404, SiteTestHost.Csp), (res.Status, res.Header("Content-Security-Policy")));
         Assert.Equal("Hosted", Regex.Match((await A.Fetch("/x", "demo.example.com")).Text, "<title>([^<]*)</title>").Groups[1].Value);
-        // for other hosts the plain site has no /x: the request goes on
-        Assert.NotEqual(SiteTestHost.Csp, (await A.Fetch("/x")).Header("Content-Security-Policy"));
+        // for other hosts the plain site has no /x: it answers its own 404 (after every route)
+        Assert.Equal(404, (await A.Fetch("/x")).Status);
     }
 
     // ------------------------------------------------------------------ 6. public routes

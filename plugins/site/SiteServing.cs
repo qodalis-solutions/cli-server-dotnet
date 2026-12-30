@@ -13,7 +13,7 @@ namespace Qodalis.Server.Plugin.Site;
 /// The published sites themselves, served at the server's root by host name and path: the middleware the plugin adds in front of the host's pipeline (a startup filter, so
 /// it needs no call in <c>Program.cs</c> and is reachable without signing in). GET and HEAD only, never <c>/api/</c>, <c>/ws/</c> or <c>/qd/</c>. It finds the site of the
 /// request by host and path, then: a trailing slash is a 301 to the path without it; a file of the active version is a 200 (<c>ETag</c>, 304 on <c>If-None-Match</c>);
-/// else a redirect is a 301; else the version's <c>/404</c> file with 404, except for a site without prefix and hosts, where the request goes on to the host application.
+/// else a redirect is a 301; else the version's <c>/404</c> file with 404. A site without prefix and hosts hands the request on to the host application first (a route of the host or another plugin wins); what nobody serves comes back through <see cref="NotFoundOwner"/>, which answers with the site's 404. While maintenance is on (<c>server.errorPages</c>) a request a site would answer gets the server's 503 page.
 /// A request path that could mean another host (<c>//x</c>, <c>/\x</c>, a backslash or a control character, also after one percent-decoding) is never redirected.
 /// </summary>
 public static partial class SiteServing
@@ -178,6 +178,13 @@ public static partial class SiteServing
             return;
         }
         var response = context.Response;
+        // Maintenance: every site answers the server's 503 page (the Console, the API and the sockets are reserved above)
+        var pages = service.Options.ErrorPages?.Invoke();
+        if (pages?.IsMaintenance == true)
+        {
+            await pages.RenderAsync(context, Qodalis.Server.ErrorPages.QdErrorPageStatus.Maintenance);
+            return;
+        }
         var maxAge = $"public, max-age={service.CacheSeconds}";
         var unsafePath = IsUnsafeRequestPath(path) || IsUnsafeRequestPath(request.Path.Value ?? "");
         if (!unsafePath && path.Length > 1 && path.EndsWith('/'))
@@ -236,15 +243,37 @@ public static partial class SiteServing
                 return;
             }
         }
-        if (site.PathPrefix == "" && site.Hosts.Count == 0)
+        // A root site without hosts hands the request on: a route of the host or another plugin may serve it. What nobody serves comes back through
+        // NotFoundOwner (the server's not-found handler, after every route), which answers with this site's 404 page
+        if (site.PathPrefix == "" && site.Hosts.Count == 0 && pages != null)
         {
             await next();
             return;
         }
-        var notFound = await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", ct);
-        BaseHeaders(response, maxAge);
-        await Write(response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(request.Method), ct);
+        await SendNotFoundAsync(context, service, site, maxAge);
     }
+
+    private static async Task SendNotFoundAsync(HttpContext context, SiteService service, RoutingEntry site, string cacheControl)
+    {
+        var notFound = await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
+        BaseHeaders(context.Response, cacheControl);
+        await Write(context.Response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(context.Request.Method), context.RequestAborted);
+    }
+
+    /// <summary>
+    /// Registered with <see cref="Qodalis.Server.ErrorPages.QdErrorPages.AddNotFoundOwner"/>: runs after every route of the server for a request nobody answered. A live site at the root
+    /// without hosts answers its own 404 page for every address except <c>/api</c>, <c>/ws</c> and <c>/qd</c>; true when it did.
+    /// </summary>
+    public static Func<HttpContext, Task<bool>> NotFoundOwner(SiteService service) => async context =>
+    {
+        var request = context.Request;
+        if ((!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)) || Reserved().IsMatch(request.Path.Value ?? "")) return false;
+        var (path, _) = RawTarget(context);
+        var site = PickSite(await service.RoutingTableAsync(context.RequestAborted), HostnameOf(await ResolveHostAsync(context)), path);
+        if (site == null || site.PathPrefix != "" || site.Hosts.Count > 0) return false;
+        await SendNotFoundAsync(context, service, site, $"public, max-age={service.CacheSeconds}");
+        return true;
+    };
 
     private static string TypeOf(VersionFileRecord file) =>
         (file.ContentType.StartsWith("text/", StringComparison.Ordinal) || file.ContentType.StartsWith("application/xml", StringComparison.Ordinal))

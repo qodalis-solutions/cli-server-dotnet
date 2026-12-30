@@ -71,8 +71,8 @@ One middleware at the server's root (installed by the plugin through an `IStartu
 Among the sites with a live version whose prefix matches, a site listing the request's host wins over one with no hosts,
 then the longest prefix; no site: the request goes on to the host application. Inside the site: a trailing slash is a 301 to
 the path without it; a file of the live version is 200 (`ETag`, 304 on `If-None-Match`); else a redirect is a 301 (to the
-site's prefix + target, or the external URL); else the version's `/404` file with status 404 (except for a site with no prefix
-and no hosts, where the request goes on). Every response has the site's `Content-Security-Policy`
+site's prefix + target, or the external URL); else the version's `/404` file with status 404 (a site with no prefix
+and no hosts hands the request on first, so a route of the host wins, and answers this 404 for what no route serves, outside `/api`, `/ws` and `/qd`; while Maintenance is on every site answers the server's 503 page). Every response has the site's `Content-Security-Policy`
 (`default-src 'none'; img-src 'self' data: https:; style-src 'self'; frame-src https://www.youtube-nocookie.com
 https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`), `X-Content-Type-Options: nosniff`
 and `Referrer-Policy: strict-origin-when-cross-origin`; `Cache-Control` is `public, max-age=<cacheSeconds>` for pages and

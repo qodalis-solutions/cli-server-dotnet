@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Events;
@@ -20,9 +21,9 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
     private string _home = "";
     private string _about = "";
 
-    private async Task StartPublished(string? siteJson = null, Action<SiteOptions>? options = null, bool spy = false)
+    private async Task StartPublished(string? siteJson = null, Action<SiteOptions>? options = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null)
     {
-        await Start(options, spy: spy);
+        await Start(options, spy: spy, beforeRouting: beforeRouting);
         var site = await A.Site(siteJson);
         _siteId = Id(site);
         _home = Id(site, "homePageId");
@@ -144,13 +145,18 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
-    public async Task A_site_with_no_prefix_and_no_hosts_passes_unknown_paths_on_to_the_host_application_no_site_404()
+    public async Task A_site_with_no_prefix_and_no_hosts_hands_unknown_paths_on_and_answers_its_own_404_when_no_route_serves_them()
     {
-        await StartPublished("""{ "pathPrefix": "" }""");
+        await StartPublished("""{ "pathPrefix": "" }""", beforeRouting: app => app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == "/host-route") await context.Response.WriteAsync("host");
+            else await next();
+        }));
         Assert.Equal(200, (await A.Fetch("/")).Status);
         Assert.Equal(200, (await A.Fetch("/about")).Status);
+        Assert.Equal("host", (await A.Fetch("/host-route")).Text);
         var unknown = await A.Fetch("/nothing-here");
-        Assert.NotEqual(Csp, unknown.Header("Content-Security-Policy") ?? "");
+        Assert.Equal((404, Csp), (unknown.Status, unknown.Header("Content-Security-Policy")));
     }
 
     [Fact]
