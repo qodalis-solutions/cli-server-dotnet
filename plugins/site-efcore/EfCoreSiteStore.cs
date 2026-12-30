@@ -162,6 +162,15 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         return false;
     }
 
+    /// <summary>What a conflicting row is called in the store's errors (<c>SitePageEntity</c>: <c>page</c>), as the Node store names it.</summary>
+    private static string WhatOf(Type entity)
+    {
+        var name = entity.Name;
+        if (name.StartsWith("Site", StringComparison.Ordinal)) name = name[4..];
+        if (name.EndsWith("Entity", StringComparison.Ordinal)) name = name[..^6];
+        return name.ToLowerInvariant();
+    }
+
     /// <summary>Inserts the row, or updates it (a row that is gone is not an error, as in the Node store; <paramref name="expected"/> is checked before by <see cref="LockRevisionAsync"/>).</summary>
     private static async Task SaveRowAsync<T>(TContext db, T row, bool create, CancellationToken ct) where T : class
     {
@@ -177,7 +186,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         catch (Exception ex) when (create && IsUniqueViolation(ex))
         {
             // an id that exists: the store's conflict, never the database's error (a caller that maps a slug or an address looks at the callers above)
-            throw new SiteStoreConflictException(typeof(T).Name);
+            throw new SiteStoreConflictException(WhatOf(typeof(T)));
         }
     }
 
@@ -226,14 +235,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, Indexable = s.Indexable,
-        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -242,7 +251,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Document = Obj(e.Document, new JsonObject { ["version"] = 1, ["blocks"] = new JsonArray() }), SeoTitle = e.SeoTitle, SeoDescription = e.SeoDescription,
         SeoOgImageMediaId = e.SeoOgImageMediaId, SeoCanonicalUrl = e.SeoCanonicalUrl, SeoNoindex = e.SeoNoindex, InSitemap = e.InSitemap, Status = e.Status,
         PublishedRevision = e.PublishedRevision, PublishedAt = DOrNull(e.PublishedAt), Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
-        CreatedBy = e.CreatedBy, UpdatedBy = e.UpdatedBy,
+        CreatedBy = e.CreatedBy, UpdatedBy = e.UpdatedBy, Kind = e.Kind == "item" ? "item" : "page", ItemCollection = e.ItemCollection ?? "",
     };
 
     private static SitePageEntity Row(PageRecord p) => new()
@@ -250,7 +259,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Id = p.Id, SiteId = p.SiteId, ParentId = p.ParentId, Slug = p.Slug, Title = p.Title, Position = p.Position, Layout = p.Layout, Document = p.Document.ToJsonString(),
         SeoTitle = p.SeoTitle, SeoDescription = p.SeoDescription, SeoOgImageMediaId = p.SeoOgImageMediaId, SeoCanonicalUrl = p.SeoCanonicalUrl, SeoNoindex = p.SeoNoindex,
         InSitemap = p.InSitemap, Status = p.Status, PublishedRevision = p.PublishedRevision, PublishedAt = p.PublishedAt, Revision = p.Revision, CreatedAt = p.CreatedAt,
-        UpdatedAt = p.UpdatedAt, CreatedBy = p.CreatedBy, UpdatedBy = p.UpdatedBy,
+        UpdatedAt = p.UpdatedAt, CreatedBy = p.CreatedBy, UpdatedBy = p.UpdatedBy, Kind = p.Kind, ItemCollection = p.ItemCollection == "" ? null : p.ItemCollection,
     };
 
     /// <summary>The snapshot as the Node store keeps it: <c>{ title, slug, layout, document, seo: { title, description, ogImageMediaId, canonicalUrl, noindex }, inSitemap }</c>.</summary>
@@ -278,13 +287,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static FormRecord ToForm(SiteFormEntity e) => new()
     {
         Id = e.Id, SiteId = e.SiteId, Name = e.Name, Fields = Arr(e.Fields), SubmitLabel = e.SubmitLabel, SuccessMessage = e.SuccessMessage, ErrorMessage = e.ErrorMessage,
-        ConsentLabel = e.ConsentLabel, Notify = e.Notify, RetentionDays = e.RetentionDays, UpdatedAt = D(e.UpdatedAt),
+        ConsentLabel = e.ConsentLabel, Notify = e.Notify, RetentionDays = e.RetentionDays, PublicFields = Strings(e.PublicFields), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteFormEntity Row(FormRecord f) => new()
     {
         Id = f.Id, SiteId = f.SiteId, Name = f.Name, Fields = f.Fields.ToJsonString(), SubmitLabel = f.SubmitLabel, SuccessMessage = f.SuccessMessage, ErrorMessage = f.ErrorMessage,
-        ConsentLabel = f.ConsentLabel, Notify = f.Notify, RetentionDays = f.RetentionDays, UpdatedAt = f.UpdatedAt,
+        ConsentLabel = f.ConsentLabel, Notify = f.Notify, RetentionDays = f.RetentionDays, PublicFields = Hosts(f.PublicFields), UpdatedAt = f.UpdatedAt,
     };
 
     private static SubmissionRecord ToSubmission(SiteSubmissionEntity e) => new()
@@ -392,7 +401,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
                 await db.Set<SiteRevisionEntity>().Where(r => r.PageId == revision.PageId && r.Revision <= newest && r.Revision != published).ExecuteDeleteAsync(ct);
             }, ct);
         }
-        catch (Exception ex) when (ex is not SiteRevisionConflictException && IsUniqueViolation(ex))
+        catch (SiteStoreConflictException ex) when (create && ex.What == "page")
+        {
+            // a create that failed on a unique index: the id taken ("page") or the slug ("page slug"), told apart by looking after the rollback
+            if (await GetPageAsync(page.Id, ct) == null) throw new SiteStoreConflictException("page slug");
+            throw;
+        }
+        catch (Exception ex) when (ex is not SiteRevisionConflictException && ex is not SiteStoreConflictException && IsUniqueViolation(ex))
         {
             throw new SiteStoreConflictException("page slug");
         }
@@ -521,7 +536,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         ReadAsync(db => db.Set<SiteSubmissionEntity>().CountAsync(s => s.FormId == formId && s.IpHash == ipHash && string.Compare(s.CreatedAt, since) >= 0, ct), ct);
 
     public Task<int> PurgeSubmissionsAsync(string formId, string before, CancellationToken ct = default) =>
-        TxAsync(db => db.Set<SiteSubmissionEntity>().Where(s => s.FormId == formId && string.Compare(s.CreatedAt, before) < 0).ExecuteDeleteAsync(ct), ct);
+        TxAsync(db => db.Set<SiteSubmissionEntity>().Where(s => s.FormId == formId && s.Status != "approved" && string.Compare(s.CreatedAt, before) < 0).ExecuteDeleteAsync(ct), ct);
 
     // ---------------------------------------------------------------- media
 
@@ -633,9 +648,48 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         }
         catch (Exception ex) when (IsUniqueViolation(ex))
         {
-            throw new SiteStoreConflictException("version number");
+            // the number (another publish at the same moment) or a file of the commit, told apart by looking after the rollback
+            var number = commit.Version.Number;
+            var taken = await ReadAsync(db => db.Set<SiteVersionEntity>().AnyAsync(x => x.SiteId == commit.SiteId && x.Number == number, ct), ct);
+            throw new SiteStoreConflictException(taken ? "version number" : "version file");
         }
     }
+
+    // ---------------------------------------------------------------- data sets
+
+    private static DatasetRecord ToDataset(SiteDatasetEntity e) => new()
+    {
+        Id = e.Id, Name = e.Name, Source = e.Source, Query = e.Query, KeyField = e.KeyField, Fields = DatasetFields(e.Fields), CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+    };
+
+    private static List<DatasetField> DatasetFields(string? text) => Arr(text).OfType<JsonObject>().Select(f =>
+    {
+        var name = Str(f["name"]) ?? "";
+        return new DatasetField(name, Str(f["label"]) ?? name, Qodalis.Server.Abstractions.Site.SiteFieldTypes.TryParse(Str(f["type"]) ?? "", out var type) ? type : Qodalis.Server.Abstractions.Site.SiteFieldType.Text);
+    }).ToList();
+
+    private static SiteDatasetEntity Row(DatasetRecord d) => new()
+    {
+        Id = d.Id, Name = d.Name, Source = d.Source, Query = d.Query, KeyField = d.KeyField, CreatedAt = d.CreatedAt, UpdatedAt = d.UpdatedAt,
+        Fields = new JsonArray(d.Fields.Select(f => (JsonNode?)new JsonObject { ["name"] = f.Name, ["label"] = f.Label, ["type"] = Qodalis.Server.Abstractions.Site.SiteFieldTypes.Name(f.Type) }).ToArray()).ToJsonString(),
+    };
+
+    public Task<DatasetRecord?> GetDatasetAsync(string id, CancellationToken ct = default) =>
+        ReadAsync(async db => (await db.Set<SiteDatasetEntity>().FirstOrDefaultAsync(d => d.Id == id, ct)) is { } e ? ToDataset(e) : null, ct);
+
+    public Task<SitePage<DatasetRecord>> ListDatasetsAsync(int skip, int take, CancellationToken ct = default) => ReadAsync(async db =>
+    {
+        var total = await db.Set<SiteDatasetEntity>().CountAsync(ct);
+        var rows = await db.Set<SiteDatasetEntity>().OrderBy(d => d.Name).ThenBy(d => d.Id).Skip(skip).Take(take).ToListAsync(ct);
+        return new SitePage<DatasetRecord>(rows.Select(ToDataset).ToList(), total);
+    }, ct);
+
+    public Task<IReadOnlyList<DatasetRecord>> AllDatasetsAsync(CancellationToken ct = default) => ReadAsync<IReadOnlyList<DatasetRecord>>(async db =>
+        (await db.Set<SiteDatasetEntity>().OrderBy(d => d.Name).ThenBy(d => d.Id).ToListAsync(ct)).Select(ToDataset).ToList(), ct);
+
+    public Task SaveDatasetAsync(DatasetRecord dataset, bool create, CancellationToken ct = default) => TxAsync(db => SaveRowAsync(db, Row(dataset), create, ct), ct);
+
+    public Task DeleteDatasetAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SiteDatasetEntity>().Where(d => d.Id == id).ExecuteDeleteAsync(ct), ct);
 
     // ---------------------------------------------------------------- redirects
 

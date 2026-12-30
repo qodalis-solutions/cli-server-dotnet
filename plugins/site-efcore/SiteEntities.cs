@@ -22,6 +22,8 @@ public class SiteEntity
     public bool Indexable { get; set; }
     public string Theme { get; set; } = "{}";
     public string HomePageId { get; set; } = "";
+    /// <summary>A JSON array of strings; null on a row written before dynamic data (step 2 adds the column without a default).</summary>
+    public string? DataCollections { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
     public string CreatedAt { get; set; } = "";
@@ -53,6 +55,9 @@ public class SitePageEntity
     public string UpdatedAt { get; set; } = "";
     public string? CreatedBy { get; set; }
     public string? UpdatedBy { get; set; }
+    /// <summary><c>page</c> or <c>item</c>; null on a row written before dynamic data.</summary>
+    public string? Kind { get; set; }
+    public string? ItemCollection { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteRevisions</c>: a snapshot of a page (key: page, revision).</summary>
@@ -88,6 +93,22 @@ public class SiteFormEntity
     public string? ConsentLabel { get; set; }
     public bool Notify { get; set; }
     public int RetentionDays { get; set; }
+    /// <summary>A JSON array of field names; null on a row written before dynamic data.</summary>
+    public string? PublicFields { get; set; }
+    public string UpdatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteDatasets</c>: a data set (a query of the data explorer offered to sites as a collection).</summary>
+public class SiteDatasetEntity
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Query { get; set; } = "";
+    public string? KeyField { get; set; }
+    /// <summary>A JSON array of <c>{ name, label, type }</c>.</summary>
+    public string Fields { get; set; } = "[]";
+    public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
 }
 

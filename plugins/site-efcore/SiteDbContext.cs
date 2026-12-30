@@ -24,10 +24,10 @@ public static class SiteModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QdSiteSites</c>, … with the default prefix).</summary>
     public const string Sites = "SiteSites", Pages = "SitePages", Revisions = "SiteRevisions", Menus = "SiteMenus", Forms = "SiteForms", Submissions = "SiteSubmissions",
-        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects";
+        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddSiteSchema</c>).</summary>
     public const string MigrationSource = "qd-site";
@@ -85,7 +85,7 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.PathPrefix).HasMaxLength(Path);
             CaseSensitive(e.Property(s => s.PathPrefix), caseSensitiveCollation);
             e.Property(s => s.BaseUrl).HasMaxLength(Url);
-            e.Property(s => s.Language).HasMaxLength(Key);
+            e.Property(s => s.Language).HasMaxLength(100);
             e.Property(s => s.Title).HasMaxLength(Title);
             e.Property(s => s.Description).HasMaxLength(Title);
             e.Property(s => s.LogoMediaId).HasMaxLength(Key);
@@ -93,6 +93,7 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.HeaderMenuId).HasMaxLength(Key);
             e.Property(s => s.FooterMenuId).HasMaxLength(Key);
             e.Property(s => s.HomePageId).HasMaxLength(Key);
+            e.Property(s => s.DataCollections);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
@@ -119,6 +120,8 @@ public static class SiteModelBuilderExtensions
             e.Property(p => p.UpdatedAt).HasMaxLength(Time);
             e.Property(p => p.CreatedBy).HasMaxLength(Short);
             e.Property(p => p.UpdatedBy).HasMaxLength(Short);
+            e.Property(p => p.Kind).HasMaxLength(Key);
+            e.Property(p => p.ItemCollection).HasMaxLength(Short);
         });
         modelBuilder.Entity<SiteRevisionEntity>(e =>
         {
@@ -150,6 +153,7 @@ public static class SiteModelBuilderExtensions
             e.Property(f => f.SuccessMessage).HasMaxLength(Title);
             e.Property(f => f.ErrorMessage).HasMaxLength(Title);
             e.Property(f => f.ConsentLabel).HasMaxLength(Title);
+            e.Property(f => f.PublicFields);
             e.Property(f => f.UpdatedAt).HasMaxLength(Time);
         });
         modelBuilder.Entity<SiteSubmissionEntity>(e =>
@@ -200,7 +204,7 @@ public static class SiteModelBuilderExtensions
             e.Property(f => f.Path).HasMaxLength(Path);
             CaseSensitive(e.Property(f => f.Path), caseSensitiveCollation);
             e.Property(f => f.ContentType).HasMaxLength(100);
-            e.Property(f => f.ETag).HasMaxLength(Key);
+            e.Property(f => f.ETag).HasMaxLength(100);
         });
         modelBuilder.Entity<SiteRedirectEntity>(e =>
         {
@@ -213,6 +217,17 @@ public static class SiteModelBuilderExtensions
             CaseSensitive(e.Property(r => r.FromPath), caseSensitiveCollation);
             e.Property(r => r.ToPath).HasMaxLength(Url);
             e.Property(r => r.CreatedAt).HasMaxLength(Time);
+        });
+        modelBuilder.Entity<SiteDatasetEntity>(e =>
+        {
+            e.ToTable(Name(Datasets), schema);
+            e.HasKey(d => d.Id);
+            e.Property(d => d.Id).HasMaxLength(Key);
+            e.Property(d => d.Name).HasMaxLength(Short);
+            e.Property(d => d.Source).HasMaxLength(Short);
+            e.Property(d => d.KeyField).HasMaxLength(Short);
+            e.Property(d => d.CreatedAt).HasMaxLength(Time);
+            e.Property(d => d.UpdatedAt).HasMaxLength(Time);
         });
         return modelBuilder;
     }

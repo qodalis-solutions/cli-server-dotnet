@@ -57,5 +57,30 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions and redirects tables", configure);
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects and data sets tables", configure, DynamicDataUpgrade());
+
+    /// <summary>
+    /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
+    /// table lacks it, and the data sets table, created only when missing. Safe on a database of step 1 and when run again (a new database has all of it from migration 1).
+    /// </summary>
+    private static QdMigration DynamicDataUpgrade() => new()
+    {
+        Id = "2",
+        Name = "Site dynamic data: page kinds, collections, public fields, data sets",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            foreach (var (entity, columns) in new (Type, string[])[]
+            {
+                (typeof(SiteEntity), [nameof(SiteEntity.DataCollections)]),
+                (typeof(SitePageEntity), [nameof(SitePageEntity.Kind), nameof(SitePageEntity.ItemCollection)]),
+                (typeof(SiteFormEntity), [nameof(SiteFormEntity.PublicFields)]),
+            })
+                if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                    await QdEfStoreSchema.EnsureColumnsAsync(db, table, columns, session.CancellationToken);
+            await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), session.CancellationToken);
+        }),
+    };
 }
