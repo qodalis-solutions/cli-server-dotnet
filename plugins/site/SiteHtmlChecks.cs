@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
@@ -10,10 +8,6 @@ namespace Qodalis.Server.Plugin.Site;
 internal static class SiteHtmlChecks
 {
     private static readonly string[] VideoFrameSources = ["https://www.youtube-nocookie.com/", "https://player.vimeo.com/"];
-
-    private static readonly Regex SrcAttribute = new(
-        $"\\bsrc[{SiteValidation.JsWhitespaceClass}]*=[{SiteValidation.JsWhitespaceClass}]*(?:\"([^\"]*)\"|'([^']*)'|([^{SiteValidation.JsWhitespaceClass}>]+))",
-        RegexOptions.IgnoreCase | RegexOptions.ECMAScript | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5));
 
     /// <summary>What was found (the text the error names), or null.</summary>
     public static string? UnsafeHtml(string html)
@@ -76,12 +70,65 @@ internal static class SiteHtmlChecks
             }
             var end = frameEnd.After(from);
             if (end == int.MaxValue) break;
-            var src = SrcAttribute.Match(html, at, end + 1 - at);
-            var value = src.Success ? SiteValidation.JsTrim(src.Groups[1].Success ? src.Groups[1].Value : src.Groups[2].Success ? src.Groups[2].Value : src.Groups[3].Value) : "";
+            var value = SiteValidation.JsTrim(AttributeValue(html, from, end, "src"));
             if (!VideoFrameSources.Any(p => value.StartsWith(p, all))) return "an <iframe> outside the video hosts";
             at = end + 1 < html.Length ? html.IndexOf("<iframe", end + 1, all) : -1;
         }
         return null;
+    }
+
+    /// <summary>
+    /// The value of the first attribute called <paramref name="name"/> (case-insensitive, the whole attribute name: <c>data-src</c> is not <c>src</c>) in the tag text
+    /// <c>html[from, end)</c>, or "" when it has none or no value (rule 14d). One pass over the tag: names run to white space, <c>=</c>, <c>/</c> or <c>&gt;</c>;
+    /// a value is <c>"..."</c>, <c>'...'</c> or runs to white space.
+    /// </summary>
+    private static string AttributeValue(string html, int from, int end, string name)
+    {
+        var i = from;
+        while (i < end)
+        {
+            while (i < end && (IsWhitespace(html[i]) || html[i] == '/')) i++;
+            var start = i;
+            while (i < end && !(IsWhitespace(html[i]) || html[i] is '=' or '/' or '>')) i++;
+            var attribute = html.AsSpan(start, i - start);
+            while (i < end && IsWhitespace(html[i])) i++;
+            var value = "";
+            if (i < html.Length && html[i] == '=')
+            {
+                i++;
+                while (i < end && IsWhitespace(html[i])) i++;
+                var quote = i < html.Length ? html[i] : '\0';
+                if (quote is '"' or '\'')
+                {
+                    var stop = i + 1;
+                    while (stop < end && html[stop] != quote) stop++;
+                    value = html.Substring(i + 1, Math.Min(stop, html.Length) - (i + 1));
+                    i = stop + 1;
+                }
+                else
+                {
+                    var valueStart = i;
+                    while (i < end && !IsWhitespace(html[i])) i++;
+                    value = html.Substring(valueStart, i - valueStart);
+                }
+            }
+            if (SameAscii(attribute, name)) return value;
+            if (i == start) i++;
+        }
+        return "";
+    }
+
+    /// <summary>The attribute name against a lower-case ASCII name, ignoring the case of ASCII letters only (as <c>toLowerCase</c> does for these letters; <c>ſ</c> is not <c>s</c>).</summary>
+    private static bool SameAscii(ReadOnlySpan<char> attribute, string name)
+    {
+        if (attribute.Length != name.Length) return false;
+        for (var k = 0; k < name.Length; k++)
+        {
+            var c = attribute[k];
+            if (c is >= 'A' and <= 'Z') c = (char)(c + 32);
+            if (c != name[k]) return false;
+        }
+        return true;
     }
 
     private static bool IsWord(char c) => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_';
