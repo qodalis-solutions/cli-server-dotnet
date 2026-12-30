@@ -201,6 +201,43 @@ public class ShellRunnerTests : IAsyncLifetime
         finally { Environment.SetEnvironmentVariable("QD_TEST_SERVER_SECRET", null); }
     }
 
+    [Fact]
+    public async Task A_huge_timeout_is_clamped_and_the_command_ends_normally_with_its_slot_freed()
+    {
+        await using var h = await Anonymous();
+        var runner = Runner(h.Host.Services);
+        var result = await runner.RunAsync(new ShellRunRequest("echo ok", Timeout: TimeSpan.FromDays(60)), null);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(0, h.Host.Services.GetRequiredService<IQdShellSessions>().Count);
+        Assert.Equal(0, runner.RunningCount);
+        // The tool schema says the most a call can ask for
+        var tool = (await h.Host.Services.GetRequiredService<IQdTools>().GetAsync(null, "shell_run"))!;
+        Assert.Equal(86400, tool.InputSchema["properties"]!["timeoutSeconds"]!["maximum"]!.GetValue<int>());
+        var big = await h.Host.Services.GetRequiredService<IQdTools>().CallAsync(null, "shell_run", new JsonObject { ["command"] = "echo big", ["timeoutSeconds"] = 5_000_000 });
+        Assert.Contains("big", big.Text);
+    }
+
+    [Fact]
+    public async Task A_failure_between_the_start_and_the_wait_leaves_no_process_no_slot_and_no_job()
+    {
+        var sleep = Sleep();
+        await using var h = await Anonymous();
+        var runner = Runner(h.Host.Services);
+        // Fail once the shell has started its child (a kill in the first milliseconds can precede the fork)
+        runner.AfterStartForTests = () =>
+        {
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (!Leftovers.Running(sleep) && DateTime.UtcNow < until) Thread.Sleep(50);
+            throw new InvalidOperationException("boom");
+        };
+        var ex = await Assert.ThrowsAsync<QdShellRunException>(() => runner.RunAsync(new ShellRunRequest($"{sleep}; echo x"), null));
+        Assert.Equal("spawn_failed", ex.Code);
+        await WaitFor(() => !Leftovers.Running(sleep));
+        Assert.Equal(0, h.Host.Services.GetRequiredService<IQdShellSessions>().Count);
+        Assert.Equal(0, runner.RunningCount);
+        Assert.Equal(0, runner.FinishedCount);
+    }
+
     // ----------------------------------------------------------------------------------------------------- background
 
     [Fact]
