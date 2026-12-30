@@ -612,7 +612,7 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    public async Task DisposeAsync()
+    public virtual async Task DisposeAsync()
     {
         if (H != null) await H.DisposeAsync();
     }

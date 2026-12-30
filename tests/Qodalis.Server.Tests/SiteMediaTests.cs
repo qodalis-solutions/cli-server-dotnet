@@ -30,7 +30,7 @@ public abstract class SiteMediaTests(SiteStoreKind kind) : SiteTestBase(kind)
 
     private static Dictionary<string, string> Alt(string alt = "A picture") => new() { ["alt"] = alt };
 
-    public new async Task DisposeAsync()
+    public override async Task DisposeAsync()
     {
         await base.DisposeAsync();
         foreach (var d in _dirs) if (Directory.Exists(d)) Directory.Delete(d, true);
