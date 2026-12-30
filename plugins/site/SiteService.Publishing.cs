@@ -10,7 +10,8 @@ public sealed partial class SiteService
     private static readonly Regex BuildPath = new(@"^/[A-Za-z0-9._~/-]*\z", RegexOptions.Compiled);
     private static readonly string[] BuildTypes = ["text/html", "text/css", "application/xml", "text/plain"];
     private static readonly string[] AllowedFrameHosts = ["https://www.youtube-nocookie.com/", "https://player.vimeo.com/"];
-    private static readonly string[] ForbiddenInHtml = ["<script", "http-equiv", "<base", "javascript:"];
+    private static readonly string[] ForbiddenInHtml = ["<script", "http-equiv", "<base"];
+    private static readonly Regex JavascriptAddress = new(@"=\s*[""']?\s*javascript:", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex IframeTag = new(@"<iframe\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex SrcAttribute = new(@"\bsrc\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -190,8 +191,14 @@ public sealed partial class SiteService
         }).ToList();
     }
 
-    private static string ImpliedContentType(string path) =>
-        path.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : path.EndsWith(".xml", StringComparison.Ordinal) ? "application/xml" : path.EndsWith(".txt", StringComparison.Ordinal) ? "text/plain" : "text/html";
+    /// <summary>The content type a build file path implies: <c>.css</c>, <c>.xml</c> and <c>.txt</c> files by extension, any path without an extension is a page (HTML); another extension has none (null).</summary>
+    private static string? ImpliedContentType(string path)
+    {
+        var last = path[(path.LastIndexOf('/') + 1)..];
+        var dot = last.LastIndexOf('.');
+        if (dot < 0) return "text/html";
+        return last[dot..] switch { ".css" => "text/css", ".xml" => "application/xml", ".txt" => "text/plain", _ => null };
+    }
 
     /// <summary>The checks of a build ("Publishing" in the spec): files, paths, types, content of HTML, statuses, routes.</summary>
     private static void CheckBuild(IReadOnlyList<BuildFile> files, IReadOnlyList<SiteRoute> routes, BundleResult bundle)
@@ -207,6 +214,7 @@ public sealed partial class SiteService
             var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]).ToLowerInvariant();
             if (!BuildTypes.Contains(type)) throw Bad($"the content type of {f.Path} must be one of: {string.Join(", ", BuildTypes)}");
             var implied = ImpliedContentType(f.Path);
+            if (implied == null) throw Bad($"the file {f.Path} has an extension a site build does not use (.css, .xml and .txt only)");
             if (type != implied) throw Bad($"the content type of {f.Path} must be {implied}");
             if (f.Status != null && (SiteValidation.AsNumber(f.Status) != 404 || f.Path != "/404")) throw Bad($"status is only allowed as 404 on /404 ({f.Path})");
             if (type == "text/html") CheckHtml(f);
@@ -226,6 +234,7 @@ public sealed partial class SiteService
         var lower = f.Content.ToLowerInvariant();
         foreach (var forbidden in ForbiddenInHtml)
             if (lower.Contains(forbidden, StringComparison.Ordinal)) throw new SiteException($"{f.Path} contains \"{forbidden}\", which a site page cannot have", 400, "files", "invalid_build");
+        if (JavascriptAddress.IsMatch(f.Content)) throw new SiteException($"{f.Path} has a javascript: address, which a site page cannot have", 400, "files", "invalid_build");
         foreach (Match tag in IframeTag.Matches(f.Content))
         {
             var src = SrcAttribute.Match(tag.Value);

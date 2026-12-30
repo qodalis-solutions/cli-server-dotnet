@@ -132,6 +132,21 @@ public class SiteServiceSmokeTests
     }
 
     [Fact]
+    public async Task Video_frames_and_text_naming_forbidden_things_are_fine_but_a_page_path_with_a_dot_is_not()
+    {
+        var (service, siteId, homeId) = await SiteAsync();
+        var made = await service.BundleAsync(siteId, Obj($$"""{ "publish": ["{{homeId}}"] }"""), Admin);
+        var stamp = made["stamp"]!.GetValue<string>();
+        var ex = await Fails(() => service.CreateVersionAsync(siteId, VersionBody(stamp, homeId, "<html><iframe></iframe></html>"), Admin));
+        Assert.Equal("invalid_build", ex.Code);
+        var odd = VersionBody(stamp, homeId);
+        odd["files"]!.AsArray().Add(new JsonObject { ["path"] = "/a.b", ["contentType"] = "text/html", ["content"] = "x" });
+        Assert.Equal("invalid_build", (await Fails(() => service.CreateVersionAsync(siteId, odd, Admin))).Code);
+        var fine = VersionBody(stamp, homeId, "<html><iframe src=\"https://player.vimeo.com/video/1\"></iframe><p>about &lt;script&gt; and javascript: in text</p></html>");
+        Assert.Equal(1, (await service.CreateVersionAsync(siteId, fine, Admin))["number"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Publishing_on_this_server_is_a_conflict_because_the_client_renders()
     {
         var (service, siteId, _) = await SiteAsync();
