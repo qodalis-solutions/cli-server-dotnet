@@ -45,5 +45,6 @@
     <EmbeddedResource Include="engine-version.txt" LogicalName="site.engine-version.txt" />
     <EmbeddedResource Include="templates.json" LogicalName="site.templates.json" />
     <EmbeddedResource Include="default-theme.json" LogicalName="site.default-theme.json" />
+    <EmbeddedResource Include="theme-presets.json" LogicalName="site.theme-presets.json" />
   </ItemGroup>
 </Project>

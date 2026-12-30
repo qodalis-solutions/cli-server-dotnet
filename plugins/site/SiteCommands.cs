@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions;
@@ -11,601 +14,545 @@ using Qodalis.Server.Security;
 namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
-/// The <c>site</c> terminal commands (output v2): <c>site sites list</c>, <c>site pages list|publish|unpublish|rm</c>, <c>site publish</c>, <c>site versions list|activate</c>,
-/// <c>site redirects list|add|rm</c>, <c>site parts list|show|rm</c>, <c>site forms list|submissions</c>, <c>site media list|rm</c> and <c>site export</c>. They call <see cref="SiteService"/>, so the permissions and the
-/// audit are the API's (a missing permission is an <c>Error:</c> line). <c>site</c> alone lists the sites.
+/// The <c>site</c> terminal command: everything the Console does to a site, from the terminal (output v2). The commands call <see cref="SiteService"/> as the routes do, with the calling user, so the permissions, the
+/// validation and the errors are the routes' (a refusal is one <c>Error:</c> line and the exit code 1). A site is named by its id, name or address; a page by its id or <c>&lt;site&gt;:&lt;path&gt;</c>.
+/// The groups live in <c>SiteCommands.*.cs</c>: <c>site sites|pages|parts|menus|media|forms|data|theme|publish|versions|redirects|export|flows</c>, plus <c>site info</c> and <c>site stats</c>.
+/// This server never renders, so what publishes answers where to publish (<c>render_on_client</c>); <c>site themes</c> (the theme store) is not built here.
 /// </summary>
-public sealed class SiteCommands : SiteProcessor
+public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcessor
 {
-    private readonly SitesProcessor _sites;
-
-    public SiteCommands(SiteService service, IServiceProvider services) : base(service, services, "site", "Site builder: sites, pages, publishing, versions, redirects, forms and uploads")
+    public SiteCommands(SiteService service, IServiceProvider services)
     {
+        var b = new SiteCommandBuilder(service, services);
         Module = "site";
         Icon = "🌐";
-        RequiredPermissions = [SitePermissions.Read];
-        Documentation = "Manages the site plugin from the terminal: sites, pages, versions, redirects, forms and uploads. The same permissions as the API: site:read, site:edit, site:publish, site:design, site:forms, site:admin. " +
+        AcceptsRawInput = true;
+        Documentation = "Everything the Console does to a site, from the terminal: sites, pages, parts, menus, media, forms, data, theme, publishing, versions and redirects. The same permissions as the API: site:read, site:edit, site:publish, " +
+                        "site:design, site:forms, site:admin. A site is named by its id, name or address, a page by its id or <site>:<path>. Lists are paged (--page n --size n, or --skip n --take n) and print JSON with --json. " +
                         "This server does not render sites: publish from the Console or with `site-engine publish`.";
-        _sites = new SitesProcessor(service, services);
+        Examples = [new CliCommandExample("site pages list shop", "A site is named by its id, name or address")];
         Processors =
         [
-            _sites, new PagesProcessor(service, services), new PublishProcessor(service, services), new VersionsProcessor(service, services), new RedirectsProcessor(service, services),
-            new PartsProcessor(service, services), new FormsProcessor(service, services), new MediaProcessor(service, services), new DataProcessor(service, services), new ExportProcessor(service, services),
+            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.ThemeGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
         ];
     }
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => _sites.RunDefaultAsync(command, output, caller, ct);
+    public override string Command { get; set; } = "site";
+    public override string Description { get; set; } = "Site builder: sites, pages, parts, menus, media, forms, data, theme, publishing, versions and redirects";
+
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        output.Text("Everything the Console does to a site; a site is named by its id, name or address. `site <group>` lists a group, `help site <group>` shows its commands.");
+        output.Table(Processors!.Select(p => (object)new object?[] { p.Command, p.Description }).ToList(), [Col.Code("Command"), Col.Text("What it does")]);
+        return Task.FromResult(0);
+    }
 }
 
-/// <summary>The base of the site processors: the caller from the request, then the body; any error is one <c>Error:</c> line.</summary>
-public abstract class SiteProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+/// <summary>The words and flags of one command line: the service, the output, the caller, the targets and the <c>key=value</c> pairs.</summary>
+internal sealed class SiteCtx
 {
-    protected const string ClientRender = "this server does not render sites: publish from the Console or with `site-engine publish`";
+    private static readonly Regex KeyName = new("^[A-Za-z][A-Za-z0-9-]*$", RegexOptions.Compiled);
+    internal static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    /// <summary>An id of the plugin (a ULID): a target that looks like one is taken as an id.</summary>
+    internal static readonly Regex IdLike = new("^[0-9A-Z]{26}$", RegexOptions.Compiled);
 
-    protected static readonly Dictionary<string, string> StatusTones = new()
+    public required SiteService Service { get; init; }
+    public required ICliOutput Out { get; init; }
+    public required CliProcessCommand Command { get; init; }
+    public required SiteCaller Caller { get; init; }
+    public CancellationToken Ct { get; init; }
+
+    /// <summary>The words that are not <c>key=value</c> pairs: the targets and other values.</summary>
+    public List<string> Plain { get; } = [];
+
+    /// <summary>The <c>key=value</c> words, in order.</summary>
+    public List<(string Key, string Value)> Pairs { get; } = [];
+
+    /// <summary><c>--json</c> was given as a flag (an output command).</summary>
+    public bool WantsJson { get; private set; }
+
+    /// <summary><c>--yes</c> or <c>-y</c>.</summary>
+    public bool Yes { get; private set; }
+
+    public static SiteCtx Make(SiteService service, ICliOutput output, CliProcessCommand command, SiteCaller caller, bool structuredInput, CancellationToken ct)
     {
-        ["published"] = CliTones.Success, ["changed"] = CliTones.Info, ["draft"] = CliTones.Warning, ["new"] = CliTones.Warning, ["read"] = CliTones.Muted, ["spam"] = CliTones.Error, ["approved"] = CliTones.Success,
-    };
-
-    private readonly IServiceProvider _services;
-
-    protected SiteProcessor(SiteService service, IServiceProvider services, string command, string description)
-    {
-        Service = service;
-        _services = services;
-        Command = command;
-        Description = description;
+        var c = new SiteCtx { Service = service, Out = output, Command = command, Caller = caller, Ct = ct };
+        foreach (var word in QdValueHelpers.GetPositionals(command))
+        {
+            var eq = word.IndexOf('=');
+            if (eq > 0 && KeyName.IsMatch(word[..eq])) c.Pairs.Add((word[..eq], word[(eq + 1)..]));
+            else c.Plain.Add(word);
+        }
+        var json = c.Raw("json");
+        // `--json` takes the next word as its value in some parsers: for an output command that word was a target
+        if (!structuredInput && json is string text && text != "true" && c.Plain.Count == 0) c.Plain.Add(text);
+        c.WantsJson = !structuredInput && json != null && json is not false && json is not "false";
+        var yes = c.Raw("yes") ?? c.Raw("y");
+        c.Yes = yes is true or "true";
+        // `--yes <word>`: a parser that takes the next word as the value of a flag
+        if (yes is string word2 && word2 is not ("true" or "false"))
+        {
+            c.Yes = true;
+            c.Plain.Insert(0, word2);
+        }
+        return c;
     }
 
-    protected SiteService Service { get; }
+    /// <summary>The argument as a bool or a string (a JSON value is read as what it holds); null when absent.</summary>
+    public object? Raw(string name)
+    {
+        if (!Command.Args.TryGetValue(name, out var v) || v == null) return null;
+        return v switch
+        {
+            JsonElement { ValueKind: JsonValueKind.True } => true,
+            JsonElement { ValueKind: JsonValueKind.False } => false,
+            JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(),
+            JsonElement { ValueKind: JsonValueKind.Number } e => e.GetRawText(),
+            JsonElement => null,
+            bool b => b,
+            string s => s,
+            _ => v.ToString(),
+        };
+    }
+
+    /// <summary>A flag's text value; null when absent or given as a bare flag.</summary>
+    public string? Arg(string name) => Raw(name) as string is { } s && s is not ("true" or "false") ? s : null;
+
+    public bool Flag(string name) => Raw(name) is true or "true";
+
+    /// <summary>The target word at <paramref name="index"/>; the usage text when it is missing.</summary>
+    public string Need(int index, string usage) => index < Plain.Count && Plain[index] != "" ? Plain[index] : throw Usage(usage);
+
+    public static SiteException Usage(string usage) => new($"usage: {usage}", 400, null, "usage");
+
+    /// <summary><c>--yes</c> guard: false (and a note) when the command was not told to go ahead.</summary>
+    public bool Confirmed(string what)
+    {
+        if (Yes) return true;
+        Out.Warning($"Would {what}. Nothing was changed: run it again with --yes.");
+        return false;
+    }
+
+    public void PrintJson(JsonNode? value) => Out.Text(value?.ToJsonString(Pretty) ?? "null");
+
+    // ------------------------------------------------------------------ paging and lists
+
+    /// <summary>The page the command asks for (<c>--page/--size</c>, else <c>--skip/--take</c>, 20 by default, at most 100) and the service's query for it.</summary>
+    public (QdPageRequest Page, Dictionary<string, string?> Query) Paging()
+    {
+        var size = Arg("size");
+        var pageNumber = Arg("page");
+        if (size != null || pageNumber != null)
+        {
+            var take = size == null ? 20 : int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var t) ? t : 0;
+            var n = pageNumber == null ? 1 : int.TryParse(pageNumber, NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : 0;
+            if (take is < 1 or > 100) throw new SiteException("size must be a whole number from 1 to 100", 400, "size");
+            if (n < 1) throw new SiteException("page must be a whole number of at least 1", 400, "page");
+            return (new QdPageRequest((n - 1) * take, take), PageQuery(n, take));
+        }
+        var page = QdPaging.From(Command, 20);
+        var rows = Math.Min(page.Take, 100);
+        return (new QdPageRequest(page.Skip, rows), PageQuery(page.Skip / rows + 1, rows));
+    }
+
+    private static Dictionary<string, string?> PageQuery(int page, int size) => new() { ["page"] = page.ToString(CultureInfo.InvariantCulture), ["size"] = size.ToString(CultureInfo.InvariantCulture) };
+
+    /// <summary>The paging query with the text filters the command was given (<c>--q</c> and the like).</summary>
+    public Dictionary<string, string?> Query(params string[] filters)
+    {
+        var query = Paging().Query;
+        foreach (var name in filters)
+            if (Arg(name) is { Length: > 0 } value) query[name] = value;
+        return query;
+    }
+
+    /// <summary>Writes a paged list as a table (or the route's JSON with <c>--json</c>, or the empty message).</summary>
+    public int List(JsonObject result, string empty, IReadOnlyList<CliColumn> columns, Func<JsonObject, object?[]> row, Func<object?[], string?>? rowCommand = null)
+    {
+        var (page, _) = Paging();
+        var items = (result["items"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        if (WantsJson)
+        {
+            PrintJson(new JsonObject { ["items"] = result["items"]?.DeepClone(), ["total"] = result["total"]?.DeepClone() });
+            return 0;
+        }
+        if (items.Count == 0)
+        {
+            Out.Info(empty);
+            return 0;
+        }
+        Out.Table(items.Select(row).Cast<object>().ToList(), columns, new CliTableOptions { Total = result["total"]?.GetValue<int>() ?? items.Count, Page = page, RowCommand = rowCommand == null ? null : r => rowCommand((object?[])r) });
+        return 0;
+    }
+
+    /// <summary>Every item of a paged list (the lists answer at most 100 a page).</summary>
+    public static async Task<List<JsonObject>> AllPages(Func<Dictionary<string, string?>, Task<JsonObject>> read)
+    {
+        var all = new List<JsonObject>();
+        for (var page = 1; page < 1000; page++)
+        {
+            var result = await read(PageQuery(page, 100));
+            var items = (result["items"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            all.AddRange(items);
+            if (all.Count >= (result["total"]?.GetValue<int>() ?? 0) || items.Count == 0) break;
+        }
+        return all;
+    }
+
+    // ------------------------------------------------------------------ targets
+
+    private static string Candidates(IEnumerable<JsonObject> list, Func<JsonObject, string> label) => string.Join("; ", list.Select(label));
+
+    /// <summary>A site by id, name or address (path prefix, host, base URL); several matches are an error that lists them.</summary>
+    public async Task<JsonObject> ResolveSite(string reference)
+    {
+        var sites = await AllPages(q => Service.ListSitesAsync(q));
+        if (sites.FirstOrDefault(s => Str(s["id"]) == reference) is { } byId) return byId;
+        List<JsonObject>[] tiers =
+        [
+            [.. sites.Where(s => Str(s["name"]) == reference)],
+            [.. sites.Where(s => string.Equals(Str(s["name"]), reference, StringComparison.OrdinalIgnoreCase))],
+            [.. sites.Where(s => Str(s["pathPrefix"]) == reference || Str(s["baseUrl"]) == reference || Hosts(s).Contains(reference) || Hosts(s).Any(h => h + Str(s["pathPrefix"]) == reference))],
+        ];
+        foreach (var tier in tiers)
+        {
+            if (tier.Count == 1) return tier[0];
+            if (tier.Count > 1) throw new SiteException($"\"{reference}\" names more than one site: {Candidates(tier, s => $"{Str(s["name"])} ({Str(s["id"])})")}; use the id", 409, null, "ambiguous");
+        }
+        throw new SiteException($"site not found: {reference}", 404);
+    }
+
+    private static List<string> Hosts(JsonObject site) => (site["hosts"] as JsonArray)?.Select(h => Str(h)).ToList() ?? [];
+
+    /// <summary>A page by id, or <c>&lt;site&gt;:&lt;path&gt;</c> (the site by id, name or address).</summary>
+    public async Task<JsonObject> ResolvePage(string reference)
+    {
+        if (IdLike.IsMatch(reference)) return await Service.GetPageAsync(reference);
+        var colon = reference.LastIndexOf(':');
+        if (colon <= 0) throw new SiteException($"page not found: {reference} (name a page by its id or as <site>:<path>, like shop:/about)", 404);
+        var site = await ResolveSite(reference[..colon]);
+        var path = reference[(colon + 1)..];
+        var found = await Service.FindPageAsync(Str(site["id"]), path.StartsWith('/') ? path : $"/{path}");
+        if (found is not { } hit) throw new SiteException($"page not found: {path} in {Str(site["name"])}", 404);
+        return await Service.GetPageAsync(hit.Id);
+    }
+
+    /// <summary>An id, or <c>&lt;site&gt;:&lt;name&gt;</c> in the list the <paramref name="read"/> reads for the site (parts, menus, forms: by name; media: by path or file name).</summary>
+    public async Task<JsonObject> ResolveNamed(string reference, string what, Func<string, Dictionary<string, string?>, Task<JsonObject>> read, Func<string, Task<JsonObject>> get, Func<JsonObject, string>? label = null)
+    {
+        label ??= i => $"{Str(i["name"])} ({Str(i["id"])})";
+        if (IdLike.IsMatch(reference)) return await get(reference);
+        var colon = reference.IndexOf(':');
+        if (colon <= 0) throw new SiteException($"{what} not found: {reference} (name it by its id or as <site>:<name>)", 404);
+        var site = await ResolveSite(reference[..colon]);
+        var name = reference[(colon + 1)..];
+        var items = await AllPages(q => read(Str(site["id"]), q));
+        var hits = items.Where(i => Str(i["name"]) == name || Str(i["path"]) == name).ToList();
+        var matched = hits.Count > 0 ? hits : [.. items.Where(i => string.Equals(Str(i["name"]), name, StringComparison.OrdinalIgnoreCase))];
+        if (matched.Count == 1) return await get(Str(matched[0]["id"]));
+        if (matched.Count > 1) throw new SiteException($"\"{name}\" names more than one {what} of {Str(site["name"])}: {Candidates(matched, label)}; use the id", 409, null, "ambiguous");
+        throw new SiteException($"{what} not found: {name} in {Str(site["name"])}", 404);
+    }
+
+    /// <summary>A resolver of a reference inside one site (for <c>key=value</c> words that name a part, menu or file): an id as it is.</summary>
+    public Func<string, Task<string?>> InSite(string siteId, string what, Func<string, Dictionary<string, string?>, Task<JsonObject>> read, Func<string, Task<JsonObject>> get) => async value =>
+    {
+        if (value is "" or "none") return null;
+        if (IdLike.IsMatch(value)) return value;
+        return Str((await ResolveNamed($"{siteId}:{value}", what, read, get))["id"]);
+    };
+
+    // ------------------------------------------------------------------ values
+
+    /// <summary>The <c>key=value</c> words as a request body; an unknown key is an error naming the allowed ones.</summary>
+    public async Task<JsonObject> ReadPairs(IReadOnlyList<KeySpec> allowed, Dictionary<string, Func<string, Task<string?>>>? resolve = null)
+    {
+        var body = new JsonObject();
+        foreach (var (key, raw) in Pairs)
+        {
+            var spec = allowed.FirstOrDefault(k => k.Key == key) ?? throw new SiteException($"unknown key \"{key}\"; the keys are: {string.Join(", ", allowed.Select(k => k.Key))}", 400, key, "unknown_key");
+            JsonNode? value;
+            switch (spec.Type)
+            {
+                case KeyType.Bool:
+                    if (raw.ToLowerInvariant() is not ("true" or "false" or "yes" or "no" or "on" or "off")) throw new SiteException($"{key} must be true or false", 400, spec.Field);
+                    value = raw.ToLowerInvariant() is "true" or "yes" or "on";
+                    break;
+                case KeyType.Int:
+                    if (!Regex.IsMatch(raw, @"^-?\d+$") || !long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)) throw new SiteException($"{key} must be a whole number", 400, spec.Field);
+                    value = number;
+                    break;
+                case KeyType.List:
+                    value = new JsonArray([.. (raw == "" ? Array.Empty<string>() : raw.Split(',').Select(x => x.Trim()).Where(x => x != "").ToArray()).Select(x => (JsonNode?)x)]);
+                    break;
+                case KeyType.Nullable:
+                    value = raw is "" or "none" ? null : raw;
+                    break;
+                default:
+                    value = raw;
+                    break;
+            }
+            if (resolve != null && resolve.TryGetValue(key, out var resolver) && value is JsonValue v && v.TryGetValue<string>(out var text)) value = await resolver(text);
+            var dot = spec.Field.IndexOf('.');
+            if (dot > 0)
+            {
+                var head = spec.Field[..dot];
+                var holder = body[head] as JsonObject ?? new JsonObject();
+                holder[spec.Field[(dot + 1)..]] = value;
+                body[head] = holder;
+            }
+            else body[spec.Field] = value;
+        }
+        return body;
+    }
+
+    /// <summary>A JSON file of Files, read with the caller's <c>files:read</c> (503 when the file service is absent).</summary>
+    public async Task<JsonNode> ReadJsonFile(string path)
+    {
+        var files = Service.OpenFiles() ?? throw new SiteException("the filesystem plugin is not loaded: --file reads a file of Files; use --json with the text instead", 503, null, "files_unavailable");
+        if (!Caller.Can("files:read")) throw new SiteException("forbidden: missing permission files:read", 403);
+        byte[] bytes;
+        try
+        {
+            var stat = await files.StatAsync(path, Ct);
+            if (stat.Type != "file") throw new SiteException($"{path} is a folder", 400, "file");
+            if (stat.Size > 4 * 1024 * 1024) throw new SiteException($"{path} is larger than 4 MB", 400, "file", "too_large");
+            bytes = await files.ReadBytesAsync(path, stat.Size, Ct);
+        }
+        catch (Exception ex) when (ex is not SiteException and not OperationCanceledException)
+        {
+            if (ex is Qodalis.Server.Plugin.FileSystem.FileStorageNotFoundError or Qodalis.Server.FileSystem.FsApiException { Code: "not_found" }) throw new SiteException($"file not found: {path}", 404, "file");
+            if (ex is Qodalis.Server.Plugin.FileSystem.FileStoragePermissionError or Qodalis.Server.FileSystem.FsApiException { Code: "forbidden" }) throw new SiteException($"forbidden: {path} is outside the folders of Files", 403, "file");
+            if (ex is Qodalis.Server.Plugin.FileSystem.FileStorageIsADirectoryError or Qodalis.Server.FileSystem.FsApiException { Code: "is_a_directory" }) throw new SiteException($"{path} is a folder", 400, "file");
+            throw;
+        }
+        try
+        {
+            return JsonNode.Parse(bytes) ?? throw new SiteException($"{path} is not valid JSON", 400, "file", "invalid_json");
+        }
+        catch (JsonException)
+        {
+            throw new SiteException($"{path} is not valid JSON", 400, "file", "invalid_json");
+        }
+    }
+
+    /// <summary>The structured value of <c>--json '&lt;text&gt;'</c> or <c>--file &lt;path in Files&gt;</c>; null when neither is given.</summary>
+    public async Task<JsonNode?> Structured()
+    {
+        var text = Raw("json") as string;
+        var file = Arg("file");
+        var hasText = text != null && text != "true";
+        if (hasText && file != null) throw new SiteException("give --json or --file, not both", 400, null, "usage");
+        if (file != null) return await ReadJsonFile(file);
+        if (!hasText) return null;
+        try
+        {
+            return JsonNode.Parse(text!) ?? throw new SiteException("the value must be a JSON object", 400, "json", "invalid_json");
+        }
+        catch (JsonException ex)
+        {
+            throw new SiteException($"--json is not valid JSON: {ex.Message}", 400, "json", "invalid_json");
+        }
+    }
+
+    /// <summary>The structured value as an object (empty when none is given); a list or a text is an error.</summary>
+    public async Task<JsonObject> StructuredObject()
+    {
+        var given = await Structured();
+        if (given == null) return new JsonObject();
+        return given as JsonObject ?? throw new SiteException("the value must be a JSON object", 400, "json");
+    }
+
+    /// <summary>The structured value, an error when it is missing or is not an object (or a list: <paramref name="array"/>).</summary>
+    public async Task<JsonNode> RequireStructured(string usage, bool array = false)
+    {
+        var value = await Structured() ?? throw Usage(usage);
+        if (array ? value is not JsonArray : value is not JsonObject) throw new SiteException(array ? "the value must be a JSON list" : "the value must be a JSON object", 400, "json", "invalid_json");
+        return value;
+    }
+
+    /// <summary>The revision to send: <c>--revision</c>, else the one in the value, else the current one.</summary>
+    public int? RevisionOf(JsonObject body, JsonObject? current = null)
+    {
+        var flag = Arg("revision");
+        if (flag != null)
+        {
+            if (!Regex.IsMatch(flag, @"^\d+$") || !int.TryParse(flag, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new SiteException("revision must be a whole number", 400, "revision");
+            return n;
+        }
+        if (body["revision"] is JsonValue own && own.TryGetValue<int>(out var given)) return given;
+        return current?["revision"] is JsonValue cur && cur.TryGetValue<int>(out var now) ? now : null;
+    }
+
+    // ------------------------------------------------------------------ JSON helpers
+
+    public static string Str(JsonNode? node) => node is JsonValue ? node.ToString() : node == null ? "" : node.ToJsonString();
+    public static long Num(JsonNode? node) => node is JsonValue && long.TryParse(node.ToString(), CultureInfo.InvariantCulture, out var n) ? n : 0;
+    public static bool IsTrue(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    public static JsonObject At(JsonNode? node, string name) => node?[name] as JsonObject ?? [];
+
+    public static IEnumerable<JsonObject> Objects(JsonNode? node) => (node as JsonArray)?.OfType<JsonObject>() ?? [];
+
+    /// <summary>A canonical text of a value (object keys sorted): two values that hold the same are the same text.</summary>
+    public static string Canonical(JsonNode? node) => node switch
+    {
+        null => "null",
+        JsonObject o => "{" + string.Join(",", o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => JsonSerializer.Serialize(p.Key) + ":" + Canonical(p.Value))) + "}",
+        JsonArray a => "[" + string.Join(",", a.Select(Canonical)) + "]",
+        _ => node.ToJsonString(),
+    };
+
+    /// <summary>True when every key of <paramref name="body"/> that is named in <paramref name="keys"/> already holds the same value in <paramref name="current"/> (so a set would change nothing).</summary>
+    public static bool Unchanged(JsonObject body, JsonObject current, IEnumerable<string> keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!body.ContainsKey(key)) continue;
+            if (key == "seo" && body["seo"] is JsonObject seo)
+            {
+                var merged = current["seo"] is JsonObject now ? (JsonObject)now.DeepClone() : new JsonObject();
+                foreach (var (k, v) in seo) merged[k] = v?.DeepClone();
+                if (Canonical(merged) != Canonical(current["seo"])) return false;
+                continue;
+            }
+            if (Canonical(body[key]) != Canonical(current[key])) return false;
+        }
+        return true;
+    }
+
+    /// <summary>The rows of a key-value block.</summary>
+    public static List<KeyValuePair<string, object?>> Kv(params (string Key, object? Value)[] entries) => [.. entries.Select(e => new KeyValuePair<string, object?>(e.Key, e.Value is JsonNode n ? Str(n) : e.Value))];
+}
+
+internal enum KeyType { Text, Bool, Int, List, Nullable }
+
+/// <summary>A <c>key=value</c> word of a command: the dashed key, the field of the body it sets and how the value is read.</summary>
+internal sealed record KeySpec(string Key, string Field, KeyType Type);
+
+/// <summary>A command made of its definition: the usage, the example and the permission are part of its description.</summary>
+internal sealed class SiteCmd : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    private readonly SiteService _service;
+    private readonly IServiceProvider _services;
+    private readonly Func<SiteCtx, Task<int>> _run;
+    private readonly bool _input;
+
+    public SiteCmd(SiteService service, IServiceProvider services, string command, string description, string usage, string example, string? permission, Func<SiteCtx, Task<int>> run, bool input, IEnumerable<CliCommandParameterDescriptor>? parameters)
+    {
+        _service = service;
+        _services = services;
+        _run = run;
+        _input = input;
+        Command = command;
+        Description = $"{description} ({usage})";
+        AcceptsRawInput = true;
+        RequiredPermissions = permission == null ? null : [permission];
+        var all = (parameters ?? []).ToList();
+        if (input)
+        {
+            all.Add(SiteParams.JsonIn);
+            all.Add(SiteParams.File);
+        }
+        Parameters = all;
+        Examples = [new CliCommandExample(example, description)];
+    }
 
     public override string Command { get; set; }
     public override string Description { get; set; }
-
-    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct);
-
-    /// <summary>What a command group runs when no sub-command is named.</summary>
-    internal Task<int> RunDefaultAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => RunAsync(command, output, caller, ct);
 
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
         try
         {
-            return await RunAsync(command, output, SiteHttp.CallerOf(_services.GetService<IHttpContextAccessor>().GetQdPrincipal()), cancellationToken);
+            var caller = SiteHttp.CallerOf(_services.GetService<IHttpContextAccessor>().GetQdPrincipal());
+            return await _run(SiteCtx.Make(_service, output, command, caller, _input, cancellationToken));
         }
-        catch (Exception ex) when (ex is SiteException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is SiteException or SiteRevisionConflictException or SiteStoreConflictException or ArgumentException or InvalidOperationException)
         {
             output.Error($"Error: {ex.Message}");
             return 1;
         }
     }
+}
 
-    protected static bool Flag(CliProcessCommand command, string name) =>
-        command.Args.TryGetValue(name, out var v) && v switch { bool b => b, string s => s == "true", JsonElement { ValueKind: JsonValueKind.True } => true, _ => false };
+/// <summary>A group of sub-commands; a bare group runs its fallback (the list) or lists its sub-commands.</summary>
+internal sealed class SiteGroup : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    private readonly ICliOutputCommandProcessor? _fallback;
 
-    protected static string? Text(CliProcessCommand command, string name) =>
-        command.Args.TryGetValue(name, out var v) ? v switch { string s => s, JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(), _ => null } : null;
-
-    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => QdValueHelpers.GetPositionals(command);
-
-    protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String) =>
-        new() { Name = name, Description = description, Type = type };
-
-    protected static CliCommandParameterDescriptor JsonParam => Param("json", "Print the result as JSON", CommandParameterType.Boolean);
-
-    /// <summary>A command that takes ids as its values.</summary>
-    protected void TakesValue()
+    public SiteGroup(string command, string description, IEnumerable<ICliCommandProcessor> subs, ICliCommandProcessor? fallback, string? example)
     {
+        Command = command;
+        Description = description;
+        Processors = subs.ToList();
+        _fallback = fallback as ICliOutputCommandProcessor;
         AcceptsRawInput = true;
-        ValueRequired = true;
+        if (example != null) Examples = [new CliCommandExample(example)];
     }
 
-    protected static string One(CliProcessCommand command, string usage) => Positionals(command).FirstOrDefault() ?? throw new SiteException(usage);
+    public override string Command { get; set; }
+    public override string Description { get; set; }
 
-    /// <summary>The service's query of the page the command asks for (and the page it shows).</summary>
-    protected static (QdPageRequest Page, Dictionary<string, string?> Query) Paging(CliProcessCommand command)
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var page = QdPaging.From(command);
-        var size = Math.Min(page.Take, 100);
-        return (page, new Dictionary<string, string?> { ["page"] = (page.Skip / Math.Max(size, 1) + 1).ToString(CultureInfo.InvariantCulture), ["size"] = size.ToString(CultureInfo.InvariantCulture) });
-    }
-
-    protected static int Json(ICliOutput output, JsonObject result)
-    {
-        output.Text(new JsonObject { ["items"] = result["items"]?.DeepClone(), ["total"] = result["total"]?.DeepClone() }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        if (_fallback != null) return await _fallback.HandleOutputAsync(command, output, cancellationToken);
+        output.Text(Description);
+        output.List(Processors!.Select(p => $"{p.Command}: {p.Description}"));
         return 0;
     }
+}
 
-    protected static IEnumerable<JsonObject> Items(JsonObject result) => result["items"] is JsonArray a ? a.OfType<JsonObject>() : [];
-    protected static int Total(JsonObject result) => result["total"]?.GetValue<int>() ?? 0;
-    protected static string S(JsonNode? node) => node is JsonValue ? node.ToString() : node == null ? "" : node.ToJsonString();
-    protected static long N(JsonNode? node) => node is JsonValue && long.TryParse(node.ToString(), CultureInfo.InvariantCulture, out var n) ? n : 0;
+internal static class SiteParams
+{
+    public static CliCommandParameterDescriptor Make(string name, string description, CommandParameterType type = CommandParameterType.String, string[]? aliases = null) =>
+        new() { Name = name, Description = description, Type = type, Aliases = aliases };
 
-    /// <summary>The table of a list, or <paramref name="empty"/> when there is none.</summary>
-    protected static int Table(ICliOutput output, JsonObject result, string empty, IReadOnlyList<CliColumn> columns, Func<JsonObject, object?[]> row, QdPageRequest page, Func<object?[], string?>? rowCommand = null)
+    public static readonly CliCommandParameterDescriptor JsonOut = Make("json", "Print the result as JSON", CommandParameterType.Boolean);
+    public static readonly CliCommandParameterDescriptor JsonIn = Make("json", "The value as JSON text, what `show --json` prints");
+    public static readonly CliCommandParameterDescriptor File = Make("file", "The value as a JSON file of Files (needs files:read), what `show --json` prints");
+    public static readonly CliCommandParameterDescriptor Yes = Make("yes", "Do it; without it the command only says what it would do", CommandParameterType.Boolean, ["y"]);
+    public static readonly CliCommandParameterDescriptor Revision = Make("revision", "The revision the change is based on (default: the current one, the last writer wins)", CommandParameterType.Number);
+    public static CliCommandParameterDescriptor Q(string what) => Make("q", $"Part of {what}");
+
+    public static IEnumerable<CliCommandParameterDescriptor> Paging { get; } =
+    [
+        Make("skip", "Rows to skip", CommandParameterType.Number), Make("take", "Rows to show (at most 100)", CommandParameterType.Number),
+        Make("page", "Page number, from 1 (instead of --skip)", CommandParameterType.Number), Make("size", "Rows per page, 1 to 100 (instead of --take)", CommandParameterType.Number),
+    ];
+}
+
+/// <summary>The groups of the <c>site</c> command (the groups are in the <c>SiteCommands.*.cs</c> files): builds a command from its definition.</summary>
+internal sealed partial class SiteCommandBuilder(SiteService service, IServiceProvider services)
+{
+    private SiteService S => service;
+
+    /// <summary>The output tones of the page and submission states.</summary>
+    internal static readonly Dictionary<string, string> StatusTones = new()
     {
-        var items = Items(result).ToList();
-        if (items.Count == 0)
+        ["published"] = CliTones.Success, ["changed"] = CliTones.Info, ["draft"] = CliTones.Warning, ["new"] = CliTones.Warning, ["read"] = CliTones.Muted, ["spam"] = CliTones.Error, ["approved"] = CliTones.Success,
+    };
+
+    internal const string ClientRender = "this server does not render sites: publish from the Console or with `site-engine publish`";
+
+    /// <summary>A command whose work returns the exit code (<c>Cmd</c>), or nothing for 0 (<c>Act</c>). <paramref name="input"/>: <c>--json</c> is a value (a JSON text), not the flag that prints JSON.</summary>
+    private ICliCommandProcessor Cmd(string command, string description, string usage, string example, string? permission, Func<SiteCtx, Task<int>> run, bool input = false, params CliCommandParameterDescriptor[] parameters) =>
+        new SiteCmd(service, services, command, description, usage, example, permission, run, input, parameters);
+
+    private ICliCommandProcessor Act(string command, string description, string usage, string example, string? permission, Func<SiteCtx, Task> run, bool input = false, params CliCommandParameterDescriptor[] parameters) =>
+        Cmd(command, description, usage, example, permission, async c =>
         {
-            output.Info(empty);
+            await run(c);
             return 0;
-        }
-        output.Table(items.Select(row).ToList(), columns, new CliTableOptions { Total = Total(result), Page = page, RowCommand = rowCommand == null ? null : r => rowCommand((object?[])r) });
-        return 0;
-    }
-}
+        }, input, parameters);
 
-internal sealed class SitesProcessor : SiteProcessor
-{
-    public SitesProcessor(SiteService service, IServiceProvider services) : base(service, services, "sites", "Sites: list")
-    {
-        Processors = [new SitesList(service, services)];
-    }
+    private static ICliCommandProcessor Group(string name, string description, IEnumerable<ICliCommandProcessor> subs, ICliCommandProcessor? fallback = null, string? example = null) =>
+        new SiteGroup(name, description, subs, fallback, example);
 
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((SiteProcessor)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
+    private static string KeysHelp(IEnumerable<KeySpec> keys) => $"keys: {string.Join(", ", keys.Select(k => k.Key))}";
 
-internal sealed class SitesList : SiteProcessor
-{
-    public SitesList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the sites: address, pages and whether a version is live")
-    {
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
+    /// <summary>The render-on-client refusal every command that publishes answers: the service checks the permission and the site, then says where to publish.</summary>
+    private static SiteException RenderOnClient() => new(ClientRender, 409, null, "render_on_client");
 
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var (page, query) = Paging(command);
-        var result = await Service.ListSitesAsync(query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No sites.", [Col.Code("Id"), Col.Text("Name"), Col.Text("Address"), Col.Text("Hosts"), Col.Number("Pages"), Col.Text("State")],
-            s => [S(s["id"]), S(s["name"]), S(s["url"]), string.Join(", ", (s["hosts"] as JsonArray ?? []).Select(S)), N(s["pageCount"]), s["activeVersionId"] != null ? "live" : "not published"],
-            page, r => $"site pages list {r[0]}");
-    }
-}
-
-internal sealed class PagesProcessor : SiteProcessor
-{
-    public PagesProcessor(SiteService service, IServiceProvider services) : base(service, services, "pages", "Pages: list, publish, unpublish, rm")
-    {
-        Processors = [new PagesList(service, services), new PagesPublish(service, services, "publish", "Publishes pages at their current revision (the whole site is built again)"),
-            new PagesPublish(service, services, "unpublish", "Takes pages off the site (they become drafts)"), new PagesRm(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((PagesList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class PagesList : SiteProcessor
-{
-    public PagesList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the pages of a site in tree order: path, state and layout")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [Param("state", "draft, published or changed"), JsonParam, .. QdPaging.Parameters()];
-        Examples = [new CliCommandExample("site pages list 01H... --state changed", "Pages with unpublished changes")];
-    }
-
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site pages list <site>");
-        var (page, query) = Paging(command);
-        if (Text(command, "state") is { Length: > 0 } state) query["state"] = state;
-        var result = await Service.ListPagesAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No pages.", [Col.Code("Id"), Col.Code("Path"), Col.Text("Title"), Col.Text("Layout"), Col.Status("State", StatusTones), Col.DateTime("Updated")],
-            p => [S(p["id"]), S(p["path"]), S(p["title"]), S(p["layout"]), S(p["state"]), S(p["updatedAt"])], page);
-    }
-}
-
-/// <summary><c>site pages publish|unpublish &lt;page&gt;...</c>: this server cannot render, so it answers how to publish.</summary>
-internal sealed class PagesPublish : SiteProcessor
-{
-    public PagesPublish(SiteService service, IServiceProvider services, string command, string description) : base(service, services, command, description)
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Publish];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        if (Positionals(command).Count == 0) throw new SiteException($"name the pages: site pages {Command} <page>...");
-        throw new SiteException(ClientRender);
-    }
-}
-
-internal sealed class PagesRm : SiteProcessor
-{
-    public PagesRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Deletes pages (a published page must be unpublished first)")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Edit];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var ids = Positionals(command);
-        if (ids.Count == 0) throw new SiteException("name the pages: site pages rm <page>...");
-        foreach (var id in ids) await Service.DeletePageAsync(id, caller);
-        output.Success($"Deleted {ids.Count} page(s).");
-        return 0;
-    }
-}
-
-internal sealed class PublishProcessor : SiteProcessor
-{
-    public PublishProcessor(SiteService service, IServiceProvider services) : base(service, services, "publish", "Publishes the site again (a new version with the current menus, theme and uploads)")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Publish];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        One(command, "name the site: site publish <site>");
-        throw new SiteException(ClientRender);
-    }
-}
-
-internal sealed class VersionsProcessor : SiteProcessor
-{
-    public VersionsProcessor(SiteService service, IServiceProvider services) : base(service, services, "versions", "Site versions: list, activate")
-    {
-        Processors = [new VersionsList(service, services), new VersionsActivate(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((VersionsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class VersionsList : SiteProcessor
-{
-    public VersionsList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the versions of a site, newest first; the live one is marked")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
-
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site versions list <site>");
-        var (page, query) = Paging(command);
-        var result = await Service.ListVersionsAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No versions.", [Col.Code("Id"), Col.Number("Number"), Col.Text("Live"), Col.Number("Files"), Col.DateTime("Created"), Col.Text("Note")],
-            v => [S(v["id"]), N(v["number"]), v["active"]?.GetValue<bool>() == true ? "live" : "", N(v["fileCount"]), S(v["createdAt"]), S(v["note"])], page);
-    }
-}
-
-internal sealed class VersionsActivate : SiteProcessor
-{
-    public VersionsActivate(SiteService service, IServiceProvider services) : base(service, services, "activate", "Makes a version the live one (a rollback)")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Publish];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var version = await Service.ActivateVersionAsync(One(command, "name the version: site versions activate <version>"), caller);
-        output.Success($"Version {S(version["number"])} is live.");
-        return 0;
-    }
-}
-
-internal sealed class RedirectsProcessor : SiteProcessor
-{
-    public RedirectsProcessor(SiteService service, IServiceProvider services) : base(service, services, "redirects", "Redirects: list, add, rm")
-    {
-        Processors = [new RedirectsList(service, services), new RedirectsAdd(service, services), new RedirectsRm(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((RedirectsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class RedirectsList : SiteProcessor
-{
-    public RedirectsList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the redirects of a site")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
-
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site redirects list <site>");
-        var (page, query) = Paging(command);
-        var result = await Service.ListRedirectsAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No redirects.", [Col.Code("Id"), Col.Code("From"), Col.Code("To"), Col.Text("Kind")],
-            r => [S(r["id"]), S(r["fromPath"]), S(r["toPath"]), r["auto"]?.GetValue<bool>() == true ? "automatic" : "manual"], page);
-    }
-}
-
-internal sealed class RedirectsAdd : SiteProcessor
-{
-    public RedirectsAdd(SiteService service, IServiceProvider services) : base(service, services, "add", "Adds a redirect: site redirects add <site> <from> <to>")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Publish];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var args = Positionals(command);
-        if (args.Count < 3 || args[0] == "" || args[1] == "" || args[2] == "") throw new SiteException("usage: site redirects add <site> <from> <to>");
-        var r = await Service.CreateRedirectAsync(args[0], new JsonObject { ["fromPath"] = args[1], ["toPath"] = args[2] }, caller);
-        output.Success($"Redirect {S(r["fromPath"])} -> {S(r["toPath"])} added ({S(r["id"])}).");
-        return 0;
-    }
-}
-
-internal sealed class RedirectsRm : SiteProcessor
-{
-    public RedirectsRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Deletes a redirect")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Publish];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        await Service.DeleteRedirectAsync(One(command, "name the redirect: site redirects rm <id>"), caller);
-        output.Success("Redirect deleted.");
-        return 0;
-    }
-}
-
-internal sealed class PartsProcessor : SiteProcessor
-{
-    public PartsProcessor(SiteService service, IServiceProvider services) : base(service, services, "parts", "Parts (headers, footers, shared sections, snippets, templates): list, show, rm")
-    {
-        Processors = [new PartsList(service, services), new PartsShow(service, services), new PartsRm(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((PartsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class PartsList : SiteProcessor
-{
-    public PartsList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the parts of a site: headers, footers, shared sections, snippets and templates")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [Param("kind", "header, footer, shared, snippet or template"), Param("q", "Part of the name"), JsonParam, .. QdPaging.Parameters()];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site parts list <site>");
-        var (page, query) = Paging(command);
-        if (Text(command, "kind") is { Length: > 0 } kind) query["kind"] = kind;
-        if (Text(command, "q") is { Length: > 0 } q) query["q"] = q;
-        var result = await Service.ListPartsAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No parts.", [Col.Code("Id"), Col.Text("Kind"), Col.Text("Name"), Col.Number("Revision"), Col.DateTime("Updated")],
-            p => [S(p["id"]), S(p["kind"]), S(p["name"]), N(p["revision"]), S(p["updatedAt"])], page, r => $"site parts show {r[0]}");
-    }
-}
-
-internal sealed class PartsShow : SiteProcessor
-{
-    public PartsShow(SiteService service, IServiceProvider services) : base(service, services, "show", "Shows a part with its document and where it is used")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var id = One(command, "name the part: site parts show <part>");
-        var part = await Service.GetPartAsync(id);
-        var usage = await Service.PartUsageAsync(id);
-        if (Flag(command, "json"))
-        {
-            part["usage"] = usage;
-            output.Text(part.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
-            return 0;
-        }
-        output.Text($"{S(part["name"])} ({S(part["kind"])}), revision {S(part["revision"])}, {S(part["updatedAt"])}");
-        var used = ((usage["siteFields"] as JsonArray) ?? []).Select(f => $"site {S(f)}")
-            .Concat(((usage["pages"] as JsonArray) ?? []).OfType<JsonObject>().Select(p => $"page {S(p["path"])} ({string.Join(", ", ((p["uses"] as JsonArray) ?? []).Select(S))})"))
-            .Concat(((usage["parts"] as JsonArray) ?? []).OfType<JsonObject>().Select(p => $"part {S(p["name"])}")).ToList();
-        output.Text($"Used by: {(used.Count == 0 ? "nothing" : string.Join("; ", used))}");
-        output.Text(part["document"]?.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "");
-        return 0;
-    }
-}
-
-internal sealed class PartsRm : SiteProcessor
-{
-    public PartsRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Deletes parts (a part that is used cannot be deleted)")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Edit];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var ids = Positionals(command);
-        if (ids.Count == 0) throw new SiteException("name the parts: site parts rm <part>...");
-        foreach (var id in ids) await Service.DeletePartAsync(id, caller);
-        output.Success($"Deleted {ids.Count} part(s).");
-        return 0;
-    }
-}
-
-internal sealed class FormsProcessor : SiteProcessor
-{
-    public FormsProcessor(SiteService service, IServiceProvider services) : base(service, services, "forms", "Forms: list, submissions")
-    {
-        Processors = [new FormsList(service, services), new FormsSubmissions(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((FormsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class FormsList : SiteProcessor
-{
-    public FormsList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the forms of a site with their submission counts")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
-
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site forms list <site>");
-        var (page, query) = Paging(command);
-        var result = await Service.ListFormsAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No forms.", [Col.Code("Id"), Col.Text("Name"), Col.Number("Fields"), Col.Number("Submissions"), Col.Number("New")],
-            f => [S(f["id"]), S(f["name"]), (f["fields"] as JsonArray)?.Count ?? 0, N(f["submissionCount"]), N(f["newCount"])], page, r => $"site forms submissions {r[0]}");
-    }
-}
-
-internal sealed class FormsSubmissions : SiteProcessor
-{
-    public FormsSubmissions(SiteService service, IServiceProvider services) : base(service, services, "submissions", "Lists the submissions of a form, newest first")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Forms];
-        Parameters = [Param("status", "new, read, spam or approved"), JsonParam, .. QdPaging.Parameters()];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var formId = One(command, "name the form: site forms submissions <form>");
-        var (page, query) = Paging(command);
-        if (Text(command, "status") is { Length: > 0 } status) query["status"] = status;
-        var result = await Service.ListSubmissionsAsync(formId, query, caller);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No submissions.", [Col.Code("Id"), Col.DateTime("Received"), Col.Status("Status", StatusTones), Col.Code("Page"), Col.Text("Data")],
-            s =>
-            {
-                var data = string.Join("; ", (s["data"] as JsonObject ?? []).Select(p => $"{p.Key}={S(p.Value)}"));
-                return [S(s["id"]), S(s["createdAt"]), S(s["status"]), S(s["pagePath"]), data.Length > 120 ? data[..120] : data];
-            }, page);
-    }
-}
-
-internal sealed class DataProcessor : SiteProcessor
-{
-    public DataProcessor(SiteService service, IServiceProvider services) : base(service, services, "data", "Dynamic data: collections of a site, data sets")
-    {
-        Processors = [new DataCollectionsList(service, services), new DataSetsList(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((DataCollectionsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class DataCollectionsList : SiteProcessor
-{
-    public DataCollectionsList(SiteService service, IServiceProvider services) : base(service, services, "collections", "Lists the collections the server offers a site, and whether the site may use them: site data collections <site>")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site data collections <site>");
-        var (page, query) = Paging(command);
-        var result = await Service.ListCollectionsAsync(siteId, query, caller);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No collections.", [Col.Code("Collection"), Col.Text("Label"), Col.Text("Key"), Col.Text("Fields"), Col.Text("Allowed")],
-            c => [S(c["id"]), S(c["label"]), S(c["keyField"]), string.Join(", ", (c["fields"] as JsonArray ?? []).Select(f => S(f?["name"]))), c["allowed"]?.GetValue<bool>() == true ? "yes" : "no"], page);
-    }
-}
-
-internal sealed class DataSetsList : SiteProcessor
-{
-    public DataSetsList(SiteService service, IServiceProvider services) : base(service, services, "sets", "Lists the data sets (collections made of a query of the data explorer): site data sets")
-    {
-        RequiredPermissions = [SitePermissions.Admin];
-        Parameters = [JsonParam, .. QdPaging.Parameters()];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var (page, query) = Paging(command);
-        var result = await Service.ListDatasetsAsync(query, caller);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No data sets.", [Col.Code("Id"), Col.Text("Name"), Col.Text("Source"), Col.Text("Key"), Col.Text("Fields")],
-            d => [S(d["id"]), S(d["name"]), S(d["source"]), S(d["keyField"]), (d["fields"] as JsonArray)?.Count.ToString() ?? "0"], page);
-    }
-}
-
-internal sealed class MediaProcessor : SiteProcessor
-{
-    public MediaProcessor(SiteService service, IServiceProvider services) : base(service, services, "media", "Files of Files linked to a site: list, rm")
-    {
-        Processors = [new MediaList(service, services), new MediaRm(service, services)];
-    }
-
-    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((MediaList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
-}
-
-internal sealed class MediaList : SiteProcessor
-{
-    public MediaList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the files of Files linked to a site")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Read];
-        Parameters = [Param("q", "Text in the file name or the alt text"), JsonParam, .. QdPaging.Parameters()];
-    }
-
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var siteId = One(command, "name the site: site media list <site>");
-        var (page, query) = Paging(command);
-        if (Text(command, "q") is { Length: > 0 } q) query["q"] = q;
-        var result = await Service.ListMediaAsync(siteId, query);
-        if (Flag(command, "json")) return Json(output, result);
-        return Table(output, result, "No files linked.", [Col.Code("Id"), Col.Text("Path"), Col.Text("Type"), Col.Number("Bytes"), Col.Text("Status"), Col.Text("Alt")],
-            m => [S(m["id"]), S(m["path"]), S(m["mime"]), N(m["size"]), S(m["status"]), S(m["alt"])], page);
-    }
-}
-
-internal sealed class MediaRm : SiteProcessor
-{
-    public MediaRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Unlinks files from a site (the files stay in Files; refused while a page or the site uses them)")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Edit];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var ids = Positionals(command);
-        if (ids.Count == 0) throw new SiteException("name the files: site media rm <id>...");
-        foreach (var id in ids) await Service.DeleteMediaAsync(id, caller);
-        output.Success($"Unlinked {ids.Count} file(s).");
-        return 0;
-    }
-}
-
-internal sealed class ExportProcessor : SiteProcessor
-{
-    public ExportProcessor(SiteService service, IServiceProvider services) : base(service, services, "export", "Prints the address that downloads the live version of a site as a zip")
-    {
-        TakesValue();
-        RequiredPermissions = [SitePermissions.Admin];
-    }
-
-    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
-    {
-        var site = await Service.GetSiteAsync(One(command, "name the site: site export <site>"));
-        if (site["activeVersionId"] is not { } active) throw new SiteException("the site has no live version yet");
-        output.Text($"{SiteConstants.AdminPrefix}/versions/{S(active)}/export");
-        return 0;
-    }
+    internal static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String) => SiteParams.Make(name, description, type);
 }

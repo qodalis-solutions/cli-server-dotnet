@@ -52,13 +52,14 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Matches("Top bar", (await Run($"site parts list {_siteId}")).Plain);
         Assert.Equal(["Signup"], JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site parts list {_siteId} --kind shared --json")).Text)["items"]!.AsArray().Select(p => p!["name"]!.GetValue<string>()));
         Assert.Equal(1, JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site parts list {_siteId} --q top --json")).Text)["total"]!.GetValue<int>());
-        Assert.Matches("name the site", (await Run("site parts list")).Plain);
+        Assert.Matches("usage: site parts list <site>", (await Run("site parts list")).Plain);
         await A.Put($"/sites/{_siteId}", new JsonObject { ["header"] = Id(header) });
         var shown = (await Run($"site parts show {Id(header)}")).Plain;
         Assert.Matches(@"Top bar \(header\)", shown);
         Assert.Matches("site header", shown);
-        Assert.Matches("in use", (await Run($"site parts rm {Id(header)}")).Plain);
-        Assert.Matches("Deleted 1", (await Run($"site parts rm {Id(shared)}")).Plain);
+        Assert.Matches("in use", (await Run($"site parts rm {Id(header)} --yes")).Plain);
+        Assert.Matches("Would delete 1 part", (await Run($"site parts rm {Id(shared)}")).Plain);
+        Assert.Matches("Deleted 1", (await Run($"site parts rm {Id(shared)} --yes")).Plain);
     }
 
     [Fact]
@@ -88,7 +89,7 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Matches("/about", (await Run($"site pages list {_siteId}")).Plain);
         Assert.Contains("No pages", (await Run($"site pages list {_siteId} --state published")).Plain);
         Assert.Single(JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site pages list {_siteId} --json --take 1")).Text)["items"]!.AsArray());
-        Assert.Matches("name the site", (await Run("site pages list")).Plain);
+        Assert.Matches("usage: site pages list <site>", (await Run("site pages list")).Plain);
         Assert.Matches("Error: site not found", (await Run("site pages list nope")).Plain);
         Assert.Equal(1, (await Run($"site pages list {_siteId} --state bogus")).ExitCode);
     }
@@ -103,9 +104,10 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
             Assert.Equal((line, 1), (line, res.ExitCode));
             Assert.Matches("publish from the Console or with `site-engine publish`", res.Plain);
         }
-        Assert.Matches("name the pages", (await Run("site pages publish")).Plain);
-        Assert.Matches("Deleted 1 page", (await Run($"site pages rm {_about}")).Plain);
-        Assert.Matches("Error: page not found", (await Run("site pages rm nope")).Plain);
+        Assert.Matches("usage: site pages publish", (await Run("site pages publish")).Plain);
+        Assert.Matches("Would delete 1 page", (await Run($"site pages rm {_about}")).Plain);
+        Assert.Matches("Deleted 1 page", (await Run($"site pages rm {_about} --yes")).Plain);
+        Assert.Matches("Error: page not found", (await Run("site pages rm nope --yes")).Plain);
     }
 
     [Fact]
@@ -116,9 +118,10 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         await A.Publish(_siteId);
         Assert.Matches("live", (await Run($"site versions list {_siteId}")).Plain);
         var first = (await A.Get($"/sites/{_siteId}/versions")).Items.First(v => v!["number"]!.GetValue<int>() == 1)!;
-        Assert.Matches("Version 1 is live", (await Run($"site versions activate {Id(first)}")).Plain);
+        Assert.Matches("Would make version 1 the live one", (await Run($"site versions activate {Id(first)}")).Plain);
+        Assert.Matches("Version 1 is live", (await Run($"site versions activate {Id(first)} --yes")).Plain);
         Assert.Equal(Id(first), (await A.Get($"/sites/{_siteId}")).Body!["activeVersionId"]!.GetValue<string>());
-        Assert.Matches("Error: version not found", (await Run("site versions activate nope")).Plain);
+        Assert.Matches("Error: version not found", (await Run("site versions activate nope --yes")).Plain);
         Assert.Equal(2, JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site versions list {_siteId} --json")).Text)["total"]!.GetValue<int>());
     }
 
@@ -132,7 +135,8 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Matches("/old", (await Run($"site redirects list {_siteId}")).Plain);
         Assert.Matches("usage: site redirects add", (await Run($"site redirects add {_siteId} /x")).Plain);
         Assert.Equal(1, (await Run($"site redirects add {_siteId} /old /again")).ExitCode);
-        Assert.Matches("Redirect deleted", (await Run($"site redirects rm {Id(red)}")).Plain);
+        Assert.Matches("Would delete the redirect", (await Run($"site redirects rm {Id(red)}")).Plain);
+        Assert.Matches("Redirect deleted", (await Run($"site redirects rm {Id(red)} --yes")).Plain);
 
         var form = await A.Form(_siteId, null, "Contact");
         Assert.Matches("Contact", (await Run($"site forms list {_siteId}")).Plain);
@@ -144,7 +148,8 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         var media = (await A.Upload(_siteId, SiteTestHost.Png, "pic.png")).Body!;
         Assert.Matches(@"pic\.png", (await Run($"site media list {_siteId}")).Plain);
         Assert.Contains("No files linked", (await Run($"site media list {_siteId} --q nothing")).Plain);
-        Assert.Matches("Unlinked 1 file", (await Run($"site media rm {Id(media)}")).Plain);
+        Assert.Matches("Would unlink 1 file", (await Run($"site media rm {Id(media)}")).Plain);
+        Assert.Matches("Unlinked 1 file", (await Run($"site media rm {Id(media)} --yes")).Plain);
 
         Assert.Matches("has no live version", (await Run($"site export {_siteId}")).Plain);
         await A.Publish(_siteId, [_home, _about]);

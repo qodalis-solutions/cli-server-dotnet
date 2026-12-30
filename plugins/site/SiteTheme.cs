@@ -31,6 +31,11 @@ public static class SiteTheme
             return new SitePageTemplate(o["id"]!.GetValue<string>(), o["name"]!.GetValue<string>(), o["description"]!.GetValue<string>(), (JsonObject)o["document"]!.DeepClone());
         }).ToList());
 
+    private static readonly Lazy<JsonArray> PresetList = new(() => (JsonArray)SiteDocuments.Parse(Resource("site.theme-presets.json"))!);
+
+    /// <summary>The engine's ready-made themes as <c>{ id, name, description, theme }</c> (the objects are shared: clone before use).</summary>
+    public static IReadOnlyList<JsonObject> Presets => [.. PresetList.Value.OfType<JsonObject>()];
+
     /// <summary>A copy of the engine's default theme.</summary>
     public static JsonObject DefaultTheme() => (JsonObject)DefaultThemeJson.Value.DeepClone();
 
