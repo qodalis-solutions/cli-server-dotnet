@@ -142,7 +142,8 @@ public sealed class MessagingEfCoreTests : IAsyncLifetime
     {
         using var host = await StartHostContextAsync(migrate: false);
         var client = host.GetTestClient();
-        await Assert.ThrowsAnyAsync<Exception>(() => client.GetAsync($"{Admin}/stats"));
+        // the unexpected error under /api is the generic 500 (the detail is only logged)
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, (await client.GetAsync($"{Admin}/stats")).StatusCode);
         Assert.Empty(Tables());
     }
 }
