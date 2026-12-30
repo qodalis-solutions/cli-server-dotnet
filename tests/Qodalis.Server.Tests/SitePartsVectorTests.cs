@@ -23,6 +23,7 @@ public class SitePartsVectorTests
     }
 
     public static IEnumerable<object[]> PartCases() => Load("parts").Select(c => new object[] { c!["name"]!.GetValue<string>() });
+    public static JsonArray ThemeCasesNodes() => Load("theme");
     public static IEnumerable<object[]> ThemeCases() => Load("theme").Select(c => new object[] { c!["name"]!.GetValue<string>() });
 
     private static JsonObject Case(string file, string name) => (JsonObject)Load(file).Single(c => c!["name"]!.GetValue<string>() == name)!;

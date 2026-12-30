@@ -174,9 +174,9 @@ public abstract class SiteMediaTests(SiteStoreKind kind) : SiteTestBase(kind)
         await StartSite();
         var m = (await A.Upload(_siteId, Png, "u.png")).Body!;
         var id = Id(m);
-        Assert.True((await A.Get($"/media/{id}/usage")).Body.Same("""{ "pages": [], "siteFields": [] }"""));
+        Assert.True((await A.Get($"/media/{id}/usage")).Body.Same("""{ "pages": [], "parts": [], "siteFields": [] }"""));
         var page = await A.Page(_siteId, $$"""{ "title": "Pics", "slug": "pics", "document": {{DocOf(ImageBlock("img1", id))}} }""");
-        Assert.True((await A.Get($"/media/{id}/usage")).Body.Same($$"""{ "pages": [{ "id": "{{Id(page)}}", "title": "Pics", "path": "/pics" }], "siteFields": [] }"""));
+        Assert.True((await A.Get($"/media/{id}/usage")).Body.Same($$"""{ "pages": [{ "id": "{{Id(page)}}", "title": "Pics", "path": "/pics" }], "parts": [], "siteFields": [] }"""));
         var inPage = await A.Delete($"/media/{id}");
         Assert.Equal((409, "in_use"), (inPage.Status, inPage.Code));
         Assert.Single(inPage["usage"]!["pages"]!.AsArray());

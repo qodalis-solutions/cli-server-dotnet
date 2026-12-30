@@ -109,12 +109,12 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         await A.PostForm(Id(form), new() { ["a"] = "x" });
         var submission = (await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!;
         var summary = (await A.Get($"/sites/{siteId}/pages")).Items[0]!;
-        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "dataCollections", "description", "faviconMediaId", "footerMenuId", "footerText", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
+        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "dataCollections", "description", "faviconMediaId", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
         Assert.Equal(Sorted("childCount", "id", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(summary));
         var fullPage = (await A.Get($"/pages/{Id(page)}")).Body!;
-        Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "id", "inSitemap", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
+        Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "footer", "header", "id", "inSitemap", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
         Assert.Equal(Sorted("canonicalUrl", "description", "noindex", "ogImageMediaId", "title"), Keys(fullPage["seo"]!));
-        Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId"), Keys(version));
+        Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId", "warnings"), Keys(version));
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
         Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
@@ -177,9 +177,9 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var made = await A.BundleOf(siteId, ids);
         var bundle = made["bundle"]!;
         Assert.Matches("^[0-9a-f]{64}$", made["stamp"]!.GetValue<string>());
-        Assert.Equal(Sorted("collections", "engine", "forms", "media", "menus", "pages", "site"), Keys(bundle));
-        Assert.Equal(Sorted("baseUrl", "basePath", "description", "faviconMediaId", "footerMenuId", "footerText", "headerMenuId", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "theme", "title"), Keys(bundle["site"]!));
-        Assert.Equal(new[] { "document", "id", "inSitemap", "itemCollection", "kind", "layout", "path", "seo", "title", "updatedAt" }, Keys(bundle["pages"]![0]!));
+        Assert.Equal(Sorted("collections", "engine", "forms", "media", "menus", "pages", "parts", "site"), Keys(bundle));
+        Assert.Equal(Sorted("baseUrl", "basePath", "description", "faviconMediaId", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "theme", "title"), Keys(bundle["site"]!));
+        Assert.Equal(new[] { "document", "footer", "header", "id", "inSitemap", "itemCollection", "kind", "layout", "path", "seo", "title", "updatedAt" }, Keys(bundle["pages"]![0]!));
         var (files, routes) = Build(bundle);
         var stale = await A.Post($"/sites/{siteId}/versions", new JsonObject { ["stamp"] = new string('f', 64), ["publish"] = JsonNode.Parse(Json(ids)), ["files"] = files, ["routes"] = routes });
         Assert.Equal(Res.Err(409, "stale", "stamp"), stale.Error);
@@ -281,7 +281,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         await A.Put($"/sites/{siteId}", $$"""{ "logoMediaId": "{{Id(media)}}" }""");
         var m = await A.Delete($"/media/{Id(media)}");
         Assert.Equal((409, "in_use"), (m.Status, m.Code));
-        Assert.True(m.Body!["usage"].Same($$"""{ "pages": [{ "id": "{{Id(page)}}", "title": "Uses", "path": "/uses" }], "siteFields": ["logoMediaId"] }"""));
+        Assert.True(m.Body!["usage"].Same($$"""{ "pages": [{ "id": "{{Id(page)}}", "title": "Uses", "path": "/uses" }], "parts": [], "siteFields": ["logoMediaId"] }"""));
         var f = await A.Delete($"/forms/{Id(form)}");
         Assert.Equal((409, "in_use"), (f.Status, f.Code));
         Assert.True(f.Body!["usage"]!["pages"].Same($$"""[{ "id": "{{Id(page)}}", "title": "Uses", "path": "/uses" }]"""));
@@ -289,7 +289,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         await A.Put($"/sites/{siteId}", $$"""{ "headerMenuId": "{{Id(menu)}}" }""");
         var gone = await A.Delete($"/menus/{Id(menu)}");
         Assert.Equal("in_use", gone.Code);
-        Assert.True(gone.Body!["usage"].Same("""{ "pages": [], "siteFields": ["headerMenuId"] }"""));
+        Assert.True(gone.Body!["usage"].Same("""{ "pages": [], "parts": [], "siteFields": ["headerMenuId"] }"""));
     }
 
     // ------------------------------------------------------------------ 5. serving

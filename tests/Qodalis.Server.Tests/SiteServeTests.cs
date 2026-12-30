@@ -14,7 +14,7 @@ namespace Qodalis.Server.Tests;
 /// </summary>
 public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
-    private const string Csp = "default-src 'none'; img-src 'self' data: https:; style-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
+    private const string Csp = "default-src 'none'; img-src 'self' data: https:; font-src 'self'; style-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
 
     private string _siteId = "";
     private string _home = "";
