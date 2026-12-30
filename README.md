@@ -1,6 +1,6 @@
 # Qodalis Server (.NET)
 
-**Qodalis** is a platform for building and running the back office of an application or a site: a server you extend with plugins, a web Console to operate it, and a command line for everything the Console does. The server (Node.js, .NET or Python, the same API on all three) runs inside your application or on its own, and plugins add what a back office needs: users and sign-in, jobs, flows, content, reports, messaging, files, databases, Docker, a public API, and your own. The [Qodalis Console](https://github.com/qodalis-solutions/qodalis-console) is the web interface of a server, with pages for every plugin, permissions per person and group, 11 languages and light and dark themes. The [Qodalis CLI](https://cli.qodalis.com/docs) is the terminal you embed in Angular, React, Vue or plain TypeScript, where every server feature is also a command. It all runs on your own machines (on premise, your cloud account, a container next to your app); a hosted service with a private instance per organization is planned and not available yet.
+A **Qodalis server** runs commands and plugins behind your application. Two products by Qodalis Solutions work with it: **Qodalis Console**, the web interface to operate it, and **Qodalis CLI**, the terminal where every server feature is also a command. The server (Node.js, .NET or Python, the same API on all three) runs inside your application or on its own, and plugins add users and sign-in, jobs, flows, content, reports, messaging, files, databases, Docker, a public API, and your own. The [Qodalis Console](https://github.com/qodalis-solutions/qodalis-console) is the web interface of a server, with pages for every plugin, permissions per person and group, 11 languages and light and dark themes. The [Qodalis CLI](https://cli.qodalis.com/docs) is the terminal you embed in Angular, React, Vue or plain TypeScript, where every server feature is also a command. It all runs on your own machines (on premise, your cloud account, a container next to your app); a hosted service with a private instance per organization is planned and not available yet.
 
 This repository is the **.NET server** (ASP.NET Core): you write command processors in C# and add plugins, and it serves the Console and the terminal. How to install and mount it follows.
 
@@ -407,6 +407,8 @@ The shell gives OS-level access, so it is disabled unless enabled, and enabling 
 ```csharp
 qd.EnableShell(o => o.Token = builder.Configuration["Shell:Token"]); // long random secret
 ```
+
+**Qodalis CLI 3.0 and later:** the web terminal no longer copies the `Authorization` header into a WebSocket URL, so a browser cannot open the shell in `token` mode by itself (the socket connects without credentials and is closed with `4401`). Until the servers issue WebSocket tickets without the users plugin ([web-cli#275](https://github.com/qodalis-solutions/web-cli/issues/275)), either install the users plugin, or register an `ICliServerAuthTokenProvider` in the page that hosts the terminal whose `getWebSocketParams` returns `{ _header_Authorization: 'Bearer <token>' }`. That puts the token in the URL again, so serve over TLS (`wss://`). Clients that set headers themselves (scripts, non-browser clients) are not affected.
 
 | Option | Default | Description |
 |---|---|---|
