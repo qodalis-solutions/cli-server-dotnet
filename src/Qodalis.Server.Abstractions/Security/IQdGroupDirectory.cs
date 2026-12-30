@@ -18,6 +18,12 @@ public sealed class QdGroupDirectoryException(int status, string message) : Exce
 /// </summary>
 public interface IQdGroupDirectory
 {
+    /// <summary>The host application owns the groups (the users plugin's read-only groups mode): their writes answer 501, so nothing offers to grant.</summary>
+    bool ReadOnly => false;
+
+    /// <summary>What the group routes answer (501) when <see cref="ReadOnly"/> and a write is asked for.</summary>
+    string ReadOnlyMessage => "Groups are managed by the host application";
+
     Task<IReadOnlyList<QdDirectoryGroup>> ListGroupsAsync();
 
     /// <summary>The group, or null when there is none.</summary>
