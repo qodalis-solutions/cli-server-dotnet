@@ -322,8 +322,12 @@ public interface IQdConnections
     IReadOnlyList<QdConnectionUse> UsedBy(string name);
     IDisposable AddUsageProvider(Func<string, IReadOnlyList<QdConnectionUse>> provider);
 
-    /// <summary>A connection a host or plugin declares in code: kept in memory only, never written to the store.</summary>
-    void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, JsonObject? settings = null, bool isDefault = false, string? description = null);
+    /// <summary>
+    /// A connection a host or plugin declares in code: kept in memory only, never written to the store. <paramref name="connectionString"/> gives an opaque connection's live connection string
+    /// (read each time, never stored or shown); <paramref name="fallbackDefault"/> makes it the default of its kind while no other default exists (the first one registered wins; it never fixes the default).
+    /// </summary>
+    void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, JsonObject? settings = null, bool isDefault = false, string? description = null,
+        Func<string?>? connectionString = null, bool fallbackDefault = false);
 
     IDisposable OnChange(Action<string, string> listener);
 }

@@ -20,6 +20,9 @@ requests (a failure stops it), under the plugin's lock, so two services starting
 apply once. The context comes from `IDbContextFactory<TContext>`, or from a scope when it is registered with
 `AddDbContext`; the database is registered on the context's connection string unless `UseConnection` sets another.
 
+A database added this way can also keep the EF Core stores of plugins installed from the Plugin store (`flows-efcore`, `tasks-efcore`, ...): name it in the plugin's
+`connection` setting, or leave the setting empty to use it as the default `sql` connection (the first database added in code, while no other default is set).
+
 - Status from `GetMigrations()` and `GetAppliedMigrationsAsync()`; EF keeps its history in `__EFMigrationsHistory`, so
   `dotnet ef database update` and CI keep working. The plugin records the runs in `QdMigrationRuns`.
 - Up and down run one migration at a time with `IMigrator.MigrateAsync(target)`, so a run shows each migration's

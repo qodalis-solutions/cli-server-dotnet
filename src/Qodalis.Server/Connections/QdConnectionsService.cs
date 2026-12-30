@@ -45,6 +45,10 @@ public sealed class QdConnections : IQdConnections, IDisposable
         public required string Kind { get; init; }
         public required string Origin { get; init; }
         public bool Opaque { get; init; }
+
+        /// <summary>A live connection string of an opaque connection, read each time it is asked for: never stored, never shown.</summary>
+        public Func<string?>? ConnectionString { get; init; }
+
         public string? Description { get; init; }
         public JsonObject Settings { get; init; } = [];
 
@@ -93,6 +97,9 @@ public sealed class QdConnections : IQdConnections, IDisposable
     private bool _recordPending;
     private readonly Dictionary<string, External> _externals = [];
     private readonly Dictionary<string, string> _codeDefaults = [];
+
+    /// <summary>Per kind, the connection that is its default only while nothing else is (first registered wins): never fixes the default, an administrator's choice wins over it.</summary>
+    private readonly Dictionary<string, string> _fallbackDefaults = [];
     private readonly Dictionary<string, QdConnectionTypeDescriptor> _types = [];
     private readonly Dictionary<string, QdConnectionTester> _testers = [];
     private readonly List<Func<string, IReadOnlyList<QdConnectionUse>>> _usageProviders = [];
@@ -326,21 +333,25 @@ public sealed class QdConnections : IQdConnections, IDisposable
         };
     }
 
-    /// <summary>The name of a kind's default: the one code fixed, else the stored one, if it still exists.</summary>
-    private string? DefaultName(string kind)
+    /// <summary>The name of a kind's default: the one code fixed, else the stored one, else the fallback one a plugin registered (each only if it still exists).</summary>
+    private string? DefaultName(string kind, bool withFallback = true)
     {
         lock (_gate)
         {
             if (_codeDefaults.TryGetValue(kind, out var code) && Has(code)) return code;
-            return _defaults.TryGetValue(kind, out var name) && Has(name) ? name : null;
+            if (_defaults.TryGetValue(kind, out var name) && Has(name)) return name;
+            return withFallback && _fallbackDefaults.TryGetValue(kind, out var fallback) && Has(fallback) ? fallback : null;
         }
     }
 
-    /// <summary>True when the default of the kind is fixed by code (<c>default: true</c> of a code or plugin connection that exists).</summary>
+    /// <summary>True when the default of the kind is fixed by code (<c>default: true</c> of a code or plugin connection that exists); a fallback default does not count.</summary>
     public bool DefaultInCode(string kind)
     {
         lock (_gate) return _codeDefaults.TryGetValue(kind, out var code) && _externals.ContainsKey(code);
     }
+
+    /// <summary>True when the default of the kind is only a fallback (a plugin's first connection, while no code or stored default exists): a consumer that wants an explicit choice may ignore it.</summary>
+    public bool DefaultIsFallback(string kind) => DefaultName(kind) is { } name && DefaultName(kind, withFallback: false) != name;
 
     private bool Has(string name)
     {
@@ -424,6 +435,17 @@ public sealed class QdConnections : IQdConnections, IDisposable
             if (!_externals.TryGetValue(name, out var ext) || !ext.Secrets.TryGetValue(key, out var value)) return null;
             return value is JsonObject o ? _options.Secrets.Use($"connection:{name}").Get(o["secretRef"]!.GetValue<string>()) ?? "" : value.GetValue<string>();
         }
+    }
+
+    /// <summary>
+    /// The live connection string of an opaque connection a plugin holds (a database added in code), read from the plugin each time; null for any other connection.
+    /// <see cref="Resolve"/> still gives an opaque connection no connection string: only a consumer that keeps its own tables in it asks for this. Exceptions of the provider propagate.
+    /// </summary>
+    public string? LiveConnectionString(string name)
+    {
+        Func<string?>? provider;
+        lock (_gate) provider = _externals.TryGetValue(name, out var ext) && ext.Opaque ? ext.ConnectionString : null;
+        return provider?.Invoke();
     }
 
     private QdResolvedConnection? ResolveRecord(string name)
@@ -637,7 +659,7 @@ public sealed class QdConnections : IQdConnections, IDisposable
                     first.TryAdd(rec.Kind, rec);
                 foreach (var (kind, rec) in first)
                 {
-                    if (DefaultName(kind) != null || _codeDefaults.ContainsKey(kind)) continue;
+                    if (DefaultName(kind, withFallback: false) != null || _codeDefaults.ContainsKey(kind)) continue;
                     next[kind] = rec.Name;
                     promoted.Add(rec.Name);
                 }
@@ -869,7 +891,8 @@ public sealed class QdConnections : IQdConnections, IDisposable
     /// <summary>The first stored connection of a kind becomes its default (unless code fixed it); <c>default: true</c> moves it. True when the default changed.</summary>
     private async Task<bool> DefaultAfterCreateAsync(QdStoredConnection record, bool asked)
     {
-        var current = DefaultName(record.Kind);
+        // A fallback default does not count: the first stored connection of a kind becomes its default as before
+        var current = DefaultName(record.Kind, withFallback: false);
         if (current == record.Name) return false;
         if (!asked && current != null) return false;
         lock (_gate) if (!asked && _codeDefaults.ContainsKey(record.Kind)) return false;
@@ -960,7 +983,7 @@ public sealed class QdConnections : IQdConnections, IDisposable
     {
         var rec = Get(name) ?? throw new QdConnectionException("not_found", $"there is no connection {name}");
         if (DefaultInCode(rec.Kind)) throw new QdConnectionException("default_in_code", $"the default {rec.Kind} connection is set in code");
-        if (DefaultName(rec.Kind) == name) return 0;
+        if (DefaultName(rec.Kind, withFallback: false) == name) return 0;
         Dictionary<string, string> next;
         lock (_gate) next = new Dictionary<string, string>(_defaults) { [rec.Kind] = name };
         await _options.Store.PutDefaultsAsync(next);
@@ -969,7 +992,7 @@ public sealed class QdConnections : IQdConnections, IDisposable
         return 0;
     });
 
-    public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, JsonObject? settings = null, bool isDefault = false, string? description = null)
+    public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, JsonObject? settings = null, bool isDefault = false, string? description = null, Func<string?>? connectionString = null, bool fallbackDefault = false)
     {
         if (NameProblem(name) is { } nameProblem) throw Invalid(new Dictionary<string, string> { ["name"] = nameProblem });
         var d = Descriptor(type);
@@ -996,8 +1019,10 @@ public sealed class QdConnections : IQdConnections, IDisposable
             {
                 Name = name, Type = type, Kind = kind, Origin = origin, Opaque = opaque, Description = string.IsNullOrEmpty(description) ? null : description,
                 Settings = plain, Secrets = secrets, CreatedAt = previous?.CreatedAt ?? Stamp(),
+                ConnectionString = opaque ? connectionString : null,
             };
             if (isDefault) _codeDefaults[kind] = name;
+            if (fallbackDefault && (!_fallbackDefaults.TryGetValue(kind, out var held) || !Has(held))) _fallbackDefaults[kind] = name;
         }
         Emit(name, replaced ? QdConnectionChanges.Updated : QdConnectionChanges.Created);
     }

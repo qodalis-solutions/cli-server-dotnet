@@ -73,6 +73,9 @@ public static class QdDatabasesExtensions
         /// <summary>The connection the migrations folder and "apply on startup" apply to.</summary>
         public QdDatabasesTarget? Target { get; set; }
 
+        /// <summary>The databases added in code that were declared to the builder (see <see cref="DeclareCodeDatabases"/>).</summary>
+        public HashSet<string> Declared { get; } = [];
+
         /// <summary>The service, once the container built it.</summary>
         public QdDatabases? Instance { get; set; }
     }
@@ -105,8 +108,23 @@ public static class QdDatabasesExtensions
     /// </example>
     public static QdBuilder AddDatabases(this QdBuilder builder, Action<QdDatabasesBuilder> configure)
     {
-        configure(StateOf(builder).Builder);
+        var state = StateOf(builder);
+        configure(state.Builder);
+        DeclareCodeDatabases(builder, state);
         return builder;
+    }
+
+    /// <summary>
+    /// Tells the builder about every database added in code (not the hidden ones), so the plugins that register before the connections service started see them: the first one is the
+    /// fallback default <c>sql</c> connection. Each is declared once, whichever path added it.
+    /// </summary>
+    internal static void DeclareCodeDatabases(QdBuilder builder, State state)
+    {
+        foreach (var (name, _) in state.Builder.Databases)
+        {
+            if (state.Builder.Hidden.Contains(name) || !state.Declared.Add(name)) continue;
+            builder.DeclareLiveConnection(name, "sql", fallbackDefault: state.Declared.Count == 1);
+        }
     }
 
     private static void Register(QdBuilder builder, State state)
@@ -130,7 +148,8 @@ public static class QdDatabasesExtensions
             return databases;
         });
         // The databases added in code are listed as opaque connections once the connections service can take them
-        builder.OnConnectionsStarted(_ => state.Instance?.Announce());
+        // (nothing may have resolved the service yet: it is built from the container then, so the databases are listed before any mounted plugin builds its context)
+        builder.OnConnectionsStarted(_ => (state.Instance ?? builder.RuntimeServices?.GetService<QdDatabases>())?.Announce());
         builder.AddProcessor<CliDatabasesCommandProcessor>();
         builder.Services.AddMcpToolProvider<DatabasesMcpToolProvider>();
         builder.Services.AddHostedService(sp => new MigrationsStartupService(sp.GetRequiredService<QdDatabases>(), state.Target, sp.GetService<ILoggerFactory>()?.CreateLogger<QdDatabases>()));
