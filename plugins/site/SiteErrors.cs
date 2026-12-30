@@ -16,6 +16,26 @@ internal sealed class SiteErrorsAttribute : ExceptionFilterAttribute
     }
 }
 
+/// <summary>
+/// The controllers read their bodies themselves (bounded, and a build upload or a file before any form parsing): MVC's form value providers would read and buffer a form or
+/// multipart body before the action runs, so they are taken out for these controllers.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+internal sealed class SiteRawBodyAttribute : Attribute, IResourceFilter
+{
+    public void OnResourceExecuting(ResourceExecutingContext context)
+    {
+        var factories = context.ValueProviderFactories;
+        for (var i = factories.Count - 1; i >= 0; i--)
+            if (factories[i] is Microsoft.AspNetCore.Mvc.ModelBinding.FormValueProviderFactory or Microsoft.AspNetCore.Mvc.ModelBinding.FormFileValueProviderFactory or Microsoft.AspNetCore.Mvc.ModelBinding.JQueryFormValueProviderFactory)
+                factories.RemoveAt(i);
+    }
+
+    public void OnResourceExecuted(ResourceExecutedContext context)
+    {
+    }
+}
+
 /// <summary>What the admin and the public controllers share: the caller of a request, the JSON an answer is written as and the bounded body readers.</summary>
 internal static class SiteHttp
 {

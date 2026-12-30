@@ -17,6 +17,7 @@ namespace Qodalis.Server.Plugin.Site;
 [ApiController]
 [Route(Prefix)]
 [SiteErrors]
+[SiteRawBody]
 public sealed class SiteAdminController(SiteService site) : ControllerBase
 {
     public const string Prefix = SiteConstants.AdminPrefix;

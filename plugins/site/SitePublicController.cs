@@ -15,6 +15,7 @@ namespace Qodalis.Server.Plugin.Site;
 [ApiController]
 [Route(Prefix)]
 [SiteErrors]
+[SiteRawBody]
 public sealed class SitePublicController(SiteService site) : ControllerBase
 {
     public const string Prefix = SiteConstants.PublicPrefix;
