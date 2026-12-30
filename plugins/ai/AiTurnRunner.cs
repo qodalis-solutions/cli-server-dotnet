@@ -40,6 +40,9 @@ public sealed class AiTurnDeps
     public IAiShell? Shell { get; init; }
     public int? ShutdownGraceMs { get; init; }
     public int? ForceMs { get; init; }
+
+    /// <summary>The model calls without tools the turn makes itself: the title and the summary of a long history. Without it there is neither.</summary>
+    public AiCompletion? Completion { get; init; }
 }
 
 /// <summary>One turn of one conversation on this copy of the server.</summary>
@@ -124,6 +127,7 @@ public sealed partial class AiTurnRunner : IAiLeaseHandlers
     private readonly Dictionary<string, AiRun> _runs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LockEntry> _locks = new(StringComparer.Ordinal);
     private readonly HashSet<Task> _background = [];
+    private readonly CancellationTokenSource _backgroundAbort = new();
     private readonly List<IDisposable> _subscriptions = [];
     private volatile bool _halting;
 
@@ -596,6 +600,7 @@ public sealed partial class AiTurnRunner : IAiLeaseHandlers
         AiRun[] runs;
         lock (_sync) runs = [.. _runs.Values];
         foreach (var run in runs) run.Stop.Cancel();
+        _backgroundAbort.Cancel();
         Task[] tasks;
         lock (_sync) tasks = [.. runs.Select(r => r.Task).OfType<Task>(), .. _background];
         if (tasks.Length > 0) await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(HaltForceMs));
