@@ -458,6 +458,13 @@ public sealed class QdServerPluginRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Auto { get; set; }
 
+    /// <summary>
+    /// Where its setup wizard stands; written at install when its <c>qodalis.json</c> says it needs setup, absent otherwise (and on installs from before the wizard).
+    /// </summary>
+    [JsonPropertyName("setup")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QdPluginSetupRecord? Setup { get; set; }
+
     /// <summary>Its declared dependencies as a declaration (null fields: not declared).</summary>
     public QdPluginDependencyDeclaration Declaration() => new()
     {
