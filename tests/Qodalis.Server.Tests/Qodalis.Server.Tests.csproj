@@ -106,6 +106,7 @@
     <ProjectReference Include="..\..\plugins\flows\Qodalis.Server.Plugin.Flows.csproj" />
     <ProjectReference Include="..\..\plugins\flows-efcore\Qodalis.Server.Plugin.Flows.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\site-efcore\Qodalis.Server.Plugin.Site.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\ai\Qodalis.Server.Plugin.Ai.csproj" />
     <ProjectReference Include="..\..\plugins\tasks-efcore\Qodalis.Server.Plugin.Tasks.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\tasks\Qodalis.Server.Plugin.Tasks.csproj" />
     <ProjectReference Include="..\..\plugins\events-efcore\Qodalis.Server.Plugin.Events.EfCore.csproj" />
