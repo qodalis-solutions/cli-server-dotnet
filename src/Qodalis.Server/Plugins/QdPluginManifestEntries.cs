@@ -65,14 +65,14 @@ public static class QdPluginManifestEntries
     /// The <c>config</c> object of a manifest for these settings, as <c>qdPluginConfigManifest</c> writes it on the Node server (same fields, same order):
     /// <c>entries</c>, and <c>needsConfiguration: true</c> when a setting is required with an empty default.
     /// </summary>
-    public static JsonObject ConfigOf(IEnumerable<QdConfigSettingDefinition> settings)
+    public static JsonObject ConfigOf(IEnumerable<QdConfigSettingDefinition> settings, IReadOnlyCollection<string>? setupRequired = null)
     {
         var entries = new JsonArray();
         var needs = false;
         foreach (var s in settings)
         {
             var sensitive = s.Type == QdConfigEntryTypes.Secret || s.Sensitive;
-            var required = s.Required || s.Validation?.Required == true;
+            var required = s.Required || s.Validation?.Required == true || setupRequired?.Contains(s.Key) == true;
             var e = new JsonObject { ["key"] = s.Key };
             if (s.Label != null) e["label"] = s.Label;
             if (s.Description != null) e["description"] = s.Description;

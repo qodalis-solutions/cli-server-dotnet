@@ -1125,6 +1125,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                     && QdPluginManifestFile.Parse(manifestBytes, reason => _logger.LogWarning("[qd-admin] {Package}: {Reason}", package, reason)) is { } parsed)
                 {
                     manifest = parsed;
+                    // A malformed setup block is ignored as a whole (the install goes on); say why
+                    QdPluginSetup.ParseOf(parsed, reason => _logger.LogWarning("[qd-admin] {Package}: the setup block of {File} is ignored: {Reason}", package, QdPluginManifestFile.FileName, reason));
                     await File.WriteAllBytesAsync(Path.Combine(staging, QdPluginManifestFile.FileName), manifestBytes, cancellationToken);
                 }
                 seen.Add(package);
