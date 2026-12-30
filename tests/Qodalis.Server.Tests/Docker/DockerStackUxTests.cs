@@ -212,6 +212,66 @@ public sealed class DockerStackUxTests
         CJ.AssertHas((await c.Get("/stacks/analytics"))["stack"], """{"state":"down","editable":true}""");
     }
 
+    private static async Task<List<string>> StackNames(Ctx c) =>
+        ((await c.Get("/stacks"))["stacks"] as JsonArray)!.Select(s => s!["name"]!.ToString()).ToList();
+
+    /// <summary>The folder analytics is claimed: not listed, and 404 on the stack and its logs.</summary>
+    private static async Task AssertGone(Ctx c)
+    {
+        Assert.DoesNotContain("analytics", await StackNames(c));
+        var stack = await c.Get("/stacks/analytics");
+        Assert.Equal(404, stack.Status);
+        Assert.Equal("no such stack: analytics", stack.Body!["error"]!.ToString());
+        Assert.Equal(404, (await c.Get("/stacks/analytics/logs")).Status);
+    }
+
+    [Fact]
+    public async Task DownStacks_TheLabelOfARunningProjectOfAnotherNameThatNamesTheFoldersFileClaimsIt()
+    {
+        await using var c = await Ctx.Start();
+        Assert.Contains("analytics", await StackNames(c));
+        c.H.Engine.SetConfigFilesLabel($" ,{c.H.ComposeRoot}/analytics/compose.yaml, ");
+        Assert.Contains("shop", await StackNames(c));
+        await AssertGone(c);
+    }
+
+    [Fact]
+    public async Task DownStacks_ALabelThatNamesAnotherFileDoesNotClaimIt_TheFolderStaysDown()
+    {
+        await using var c = await Ctx.Start();
+        c.H.Engine.SetConfigFilesLabel($"{c.H.ComposeRoot}/shop/docker-compose.yml");
+        Assert.Contains("analytics", await StackNames(c));
+        CJ.AssertHas((await c.Get("/stacks/analytics"))["stack"], """{"state":"down"}""");
+        Assert.Empty((await c.Get("/stacks/analytics/logs"))["lines"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task DownStacks_HiddenContainersClaimTheFileToo()
+    {
+        await using var c = await Ctx.Start();
+        c.H.Engine.SetConfigFilesLabel($"{c.H.ComposeRoot}/analytics/compose.yaml");
+        c.S = c.S with { Hide = ["web", "db", "cache", "scheduler"] };
+        await AssertGone(c);
+    }
+
+    [Fact]
+    public async Task DownStacks_APathThroughALinkThatResolvesToTheFileClaimsIt()
+    {
+        await using var c = await Ctx.Start();
+        var dir = Directory.CreateTempSubdirectory("qd-link-").FullName;
+        try
+        {
+            var link = Path.Combine(dir, "linked.yaml");
+            File.CreateSymbolicLink(link, Path.Combine(c.H.ComposeRoot, "analytics", "compose.yaml"));
+            c.H.Engine.SetConfigFilesLabel(link);
+            await AssertGone(c);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     private static string Label(DockerHarness h, string rest) => Path.Combine(PluginDataDir(h), "tmp", rest);
 
     [Fact]

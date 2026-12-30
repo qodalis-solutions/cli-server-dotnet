@@ -459,7 +459,7 @@ public sealed partial class DockerService
         if (containers.Count == 0)
         {
             // a stack of a root's folder has no containers and no logs; any other name does not exist
-            var known = !ProjectsOf(all).Contains(name) && RootComposeFile(name, ComposeRootsFor(h)) != null;
+            var known = DownStackFile(name, ComposeRootsFor(h), all) != null;
             if (!known) throw new DockerEngineException(404, $"no such stack: {name}");
             return new StackLogsResponse(h.Name, []);
         }
