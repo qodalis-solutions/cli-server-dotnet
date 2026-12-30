@@ -33,6 +33,18 @@ public sealed class FixturePluginEntry : IQdPluginEntry
                 new QdConfigSettingDefinition { Key = "apiKey", Type = QdConfigEntryTypes.Secret, Required = true },
             ],
         });
+        // A file `boot` makes it read a boot setting (`mode`) while it registers, as a plugin that chooses its backend does; `fixture-boot` says what it saw
+        if (File.Exists(Path.Combine(context.DataDir, "boot")))
+        {
+            var boot = context.BootSettings(new QdPluginSettingsOptions
+            {
+                Id = "fixture-boot",
+                Title = "Fixture boot",
+                Settings = [new QdConfigSettingDefinition { Key = "mode", Type = QdConfigEntryTypes.String, Default = "none" }],
+            });
+            var seen = boot.GetValue("settings", "mode")?.ToString() ?? "?";
+            context.Builder.AddProcessor(new FixtureBootProcessor(seen));
+        }
         if (File.Exists(Path.Combine(context.DataDir, "share"))) context.ShareAssemblies();
         context.Services.AddSingleton(new FixtureMarker(context.Source, context.DataDir));
         if (File.Exists(Path.Combine(context.DataDir, "fail"))) throw new InvalidOperationException("fixture asked to fail");
@@ -54,4 +66,12 @@ public sealed class FixtureProcessor(Func<string> greeting) : CliCommandProcesso
 
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
         Task.FromResult($"{greeting()} from {AssemblyLoadContext.GetLoadContext(GetType().Assembly)?.Name}");
+}
+
+public sealed class FixtureBootProcessor(string seen) : CliCommandProcessor
+{
+    public override string Command { get; set; } = "fixture-boot";
+    public override string Description { get; set; } = "The boot setting the fixture read while it registered";
+
+    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => Task.FromResult(seen);
 }

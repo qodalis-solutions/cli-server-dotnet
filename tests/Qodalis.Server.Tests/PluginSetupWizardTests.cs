@@ -538,6 +538,28 @@ public class PluginSetupWizardTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_plugin_that_reads_a_boot_setting_while_it_registers_sees_the_kept_answer_on_its_first_load()
+    {
+        var manifest = (JsonObject)FixtureManifest.DeepClone();
+        manifest["config"]!["entries"]!.AsArray().Add(JsonNode.Parse("""{ "key": "mode", "type": "string", "default": "none" }"""));
+        var (host, client, token, dir) = await InstalledAsync(manifest);
+        Directory.CreateDirectory(Path.Combine(dir, "plugin-data", "fixture"));
+        File.WriteAllText(Path.Combine(dir, "plugin-data", "fixture", "boot"), "");
+        Assert.Equal(200, (await Send(client, token, HttpMethod.Put, SetupUrl, new { values = new { mode = "fast", greeting = "Hej" } })).Status);
+        await host.StopAsync();
+
+        var (next, nextClient, nextToken) = await StartAsync(dir);
+        var processor = next.Services.GetRequiredService<Qodalis.Server.Services.ICliCommandRegistry>().FindProcessor("fixture-boot");
+        Assert.NotNull(processor);
+        Assert.Equal("fast", await processor!.HandleAsync(new Qodalis.Server.Abstractions.CliProcessCommand { Command = "fixture-boot" }));
+        // applied once: the file is empty of them, the plain setting reached its provider too, and the wizard reads both
+        Assert.False(File.Exists(AnswersFile(dir)));
+        var view = (await Send(nextClient, nextToken, HttpMethod.Get, SetupUrl)).Body!;
+        Assert.Equal("fast", Entry(view, "mode")!["value"]!.GetValue<string>());
+        Assert.Equal("Hej", Entry(view, "greeting")!["value"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task A_rejected_answer_is_dropped_and_the_rest_applied()
     {
         var (host, _, _, dir) = await InstalledAsync(FixtureManifest);

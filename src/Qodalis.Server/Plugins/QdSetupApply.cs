@@ -9,7 +9,17 @@ namespace Qodalis.Server.Plugins;
 /// <summary>What applying the kept setup answers needs of the server.</summary>
 public sealed class QdSetupApplyHost
 {
-    public required IQdConfigService Config { get; init; }
+    /// <summary>The config service the answers are written through; null where a <see cref="Write"/> is given instead.</summary>
+    public IQdConfigService? Config { get; init; }
+
+    /// <summary>
+    /// Writes one section of one provider (replaces <see cref="Config"/>): how a plugin's boot settings are filled while the services are registered,
+    /// before any config service exists. It throws <see cref="QdConfigException"/> for a change that does not validate.
+    /// </summary>
+    public Func<string, string, IReadOnlyDictionary<string, JsonNode?>, Task>? Write { get; init; }
+
+    /// <summary>The vault is not readable yet: an answer typed as a secret is left in the file for the apply after the server started.</summary>
+    public bool SkipTypedSecrets { get; init; }
 
     /// <summary>The unscoped vault (typed answers of <c>secret</c> settings wait in it as <c>setup:&lt;id&gt;:&lt;key&gt;</c>); null without a vault.</summary>
     public IQdSecrets? Secrets { get; init; }
@@ -91,6 +101,7 @@ public static class QdSetupApply
             var changes = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
             foreach (var key in keys)
             {
+                if (host.SkipTypedSecrets && kept[key].Secret != null) continue;
                 var (value, problem) = await ValueOf(host, kept[key]);
                 if (problem != null)
                 {
@@ -104,7 +115,8 @@ public static class QdSetupApply
             {
                 try
                 {
-                    await host.Config.UpdateAsync(providerId, sectionId, new QdConfigUpdateRequest { Changes = changes }, Context);
+                    if (host.Write != null) await host.Write(providerId, sectionId, changes);
+                    else await host.Config!.UpdateAsync(providerId, sectionId, new QdConfigUpdateRequest { Changes = changes }, Context);
                     foreach (var key in changes.Keys)
                     {
                         await Forget(host, kept[key]);

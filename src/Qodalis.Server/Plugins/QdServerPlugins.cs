@@ -1063,6 +1063,8 @@ public sealed partial class QdServerPlugins
             if (previous != null && previous != candidate.Name) logger.LogWarning("replaces the service {Name} provided by {Previous}", name, previous);
             builder.PluginServices.Set(name, value);
         }, PluginInfo);
+        if (candidate.Source == QdServerPluginSources.Marketplace && !IsEarlyOrder(candidate.Order) && Enabled)
+            context.BootApply = provider => ApplyBootSetupAnswers(candidate.Name, provider, logger);
         if (builder.SecretsRuntime is { } vaultRuntime)
         {
             var view = new Qodalis.Server.Secrets.QdLazyPluginSecrets(() => vaultRuntime.Ready ? vaultRuntime.Vault : null, candidate.Name);
@@ -1236,6 +1238,36 @@ public sealed partial class QdServerPlugins
             }));
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The kept answers of a plugin whose boot settings were just attached, written straight to the provider (validated as the config service would, as the person
+    /// who set it up): a plugin that reads them while it registers sees them on its first load. An answer typed as a secret waits for the apply after the server started
+    /// (the vault is not readable yet); the others leave the file here, so the later apply does not see them again. Never throws.
+    /// </summary>
+    private void ApplyBootSetupAnswers(string name, QdStoredConfigProvider provider, ILogger logger)
+    {
+        try
+        {
+            if (SetupAnswers.Get(name).Count == 0) return;
+            var host = new QdSetupApplyHost
+            {
+                Answers = SetupAnswers,
+                Logger = logger,
+                SkipTypedSecrets = true,
+                Write = async (_, sectionId, changes) =>
+                {
+                    var errors = await provider.ValidateAsync(sectionId, changes, QdSetupApply.Context);
+                    if (errors.Count > 0) throw new QdConfigException(400, "validation failed", errors);
+                    await provider.UpdateAsync(sectionId, changes, null, QdSetupApply.Context);
+                },
+            };
+            QdSetupApply.ApplyAsync(host, name, provider.Id, provider.Definitions).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("{Plugin}: applying the setup answers while it registers failed: {Failure}", name, QdLogSafe.Failure(ex));
+        }
     }
 
     /// <summary>
