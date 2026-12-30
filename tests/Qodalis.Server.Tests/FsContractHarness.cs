@@ -90,7 +90,7 @@ internal sealed class FsHarness : IAsyncDisposable
     public IServiceProvider Services => _host.Host.Services;
     public FileUsageRegistry Usage => Services.GetRequiredService<FileUsageRegistry>();
 
-    public static async Task<FsHarness> StartAsync(string kind, Action<FileSystemOptions>? limits = null, bool readOnly = false)
+    public static async Task<FsHarness> StartAsync(string kind, Action<FileSystemOptions>? limits = null, bool readOnly = false, Func<IFileStorageProvider, IFileStorageProvider>? wrap = null)
     {
         var h = new FsHarness { Kind = kind };
         var tmp = Path.Combine(Path.GetTempPath(), $"qd-fs-contract-{Guid.NewGuid():N}");
@@ -124,10 +124,11 @@ internal sealed class FsHarness : IAsyncDisposable
                 break;
         }
         h.Provider = provider;
+        var served = wrap?.Invoke(provider) ?? provider;
         h._host = await McpPlainHost.StartAsync(
             qd => qd.AddFileSystem(o =>
             {
-                o.Provider = readOnly ? new ReadOnlyFileStorageProvider(provider) : provider;
+                o.Provider = readOnly ? new ReadOnlyFileStorageProvider(served) : served;
                 limits?.Invoke(o);
             }),
             services => services.AddSingleton<IAuditStore>(h.Audit));
