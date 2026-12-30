@@ -68,7 +68,7 @@ public sealed class ConsoleConfigProviderTests : IAsyncLifetime
              provider.GetProperty("writable").GetBoolean()));
         Assert.Equal("store", provider.GetProperty("storage").GetProperty("kind").GetString());
         var sections = provider.GetProperty("sections").EnumerateArray().ToList();
-        Assert.Equal(["navigation", "address"], sections.Select(x => x.GetProperty("id").GetString()));
+        Assert.Equal(["navigation", "address", "errorPages"], sections.Select(x => x.GetProperty("id").GetString()));
         var section = sections[0];
         Assert.Equal(("navigation", "Navigation"), (section.GetProperty("id").GetString(), section.GetProperty("title").GetString()));
         var entry = Assert.Single(section.GetProperty("entries").EnumerateArray());

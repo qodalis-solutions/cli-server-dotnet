@@ -176,6 +176,20 @@ public static class AdminConfigProviders
                 },
                 new QdConfigSectionDefinition
                 {
+                    Id = "address",
+                    Title = "Address",
+                    Settings =
+                    [
+                        new QdConfigSettingDefinition
+                        {
+                            Key = "redirectRoot", Label = "Open the Console at the server's address",
+                            Description = "For a server that only serves the Console: its root address (/) redirects to the Console.",
+                            Type = QdConfigEntryTypes.Boolean, Default = redirectRootByDefault,
+                        },
+                    ],
+                },
+                new QdConfigSectionDefinition
+                {
                     Id = "errorPages",
                     Title = "Error pages",
                     Description = "The pages the server answers itself in a browser: an address nobody serves, no access, an error and maintenance. Under /api and /ws, and for requests that do not accept HTML, the answers stay JSON.",
@@ -190,20 +204,6 @@ public static class AdminConfigProviders
                             Key = "maintenance", Label = "Maintenance",
                             Description = "While on, every site and unmatched address answers 503 with Retry-After; /qd, /api and /ws keep working.",
                             Type = QdConfigEntryTypes.Boolean, Default = false,
-                        },
-                    ],
-                },
-                new QdConfigSectionDefinition
-                {
-                    Id = "address",
-                    Title = "Address",
-                    Settings =
-                    [
-                        new QdConfigSettingDefinition
-                        {
-                            Key = "redirectRoot", Label = "Open the Console at the server's address",
-                            Description = "For a server that only serves the Console: its root address (/) redirects to the Console.",
-                            Type = QdConfigEntryTypes.Boolean, Default = redirectRootByDefault,
                         },
                     ],
                 },
