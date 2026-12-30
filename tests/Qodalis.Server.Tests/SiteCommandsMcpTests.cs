@@ -13,8 +13,7 @@ namespace Qodalis.Server.Tests;
 
 /// <summary>
 /// The site plugin's terminal commands and MCP tools: output, paging, errors, read-only, the client-render server, permissions (port of the Node
-/// <c>site-commands-mcp.test.ts</c>). This server never renders, so the commands that publish always answer where to publish; the tools of the Node server
-/// for data collections and datasets do not exist here (eight tools, not ten).
+/// <c>site-commands-mcp.test.ts</c>). This server never renders, so the commands that publish always answer where to publish; the ten tools include the two of dynamic data.
 /// </summary>
 public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
@@ -143,7 +142,7 @@ public sealed class SiteCommandsSqliteTests() : SiteCommandsTests(SiteStoreKind.
 public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
     private static readonly string[] Own =
-        ["site_blocks_catalog", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_publish", "site_sites_list"];
+        ["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_publish", "site_sites_list"];
 
     private string _siteId = "";
     private string _home = "";
@@ -179,13 +178,13 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
-    public async Task Lists_the_eight_tools_the_reading_ones_are_read_only_the_writing_ones_are_not()
+    public async Task Lists_the_ten_tools_the_reading_ones_are_read_only_the_writing_ones_are_not()
     {
         await StartMcp();
         var list = await Tools();
         Assert.Equal(Own, list.Select(t => t.GetProperty("name").GetString()!).Order(StringComparer.Ordinal));
         bool? ReadOnly(string name) => list.First(t => t.GetProperty("name").GetString() == name).TryGetProperty("annotations", out var a) && a.TryGetProperty("readOnlyHint", out var r) ? r.GetBoolean() : null;
-        foreach (var name in new[] { "site_sites_list", "site_pages_list", "site_page_get", "site_blocks_catalog", "site_form_submissions_list" }) Assert.True(ReadOnly(name), name);
+        foreach (var name in new[] { "site_sites_list", "site_pages_list", "site_page_get", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list" }) Assert.True(ReadOnly(name), name);
         foreach (var name in new[] { "site_page_create", "site_page_update", "site_publish" }) Assert.NotEqual(true, ReadOnly(name));
     }
 
@@ -260,8 +259,8 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
             await A.SendAsync(HttpMethod.Post, "/api/v1/qd/users", new { name = role, email = $"{role}@test.com", password = "pass1234", groups = new[] { $"{role}-group" } }, root);
             tokens[role] = (await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = role, password = "pass1234" }))["token"].GetValue<string>();
         }
-        Assert.Equal(["site_blocks_catalog", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames(tokens["reader"]));
-        Assert.Equal(["site_blocks_catalog", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_sites_list"], await ToolNames(tokens["editor"]));
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames(tokens["reader"]));
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_sites_list"], await ToolNames(tokens["editor"]));
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
         Assert.Equal(["site_form_submissions_list"], await ToolNames(tokens["forms"]));
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
@@ -279,7 +278,7 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     public async Task A_read_only_server_leaves_out_the_three_writing_tools()
     {
         await StartMcp(mcp: false, qd: c => c.AddMcp(o => o.ReadOnly = true));
-        Assert.Equal(["site_blocks_catalog", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames());
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames());
     }
 }
 
