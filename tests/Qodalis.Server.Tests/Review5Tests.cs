@@ -418,7 +418,9 @@ public class Review5Tests
         var plugins = Path.Combine(root, "plugins");
         if (!Directory.Exists(plugins)) return;
         var folders = Directory.GetDirectories(plugins).Select(Path.GetFileName).Where(n => Directory.GetFiles(Path.Combine(plugins, n!), "*.csproj").Length > 0).Order().ToList();
-        Assert.Equal(folders, QdEventSubscribers.OfficialPluginIds.Order());
+        // The three AI provider plugins are in the shared list before their folders exist here (they come with the providers, task D4): until then they are the ones without a folder
+        string[] notYet = ["ai-anthropic", "ai-ollama", "ai-openai"];
+        Assert.Equal(folders.Concat(notYet.Where(id => !folders.Contains(id))).Order(), QdEventSubscribers.OfficialPluginIds.Order());
     }
 
     /// <summary>Section 32: the PostgreSQL advisory lock of the scheduled events is one key per table, not one constant for the database.</summary>
