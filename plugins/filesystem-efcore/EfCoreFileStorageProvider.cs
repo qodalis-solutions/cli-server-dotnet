@@ -29,7 +29,13 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
         QdEfStoreSchema.EnsureAsync(_db, renames ?? new Dictionary<string, string>()).GetAwaiter().GetResult();
         // a table made by an earlier release has no revision column yet
         QdEfStoreSchema.EnsureColumnsAsync(_db, _db.Model.FindEntityType(typeof(FileEntity))!.GetTableName()!, [nameof(FileEntity.Revision)]).GetAwaiter().GetResult();
+        // the binary collation of the paths (SQL Server, MySQL) and the generation of the database, as the databases plugin's step 2 does
+        FileStorageSchema.UpAsync(_db).GetAwaiter().GetResult();
+        _generation = FileStorageSchema.EnsureGenerationAsync(_db).GetAwaiter().GetResult();
     }
+
+    /// <summary>The database's generation: made once with the database, so a database made again never repeats an etag.</summary>
+    private readonly string _generation;
 
     /// <summary>
     /// Disposes the underlying database context.
@@ -497,9 +503,9 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
         return WriteFileAsync(path, content, ct);
     }
 
-    /// <summary>The etag of a file: <c>&lt;row id hex&gt;-&lt;revision hex&gt;</c>.</summary>
-    private static string EtagOf(int id, long revision) =>
-        $"{id.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}-{revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
+    /// <summary>The etag of a file: <c>&lt;generation&gt;-&lt;row id hex&gt;-&lt;revision hex&gt;</c>.</summary>
+    private string EtagOf(int id, long revision) =>
+        $"{_generation}-{id.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}-{revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <inheritdoc />
     public async Task<string> EtagAsync(string path, CancellationToken ct = default)

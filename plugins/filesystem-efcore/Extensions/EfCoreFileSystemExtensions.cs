@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Qodalis.Server.Abstractions.Helpers;
+using Qodalis.Server.Plugin.Databases;
 using Qodalis.Server.Plugin.Databases.EfCore;
 
 namespace Qodalis.Server.Plugin.FileSystem.EfCore;
@@ -29,4 +30,12 @@ public static class EfCoreFileSystemExtensions
         var db = new FileStorageDbContext(builder.Options);
         options.Provider = new EfCoreFileStorageProvider(db, QdEfStoreRenames<FileStorageDbContext>.For(resolved, names, legacy).Renames);
     }
+
+    /// <summary>
+    /// The files tables as source <c>qd-filesystem-efcore</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the database is not added
+    /// yet): migration <c>1</c> creates the tables, <c>2</c> gives the path columns a binary collation on SQL Server and MySQL (their default collations ignore case) and the database its
+    /// generation (part of every etag). <c>Down</c> of <c>2</c> gives the columns the database's collation back and drops the generation. The provider runs the same step on first use.
+    /// </summary>
+    public static QdDatabasesBuilder AddFilesystemSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
+        builder.AddEfCoreStore<FileStorageDbContext>(database, FileStorageSchema.MigrationSource, "files and their generation tables", configure, FileStorageSchema.Upgrades());
 }
