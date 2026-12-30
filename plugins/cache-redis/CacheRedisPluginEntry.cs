@@ -3,7 +3,7 @@ using Qodalis.Server.Plugins;
 using Qodalis.Server.Secrets;
 using StackExchange.Redis;
 
-[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Cache.Redis.CacheRedisPluginEntry), Id = "cache-redis")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Cache.Redis.CacheRedisPluginEntry), Id = "cache-redis", Order = 40)]
 
 namespace Qodalis.Server.Plugin.Cache.Redis;
 
@@ -21,6 +21,13 @@ namespace Qodalis.Server.Plugin.Cache.Redis;
 /// </summary>
 public sealed class CacheRedisPluginEntry : IQdPluginEntry
 {
+    /// <summary>
+    /// Settings the setup wizard (the package's <c>qodalis.json</c>) treats as required although the plugin runs without them: an empty connection falls back to the
+    /// environment variable or the default connection, so the setting is not <c>Required</c> at run time (the plugin would be <c>needs-configuration</c>), but the person
+    /// installing it is asked to choose one, as on the Node server.
+    /// </summary>
+    public static IReadOnlyList<string> SetupRequired => ["connection"];
+
     public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
         new()
@@ -31,7 +38,7 @@ public sealed class CacheRedisPluginEntry : IQdPluginEntry
         },
         new()
         {
-            Key = "keyPrefix", Label = "Key prefix", Type = QdConfigEntryTypes.String, Default = RedisCacheStore.DefaultKeyPrefix, RequiresRestart = true, Validation = new QdConfigValidation { Max = 200 },
+            Key = "keyPrefix", Label = "Key prefix", Type = QdConfigEntryTypes.String, Default = RedisCacheStore.DefaultKeyPrefix, RequiresRestart = true, Placeholder = "qd:cache:app:", Validation = new QdConfigValidation { Max = 200 },
             Description = "Prepended to every key: <prefix><key>. Default qd:cache:<id>: (the deployment id, QD_DEPLOYMENT_ID, is `default` when not set). Every deployment that shares this Redis needs its own",
         },
         new()

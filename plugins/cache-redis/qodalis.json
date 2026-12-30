@@ -1,4 +1,5 @@
 {
+  "order": 40,
   "config": {
     "entries": [
       {
@@ -7,6 +8,7 @@
         "description": "The Redis connection (kind redis). Empty: the environment variable QD_CACHE_REDIS_URL, else the default Redis connection",
         "type": "connection",
         "default": null,
+        "required": true,
         "requiresRestart": true,
         "connection": {
           "kind": "redis",
@@ -27,7 +29,8 @@
         "validation": {
           "max": 200
         },
-        "requiresRestart": true
+        "requiresRestart": true,
+        "placeholder": "qd:cache:app:"
       },
       {
         "key": "mode",
@@ -43,6 +46,7 @@
         },
         "requiresRestart": true
       }
-    ]
+    ],
+    "needsConfiguration": true
   }
 }

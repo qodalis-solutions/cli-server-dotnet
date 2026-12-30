@@ -443,7 +443,7 @@ public sealed partial class QdServerPlugins
     /// Whether a plugin of this load order gets no setup answers before its first load: it loads before the settings stores and the vault settle
     /// (the loader's own threshold, <see cref="QdPluginOrder.ConfigStore"/> and below).
     /// </summary>
-    public static bool IsEarlyOrder(int order) => order <= QdPluginOrder.ConfigStore;
+    public static bool IsEarlyOrder(double order) => order <= QdPluginOrder.ConfigStore;
 
     /// <summary>The settings providers an installed plugin registered at this start, in the order it registered them (empty when it did not load).</summary>
     public IReadOnlyList<QdStoredConfigProvider> SettingsProvidersOf(string name)

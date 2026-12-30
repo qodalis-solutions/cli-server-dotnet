@@ -1,4 +1,5 @@
 {
+  "order": 40,
   "config": {
     "entries": [
       {
@@ -7,6 +8,7 @@
         "description": "The RabbitMQ connection (kind rabbitmq). Empty: the environment variable QD_RABBITMQ_URL, else the default RabbitMQ connection",
         "type": "connection",
         "default": null,
+        "required": true,
         "requiresRestart": true,
         "connection": {
           "kind": "rabbitmq",

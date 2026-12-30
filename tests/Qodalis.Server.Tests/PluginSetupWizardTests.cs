@@ -599,6 +599,44 @@ public class PluginSetupWizardTests : IAsyncLifetime
     }
 
     [Fact]
+    public void The_package_reader_never_throws_for_a_corrupt_or_oversized_entry()
+    {
+        var ignored = new List<string>();
+        // oversized: the declared length is not trusted, the bytes are counted
+        using (var big = new MemoryStream())
+        {
+            using (var zip = new System.IO.Compression.ZipArchive(big, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+                using (var w = zip.CreateEntry(QdPluginManifestFile.FileName).Open()) w.Write(new byte[QdPluginManifestFile.MaxBytes + 10]);
+            big.Position = 0;
+            using var read = new System.IO.Compression.ZipArchive(big, System.IO.Compression.ZipArchiveMode.Read);
+            Assert.Null(QdPluginManifestFile.ReadFrom(read, ignored.Add));
+        }
+        // corrupt: the entry names a compression method nobody knows (both its headers), so opening it fails
+        using (var bad = new MemoryStream())
+        {
+            using (var zip = new System.IO.Compression.ZipArchive(bad, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+                using (var w = zip.CreateEntry(QdPluginManifestFile.FileName).Open()) w.Write("{ \"a\": 1 }"u8);
+            var bytes = bad.ToArray();
+            for (var i = 0; i < bytes.Length - 10; i++)
+            {
+                if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 3 && bytes[i + 3] == 4) bytes[i + 8] = 99;
+                if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 1 && bytes[i + 3] == 2) bytes[i + 10] = 99;
+            }
+            using var read = new System.IO.Compression.ZipArchive(new MemoryStream(bytes), System.IO.Compression.ZipArchiveMode.Read);
+            Assert.Null(QdPluginManifestFile.ReadFrom(read, ignored.Add));
+        }
+        Assert.Equal(2, ignored.Count);
+        Assert.Contains("larger", ignored[0]);
+        // a good one is read
+        using var ok = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ok, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            using (var w = zip.CreateEntry(QdPluginManifestFile.FileName).Open()) w.Write("{}"u8);
+        ok.Position = 0;
+        using var good = new System.IO.Compression.ZipArchive(ok, System.IO.Compression.ZipArchiveMode.Read);
+        Assert.Equal("{}"u8.ToArray(), QdPluginManifestFile.ReadFrom(good));
+    }
+
+    [Fact]
     public void The_manifest_reader_ignores_malformed_and_oversized_files_and_reads_the_order()
     {
         var ignored = new List<string>();
@@ -607,8 +645,11 @@ public class PluginSetupWizardTests : IAsyncLifetime
         Assert.Null(QdPluginManifestFile.Parse(new byte[QdPluginManifestFile.MaxBytes + 1], ignored.Add));
         Assert.Equal(3, ignored.Count);
         var manifest = QdPluginManifestFile.Parse("""{ "order": 20, "config": { "entries": [] } }"""u8, ignored.Add)!;
-        Assert.Equal(20, QdPluginManifestFile.OrderOf(manifest));
-        Assert.Equal(QdPluginOrder.Default, QdPluginManifestFile.OrderOf(new JsonObject()));
+        Assert.Equal(20d, QdPluginManifestFile.OrderOf(manifest));
+        Assert.Equal(20.5, QdPluginManifestFile.OrderOf(JsonNode.Parse("""{ "order": 20.5 }""")!.AsObject()));
+        Assert.True(QdServerPlugins.IsEarlyOrder(20));
+        Assert.False(QdServerPlugins.IsEarlyOrder(20.5));
+        Assert.Equal((double)QdPluginOrder.Default, QdPluginManifestFile.OrderOf(new JsonObject()));
         var dir = TempDir();
         Assert.Null(QdPluginManifestFile.ReadFrom(dir, ignored.Add));
         File.WriteAllText(Path.Combine(dir, QdPluginManifestFile.FileName), """{ "setup": { "intro": "x" } }""");

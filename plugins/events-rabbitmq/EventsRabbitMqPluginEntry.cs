@@ -2,7 +2,7 @@ using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Plugins;
 using Qodalis.Server.Secrets;
 
-[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Events.RabbitMq.EventsRabbitMqPluginEntry), Id = "events-rabbitmq")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Events.RabbitMq.EventsRabbitMqPluginEntry), Id = "events-rabbitmq", Order = 40)]
 
 namespace Qodalis.Server.Plugin.Events.RabbitMq;
 
@@ -23,6 +23,13 @@ namespace Qodalis.Server.Plugin.Events.RabbitMq;
 /// </summary>
 public sealed class EventsRabbitMqPluginEntry : IQdPluginEntry
 {
+    /// <summary>
+    /// Settings the setup wizard (the package's <c>qodalis.json</c>) treats as required although the plugin runs without them: an empty connection falls back to the
+    /// environment variable or the default connection, so the setting is not <c>Required</c> at run time (the plugin would be <c>needs-configuration</c>), but the person
+    /// installing it is asked to choose one, as on the Node server.
+    /// </summary>
+    public static IReadOnlyList<string> SetupRequired => ["connection"];
+
     public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
         new()

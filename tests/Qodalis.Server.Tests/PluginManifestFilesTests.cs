@@ -18,7 +18,7 @@ public class PluginManifestFilesTests
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private sealed record Plugin(string Directory, string Id, Type Entry, IReadOnlyList<QdConfigSettingDefinition> Settings, int Order);
+    private sealed record Plugin(string Directory, string Id, Type Entry, IReadOnlyList<QdConfigSettingDefinition> Settings, int Order, IReadOnlyList<string> SetupRequired);
 
     private static string PluginsRoot()
     {
@@ -48,7 +48,8 @@ public class PluginManifestFilesTests
             var attribute = assembly.GetCustomAttribute<QdPluginAttribute>();
             if (attribute == null) continue;
             var settings = SettingsOf(attribute.EntryType);
-            found.Add(new Plugin(dir, attribute.Id ?? assembly.GetName().Name!, attribute.EntryType, settings ?? [], attribute.Order));
+            found.Add(new Plugin(dir, attribute.Id ?? assembly.GetName().Name!, attribute.EntryType, settings ?? [], attribute.Order,
+                attribute.EntryType.GetProperty("SetupRequired", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as IReadOnlyList<string> ?? []));
         }
         return found;
     }
@@ -71,7 +72,7 @@ public class PluginManifestFilesTests
         if (plugin.Settings.Count == 0 && setup == null) return null;
         var next = new JsonObject();
         if (plugin.Order != QdPluginOrder.Default) next["order"] = plugin.Order;
-        if (plugin.Settings.Count > 0) next["config"] = QdPluginManifestEntries.ConfigOf(plugin.Settings);
+        if (plugin.Settings.Count > 0) next["config"] = QdPluginManifestEntries.ConfigOf(plugin.Settings, plugin.SetupRequired);
         if (setup != null) next["setup"] = setup.DeepClone();
         return next;
     }
