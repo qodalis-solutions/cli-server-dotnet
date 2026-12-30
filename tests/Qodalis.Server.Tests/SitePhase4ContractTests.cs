@@ -656,6 +656,23 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
     }
 
     [Fact]
+    public async Task P4_30_names_are_trimmed_with_the_whitespace_set_of_JavaScript_and_sorted_by_UTF16_code_units()
+    {
+        var (site, part) = await StartSite();
+        var siteId = Id(site);
+        // JavaScript trim() strips U+FEFF but not U+001F; .NET Trim() does the opposite
+        Assert.Equal("Header", (await part("header", "\ufeffHeader", null))["name"]!.GetValue<string>());
+        var control = await A.Post($"/sites/{siteId}/parts", "{ \"kind\": \"footer\", \"name\": \"Header\\u001f\" }");
+        Assert.Equal(201, control.Status);
+        Assert.Equal("Header\u001f", control["name"].GetValue<string>());
+        // a supplementary-plane character sorts before U+FF61 in UTF-16 code units
+        await part("snippet", "\uff61", null);
+        await part("snippet", "\U0001F600", null);
+        var names = Names((await A.Get($"/sites/{siteId}/parts?kind=snippet")).Body!);
+        Assert.Equal(["\U0001F600", "\uff61"], names);
+    }
+
+    [Fact]
     public async Task P4_14_the_theme_vectors_also_through_PUT_sites()
     {
         var (site, _) = await StartSite();
