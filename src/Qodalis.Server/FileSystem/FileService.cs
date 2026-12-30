@@ -345,7 +345,8 @@ public sealed class FileService
         }
         catch (FileStorageExistsError)
         {
-            // the folder is there already
+            // the folder is there already; a file of that name is a conflict (409 exists)
+            if ((await Provider.StatAsync(path, ct)).Type != "directory") throw;
         }
     }
 

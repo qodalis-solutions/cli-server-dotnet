@@ -83,7 +83,7 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageIsADirectoryError(path);
         EnsureNotLink(resolved, path);
 
-        await File.WriteAllTextAsync(resolved, content, ct);
+        await ReplaceAsync(resolved, output => output.WriteAsync(new System.Text.UTF8Encoding(false).GetBytes(content), ct).AsTask(), ct);
     }
 
     /// <inheritdoc />
@@ -98,7 +98,7 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageIsADirectoryError(path);
         EnsureNotLink(resolved, path);
 
-        await File.WriteAllBytesAsync(resolved, content, ct);
+        await ReplaceAsync(resolved, output => output.WriteAsync(content, ct).AsTask(), ct);
     }
 
     /// <inheritdoc />
@@ -143,7 +143,7 @@ public class OsFileStorageProvider : IFileStorageProvider
     {
         var resolved = ValidatePath(path);
 
-        if (Directory.Exists(resolved))
+        if (Directory.Exists(resolved) || File.Exists(resolved))
             throw new FileStorageExistsError(path);
 
         if (recursive)
@@ -332,12 +332,26 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageNotFoundError(Path.GetDirectoryName(path) ?? path);
         if (Directory.Exists(resolved))
             throw new FileStorageIsADirectoryError(path);
-        // Beside the target (same device, so the rename is atomic); a failed or aborted stream leaves nothing behind
+        await ReplaceAsync(resolved, output => content.CopyToAsync(output, ct), ct);
+    }
+
+    /// <summary>
+    /// Writes a new file beside <paramref name="resolved"/> (same device, so the rename is atomic) and renames it over the target: a reader never sees half a file, a failed or aborted write leaves nothing
+    /// behind, and a link that appeared at the path since it was checked is replaced, never followed (the old file keeps its permissions on Unix).
+    /// </summary>
+    private static async Task ReplaceAsync(string resolved, Func<FileStream, Task> write, CancellationToken ct)
+    {
         var temp = $"{resolved}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()}.qdtmp";
         try
         {
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                await content.CopyToAsync(output, ct);
+                await write(output);
+            ct.ThrowIfCancellationRequested();
+            if (!OperatingSystem.IsWindows() && File.Exists(resolved) && new FileInfo(resolved).LinkTarget == null)
+            {
+                try { File.SetUnixFileMode(temp, File.GetUnixFileMode(resolved)); }
+                catch (IOException) { /* the new file keeps the default mode */ }
+            }
             File.Move(temp, resolved, overwrite: true);
         }
         catch
