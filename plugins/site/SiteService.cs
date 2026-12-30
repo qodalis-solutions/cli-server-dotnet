@@ -31,6 +31,9 @@ public sealed partial class SiteService
     private (DateTimeOffset At, IReadOnlyList<RoutingEntry> Table)? _routing;
     private readonly Dictionary<string, KeyLock> _locks = new();
 
+    /// <summary>How many per-key locks are alive (held or waited for): an entry is dropped when its last holder is done.</summary>
+    internal int LiveLockCount { get { lock (_locks) return _locks.Count; } }
+
     public SiteService(SiteServiceOptions options)
     {
         _options = options;

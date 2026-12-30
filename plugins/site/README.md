@@ -15,7 +15,7 @@ For a database add `Qodalis.Server.Plugin.Site.EfCore` (`qd.AddSiteEfCore(o => o
 | `mediaDir` | `MediaDir` | empty | Where uploaded files are kept, one file per media id; empty: `<dataDir>/site/media` (in memory with the in-memory store) |
 | `maxUploadMb` | `MaxUploadMb` | 10 | The largest upload |
 | `cacheSeconds` | `CacheSeconds` | 60 | `Cache-Control: public, max-age` of the served pages |
-| `submissionsPerHour` | `SubmissionsPerHour` | 10 | Form posts from one address to one form per hour |
+| `submissionsPerHour` | `SubmissionsPerHour` | 10 | Form posts from one address to one form per hour (exact within one process; with several workers on one SQL store approximate: at most workers × the limit) |
 | `keepVersions` | `KeepVersions` | 20 | Versions kept per site, newest first (the live one is never deleted) |
 
 A server **without sign-in** refuses host names it does not know before any plugin sees the request, so the hosts of your sites must be in the server's allowed hosts (`AllowedHosts` or `QD_ALLOWED_HOSTS`). The admin plugin's `redirectRoot` should be off when a site is served at `/`.
