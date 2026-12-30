@@ -431,9 +431,22 @@ public sealed partial class QdServerPlugins
         Enabled = options.Enabled;
         DataDir = QdServerPluginsOptions.ResolveDataDir(options.DataDir);
         Dir = Path.GetFullPath(options.Dir ?? Path.Combine(DataDir, DirName));
+        SetupAnswers = new QdSetupAnswers(Dir);
         // Taken now, before this start writes anything: the connections' upgrade decides from it whether the plugins predate the feature
         ServerExisted = Qodalis.Server.Connections.QdConnections.ServerExistedBefore(DataDir);
     }
+
+    /// <summary>The setup wizard's answers for plugins that have not loaded yet (<c>setup-answers.json</c>): applied once the settings stores are loaded.</summary>
+    public QdSetupAnswers SetupAnswers { get; }
+
+    /// <summary>
+    /// Whether a plugin of this load order gets no setup answers before its first load: it loads before the settings stores and the vault settle
+    /// (the loader's own threshold, <see cref="QdPluginOrder.ConfigStore"/> and below).
+    /// </summary>
+    public static bool IsEarlyOrder(int order) => order <= QdPluginOrder.ConfigStore;
+
+    /// <summary>The marketplace plugins that registered, with the settings providers they added and whether they are early (setup answers).</summary>
+    private readonly List<(QdServerPluginState State, string Name, IReadOnlyList<QdStoredConfigProvider> Providers, bool Early)> _setupTargets = [];
 
     /// <summary>The server's data directory held more than the connections and secrets features' own files before this start (see <c>QdConnections.ServerExistedBefore</c>).</summary>
     internal bool ServerExisted { get; }
@@ -1097,6 +1110,7 @@ public sealed partial class QdServerPlugins
                 if (provider.OwnStore == null) _ownStoreless.Add(provider.Id);
             }
             candidate.State.Settings = providers.FirstOrDefault()?.Id;
+            if (candidate.Source == QdServerPluginSources.Marketplace) _setupTargets.Add((candidate.State, candidate.Name, [.. providers], IsEarlyOrder(candidate.Order)));
             // A version that declares an old form to convert (a connection string, a dialect) has it converted into a connection once the services started
             foreach (var provider in providers)
                 if (provider.LegacySource != null || Qodalis.Server.Connections.QdConnectionUpgrade.LegacySettings(provider.Definitions).Count > 0)
@@ -1199,6 +1213,7 @@ public sealed partial class QdServerPlugins
                 }
                 try
                 {
+                    await ApplySetupAnswersAsync(services);
                     await CheckSettingsAsync();
                     // Plugins that failed to load or need configuration at this start; those of the last start that load now are resolved
                     if (services.GetService<Qodalis.Server.Notifications.QdNotificationService>() is { } notifications)
@@ -1215,6 +1230,38 @@ public sealed partial class QdServerPlugins
             }));
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The setup wizard's kept answers of the plugins that loaded at this start: written to their settings through the config service (its validation, secret
+    /// handling and audit hold) once the config stores are loaded and before the plugins' required settings are checked, then removed from the file; an
+    /// answer no provider claimed, and every answer of an early plugin (it loads before the settings stores and the vault settle), is dropped and logged.
+    /// A failure never stops the server.
+    /// </summary>
+    internal async Task ApplySetupAnswersAsync(IServiceProvider services)
+    {
+        List<(QdServerPluginState State, string Name, IReadOnlyList<QdStoredConfigProvider> Providers, bool Early)> targets;
+        lock (_lock) targets = [.. _setupTargets];
+        if (targets.Count == 0 || !Enabled) return;
+        var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugins.Setup") ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        var config = services.GetService<IQdConfigService>();
+        foreach (var (state, name, providers, early) in targets)
+        {
+            // A plugin that did not load keeps its answers for the next start
+            if (state.Status is not (QdServerPluginStatuses.Loaded or QdServerPluginStatuses.NeedsConfiguration)) continue;
+            try
+            {
+                if (SetupAnswers.Get(name).Count == 0) continue;
+                var host = new QdSetupApplyHost { Config = config!, Secrets = services.GetService<Qodalis.Server.Abstractions.Secrets.IQdSecrets>(), Answers = SetupAnswers, Logger = logger };
+                if (!early && config != null)
+                    foreach (var provider in providers) await QdSetupApply.ApplyAsync(host, name, provider.Id, provider.Definitions);
+                await QdSetupApply.FinishAsync(host, name, early ? "the plugin loads before the settings stores and the vault settle" : null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning("{Plugin}: applying the setup answers failed: {Failure}", name, QdLogSafe.Failure(ex));
+            }
+        }
     }
 
     private readonly TaskCompletionSource _startupCheck = new(TaskCreationOptions.RunContinuationsAsynchronously);
