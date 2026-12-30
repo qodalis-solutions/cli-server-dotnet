@@ -10,6 +10,7 @@ using Qodalis.Server.Plugin.Audit.EfCore;
 using Qodalis.Server.Plugin.FileSystem.Sqlite;
 using Qodalis.Server.Plugin.Flows.EfCore;
 using Qodalis.Server.Plugin.Jobs.EfCore;
+using Qodalis.Server.Plugin.Site.EfCore;
 using Qodalis.Server.Plugin.Databases;
 using Qodalis.Server.Plugin.Databases.EfCore;
 using Qodalis.Server.Tests.Helpers;
@@ -245,6 +246,38 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QdFlowRuns_Status_CreatedAt,IX_QdFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QdFlowRuns_Status_CreatedAt', 'IX_QdFlowRuns_Status_FlowId') ORDER BY name)"));
+    }
+
+    [Fact]
+    public async Task TheSiteSchemaSource_AddsTheDynamicDataColumnsAndTable_ToADatabaseOfStepOne_KeepingItsRows()
+    {
+        // A database as step 1 left it: written by the store, then cut back to the columns and tables without dynamic data
+        var seeding = ConnectionString;
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddControllers().AddQd(qd => qd.AddSiteEfCore(o => o.UseSqlite(seeding)));
+            await using var sp = services.BuildServiceProvider();
+            var seed = sp.GetRequiredService<Qodalis.Server.Plugin.Site.ISiteStore>();
+            await seed.SaveSiteAsync(new Qodalis.Server.Plugin.Site.SiteRecord { Id = "S1", Name = "Kept", PathPrefix = "/kept", CreatedAt = "2026-12-30T10:00:00.000Z", UpdatedAt = "2026-12-30T10:00:00.000Z" }, true);
+        }
+        SqliteConnection.ClearAllPools();
+        Sql("DROP TABLE QdSiteDatasets; ALTER TABLE QdSiteSites DROP COLUMN DataCollections; ALTER TABLE QdSitePages DROP COLUMN Kind; ALTER TABLE QdSitePages DROP COLUMN ItemCollection; ALTER TABLE QdSiteForms DROP COLUMN PublicFields");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
+
+        var migrations = await StartAsync(
+            m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'DataCollections'"));
+        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'PublicFields'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'QdSiteDatasets'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Name = 'Kept'"));
+        var store = _h!.Host.Services.GetRequiredService<Qodalis.Server.Plugin.Site.ISiteStore>();
+        Assert.Equal("Kept", (await store.GetSiteAsync("S1"))!.Name);
+        Assert.Empty((await store.GetSiteAsync("S1"))!.DataCollections);
     }
 
     [Fact]

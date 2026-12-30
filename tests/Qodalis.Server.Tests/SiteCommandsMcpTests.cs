@@ -133,6 +133,38 @@ public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
         var active = (await A.Get($"/sites/{_siteId}")).Body!["activeVersionId"]!.GetValue<string>();
         Assert.Equal($"{SiteTestHost.Admin}/versions/{active}/export", (await Run($"site export {_siteId}")).Plain.Trim());
     }
+
+    [Fact]
+    public async Task Data_collections_and_data_sets_list_what_is_offered_json_paging_and_the_empty_state()
+    {
+        await StartSite(SiteDataHost.With(new SiteTestExplorer(), new FakeSiteSource()));
+        var collections = (await Run($"site data collections {_siteId}")).Plain;
+        Assert.Matches(@"fake/items \| Items \| slug", collections);
+        Assert.Matches("title, slug, n, ok, tags", collections);
+        Assert.Matches("no", collections);
+        await A.Put($"/sites/{_siteId}", new { dataCollections = new[] { "fake/items" } });
+        Assert.Matches(@"fake/items.*\| yes", (await Run($"site data collections {_siteId}")).Plain);
+        var json = JsonOf((await Run($"site data collections {_siteId} --json --take 1")).Plain);
+        Assert.Single(json["items"]!.AsArray());
+        Assert.True(json["total"]!.GetValue<int>() >= 1);
+        Assert.NotEqual(0, (await Run("site data collections")).ExitCode);
+        Assert.NotEqual(0, (await Run("site data collections nope")).ExitCode);
+
+        Assert.Contains("No data sets", (await Run("site data sets")).Plain);
+        await A.Post("/datasets", new { id = "sales", name = "Sales", source = "db", query = "SELECT a FROM t", keyField = "a", fields = new[] { new { name = "a", type = "text" } } });
+        var sets = (await Run("site data sets")).Plain;
+        Assert.Matches(@"sales \| Sales \| db \| a \| 1", sets);
+        Assert.Equal("sales", JsonOf((await Run("site data sets --json")).Plain)["items"]![0]!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Data_sets_without_a_data_explorer_say_so()
+    {
+        await StartSite(SiteDataHost.With(null, new FakeSiteSource()));
+        var run = await Run("site data sets");
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Matches("(?i)data explorer", run.Plain);
+    }
 }
 
 public sealed class SiteCommandsMemoryTests() : SiteCommandsTests(SiteStoreKind.Memory);
@@ -279,6 +311,24 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     {
         await StartMcp(mcp: false, qd: c => c.AddMcp(o => o.ReadOnly = true));
         Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames());
+    }
+
+    [Fact]
+    public async Task The_data_tools_list_collections_with_the_allowed_flag_and_the_data_sets()
+    {
+        await StartMcp(SiteDataHost.With(new SiteTestExplorer(), new FakeSiteSource()));
+        var collections = await Call("site_data_collections", new { siteId = _siteId });
+        Assert.False(collections.IsError);
+        collections.Structured.AssertHolds("""{ "items": [{ "id": "fake/items", "allowed": false, "keyField": "slug" }] }""");
+        Assert.Matches("fake/items not allowed key=slug fields=title:text,slug:text,n:number,ok:boolean,tags:list", collections.Text);
+        Assert.True((await Call("site_data_collections", new { siteId = "nope" })).IsError);
+        Assert.True((await Call("site_data_collections", new { })).IsError);
+
+        Assert.Matches("No data sets", (await Call("site_datasets_list")).Text);
+        await A.Post("/datasets", new { id = "sales", name = "Sales", source = "db", query = "SELECT a FROM t", keyField = "a", fields = new[] { new { name = "a", type = "text" } } });
+        var sets = await Call("site_datasets_list", new { size = 5 });
+        sets.Structured.AssertHolds("""{ "total": 1, "items": [{ "id": "sales", "source": "db" }] }""");
+        Assert.Matches("sales Sales source=db fields=a", sets.Text);
     }
 }
 
