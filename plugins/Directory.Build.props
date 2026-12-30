@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    A plugin that declares settings or a setup wizard ships qodalis.json at the root of its package: the Plugin store and the server read it without
+    loading the assembly. tests/Qodalis.Server.Tests/PluginManifestFilesTests.cs writes it from the plugin's C# settings (scripts/sync-plugin-manifests.sh)
+    and fails when it is behind them.
+  -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/qodalis.json')">
+    <None Include="qodalis.json" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

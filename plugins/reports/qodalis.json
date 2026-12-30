@@ -1,0 +1,154 @@
+{
+  "order": 70,
+  "config": {
+    "entries": [
+      {
+        "key": "maxRows",
+        "label": "Rows per dataset",
+        "description": "A dataset is cut at this many rows",
+        "type": "number",
+        "default": 50000,
+        "validation": {
+          "min": 1,
+          "max": 1000000
+        },
+        "unit": "rows",
+        "group": "Storage"
+      },
+      {
+        "key": "timeoutSeconds",
+        "label": "Run timeout (seconds)",
+        "description": "A run's datasets stop after this long",
+        "type": "number",
+        "default": 60,
+        "validation": {
+          "min": 1,
+          "max": 3600
+        },
+        "unit": "seconds",
+        "group": "Storage"
+      },
+      {
+        "key": "runRetentionDays",
+        "label": "Run retention (days)",
+        "description": "Stored runs and their files are deleted after this many days",
+        "type": "number",
+        "default": 30,
+        "validation": {
+          "min": 1,
+          "max": 3650
+        },
+        "unit": "days",
+        "group": "Storage"
+      },
+      {
+        "key": "filesDir",
+        "label": "Files folder",
+        "description": "Where export files are kept; empty: <data dir>/reports/files",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "requiresRestart": true,
+        "placeholder": "/var/data/reports",
+        "group": "Storage"
+      },
+      {
+        "key": "linkSecret",
+        "label": "Link secret",
+        "description": "Signs download links; empty: generated once and kept in the plugin's state folder",
+        "type": "secret",
+        "default": null,
+        "requiresRestart": true,
+        "sensitive": true,
+        "group": "Links"
+      },
+      {
+        "key": "publicBaseUrl",
+        "label": "Public base URL",
+        "description": "https://example.com: download links start with it; empty: the address of the request that makes the link",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "requiresRestart": true
+      },
+      {
+        "key": "definitionFiles",
+        "label": "Definition files",
+        "description": "Report definition files (JSON) by path or glob (*, **); relative paths are under the server's data folder. Changes load without a restart",
+        "type": "string[]",
+        "default": [],
+        "placeholder": "reports/*.json",
+        "group": "Definitions"
+      },
+      {
+        "key": "definitionDirectory",
+        "label": "Definition folder",
+        "description": "A folder whose *.json files are report definitions (a drop-in folder); relative paths are under the server's data folder",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "placeholder": "reports",
+        "group": "Definitions"
+      },
+      {
+        "key": "definitionUrls",
+        "label": "Definition URLs",
+        "description": "https URLs of report definitions (public hosts only), refreshed every 15 minutes",
+        "type": "string[]",
+        "default": [],
+        "placeholder": "https://example.com/reports/sales.json",
+        "group": "Definitions"
+      },
+      {
+        "key": "definitionUrlToken",
+        "label": "Definition URL token",
+        "description": "Sent as Authorization: Bearer to the definition URLs",
+        "type": "secret",
+        "default": null,
+        "sensitive": true,
+        "group": "Definitions",
+        "visibleWhen": {
+          "key": "definitionUrls",
+          "notEmpty": true
+        }
+      },
+      {
+        "key": "definitionMode",
+        "label": "Definition mode",
+        "description": "code: the reports of these sources are read-only and follow the source; seed: each is imported once as an editable report",
+        "type": "enum",
+        "default": "code",
+        "validation": {
+          "options": [
+            "code",
+            "seed"
+          ]
+        },
+        "group": "Definitions",
+        "visibleWhen": {
+          "key": "definitionFiles",
+          "anyOf": [
+            {
+              "key": "definitionFiles",
+              "notEmpty": true
+            },
+            {
+              "key": "definitionDirectory",
+              "notEmpty": true
+            },
+            {
+              "key": "definitionUrls",
+              "notEmpty": true
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

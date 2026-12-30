@@ -1,0 +1,66 @@
+{
+  "config": {
+    "entries": [
+      {
+        "key": "publicBaseUrl",
+        "label": "Public base URL",
+        "description": "Where the site serves an article: feeds and the sitemap link to <URL>/<slug>; empty: the public API's own URL",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "requiresRestart": true,
+        "placeholder": "https://example.com/blog"
+      },
+      {
+        "key": "feedTitle",
+        "label": "Feed title",
+        "type": "string",
+        "default": "Articles",
+        "validation": {
+          "max": 200,
+          "required": true
+        },
+        "required": true,
+        "requiresRestart": true
+      },
+      {
+        "key": "feedDescription",
+        "label": "Feed description",
+        "description": "The RSS channel description; empty: the feed title",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "requiresRestart": true
+      },
+      {
+        "key": "publicApiBaseUrl",
+        "label": "Public API URL",
+        "description": "https://api.example.com: the feeds' self links start with it; empty: taken from the request",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 500
+        },
+        "requiresRestart": true,
+        "placeholder": "https://api.example.com"
+      },
+      {
+        "key": "cacheSeconds",
+        "label": "Cache (seconds)",
+        "description": "max-age of the public API's answers",
+        "type": "number",
+        "default": 60,
+        "validation": {
+          "min": 0,
+          "max": 86400
+        },
+        "requiresRestart": true,
+        "unit": "seconds"
+      }
+    ]
+  }
+}
