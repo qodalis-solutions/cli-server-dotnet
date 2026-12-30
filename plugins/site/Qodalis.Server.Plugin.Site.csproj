@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Qodalis.Server.Plugin.Site</RootNamespace>
+    <Version>3.1.0</Version>
+    <Description>Site builder plugin for Qodalis Server: sites made of pages of blocks, themes, menus, forms, uploads, drafts, revisions and published versions, served by host name or under a path</Description>
+    <Authors>Nicolae Lupei</Authors>
+    <Company>Qodalis Solutions</Company>
+    <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/qodalis-solutions/server-dotnet</RepositoryUrl>
+    <PackageTags>cli;qodalis;site;website;builder;cms;pages;blocks;plugin</PackageTags>
+    <PackageOutputPath>nupkg\</PackageOutputPath>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>logo.png</PackageIcon>
+    <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
+    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\assets\logo.png" Pack="True" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="True" PackagePath="\" />
+    <None Include="README.md" Pack="True" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Qodalis.Server.Tests" />
+    <InternalsVisibleTo Include="Qodalis.Server.Plugin.Site.EfCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Qodalis.Server\Qodalis.Server.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The block catalogue and the version of the site engine it was copied from (scripts/sync-site-engine.sh) -->
+    <EmbeddedResource Include="catalog.json" LogicalName="site.catalog.json" />
+    <EmbeddedResource Include="engine-version.txt" LogicalName="site.engine-version.txt" />
+  </ItemGroup>
+</Project>

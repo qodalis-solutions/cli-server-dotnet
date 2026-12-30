@@ -127,7 +127,7 @@ public static class QdEventSubscribers
         "database-mssql", "database-postgres", "databases", "databases-efcore", "docker", "docs", "events-efcore", "events-rabbitmq",
         "filesystem", "filesystem-efcore", "filesystem-json", "filesystem-s3", "filesystem-sqlite", "flows", "flows-efcore", "identity", "identity-github", "jobs", "jobs-efcore", "logs-seq",
         "messaging", "messaging-efcore", "messaging-fcm", "messaging-resend", "messaging-smtp", "messaging-telegram", "portal", "public-api", "public-api-efcore",
-        "reports", "reports-efcore", "reports-pdf", "reports-xlsx", "secrets-aws", "secrets-azure", "secrets-hashicorp", "tasks", "tasks-efcore", "users", "users-efcore", "weather",
+        "reports", "reports-efcore", "reports-pdf", "reports-xlsx", "secrets-aws", "secrets-azure", "secrets-hashicorp", "site", "tasks", "tasks-efcore", "users", "users-efcore", "weather",
     };
 
     /// <summary>
@@ -156,6 +156,7 @@ public static class QdEventSubscribers
         ["secrets-aws"] = "Qodalis.Server.Plugin.Secrets.Aws",
         ["secrets-azure"] = "Qodalis.Server.Plugin.Secrets.Azure",
         ["secrets-hashicorp"] = "Qodalis.Server.Plugin.Secrets.HashiCorp",
+        ["site"] = "Qodalis.Server.Plugin.Site",
         ["tasks"] = "Qodalis.Server.Plugin.Tasks", ["tasks-efcore"] = "Qodalis.Server.Plugin.Tasks.EfCore",
         ["users"] = "Qodalis.Server.Plugin.Users", ["users-efcore"] = "Qodalis.Server.Plugin.Users.EfCore", ["weather"] = "Qodalis.Server.Plugin.Weather",
     };

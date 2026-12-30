@@ -57,6 +57,8 @@
     <EmbeddedResource Include="flows-vectors\*.json" LogicalName="flows-vectors.%(Filename)%(Extension)" />
     <EmbeddedResource Include="events-vectors\*.json" LogicalName="events-vectors.%(Filename)%(Extension)" />
     <EmbeddedResource Include="tasks-vectors\*.json" LogicalName="tasks-vectors.%(Filename)%(Extension)" />
+    <!-- The site engine's shared document vectors (copied by scripts/sync-site-engine.sh, never edited), in site-vectors -->
+    <EmbeddedResource Include="site-vectors\*.json" LogicalName="site-vectors.%(Filename)%(Extension)" />
     <EmbeddedResource Include="flows-vectors\examples\*.yaml" LogicalName="flows-vectors.examples.%(Filename)%(Extension)" />
     <!-- The weather plugin's fixtures (shared with server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -91,6 +93,7 @@
     <ProjectReference Include="..\..\plugins\portal\Qodalis.Server.Plugin.Portal.csproj" />
     <ProjectReference Include="..\..\plugins\content\Qodalis.Server.Plugin.Content.csproj" />
     <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Server.Plugin.Content.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\site\Qodalis.Server.Plugin.Site.csproj" />
     <ProjectReference Include="..\..\plugins\flows\Qodalis.Server.Plugin.Flows.csproj" />
     <ProjectReference Include="..\..\plugins\flows-efcore\Qodalis.Server.Plugin.Flows.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\tasks-efcore\Qodalis.Server.Plugin.Tasks.EfCore.csproj" />

@@ -121,6 +121,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Secre
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Secrets.Azure", "..\plugins\secrets-azure\Qodalis.Server.Plugin.Secrets.Azure.csproj", "{AAD8B761-AB67-461C-8C4A-0661930661EB}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Site", "..\plugins\site\Qodalis.Server.Plugin.Site.csproj", "{6E2816CC-F2FB-42E4-B95B-F84B0657027A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -839,6 +841,18 @@ Global
 		{AAD8B761-AB67-461C-8C4A-0661930661EB}.Release|x64.Build.0 = Release|Any CPU
 		{AAD8B761-AB67-461C-8C4A-0661930661EB}.Release|x86.ActiveCfg = Release|Any CPU
 		{AAD8B761-AB67-461C-8C4A-0661930661EB}.Release|x86.Build.0 = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|x64.Build.0 = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Debug|x86.Build.0 = Debug|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|x64.ActiveCfg = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|x64.Build.0 = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|x86.ActiveCfg = Release|Any CPU
+		{6E2816CC-F2FB-42E4-B95B-F84B0657027A}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
