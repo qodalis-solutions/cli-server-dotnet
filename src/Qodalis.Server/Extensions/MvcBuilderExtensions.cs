@@ -201,6 +201,9 @@ public static class MvcBuilderExtensions
         });
         builder.Services.AddSingleton<Qodalis.Server.Tools.IQdTools>(sp => sp.GetRequiredService<Qodalis.Server.Tools.QdTools>());
         builder.Services.AddSingleton<QdMcpServer>();
+        // Created when the host starts (all hosted services are created before any of them starts), so a plugin that starts with the host finds
+        // the plugin service `tools` also when nothing else (the MCP endpoint) ever asks for the tool service
+        builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => new ToolServiceStartup(sp.GetRequiredService<Qodalis.Server.Tools.QdTools>()));
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)
         builder.Services.TryAddSingleton(sp => QdServerInstance.From(sp.GetRequiredService<QdServerOptions>()));
         builder.Services.TryAddSingleton(sp =>
@@ -745,4 +748,14 @@ internal sealed class QdConfigStartup(QdConfigRegistry registry, ILogger<QdConfi
         storeHealth?.Dispose();
         return Task.CompletedTask;
     }
+}
+
+/// <summary>Makes the host create the tool service at startup, which shares it as the plugin service <c>tools</c>.</summary>
+internal sealed class ToolServiceStartup(Qodalis.Server.Tools.QdTools tools) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Qodalis.Server.Tools.QdTools Tools { get; } = tools;
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
