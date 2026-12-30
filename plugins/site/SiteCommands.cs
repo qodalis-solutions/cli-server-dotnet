@@ -12,7 +12,7 @@ namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
 /// The <c>site</c> terminal commands (output v2): <c>site sites list</c>, <c>site pages list|publish|unpublish|rm</c>, <c>site publish</c>, <c>site versions list|activate</c>,
-/// <c>site redirects list|add|rm</c>, <c>site forms list|submissions</c>, <c>site media list|rm</c> and <c>site export</c>. They call <see cref="SiteService"/>, so the permissions and the
+/// <c>site redirects list|add|rm</c>, <c>site parts list|show|rm</c>, <c>site forms list|submissions</c>, <c>site media list|rm</c> and <c>site export</c>. They call <see cref="SiteService"/>, so the permissions and the
 /// audit are the API's (a missing permission is an <c>Error:</c> line). <c>site</c> alone lists the sites.
 /// </summary>
 public sealed class SiteCommands : SiteProcessor
@@ -30,7 +30,7 @@ public sealed class SiteCommands : SiteProcessor
         Processors =
         [
             _sites, new PagesProcessor(service, services), new PublishProcessor(service, services), new VersionsProcessor(service, services), new RedirectsProcessor(service, services),
-            new FormsProcessor(service, services), new MediaProcessor(service, services), new DataProcessor(service, services), new ExportProcessor(service, services),
+            new PartsProcessor(service, services), new FormsProcessor(service, services), new MediaProcessor(service, services), new DataProcessor(service, services), new ExportProcessor(service, services),
         ];
     }
 
@@ -355,6 +355,86 @@ internal sealed class RedirectsRm : SiteProcessor
     {
         await Service.DeleteRedirectAsync(One(command, "name the redirect: site redirects rm <id>"), caller);
         output.Success("Redirect deleted.");
+        return 0;
+    }
+}
+
+internal sealed class PartsProcessor : SiteProcessor
+{
+    public PartsProcessor(SiteService service, IServiceProvider services) : base(service, services, "parts", "Parts (headers, footers, shared sections, snippets, templates): list, show, rm")
+    {
+        Processors = [new PartsList(service, services), new PartsShow(service, services), new PartsRm(service, services)];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((PartsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
+}
+
+internal sealed class PartsList : SiteProcessor
+{
+    public PartsList(SiteService service, IServiceProvider services) : base(service, services, "list", "Lists the parts of a site: headers, footers, shared sections, snippets and templates")
+    {
+        TakesValue();
+        RequiredPermissions = [SitePermissions.Read];
+        Parameters = [Param("kind", "header, footer, shared, snippet or template"), Param("q", "Part of the name"), JsonParam, .. QdPaging.Parameters()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
+    {
+        var siteId = One(command, "name the site: site parts list <site>");
+        var (page, query) = Paging(command);
+        if (Text(command, "kind") is { Length: > 0 } kind) query["kind"] = kind;
+        if (Text(command, "q") is { Length: > 0 } q) query["q"] = q;
+        var result = await Service.ListPartsAsync(siteId, query);
+        if (Flag(command, "json")) return Json(output, result);
+        return Table(output, result, "No parts.", [Col.Code("Id"), Col.Text("Kind"), Col.Text("Name"), Col.Number("Revision"), Col.DateTime("Updated")],
+            p => [S(p["id"]), S(p["kind"]), S(p["name"]), N(p["revision"]), S(p["updatedAt"])], page, r => $"site parts show {r[0]}");
+    }
+}
+
+internal sealed class PartsShow : SiteProcessor
+{
+    public PartsShow(SiteService service, IServiceProvider services) : base(service, services, "show", "Shows a part with its document and where it is used")
+    {
+        TakesValue();
+        RequiredPermissions = [SitePermissions.Read];
+        Parameters = [JsonParam];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
+    {
+        var id = One(command, "name the part: site parts show <part>");
+        var part = await Service.GetPartAsync(id);
+        var usage = await Service.PartUsageAsync(id);
+        if (Flag(command, "json"))
+        {
+            part["usage"] = usage;
+            output.Text(part.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return 0;
+        }
+        output.Text($"{S(part["name"])} ({S(part["kind"])}), revision {S(part["revision"])}, {S(part["updatedAt"])}");
+        var used = ((usage["siteFields"] as JsonArray) ?? []).Select(f => $"site {S(f)}")
+            .Concat(((usage["pages"] as JsonArray) ?? []).OfType<JsonObject>().Select(p => $"page {S(p["path"])} ({string.Join(", ", ((p["uses"] as JsonArray) ?? []).Select(S))})"))
+            .Concat(((usage["parts"] as JsonArray) ?? []).OfType<JsonObject>().Select(p => $"part {S(p["name"])}")).ToList();
+        output.Text($"Used by: {(used.Count == 0 ? "nothing" : string.Join("; ", used))}");
+        output.Text(part["document"]?.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "");
+        return 0;
+    }
+}
+
+internal sealed class PartsRm : SiteProcessor
+{
+    public PartsRm(SiteService service, IServiceProvider services) : base(service, services, "rm", "Deletes parts (a part that is used cannot be deleted)")
+    {
+        TakesValue();
+        RequiredPermissions = [SitePermissions.Edit];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
+    {
+        var ids = Positionals(command);
+        if (ids.Count == 0) throw new SiteException("name the parts: site parts rm <part>...");
+        foreach (var id in ids) await Service.DeletePartAsync(id, caller);
+        output.Success($"Deleted {ids.Count} part(s).");
         return 0;
     }
 }

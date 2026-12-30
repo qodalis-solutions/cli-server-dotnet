@@ -37,6 +37,7 @@ public sealed partial class SiteService
         if (file == null) throw new SiteException("send the file as multipart/form-data in the field \"file\"", 400, "file");
         if (file.Bytes.Length > MaxUploadBytes) throw new SiteException($"the file is larger than {_options.MaxUploadMb.ToString(CultureInfo.InvariantCulture)} MB", 413, "file", "too_large");
         var type = SiteMediaType.Sniff(file.Bytes) ?? throw new SiteException($"the file is not one of: {string.Join(", ", SiteMediaType.All)}", 415, "file", "unsupported_type");
+        if (type == SiteMediaType.Woff2 && file.Bytes.Length > SiteMediaType.MaxFontBytes) throw new SiteException("a font is at most 2 MB", 413, "file", "too_large");
         var alt = SiteValidation.AsString(fields["alt"]) is { } a ? SiteValidation.JsTrim(SiteValidation.StripNul(a)) : "";
         if (SiteValidation.CodePoints(alt) > 500) throw new SiteException("alt is longer than 500 characters", 400, "alt");
         if (type.Image && alt == "") throw new SiteException("alt is required for images", 400, "alt");
@@ -85,12 +86,16 @@ public sealed partial class SiteService
     public async Task DeleteMediaAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Edit);
-        var media = await RequireMediaAsync(id);
-        var usage = await MediaUsageCoreAsync(id);
-        if (usage.Pages.Count > 0 || usage.SiteFields.Count > 0) throw new SiteException("the file is in use", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
-        await Store.DeleteMediaAsync(id);
-        try { await Files.DeleteAsync(id); } catch (Exception) { /* a file that cannot be removed is left behind */ }
-        await AuditAsync("site.media.delete", caller, $"media:{id}", $"File \"{media.FileName}\" deleted", new() { ["siteId"] = media.SiteId });
+        var first = await RequireMediaAsync(id);
+        await LockSiteAsync(first.SiteId, async () =>
+        {
+            var media = await RequireMediaAsync(id);
+            var usage = await MediaUsageCoreAsync(id);
+            if (!usage.IsEmpty) throw new SiteException("the file is in use", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
+            await Store.DeleteMediaAsync(id);
+            try { await Files.DeleteAsync(id); } catch (Exception) { /* a file that cannot be removed is left behind */ }
+            await AuditAsync("site.media.delete", caller, $"media:{id}", $"File \"{media.FileName}\" deleted", new() { ["siteId"] = media.SiteId });
+        });
     }
 
     /// <summary>The record and bytes of an upload for the public route.</summary>

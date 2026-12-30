@@ -16,7 +16,7 @@ public sealed partial class SiteService
 {
     private static readonly TimeSpan RoutingTtl = TimeSpan.FromSeconds(5);
     private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections"];
-    private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme"];
+    private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme", "header", "footer"];
     /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
     private const string IpHashPrefix = "qd-site:";
     private const int MaxActorLength = 200;
@@ -235,7 +235,7 @@ public sealed partial class SiteService
     {
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
-        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
+        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
@@ -243,7 +243,10 @@ public sealed partial class SiteService
     public async Task<JsonObject> ListSitesAsync(IReadOnlyDictionary<string, string?>? query)
     {
         var (_, size, skip) = SiteValidation.PageParams(query);
-        var all = await Store.ListSitesAsync();
+        var q = SiteValidation.QueryString(query, "q") is { } text ? SiteValidation.JsTrim(text).ToLowerInvariant() : "";
+        var every = await Store.ListSitesAsync();
+        // `q` is a part of the name, the path prefix or any host name (an empty `q` is no filter)
+        var all = q == "" ? every : every.Where(s => new[] { s.Name, s.PathPrefix }.Concat(s.Hosts).Any(t => t.ToLowerInvariant().Contains(q, StringComparison.Ordinal))).ToList();
         var items = new List<JsonNode?>();
         foreach (var s in all.Skip(skip).Take(size)) items.Add(await SiteJsonAsync(s));
         return new JsonObject { ["items"] = Arr(items), ["total"] = all.Count };
@@ -299,11 +302,13 @@ public sealed partial class SiteService
         }
     }
 
-    private static JsonObject? ReadTheme(JsonObject body)
+    /// <summary>The theme of a request, validated with the engine; a custom font must be a <c>font/woff2</c> upload of the site (<c>unknown_media</c> otherwise).</summary>
+    private async Task<JsonObject?> ReadThemeAsync(JsonObject body, string? siteId = null)
     {
         var theme = body["theme"];
         if (theme == null) return null;
-        var errors = SiteTheme.Validate(theme);
+        var fonts = siteId == null ? [] : (await Store.AllMediaAsync(siteId)).Where(m => m.ContentType == "font/woff2").Select(m => m.Id).ToList();
+        var errors = SiteTheme.Validate(theme, fonts);
         if (errors.Count > 0) throw new SiteException("the theme is not valid", 400, "theme", "invalid_theme", new Dictionary<string, JsonNode?> { ["errors"] = SiteTheme.ErrorsJson(errors) });
         return (JsonObject)theme;
     }
@@ -336,7 +341,7 @@ public sealed partial class SiteService
         var title = string.IsNullOrEmpty(titleText) ? name : titleText;
         var description = SiteValidation.Text(body, "description", 500) ?? "";
         var indexable = SiteValidation.Boolean(body, "indexable") ?? true;
-        var theme = ReadTheme(body) is { } t ? (JsonObject)t.DeepClone() : SiteTheme.DefaultTheme();
+        var theme = await ReadThemeAsync(body) is { } t ? (JsonObject)t.DeepClone() : SiteTheme.DefaultTheme();
         var now = Iso();
         var site = await LockedAsync("addresses", async () =>
         {
@@ -362,97 +367,142 @@ public sealed partial class SiteService
         return await SiteJsonAsync(site);
     }
 
+    /// <summary>The stored value of a design or admin field as JSON, to tell whether a request value changes it.</summary>
+    private static JsonNode? SiteFieldJson(SiteRecord s, string key) => key switch
+    {
+        "pathPrefix" => s.PathPrefix, "hosts" => Arr(s.Hosts), "baseUrl" => s.BaseUrl, "indexable" => s.Indexable, "dataCollections" => Arr(s.DataCollections),
+        "name" => s.Name, "language" => s.Language, "title" => s.Title, "description" => s.Description, "logoMediaId" => s.LogoMediaId, "faviconMediaId" => s.FaviconMediaId,
+        "headerMenuId" => s.HeaderMenuId, "footerMenuId" => s.FooterMenuId, "footerText" => s.FooterText, "theme" => s.Theme.DeepClone(), "header" => s.Header, "footer" => s.Footer,
+        _ => null,
+    };
+
+    /// <summary>What a change of the address bakes into a live site's files: only the server that renders rebuilds; this one answers <c>rebuildNeeded</c> and keeps serving the old version.</summary>
     public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
-        var site = await RequireSiteAsync(id);
-        var touched = new List<string>();
-        void Touch(string key) { if (!touched.Contains(key)) touched.Add(key); }
-        var next = site with { Hosts = site.Hosts.ToList(), Theme = (JsonObject)site.Theme.DeepClone() };
-
-        var name = SiteValidation.Text(body, "name", 200, required: body.ContainsKey("name"));
-        if (name != null) { if (name != site.Name) Touch("name"); next = next with { Name = name }; }
-        var prefix = ReadPrefix(body);
-        if (prefix != null) { if (prefix != site.PathPrefix) Touch("pathPrefix"); next = next with { PathPrefix = prefix }; }
-        var hosts = ReadHosts(body);
-        if (hosts != null) { if (!hosts.SequenceEqual(site.Hosts)) Touch("hosts"); next = next with { Hosts = hosts }; }
-        var baseUrl = ReadBaseUrl(body);
-        if (baseUrl != null) { if (baseUrl != site.BaseUrl) Touch("baseUrl"); next = next with { BaseUrl = baseUrl }; }
-        var language = SiteValidation.Language(SiteValidation.Text(body, "language", 35));
-        if (language != null) { if (language != site.Language) Touch("language"); next = next with { Language = language }; }
-        var title = SiteValidation.Text(body, "title", 200, required: body.ContainsKey("title"));
-        if (title != null) { if (title != site.Title) Touch("title"); next = next with { Title = title }; }
-        var description = SiteValidation.Text(body, "description", 500);
-        if (description != null) { if (description != site.Description) Touch("description"); next = next with { Description = description }; }
-        var footerText = SiteValidation.Text(body, "footerText", 2000, keepWhitespace: true);
-        if (footerText != null) { if (footerText != site.FooterText) Touch("footerText"); next = next with { FooterText = footerText }; }
-        var indexable = SiteValidation.Boolean(body, "indexable");
-        if (indexable != null) { if (indexable != site.Indexable) Touch("indexable"); next = next with { Indexable = indexable.Value }; }
-        var theme = ReadTheme(body);
-        if (theme != null)
-        {
-            if (SiteBundles.CanonicalJson(theme) != SiteBundles.CanonicalJson(site.Theme)) Touch("theme");
-            next = next with { Theme = (JsonObject)theme.DeepClone() };
-        }
-        var dataCollections = ReadDataCollections(body);
-        if (dataCollections != null)
-        {
-            if (!dataCollections.SequenceEqual(site.DataCollections)) Touch("dataCollections");
-            next = next with { DataCollections = dataCollections };
-        }
-        foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
+        var first = await RequireSiteAsync(id);
+        // The permission of every field the request changes comes first, before anything is parsed or looked up (403 before 400)
+        string[] nullable = ["header", "footer", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId"];
+        foreach (var key in AdminFields.Concat(DesignFields))
         {
             if (!body.ContainsKey(key)) continue;
             var raw = body[key];
-            if (raw != null && SiteValidation.AsString(raw) == null) throw new SiteException($"{key} must be an id or null", 400, key);
-            var value = SiteValidation.AsString(raw);
-            if (value == "") value = null;
-            var current = key switch { "logoMediaId" => site.LogoMediaId, "faviconMediaId" => site.FaviconMediaId, "headerMenuId" => site.HeaderMenuId, _ => site.FooterMenuId };
-            if (value != current) Touch(key);
-            next = key switch
+            if (raw == null && !nullable.Contains(key)) continue;
+            if (SiteValidation.AsString(raw) == "" && nullable.Contains(key)) raw = null;
+            if (SiteBundles.CanonicalJson(raw) == SiteBundles.CanonicalJson(SiteFieldJson(first, key))) continue;
+            RequireField(caller, AdminFields.Contains(key) ? SitePermissions.Admin : SitePermissions.Design, key);
+        }
+        var (site, next, touched, rebuildNeeded) = await LockSiteAsync(id, async () =>
+        {
+            var site = await RequireSiteAsync(id);
+            var touched = new List<string>();
+            void Touch(string key) { if (!touched.Contains(key)) touched.Add(key); }
+            var next = site with { Hosts = site.Hosts.ToList(), Theme = (JsonObject)site.Theme.DeepClone() };
+
+            var name = SiteValidation.Text(body, "name", 200, required: body.ContainsKey("name"));
+            if (name != null) { if (name != site.Name) Touch("name"); next = next with { Name = name }; }
+            var prefix = ReadPrefix(body);
+            if (prefix != null) { if (prefix != site.PathPrefix) Touch("pathPrefix"); next = next with { PathPrefix = prefix }; }
+            var hosts = ReadHosts(body);
+            if (hosts != null) { if (!hosts.SequenceEqual(site.Hosts)) Touch("hosts"); next = next with { Hosts = hosts }; }
+            var baseUrl = ReadBaseUrl(body);
+            if (baseUrl != null) { if (baseUrl != site.BaseUrl) Touch("baseUrl"); next = next with { BaseUrl = baseUrl }; }
+            var language = SiteValidation.Language(SiteValidation.Text(body, "language", 35));
+            if (language != null) { if (language != site.Language) Touch("language"); next = next with { Language = language }; }
+            var title = SiteValidation.Text(body, "title", 200, required: body.ContainsKey("title"));
+            if (title != null) { if (title != site.Title) Touch("title"); next = next with { Title = title }; }
+            var description = SiteValidation.Text(body, "description", 500);
+            if (description != null) { if (description != site.Description) Touch("description"); next = next with { Description = description }; }
+            var footerText = SiteValidation.Text(body, "footerText", 2000, keepWhitespace: true);
+            if (footerText != null) { if (footerText != site.FooterText) Touch("footerText"); next = next with { FooterText = footerText }; }
+            var indexable = SiteValidation.Boolean(body, "indexable");
+            if (indexable != null) { if (indexable != site.Indexable) Touch("indexable"); next = next with { Indexable = indexable.Value }; }
+            var theme = await ReadThemeAsync(body, site.Id);
+            if (theme != null)
             {
-                "logoMediaId" => next with { LogoMediaId = value },
-                "faviconMediaId" => next with { FaviconMediaId = value },
-                "headerMenuId" => next with { HeaderMenuId = value },
-                _ => next with { FooterMenuId = value },
-            };
-        }
-        // The permission is checked per changed field: the address and indexing need site:admin, everything else site:design
-        foreach (var key in touched)
-        {
-            if (AdminFields.Contains(key)) RequireField(caller, SitePermissions.Admin, key);
-            else if (DesignFields.Contains(key)) RequireField(caller, SitePermissions.Design, key);
-        }
-        if (touched.Contains("logoMediaId") || touched.Contains("faviconMediaId"))
-        {
-            var media = (await Store.AllMediaAsync(site.Id)).ToDictionary(m => m.Id);
-            foreach (var (key, mediaId) in new[] { ("logoMediaId", next.LogoMediaId), ("faviconMediaId", next.FaviconMediaId) })
-                if (!string.IsNullOrEmpty(mediaId) && !(media.TryGetValue(mediaId, out var m) && m.ContentType.StartsWith("image/", StringComparison.Ordinal)))
-                    throw new SiteException($"{key} must be an image of this site", 400, key, "unknown_media");
-        }
-        foreach (var (key, menuId) in new[] { ("headerMenuId", next.HeaderMenuId), ("footerMenuId", next.FooterMenuId) })
-            if (touched.Contains(key) && !string.IsNullOrEmpty(menuId) && (await Store.GetMenuAsync(menuId))?.SiteId != site.Id)
-                throw new SiteException($"{key} must be a menu of this site", 400, key, "unknown_menu");
-        var expected = body.ContainsKey("revision") ? SiteValidation.Integer(body, "revision", 1, 2_000_000_000) : null;
-        if (expected != null && expected != site.Revision) throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
-        if (touched.Count == 0) return await SiteJsonAsync(site);
-        next = next with { Revision = site.Revision + 1, UpdatedAt = Iso() };
-        var saved = next;
-        await LockedAsync("addresses", async () =>
-        {
-            if (touched.Contains("pathPrefix") || touched.Contains("hosts")) await CheckAddressAsync(site.Id, saved.PathPrefix, saved.Hosts);
-            try
-            {
-                await Store.SaveSiteAsync(saved, false, site.Revision);
+                if (SiteBundles.CanonicalJson(theme) != SiteBundles.CanonicalJson(site.Theme)) Touch("theme");
+                next = next with { Theme = (JsonObject)theme.DeepClone() };
             }
-            catch (SiteRevisionConflictException)
+            var headerChoice = ReadSiteChrome(body, "header", out var headerGiven);
+            if (headerGiven) { if (headerChoice != site.Header) Touch("header"); next = next with { Header = headerChoice }; }
+            var footerChoice = ReadSiteChrome(body, "footer", out var footerGiven);
+            if (footerGiven) { if (footerChoice != site.Footer) Touch("footer"); next = next with { Footer = footerChoice }; }
+            var dataCollections = ReadDataCollections(body);
+            if (dataCollections != null)
             {
-                throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
+                if (!dataCollections.SequenceEqual(site.DataCollections)) Touch("dataCollections");
+                next = next with { DataCollections = dataCollections };
             }
-            return 0;
+            foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
+            {
+                if (!body.ContainsKey(key)) continue;
+                var raw = body[key];
+                if (raw != null && SiteValidation.AsString(raw) == null) throw new SiteException($"{key} must be an id or null", 400, key);
+                var value = SiteValidation.AsString(raw);
+                if (value == "") value = null;
+                var current = key switch { "logoMediaId" => site.LogoMediaId, "faviconMediaId" => site.FaviconMediaId, "headerMenuId" => site.HeaderMenuId, _ => site.FooterMenuId };
+                if (value != current) Touch(key);
+                next = key switch
+                {
+                    "logoMediaId" => next with { LogoMediaId = value },
+                    "faviconMediaId" => next with { FaviconMediaId = value },
+                    "headerMenuId" => next with { HeaderMenuId = value },
+                    _ => next with { FooterMenuId = value },
+                };
+            }
+            // The permission again for what the parsed values changed (a value that parses to something else than it looked like)
+            foreach (var key in touched)
+            {
+                if (AdminFields.Contains(key)) RequireField(caller, SitePermissions.Admin, key);
+                else if (DesignFields.Contains(key)) RequireField(caller, SitePermissions.Design, key);
+            }
+            if (touched.Contains("logoMediaId") || touched.Contains("faviconMediaId"))
+            {
+                var media = (await Store.AllMediaAsync(site.Id)).ToDictionary(m => m.Id);
+                foreach (var (key, mediaId) in new[] { ("logoMediaId", next.LogoMediaId), ("faviconMediaId", next.FaviconMediaId) })
+                    if (!string.IsNullOrEmpty(mediaId) && !(media.TryGetValue(mediaId, out var m) && m.ContentType.StartsWith("image/", StringComparison.Ordinal)))
+                        throw new SiteException($"{key} must be an image of this site", 400, key, "unknown_media");
+            }
+            foreach (var (key, choice) in new[] { ("header", next.Header), ("footer", next.Footer) })
+            {
+                if (!touched.Contains(key) || choice == null) continue;
+                var errors = SiteParts.ValidateChrome(new JsonObject { [key] = choice }, await PartsMapAsync(site.Id), site: true);
+                if (errors.Count > 0) throw new SiteException(errors[0].Message, 400, key, errors[0].Code);
+            }
+            foreach (var (key, menuId) in new[] { ("headerMenuId", next.HeaderMenuId), ("footerMenuId", next.FooterMenuId) })
+                if (touched.Contains(key) && !string.IsNullOrEmpty(menuId) && (await Store.GetMenuAsync(menuId))?.SiteId != site.Id)
+                    throw new SiteException($"{key} must be a menu of this site", 400, key, "unknown_menu");
+            // The revision is checked before the palette: a stale request is a conflict first
+            var expected = body.ContainsKey("revision") ? SiteValidation.Integer(body, "revision", 1, 2_000_000_000) : null;
+            if (expected != null && expected != site.Revision) throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
+            if (touched.Contains("theme")) await CheckPaletteRemovalAsync(site, next.Theme);
+            if (touched.Count == 0) return (site, site, touched, false);
+            next = next with { Revision = site.Revision + 1, UpdatedAt = Iso() };
+            var saved = next;
+            // What the build bakes into its files (the prefix of every link, the canonical and sitemap addresses): this server does not render, so a live site
+            // keeps serving its old version and the client builds again (rebuildNeeded)
+            var rebuild = (touched.Contains("pathPrefix") || touched.Contains("baseUrl")) && site.ActiveVersionId != null;
+            await LockedAsync("addresses", async () =>
+            {
+                if (touched.Contains("pathPrefix") || touched.Contains("hosts")) await CheckAddressAsync(site.Id, saved.PathPrefix, saved.Hosts);
+                try
+                {
+                    await Store.SaveSiteAsync(saved, false, site.Revision);
+                }
+                catch (SiteRevisionConflictException)
+                {
+                    throw new SiteException("the site was changed by someone else", 409, "revision", "conflict");
+                }
+                return 0;
+            });
+            return (site, next, touched, rebuild);
         });
+        if (touched.Count == 0) return await SiteJsonAsync(site);
         await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
-        return await SiteJsonAsync(next);
+        var json = await SiteJsonAsync(next);
+        json["rebuilt"] = false;
+        if (rebuildNeeded) json["rebuildNeeded"] = true;
+        return json;
     }
 
     public async Task DeleteSiteAsync(string id, SiteCaller caller)

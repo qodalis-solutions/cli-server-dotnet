@@ -102,6 +102,38 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_parts_list",
+                Description = "The parts of a site: headers, footers, shared sections (shown through the shared block), snippets (saved blocks) and templates (saved pages). Filter by kind or part of the name",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["siteId"] = Str("The site id"), ["kind"] = Str("header, footer, shared, snippet or template"), ["q"] = Str("Part of the name") }, Paging()), "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "kind") is { Length: > 0 } kind) query["kind"] = kind;
+                    if (McpSchema.GetString(args, "q") is { Length: > 0 } q) query["q"] = q;
+                    var result = await site.ListPartsAsync(McpSchema.GetString(args, "siteId") ?? "", query);
+                    var text = string.Join("\n", Items(result).Select(p => $"{S(p["id"])} {S(p["kind"]).PadRight(8)} {S(p["name"])} (revision {S(p["revision"])})"));
+                    return Json(result, text.Length == 0 ? "No parts" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_part_get",
+                Description = "One part with its block document and revision, and where it is used (the site header or footer, pages, other parts)",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = Str("The part id") }, "id"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var id = McpSchema.GetString(args, "id") ?? "";
+                    var part = await site.GetPartAsync(id);
+                    part["usage"] = await site.PartUsageAsync(id);
+                    return Json(part);
+                }),
+            },
+            new()
+            {
                 Name = "site_blocks_catalog",
                 Description = "The block catalogue: every block type with its category, whether it holds other blocks, and its settings (name, type, required, limits, options). A page document is `{ version: 1, blocks: [{ id, type, settings, children? }] }`",
                 InputSchema = McpSchema.Object(),

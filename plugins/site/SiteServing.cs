@@ -20,7 +20,7 @@ public static partial class SiteServing
 {
     /// <summary>Sent on every response of a site: no script, styles and images from the site, frames of two video hosts, forms to itself.</summary>
     public const string Csp =
-        "default-src 'none'; img-src 'self' data: https:; style-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
+        "default-src 'none'; img-src 'self' data: https:; font-src 'self'; style-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
 
     [GeneratedRegex(@"^/(api|ws|qd)(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Reserved();

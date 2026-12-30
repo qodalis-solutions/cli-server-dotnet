@@ -13,9 +13,13 @@ public sealed record SiteMediaType(string ContentType, string Extension, bool Im
     public static readonly SiteMediaType Webp = new("image/webp", "webp", true);
     public static readonly SiteMediaType Avif = new("image/avif", "avif", true);
     public static readonly SiteMediaType Pdf = new("application/pdf", "pdf", false);
+    public static readonly SiteMediaType Woff2 = new("font/woff2", "woff2", false);
+
+    /// <summary>A font is at most this big (exactly 2 MiB is accepted).</summary>
+    public const int MaxFontBytes = 2 * 1024 * 1024;
 
     /// <summary>Every accepted content type (<c>GET /info</c> <c>mediaTypes</c>).</summary>
-    public static readonly IReadOnlyList<string> All = [Png.ContentType, Jpeg.ContentType, Gif.ContentType, Webp.ContentType, Avif.ContentType, Pdf.ContentType];
+    public static readonly IReadOnlyList<string> All = [Png.ContentType, Jpeg.ContentType, Gif.ContentType, Webp.ContentType, Avif.ContentType, Pdf.ContentType, Woff2.ContentType];
 
     private static bool StartsWith(byte[] bytes, byte[] signature, int at = 0)
     {
@@ -32,6 +36,8 @@ public sealed record SiteMediaType(string ContentType, string Extension, bool Im
         if (StartsWith(bytes, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) || StartsWith(bytes, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])) return Gif;
         if (StartsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && StartsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8)) return Webp;
         if (StartsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return Pdf;
+        // `wOF2`: a WOFF2 font (a theme's custom font; at most 2 MB, checked at upload)
+        if (StartsWith(bytes, [0x77, 0x4f, 0x46, 0x32])) return Woff2;
         // ISO base media file: `....ftyp` then the major brand and the compatible brands; AVIF says `avif` or `avis` in one of them
         if (bytes.Length >= 16 && StartsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4))
         {

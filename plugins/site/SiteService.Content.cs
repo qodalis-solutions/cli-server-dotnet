@@ -78,48 +78,61 @@ public sealed partial class SiteService
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
         await RequireSiteAsync(siteId);
-        var id = NewId();
-        var name = SiteValidation.Text(body, "name", 100, required: true)!;
-        var items = await ReadMenuItemsAsync(body["items"] ?? new JsonArray(), siteId);
-        var menu = new MenuRecord(id, siteId, name, items, Iso());
-        await Store.SaveMenuAsync(menu, true);
-        await AuditAsync("site.menu.create", caller, $"menu:{menu.Id}", $"Menu \"{menu.Name}\" created", new() { ["siteId"] = siteId });
-        return MenuJson(menu);
+        return await LockSiteAsync(siteId, async () =>
+        {
+            var id = NewId();
+            var name = SiteValidation.Text(body, "name", 100, required: true)!;
+            var items = await ReadMenuItemsAsync(body["items"] ?? new JsonArray(), siteId);
+            var menu = new MenuRecord(id, siteId, name, items, Iso());
+            await Store.SaveMenuAsync(menu, true);
+            await AuditAsync("site.menu.create", caller, $"menu:{menu.Id}", $"Menu \"{menu.Name}\" created", new() { ["siteId"] = siteId });
+            return MenuJson(menu);
+        });
     }
 
     public async Task<JsonObject> UpdateMenuAsync(string id, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
-        var current = (ValidId(id) ? await Store.GetMenuAsync(id) : null) ?? throw new SiteException("menu not found", 404);
-        var site = await RequireSiteAsync(current.SiteId);
-        // A menu in use is part of the site's design
-        if (site.HeaderMenuId == id || site.FooterMenuId == id) Require(caller, SitePermissions.Design);
-        var name = SiteValidation.Text(body, "name", 100, required: body.ContainsKey("name"));
-        var menu = current with
+        var first = (ValidId(id) ? await Store.GetMenuAsync(id) : null) ?? throw new SiteException("menu not found", 404);
+        var site0 = await RequireSiteAsync(first.SiteId);
+        // A menu in use as the header or footer menu, or shown by a header or footer part, is part of the site's design
+        if (await MenuIsDesignAsync(site0, id)) Require(caller, SitePermissions.Design);
+        return await LockSiteAsync(site0.Id, async () =>
         {
-            Name = string.IsNullOrEmpty(name) ? current.Name : name,
-            Items = body.ContainsKey("items") ? await ReadMenuItemsAsync(body["items"], current.SiteId) : current.Items,
-            UpdatedAt = Iso(),
-        };
-        await Store.SaveMenuAsync(menu, false);
-        await AuditAsync("site.menu.update", caller, $"menu:{id}", $"Menu \"{menu.Name}\" changed", new() { ["siteId"] = site.Id });
-        return MenuJson(menu);
+            var current = await Store.GetMenuAsync(id) ?? throw new SiteException("menu not found", 404);
+            var name = SiteValidation.Text(body, "name", 100, required: body.ContainsKey("name"));
+            var menu = current with
+            {
+                Name = string.IsNullOrEmpty(name) ? current.Name : name,
+                Items = body.ContainsKey("items") ? await ReadMenuItemsAsync(body["items"], current.SiteId) : current.Items,
+                UpdatedAt = Iso(),
+            };
+            await Store.SaveMenuAsync(menu, false);
+            await AuditAsync("site.menu.update", caller, $"menu:{id}", $"Menu \"{menu.Name}\" changed", new() { ["siteId"] = site0.Id });
+            return MenuJson(menu);
+        });
     }
 
     public async Task DeleteMenuAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Edit);
-        var menu = (ValidId(id) ? await Store.GetMenuAsync(id) : null) ?? throw new SiteException("menu not found", 404);
-        var site = await RequireSiteAsync(menu.SiteId);
-        var fields = new List<string>();
-        if (site.HeaderMenuId == id) fields.Add("headerMenuId");
-        if (site.FooterMenuId == id) fields.Add("footerMenuId");
-        if (fields.Count > 0)
-            throw new SiteException("the menu is in use by the site", 409, null, "in_use",
-                new Dictionary<string, JsonNode?> { ["usage"] = new JsonObject { ["pages"] = new JsonArray(), ["siteFields"] = Arr(fields) } });
-        await Store.DeleteMenuAsync(id);
-        await AuditAsync("site.menu.delete", caller, $"menu:{id}", $"Menu \"{menu.Name}\" deleted", new() { ["siteId"] = site.Id });
+        var first = (ValidId(id) ? await Store.GetMenuAsync(id) : null) ?? throw new SiteException("menu not found", 404);
+        var site0 = await RequireSiteAsync(first.SiteId);
+        if (await MenuIsDesignAsync(site0, id)) Require(caller, SitePermissions.Design);
+        await LockSiteAsync(site0.Id, async () =>
+        {
+            var menu = await Store.GetMenuAsync(id) ?? throw new SiteException("menu not found", 404);
+            var site = await RequireSiteAsync(menu.SiteId);
+            var fields = new List<(string, string?)>();
+            if (site.HeaderMenuId == id) fields.Add(("headerMenuId", id));
+            if (site.FooterMenuId == id) fields.Add(("footerMenuId", id));
+            // A `menu` block of a page or a part names its menu too
+            var usage = await UsageOfAsync(site.Id, (refs, _) => refs.Menus.Contains(id), fields);
+            if (!usage.IsEmpty) throw new SiteException("the menu is in use", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
+            await Store.DeleteMenuAsync(id);
+            await AuditAsync("site.menu.delete", caller, $"menu:{id}", $"Menu \"{menu.Name}\" deleted", new() { ["siteId"] = site.Id });
+        });
     }
 
     // ---------------------------------------------------------------- forms
@@ -270,49 +283,67 @@ public sealed partial class SiteService
     public async Task DeleteFormAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Edit);
-        var form = await RequireFormAsync(id);
-        var usage = await UsageOfAsync(form.SiteId, (refs, _) => refs.Forms.Contains(id));
-        if (usage.Pages.Count > 0) throw new SiteException("the form is used by a page", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
-        await Store.DeleteFormAsync(id);
-        if (form.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
-        await AuditAsync("site.form.delete", caller, $"form:{id}", $"Form \"{form.Name}\" deleted", new() { ["siteId"] = form.SiteId });
+        var first = await RequireFormAsync(id);
+        await LockSiteAsync(first.SiteId, async () =>
+        {
+            var form = await RequireFormAsync(id);
+            var usage = await UsageOfAsync(form.SiteId, (refs, _) => refs.Forms.Contains(id));
+            if (usage.Pages.Count > 0 || usage.Parts.Count > 0) throw new SiteException("the form is used by a page or a part", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
+            await Store.DeleteFormAsync(id);
+            if (form.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
+            await AuditAsync("site.form.delete", caller, $"form:{id}", $"Form \"{form.Name}\" deleted", new() { ["siteId"] = form.SiteId });
+        });
     }
 
     // ---------------------------------------------------------------- usage
 
-    private sealed record Usage(List<(string Id, string Title, string Path)> Pages, List<string> SiteFields)
+    private sealed record UsageEntry(string Id, string Title, string Path, List<string>? Uses);
+
+    private sealed record PartUse(string Id, string Name, string Kind);
+
+    /// <summary>Where something is used: pages (<c>{ id, title, path }</c>, with <c>uses</c> for a part), parts (<c>{ id, name, kind }</c>) and the site's own fields.</summary>
+    private sealed record Usage(List<UsageEntry> Pages, List<PartUse> Parts, List<string> SiteFields)
     {
+        public bool IsEmpty => Pages.Count == 0 && Parts.Count == 0 && SiteFields.Count == 0;
+
         public JsonObject ToJson() => new()
         {
-            ["pages"] = Arr(Pages.Select(p => (JsonNode?)new JsonObject { ["id"] = p.Id, ["title"] = p.Title, ["path"] = p.Path })),
+            ["pages"] = Arr(Pages.Select(p =>
+            {
+                var o = new JsonObject { ["id"] = p.Id, ["title"] = p.Title, ["path"] = p.Path };
+                if (p.Uses != null) o["uses"] = Arr(p.Uses);
+                return (JsonNode?)o;
+            })),
+            ["parts"] = Arr(Parts.Select(p => (JsonNode?)new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["kind"] = p.Kind })),
             ["siteFields"] = Arr(SiteFields),
         };
     }
 
-    /// <summary>The pages whose current or published revision matches, and (<c>siteFields</c>) where the site itself points.</summary>
+    /// <summary>The pages and parts whose current or published revision matches, and (<c>siteFields</c>) where the site itself points.</summary>
     private async Task<Usage> UsageOfAsync(string siteId, Func<SiteDocumentRefs, string?, bool> matches, IEnumerable<(string Name, string? Id)>? siteFields = null)
     {
-        var pages = await Store.ListPagesAsync(siteId);
-        var paths = PathsOf(pages);
-        var used = new List<(string, string, string)>();
-        foreach (var p in pages)
+        var pages = new List<UsageEntry>();
+        var parts = new List<PartUse>();
+        foreach (var d in await DocumentsOfAsync(siteId))
         {
-            var docs = new List<(JsonObject Document, string? Og)> { (p.Document, p.SeoOgImageMediaId) };
-            if (p.PublishedRevision != null && p.PublishedRevision != p.Revision && await Store.GetRevisionAsync(p.Id, p.PublishedRevision.Value) is { } r)
-                docs.Add((r.Snapshot.Document, r.Snapshot.SeoOgImageMediaId));
-            if (docs.Any(d => matches(SiteBundles.CollectRefs(d.Document), d.Og))) used.Add((p.Id, p.Title, paths.GetValueOrDefault(p.Id, "/")));
+            var hit = false;
+            for (var i = 0; i < d.Documents.Count && !hit; i++) hit = matches(SiteBundles.CollectRefs(d.Documents[i]), i < d.Og.Count ? d.Og[i] : null);
+            if (!hit) continue;
+            if (d.Page != null) pages.Add(new UsageEntry(d.Page.Id, d.Page.Title, d.Page.Path, null));
+            else if (d.Part != null) parts.Add(new PartUse(d.Part.Id, d.Part.Name, d.Part.Kind));
         }
-        return new Usage(used, (siteFields ?? []).Where(f => f.Id != null).Select(f => f.Name).ToList());
+        return new Usage(pages, parts, (siteFields ?? []).Where(f => f.Id != null).Select(f => f.Name).ToList());
     }
 
-    /// <summary>Where an upload is used: the pages (current or published revision) and the site's own fields.</summary>
+    /// <summary>Where an upload is used: the pages and parts (current or published revision) and the site's own fields (the logo, the favicon, a custom font of the theme).</summary>
     public async Task<JsonObject> MediaUsageAsync(string id) => (await MediaUsageCoreAsync(id)).ToJson();
 
     private async Task<Usage> MediaUsageCoreAsync(string id)
     {
         var media = await RequireMediaAsync(id);
         var site = await RequireSiteAsync(media.SiteId);
+        var fontUsed = site.Theme["fonts"]?["custom"] is JsonArray custom && custom.Any(f => SiteValidation.AsString((f as JsonObject)?["media"]) == id);
         return await UsageOfAsync(media.SiteId, (refs, og) => refs.Media.Contains(id) || og == id,
-            [("logoMediaId", site.LogoMediaId == id ? id : null), ("faviconMediaId", site.FaviconMediaId == id ? id : null)]);
+            [("logoMediaId", site.LogoMediaId == id ? id : null), ("faviconMediaId", site.FaviconMediaId == id ? id : null), ("theme", fontUsed ? id : null)]);
     }
 }

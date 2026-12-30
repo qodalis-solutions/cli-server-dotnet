@@ -67,12 +67,14 @@ public sealed partial class SiteService
         var publishSet = publish.ToHashSet();
         var unpublishSet = unpublish.ToHashSet();
         var chosen = new Dictionary<string, Chosen>();
+        bool IsCurrent(PageRecord p) => draft || publishSet.Contains(p.Id) || p.PublishedRevision == null || p.PublishedRevision == p.Revision;
+        bool Included(PageRecord p) => draft || publishSet.Contains(p.Id) || (p.Status == "published" && !unpublishSet.Contains(p.Id));
+        // the published revisions are read in batches, never one query per page
+        var olds = await PublishedRevisionsAsync(pages.Where(p => Included(p) && !IsCurrent(p)));
         foreach (var p in pages)
         {
-            var include = draft || publishSet.Contains(p.Id) || (p.Status == "published" && !unpublishSet.Contains(p.Id));
-            if (!include) continue;
-            var current = draft || publishSet.Contains(p.Id) || p.PublishedRevision == null || p.PublishedRevision == p.Revision;
-            var revision = current ? null : await Store.GetRevisionAsync(p.Id, p.PublishedRevision!.Value);
+            if (!Included(p)) continue;
+            var revision = IsCurrent(p) ? null : olds.GetValueOrDefault(p.Id);
             chosen[p.Id] = revision != null ? new Chosen(p, revision.Snapshot, revision.CreatedAt, p.PublishedRevision!.Value) : new Chosen(p, p.Snapshot(), p.UpdatedAt, p.Revision);
         }
         if (!draft && !chosen.ContainsKey(site.HomePageId)) throw new SiteException("the home page must be published", 409, null, "home_not_published");
@@ -86,23 +88,72 @@ public sealed partial class SiteService
         var menus = await Store.ListMenusAsync(site.Id);
         var forms = await Store.ListFormsAsync(site.Id);
         var media = await Store.AllMediaAsync(site.Id);
+        var allParts = await Store.ListPartsAsync(site.Id);
+        var partIndex = allParts.ToDictionary(p => p.Id);
+        var partKinds = allParts.Where(p => SiteConstants.BundlePartKinds.Contains(p.Kind)).ToDictionary(p => p.Id, p => p.Kind);
         // what the site may use is worked out once: the validation and the bundle see the same collections
         var allowed = await Data.AllowedAsync(site);
-        var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages));
+        var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages),
+            menus.Select(m => m.Id).ToList(), partKinds, SiteTheme.PaletteIds(site.Theme));
         var catalog = SiteCatalog.Load();
         var errors = new JsonArray();
         var usedMedia = new HashSet<string>(new[] { site.LogoMediaId, site.FaviconMediaId }.Where(x => !string.IsNullOrEmpty(x))!);
+        // The parts the build reaches: the site's header and footer, the header and footer pages choose and the `shared` blocks of those pages and parts
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        void Reach(string? id)
+        {
+            if (id == null || id is "default" or "none" || !partIndex.TryGetValue(id, out var part) || !reached.Add(id)) return;
+            foreach (var shared in SiteBundles.CollectRefs(SiteDocuments.Normalize(part.Document, catalog), catalog).Parts) Reach(shared);
+        }
+        Reach(site.Header);
+        Reach(site.Footer);
+        foreach (var e in SiteParts.ValidateChrome(new JsonObject { ["header"] = site.Header, ["footer"] = site.Footer }, partKinds, site: true))
+        {
+            var o = SiteTheme.ErrorJson(e with { Path = $"site.{e.Path}" });
+            errors.Add(o);
+        }
+        var normalizedDocs = new Dictionary<string, JsonObject>();
         foreach (var c in chosen.Values)
         {
-            foreach (var e in SiteDocuments.Validate(c.Snapshot.Document, catalog, refs, new SitePageContext(c.Page.Kind, c.Page.ItemCollection == "" ? null : c.Page.ItemCollection)))
+            // Stored documents are normalized when they are built (rows of before Phase 4 are not migrated)
+            var document = (JsonObject)SiteDocuments.Normalize(c.Snapshot.Document, catalog)!;
+            normalizedDocs[c.Page.Id] = document;
+            foreach (var e in SiteDocuments.Validate(document, catalog, refs, new SitePageContext(c.Page.Kind, c.Page.ItemCollection == "" ? null : c.Page.ItemCollection)))
             {
                 var o = SiteTheme.ErrorJson(e);
                 o["pageId"] = c.Page.Id;
                 errors.Add(o);
             }
-            foreach (var m in SiteBundles.CollectRefs(c.Snapshot.Document, catalog).Media) usedMedia.Add(m);
+            foreach (var e in SiteParts.ValidateChrome(new JsonObject { ["header"] = c.Snapshot.Header ?? "default", ["footer"] = c.Snapshot.Footer ?? "default" }, partKinds))
+            {
+                var o = SiteTheme.ErrorJson(e);
+                o["pageId"] = c.Page.Id;
+                errors.Add(o);
+            }
+            var docRefs = SiteBundles.CollectRefs(document, catalog);
+            foreach (var m in docRefs.Media) usedMedia.Add(m);
+            foreach (var id in docRefs.Parts) Reach(id);
+            Reach(c.Snapshot.Header);
+            Reach(c.Snapshot.Footer);
             if (!string.IsNullOrEmpty(c.Snapshot.SeoOgImageMediaId)) usedMedia.Add(c.Snapshot.SeoOgImageMediaId);
         }
+        var bundleParts = new JsonArray();
+        foreach (var id in reached.Order(StringComparer.Ordinal))
+        {
+            var part = partIndex[id];
+            var document = (JsonObject)SiteDocuments.Normalize(part.Document, catalog)!;
+            foreach (var e in SiteDocuments.Validate(document, catalog, refs, SitePageContext.OfPart(part.Kind)))
+            {
+                var o = SiteTheme.ErrorJson(e);
+                o["partId"] = part.Id;
+                errors.Add(o);
+            }
+            foreach (var m in SiteBundles.CollectRefs(document, catalog).Media) usedMedia.Add(m);
+            bundleParts.Add(new JsonObject { ["id"] = part.Id, ["kind"] = part.Kind, ["name"] = part.Name, ["document"] = document });
+        }
+        if (site.Theme["fonts"]?["custom"] is JsonArray customFonts)
+            foreach (var font in customFonts)
+                if (SiteValidation.AsString((font as JsonObject)?["media"]) is { Length: > 0 } fontMedia) usedMedia.Add(fontMedia);
         if (errors.Count > 0) throw new SiteException("a page document is not valid", 400, null, "invalid_document", new Dictionary<string, JsonNode?> { ["errors"] = errors });
         var chosenIds = chosen.Keys.ToHashSet();
         var bundleMedia = new JsonObject();
@@ -113,9 +164,10 @@ public sealed partial class SiteService
             c.Page.Id, Path = paths[c.Page.Id],
             Json = new JsonObject
             {
-                ["id"] = c.Page.Id, ["path"] = paths[c.Page.Id], ["title"] = c.Snapshot.Title, ["layout"] = c.Snapshot.Layout, ["document"] = Clone(c.Snapshot.Document),
+                ["id"] = c.Page.Id, ["path"] = paths[c.Page.Id], ["title"] = c.Snapshot.Title, ["layout"] = c.Snapshot.Layout, ["document"] = normalizedDocs[c.Page.Id].DeepClone(),
                 ["seo"] = c.Snapshot.SeoJson(), ["inSitemap"] = c.Snapshot.InSitemap, ["updatedAt"] = c.UpdatedAt,
                 ["kind"] = c.Page.Kind, ["itemCollection"] = c.Page.Kind == "item" ? c.Page.ItemCollection : null,
+                ["header"] = c.Snapshot.Header ?? "default", ["footer"] = c.Snapshot.Footer ?? "default",
             },
         }).OrderBy(p => p.Path, StringComparer.Ordinal).ToList();
         var bundle = new JsonObject
@@ -125,10 +177,11 @@ public sealed partial class SiteService
             {
                 ["id"] = site.Id, ["name"] = site.Name, ["language"] = site.Language, ["baseUrl"] = site.BaseUrl, ["basePath"] = site.PathPrefix, ["title"] = site.Title,
                 ["description"] = site.Description, ["logoMediaId"] = site.LogoMediaId, ["faviconMediaId"] = site.FaviconMediaId, ["headerMenuId"] = site.HeaderMenuId,
-                ["footerMenuId"] = site.FooterMenuId, ["footerText"] = site.FooterText, ["indexable"] = site.Indexable, ["theme"] = Clone(site.Theme), ["homePageId"] = site.HomePageId,
+                ["footerMenuId"] = site.FooterMenuId, ["footerText"] = site.FooterText, ["indexable"] = site.Indexable, ["theme"] = Clone(site.Theme), ["homePageId"] = site.HomePageId, ["header"] = site.Header, ["footer"] = site.Footer,
             },
             ["pages"] = Arr(bundlePages.Select(p => (JsonNode?)p.Json)),
-            ["menus"] = Arr(menus.Select(m => (JsonNode?)new JsonObject { ["id"] = m.Id, ["items"] = KeepMenuItems(m.Items, chosenIds) })),
+            ["menus"] = Arr(menus.Select(m => (JsonNode?)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["items"] = KeepMenuItems(m.Items, chosenIds) })),
+            ["parts"] = bundleParts,
             ["forms"] = Arr(forms.Select(f => (JsonNode?)new JsonObject
             {
                 ["id"] = f.Id, ["action"] = $"{SiteConstants.PublicPrefix}/forms/{f.Id}", ["fields"] = Clone(f.Fields), ["submitLabel"] = f.SubmitLabel,
@@ -175,8 +228,16 @@ public sealed partial class SiteService
         return await PublishWithAsync(siteId, body, caller, bundle =>
         {
             if (SiteBundles.StampOf(bundle) != stamp) throw new SiteException("the site changed since the bundle was made; make the bundle again", 409, "stamp", "stale");
-            return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]));
+            return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]), ReadUploadedWarnings(body["warnings"]));
         });
+    }
+
+    /// <summary>The warnings of the client's build (the engine's <c>warnings</c>): kept on the version, cleaned; absent or null: none.</summary>
+    private static List<string> ReadUploadedWarnings(JsonNode? value)
+    {
+        if (value == null) return [];
+        if (value is not JsonArray list || list.Any(w => SiteValidation.AsString(w) == null)) throw new SiteException("warnings must be a list of texts", 400, "warnings", "invalid_warnings");
+        return SiteWarnings.Clean(list.Select(w => SiteValidation.AsString(w)!));
     }
 
     private static List<BuildFile> ReadUploadedFiles(JsonNode? value)
@@ -259,7 +320,7 @@ public sealed partial class SiteService
         }
     }
 
-    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes)> produce)
+    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings)> produce)
     {
         var publish = ReadIdList(body, "publish");
         var unpublish = ReadIdList(body, "unpublish");
@@ -268,7 +329,7 @@ public sealed partial class SiteService
         {
             var site = await RequireSiteAsync(siteId);
             var made = await MakeBundleAsync(site, publish, unpublish, false);
-            var (files, routes) = produce(made.Bundle);
+            var (files, routes, warnings) = produce(made.Bundle);
             CheckBuild(files, routes, made);
             var now = Iso();
             var previous = site.ActiveVersionId != null ? await Store.GetVersionAsync(site.ActiveVersionId) : null;
@@ -300,7 +361,7 @@ public sealed partial class SiteService
             var version = new VersionRecord
             {
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
-                Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note,
+                Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings),
             };
             var saved = toSave.Values.ToList();
             try
@@ -340,7 +401,7 @@ public sealed partial class SiteService
     private static JsonObject VersionJson(VersionRecord v, string? activeId) => new()
     {
         ["id"] = v.Id, ["siteId"] = v.SiteId, ["number"] = v.Number, ["createdAt"] = v.CreatedAt, ["createdBy"] = v.CreatedBy, ["engineVersion"] = v.EngineVersion,
-        ["fileCount"] = v.FileCount, ["note"] = v.Note, ["active"] = v.Id == activeId,
+        ["fileCount"] = v.FileCount, ["note"] = v.Note, ["warnings"] = Arr(v.Warnings), ["active"] = v.Id == activeId,
         ["routes"] = Arr(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path })),
     };
 

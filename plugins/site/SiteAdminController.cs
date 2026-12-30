@@ -168,6 +168,33 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return NoContent();
     }
 
+    // ---------------------------------------------------------------- parts (headers, footers, shared sections, snippets, templates)
+
+    [HttpGet("sites/{id}/parts")]
+    public async Task<IActionResult> ListParts(string id) => Json(await site.ListPartsAsync(id, Q));
+
+    [HttpPost("sites/{id}/parts")]
+    public async Task<IActionResult> CreatePart(string id, CancellationToken ct) => Json(await site.CreatePartAsync(id, await Body(ct), Caller), 201);
+
+    [HttpGet("parts/{id}")]
+    public async Task<IActionResult> GetPart(string id) => Json(await site.GetPartAsync(id));
+
+    [HttpPut("parts/{id}")]
+    public async Task<IActionResult> UpdatePart(string id, CancellationToken ct) => Json(await site.UpdatePartAsync(id, await Body(ct), Caller));
+
+    [HttpPost("parts/{id}/duplicate")]
+    public async Task<IActionResult> DuplicatePart(string id) => Json(await site.DuplicatePartAsync(id, Caller), 201);
+
+    [HttpGet("parts/{id}/usage")]
+    public async Task<IActionResult> PartUsage(string id) => Json(await site.PartUsageAsync(id));
+
+    [HttpDelete("parts/{id}")]
+    public async Task<IActionResult> DeletePart(string id)
+    {
+        await site.DeletePartAsync(id, Caller);
+        return NoContent();
+    }
+
     // ---------------------------------------------------------------- forms and submissions
 
     [HttpGet("sites/{id}/forms")]

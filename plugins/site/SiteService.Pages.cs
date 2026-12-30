@@ -80,7 +80,9 @@ public sealed partial class SiteService
     private static JsonObject PageJson(PageRecord p, string path, int childCount)
     {
         var o = Summary(p, path, childCount);
-        o["document"] = Clone(p.Document);
+        o["document"] = SiteDocuments.Normalize(p.Document, SiteCatalog.Load())!.DeepClone();
+        o["header"] = p.Header;
+        o["footer"] = p.Footer;
         o["seo"] = p.Snapshot().SeoJson();
         o["inSitemap"] = p.InSitemap;
         o["revision"] = p.Revision;
@@ -168,13 +170,15 @@ public sealed partial class SiteService
         var forms = await Store.ListFormsAsync(site.Id);
         pages ??= await Store.ListPagesAsync(site.Id);
         var allowed = await Data.AllowedAsync(site);
-        return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages));
+        var menus = await Store.ListMenusAsync(site.Id);
+        return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages),
+            menus.Select(m => m.Id).ToList(), await PartsMapAsync(site.Id), SiteTheme.PaletteIds(site.Theme));
     }
 
     private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };
 
     /// <summary>Normalizes a document and checks it against the catalogue and the site's own references (400 <c>invalid_document</c> with <c>errors</c>).</summary>
-    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value, SitePageContext? page = null)
+    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value, SitePageContext? page = null, string? part = null)
     {
         if (value is not JsonObject)
             throw new SiteException("document must be an object", 400, "document", "invalid_document",
@@ -183,7 +187,7 @@ public sealed partial class SiteService
         var doc = SiteDocuments.Normalize(value, catalog)!;
         var site = await Store.GetSiteAsync(siteId);
         var refs = site == null ? new SiteRefs([], [], []) : await DataRefsOfAsync(site);
-        var errors = SiteDocuments.Validate(doc, catalog, refs, page);
+        var errors = SiteDocuments.Validate(doc, catalog, refs, part != null ? SitePageContext.OfPart(part) : page);
         if (errors.Count > 0) throw new SiteException("the document is not valid", 400, "document", "invalid_document", ErrorsExtra(errors));
         return (JsonObject)doc;
     }
@@ -293,12 +297,13 @@ public sealed partial class SiteService
         }
         var seo = await ReadSeoAsync(siteId, body, new Seo("", "", null, "", false));
         var inSitemap = SiteValidation.Boolean(body, "inSitemap") ?? true;
+        var chrome = await ReadPageChromeAsync(siteId, body, ("default", "default"));
         var now = Iso();
         var page = new PageRecord
         {
             Id = NewId(), SiteId = siteId, ParentId = parentId, Slug = slug, Title = title, Position = siblings.Aggregate(0, (m, p) => Math.Max(m, p.Position + 1)), Layout = layout,
             Document = document, SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl,
-            SeoNoindex = seo.Noindex, InSitemap = inSitemap, Kind = kind, ItemCollection = itemCollection, Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now,
+            SeoNoindex = seo.Noindex, InSitemap = inSitemap, Header = chrome.Header, Footer = chrome.Footer, Kind = kind, ItemCollection = itemCollection, Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now,
             CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
         };
         await WritePageAsync(page, true, new RevisionRecord(page.Id, 1, page.Snapshot(), now, ActorName(caller)));
@@ -375,6 +380,8 @@ public sealed partial class SiteService
         next = next with { SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl, SeoNoindex = seo.Noindex };
         var inSitemap = SiteValidation.Boolean(body, "inSitemap");
         if (inSitemap != null) next = next with { InSitemap = inSitemap.Value };
+        var chrome = await ReadPageChromeAsync(site.Id, body, (page.Header, page.Footer));
+        next = next with { Header = chrome.Header, Footer = chrome.Footer };
         var now = Iso();
         next = next with { Revision = page.Revision + 1, UpdatedAt = now, UpdatedBy = ActorName(caller) };
         await WritePageAsync(next, false, new RevisionRecord(id, next.Revision, next.Snapshot(), now, ActorName(caller)), page.Revision);
@@ -386,13 +393,17 @@ public sealed partial class SiteService
     public async Task DeletePageAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Edit);
-        var (page, site) = await RequirePageAsync(id);
-        if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be deleted", 409, null, "home_page");
-        var pages = await Store.ListPagesAsync(site.Id);
-        if (pages.Any(p => p.ParentId == id)) throw new SiteException("the page has child pages; move or delete them first", 409, null, "has_children");
-        if (page.Status == "published") throw new SiteException("the page is published; unpublish it first", 409, null, "published");
-        await Store.DeletePageAsync(id);
-        await AuditAsync("site.page.delete", caller, $"page:{id}", $"Page \"{page.Title}\" deleted", new() { ["siteId"] = site.Id, ["pageId"] = id });
+        var first = await RequirePageAsync(id);
+        await LockSiteAsync(first.Site.Id, async () =>
+        {
+            var (page, site) = await RequirePageAsync(id);
+            if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be deleted", 409, null, "home_page");
+            var pages = await Store.ListPagesAsync(site.Id);
+            if (pages.Any(p => p.ParentId == id)) throw new SiteException("the page has child pages; move or delete them first", 409, null, "has_children");
+            if (page.Status == "published") throw new SiteException("the page is published; unpublish it first", 409, null, "published");
+            await Store.DeletePageAsync(id);
+            await AuditAsync("site.page.delete", caller, $"page:{id}", $"Page \"{page.Title}\" deleted", new() { ["siteId"] = site.Id, ["pageId"] = id });
+        });
     }
 
     public Task<JsonObject> MovePageAsync(string id, JsonNode? bodyNode, SiteCaller caller) => PageWriteAsync(id, caller, () => MovePageUnlockedAsync(id, bodyNode, caller));
@@ -460,10 +471,9 @@ public sealed partial class SiteService
         var siblings = pages.Where(p => p.ParentId == page.ParentId).ToList();
         var slug = SiteSlug.Unique(page.Slug, s => siblings.Any(p => p.Slug == s));
         var now = Iso();
-        var copyTitle = $"{page.Title} (copy)";
         var copy = page with
         {
-            Document = (JsonObject)page.Document.DeepClone(), Id = NewId(), Slug = slug, Title = copyTitle.Length > 200 ? copyTitle[..200] : copyTitle,
+            Document = (JsonObject)page.Document.DeepClone(), Id = NewId(), Slug = slug, Title = WithSuffix(page.Title, " (copy)", 200),
             Position = siblings.Aggregate(0, (m, p) => Math.Max(m, p.Position + 1)), Status = "draft", PublishedRevision = null, PublishedAt = null, Revision = 1,
             CreatedAt = now, UpdatedAt = now, CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
         };
@@ -496,7 +506,9 @@ public sealed partial class SiteService
             ["revision"] = r.Revision, ["createdAt"] = r.CreatedAt, ["createdBy"] = r.CreatedBy,
             ["snapshot"] = new JsonObject
             {
-                ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = Clone(s.Document), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+                ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = SiteDocuments.Normalize(s.Document, SiteCatalog.Load())!.DeepClone(), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+                // An old snapshot has no header and footer (`default`) and may hold a document of before normalization: both are answered in today's shape
+                ["header"] = s.Header ?? "default", ["footer"] = s.Footer ?? "default",
             },
         };
     }
@@ -511,6 +523,7 @@ public sealed partial class SiteService
         return await UpdatePageCoreAsync(id, new JsonObject
         {
             ["revision"] = page.Revision, ["title"] = s.Title, ["slug"] = s.Slug, ["layout"] = s.Layout, ["document"] = Clone(s.Document), ["seo"] = s.SeoJson(), ["inSitemap"] = s.InSitemap,
+            ["header"] = s.Header ?? "default", ["footer"] = s.Footer ?? "default",
         }, caller, "restore");
     }
 }
