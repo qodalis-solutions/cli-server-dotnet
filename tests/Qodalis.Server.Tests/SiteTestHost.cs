@@ -138,7 +138,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         Action<SiteOptions>? options = null,
         Action<QdBuilder>? qd = null,
         SiteStoreKind store = SiteStoreKind.Memory,
-        bool spyOnStore = false)
+        bool spyOnStore = false,
+        Action<IApplicationBuilder>? beforeRouting = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -190,6 +191,13 @@ public sealed class SiteTestHost : IAsyncDisposable
             web.Configure(app =>
             {
                 app.UseWebSockets();
+                // the test server has no remote address: a real client has one (the form rate limit counts by it)
+                app.Use((context, next) =>
+                {
+                    context.Connection.RemoteIpAddress ??= context.Request.Headers.TryGetValue("X-Test-Ip", out var ip) && System.Net.IPAddress.TryParse(ip, out var parsed) ? parsed : System.Net.IPAddress.Loopback;
+                    return next();
+                });
+                beforeRouting?.Invoke(app);
                 app.Use(async (context, next) =>
                 {
                     if (context.Request.Headers.TryGetValue("X-Test-User", out var user) && user.ToString() is { Length: > 0 } text)
@@ -373,6 +381,15 @@ public sealed class SiteApi
         return new Res(response, await response.Content.ReadAsByteArrayAsync());
     }
 
+    /// <summary>A visitor's post of a JSON object, answered as JSON.</summary>
+    public async Task<Res> PostJsonBody(string formId, string json)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{SiteTestHost.Public}/forms/{formId}") { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        var response = await Host.Client.SendAsync(request);
+        return new Res(response, await response.Content.ReadAsByteArrayAsync());
+    }
+
     public Task<Res> PostFormJson(string formId, Dictionary<string, string> fields) => PostForm(formId, fields, "application/json");
 
     /// <summary>A multipart upload of <paramref name="bytes"/> (field <c>file</c>) with the other fields (default: an alt text).</summary>
@@ -542,4 +559,25 @@ public static class SiteJson
     public static string[] Strings(this JsonNode? node) => node!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
 
     public static bool Same(this JsonNode? actual, string expectedJson) => JsonNode.DeepEquals(actual, JsonNode.Parse(expectedJson));
+}
+
+/// <summary>The base of the store-parameterized site tests: a host per test on <paramref name="kind"/>, disposed after it.</summary>
+public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
+{
+    protected SiteTestHost H { get; private set; } = null!;
+    protected SiteApi A { get; private set; } = null!;
+    protected SiteStoreKind Kind => kind;
+
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null)
+    {
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting);
+        return A = new SiteApi(H);
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        if (H != null) await H.DisposeAsync();
+    }
 }
