@@ -53,8 +53,15 @@ public static class AllowedPathMatcher
     /// not exist yet (a file about to be written) are kept as they are. Returns null for
     /// a link loop.
     /// </summary>
-    private static string? ResolveReal(string fullPath)
+    private static string? ResolveReal(string fullPath) => ResolveReal(fullPath, out _);
+
+    /// <summary>
+    /// <see cref="ResolveReal(string)"/> that also says whether a link on the way points at nothing (a dangling link): it cannot be checked
+    /// against the allowed paths and a write would follow it, so a storage refuses it.
+    /// </summary>
+    internal static string? ResolveReal(string fullPath, out bool dangling)
     {
+        dangling = false;
         var root = Path.GetPathRoot(fullPath) ?? "";
         var pending = new Stack<string>(
             fullPath[root.Length..]
@@ -82,6 +89,7 @@ public static class AllowedPathMatcher
 
             // Re-walk the link target, then the rest of the path, from the link's directory.
             var target = Path.GetFullPath(info.LinkTarget, current);
+            if (!Directory.Exists(target) && !File.Exists(target)) dangling = true;
             var targetRoot = Path.GetPathRoot(target) ?? "";
             foreach (var part in target[targetRoot.Length..]
                          .Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },

@@ -81,6 +81,7 @@ public class OsFileStorageProvider : IFileStorageProvider
 
         if (Directory.Exists(resolved))
             throw new FileStorageIsADirectoryError(path);
+        EnsureNotLink(resolved, path);
 
         await File.WriteAllTextAsync(resolved, content, ct);
     }
@@ -95,6 +96,7 @@ public class OsFileStorageProvider : IFileStorageProvider
 
         if (Directory.Exists(resolved))
             throw new FileStorageIsADirectoryError(path);
+        EnsureNotLink(resolved, path);
 
         await File.WriteAllBytesAsync(resolved, content, ct);
     }
@@ -372,10 +374,38 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStoragePermissionError("No allowed paths configured.");
 
         var fullPath = Path.GetFullPath(path);
-        if (AllowedPathMatcher.IsAllowed(fullPath, _options.AllowedPaths) && !AllowedPathMatcher.IsAllowed(fullPath, _options.DeniedPaths))
-            return fullPath;
+        // The real path (links resolved) is what is operated on: reading, deleting or moving a working link acts on its target. A link that
+        // points at nothing cannot be checked against the allowed paths and a write would follow it out of them: refused.
+        var real = AllowedPathMatcher.ResolveReal(fullPath, out var dangling);
+        if (real == null || dangling) throw new FileStoragePermissionError(path);
+        if (AllowedPathMatcher.IsAllowed(real, _options.AllowedPaths) && !AllowedPathMatcher.IsAllowed(real, _options.DeniedPaths))
+            return real;
 
         throw new FileStoragePermissionError(path);
+    }
+
+    /// <summary>Refuses to write onto a link (one that appeared since the path was validated): a write never follows a link.</summary>
+    private static void EnsureNotLink(string resolved, string path)
+    {
+        if (new FileInfo(resolved).LinkTarget != null) throw new FileStoragePermissionError(path);
+    }
+
+    /// <inheritdoc />
+    public Task<string> IdentityOfAsync(string path, CancellationToken ct = default)
+    {
+        var resolved = ValidatePath(path);
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return Task.FromResult(resolved);
+        // case-insensitive volumes: every existing segment in the case the volume keeps
+        var root = Path.GetPathRoot(resolved) ?? "";
+        var current = root;
+        foreach (var part in resolved[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var actual = Directory.Exists(current)
+                ? Directory.EnumerateFileSystemEntries(current).Select(Path.GetFileName).FirstOrDefault(n => string.Equals(n, part, StringComparison.OrdinalIgnoreCase))
+                : null;
+            current = Path.Combine(current, actual ?? part);
+        }
+        return Task.FromResult(current);
     }
 
     /// <summary>

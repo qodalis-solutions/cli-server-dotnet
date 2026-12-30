@@ -295,9 +295,11 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
             if (recursive)
             {
                 var prefix = normalizedPath + "/";
-                var descendants = await _db.Files
+                var descendants = (await _db.Files
                     .Where(f => f.Path == normalizedPath || f.Path.StartsWith(prefix))
-                    .ToListAsync(ct);
+                    .ToListAsync(ct))
+                    .Where(f => f.Path == normalizedPath || f.Path.StartsWith(prefix, StringComparison.Ordinal))
+                    .ToList();
                 _db.Files.RemoveRange(descendants);
             }
             else
@@ -360,9 +362,12 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
             if (srcNode.Type == "directory")
             {
                 var srcPrefix = srcPath + "/";
-                var descendants = await _db.Files
+                // StartsWith is a LIKE in SQL (case-insensitive on some providers, `%` and `_` are pattern characters when escaped badly): the exact test is made on the rows
+                var descendants = (await _db.Files
                     .Where(f => f.Path.StartsWith(srcPrefix))
-                    .ToListAsync(ct);
+                    .ToListAsync(ct))
+                    .Where(f => f.Path.StartsWith(srcPrefix, StringComparison.Ordinal))
+                    .ToList();
 
                 foreach (var descendant in descendants)
                 {
@@ -421,9 +426,12 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
             if (srcNode.Type == "directory")
             {
                 var srcPrefix = srcPath + "/";
-                var descendants = await _db.Files
+                // StartsWith is a LIKE in SQL (case-insensitive on some providers, `%` and `_` are pattern characters when escaped badly): the exact test is made on the rows
+                var descendants = (await _db.Files
                     .Where(f => f.Path.StartsWith(srcPrefix))
-                    .ToListAsync(ct);
+                    .ToListAsync(ct))
+                    .Where(f => f.Path.StartsWith(srcPrefix, StringComparison.Ordinal))
+                    .ToList();
 
                 foreach (var descendant in descendants)
                 {
