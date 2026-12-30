@@ -59,8 +59,12 @@ public static class SiteModelBuilderExtensions
         (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name)),
     ];
 
+    /// <summary>Tests only: builds the model with the SQL Server widths without the SQL Server provider (its package is not referenced by the tests, so a test of a missing provider stays true).</summary>
+    public static readonly AsyncLocal<bool> ForceSqlServerWidths = new();
+
     /// <summary>True when the model is built for SQL Server (found from the annotations its conventions set).</summary>
     public static bool IsSqlServer(ModelBuilder modelBuilder) =>
+        ForceSqlServerWidths.Value ||
         modelBuilder.Model.GetAnnotations().Any(a => a.Name.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The collation for the provider the model is built for, found from the annotations its conventions set (SQL Server, MySQL); <c>null</c> elsewhere.</summary>

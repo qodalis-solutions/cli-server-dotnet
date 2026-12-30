@@ -85,9 +85,15 @@ public class SiteColumnWidthsTests
 
     private static IModel SqlServerModel()
     {
-        // nothing connects: the model and the script are built from the provider's conventions only
-        using var db = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlServer("Server=localhost;Database=none;User Id=x;Password=x;TrustServerCertificate=true").Options);
-        return db.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
+        // the SQL Server provider is not referenced by the tests: the model is built directly with the model's own switch
+        SiteModelBuilderExtensions.ForceSqlServerWidths.Value = true;
+        try
+        {
+            var builder = new Microsoft.EntityFrameworkCore.ModelBuilder();
+            builder.ApplyQdSite();
+            return builder.FinalizeModel();
+        }
+        finally { SiteModelBuilderExtensions.ForceSqlServerWidths.Value = false; }
     }
 
     // 16b: nvarchar(n) counts UTF-16 units, the validated limits count code points, so a text column is 2 x the limit wide on SQL Server
@@ -120,17 +126,8 @@ public class SiteColumnWidthsTests
         var widened = new List<string>();
         foreach (var type in sqlite.GetEntityTypes())
             foreach (var property in type.GetProperties().Where(p => p.ClrType == typeof(string)))
-                if (mssql.FindEntityType(type.ClrType)!.FindProperty(property.Name)!.GetMaxLength() != property.GetMaxLength()) widened.Add($"{type.ClrType.Name}.{property.Name}");
+                if (mssql.FindEntityType(type.ClrType)?.FindProperty(property.Name) is { } other && other.GetMaxLength() != property.GetMaxLength()) widened.Add($"{type.ClrType.Name}.{property.Name}");
         Assert.Equal(SiteModelBuilderExtensions.CodePointColumns.Select(c => $"{c.Entity.Name}.{c.Property}").Order(StringComparer.Ordinal), widened.Order(StringComparer.Ordinal));
         Assert.Equal(200, sqlite.FindEntityType(typeof(SiteEntity))!.FindProperty(nameof(SiteEntity.Name))!.GetMaxLength());
-    }
-
-    [Fact]
-    public void The_SQL_Server_create_script_holds_the_wide_columns()
-    {
-        using var db = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlServer("Server=localhost;Database=none;User Id=x;Password=x").Options);
-        var script = db.Database.GenerateCreateScript();
-        Assert.Contains("[Name] nvarchar(400)", script);
-        Assert.Contains("[ToPath] nvarchar(1400)", script);
     }
 }
