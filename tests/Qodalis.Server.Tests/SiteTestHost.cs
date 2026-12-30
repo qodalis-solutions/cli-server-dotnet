@@ -100,6 +100,20 @@ public class SiteStoreSpy : DispatchProxy
     }
 }
 
+/// <summary>Sends the tests' requests for <c>http://localhost/...</c> to the real listener, keeping the path as written and the <c>Host</c> header as the test sets it; no redirect is followed.</summary>
+internal sealed class KestrelAddress(Uri target) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false })
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.RequestUri is { IsAbsoluteUri: true } uri)
+        {
+            request.Headers.Host ??= uri.Authority;
+            request.RequestUri = new UriBuilder(uri) { Host = target.Host, Port = target.Port }.Uri;
+        }
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
 /// <summary>The site plugin on a test server: the admin API, the public routes and the served site, over HTTP, on the in-memory or the SQLite store.</summary>
 public sealed class SiteTestHost : IAsyncDisposable
 {
@@ -116,7 +130,10 @@ public sealed class SiteTestHost : IAsyncDisposable
     private SiteTestHost(IHost host, ManualTimeProvider time, RecordingNotifications notes, SiteStoreSpy? spy, List<string> cleanup)
     {
         Host = host;
-        Client = host.GetTestClient();
+        // a real Kestrel listener has an address; the test server answers in memory
+        Client = host.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses.FirstOrDefault() is { } address
+            ? new HttpClient(new KestrelAddress(new Uri(address))) { BaseAddress = new Uri("http://localhost"), Timeout = TimeSpan.FromMinutes(2) }
+            : host.GetTestClient();
         Time = time;
         Notes = notes;
         Spy = spy;
@@ -141,7 +158,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         bool spyOnStore = false,
         Action<IApplicationBuilder>? beforeRouting = null,
         Action<IApplicationBuilder>? afterRouting = null,
-        string? persistDir = null)
+        string? persistDir = null,
+        bool kestrel = false)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -152,7 +170,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         var mediaDir = persistDir != null ? Path.Combine(persistDir, "media") : Path.Combine(Path.GetTempPath(), $"qd-site-media-{Guid.NewGuid():N}");
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
-            web.UseTestServer();
+            if (kestrel) web.UseKestrel().UseUrls("http://127.0.0.1:0");
+            else web.UseTestServer();
             web.ConfigureServices(services =>
             {
                 services.AddSingleton<TimeProvider>(time);
@@ -619,9 +638,9 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false)
     {
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel);
         return A = new SiteApi(H);
     }
 
