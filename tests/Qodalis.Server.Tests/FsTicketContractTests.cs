@@ -91,6 +91,17 @@ public class FsTicketContractTests : IAsyncLifetime
         Assert.Equal("invalid_ticket", (await ReadJsonAsync(res)).GetProperty("code").GetString());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("&inline=1&attachment=1")]
+    public async Task Ticket3_TheFlagIsCheckedBeforeTheTicketIsLookedUp(string flags)
+    {
+        // a ticket that does not exist, and no (or both) delivery flags: 400 before any lookup, not 401
+        var res = await _h.GetAsync($"/api/qd/fs/download?path=/pic.txt{flags}&ticket=unknown");
+        Assert.Equal(400, (int)res.StatusCode);
+        Assert.Equal("invalid_request", (await ReadJsonAsync(res)).GetProperty("code").GetString());
+    }
+
     [Fact]
     public async Task Ticket3_ALongTicket_AndAnEmptyOne()
     {
@@ -169,6 +180,20 @@ public class FsTicketContractTests : IAsyncLifetime
         var dir = await _h.GetAsync($"/api/qd/fs/download?path=/d&inline=1&ticket={ticket}");
         Assert.Equal(400, (int)dir.StatusCode);
         Assert.DoesNotContain("max-age=300", Header(dir, "Cache-Control") ?? "");
+    }
+
+    [Fact]
+    public async Task Ticket8_A416_KeepsNoDownloadOrTicketHeader()
+    {
+        var ticket = await TicketAsync(await ReaderAsync());
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Url}&ticket={ticket}");
+        request.Headers.Range = new RangeHeaderValue(100, null);
+        var res = await _h.Client.SendAsync(request);
+        Assert.Equal(416, (int)res.StatusCode);
+        Assert.Equal("bytes */10", Header(res, "Content-Range"));
+        Assert.Equal("range_not_satisfiable", (await ReadJsonAsync(res)).GetProperty("code").GetString());
+        foreach (var name in new[] { "Content-Disposition", "Cache-Control", "Referrer-Policy", "Content-Security-Policy", "X-Content-Type-Options", "ETag", "Last-Modified", "Accept-Ranges" })
+            Assert.Null(Header(res, name));
     }
 
     [Fact]

@@ -87,6 +87,12 @@ public class UsersAuthMiddleware
         // A download ticket (GET/HEAD /api/qd/fs/download?ticket=) stands in for the sign-in: the identity is re-validated on every use and its permissions are read afresh
         if (options.ProtectServer && IsTicketedDownload(context, method, path))
         {
+            // A ticket says how the file is delivered: exactly one of inline=1 or attachment=1, checked before the ticket is looked up (400, not 401)
+            if ((context.Request.Query["inline"].FirstOrDefault() == "1") == (context.Request.Query["attachment"].FirstOrDefault() == "1"))
+            {
+                await WriteErrorAsync(context, 400, "A download ticket needs exactly one of inline=1 or attachment=1", "invalid_request");
+                return;
+            }
             var tickets = context.RequestServices.GetService<Qodalis.Server.FileSystem.FsDownloadTickets>();
             var live = tickets == null ? null : await tickets.ResolveAsync(context.Request.Query["ticket"].FirstOrDefault(), context.RequestAborted);
             if (live == null)

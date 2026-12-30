@@ -83,6 +83,13 @@ public class FileSystemController : ControllerBase, IActionFilter
     private FileService Files => _files!;
 
     // ----- helpers
+    /// <summary>Headers set for a download (type, disposition, etag, the ticket's caching) do not belong to an error.</summary>
+    private void StripDownloadHeaders()
+    {
+        foreach (var name in new[] { "Content-Disposition", "Content-Length", "Content-Range", "ETag", "Last-Modified", "Accept-Ranges", "X-Content-Type-Options", "Content-Security-Policy", "Cache-Control", "Referrer-Policy" })
+            Response.Headers.Remove(name);
+    }
+
     private IActionResult Fail(string op, Exception error)
     {
         var info = FsErrorInfo.Of(error);
@@ -90,9 +97,7 @@ public class FileSystemController : ControllerBase, IActionFilter
         else _logger.LogWarning("Failed to {Op}: {Message}", op, info.Message);
         if (!Response.HasStarted)
         {
-            // headers set for a download (type, disposition, etag) do not belong to the error
-            foreach (var name in new[] { "Content-Disposition", "Content-Length", "Content-Range", "ETag", "Last-Modified", "X-Content-Type-Options", "Content-Security-Policy", "Cache-Control", "Referrer-Policy" })
-                Response.Headers.Remove(name);
+            StripDownloadHeaders();
         }
         var body = new Dictionary<string, object?> { ["error"] = info.Message, ["code"] = info.Code };
         foreach (var (key, value) in info.Extra) body[key] = value;
@@ -474,7 +479,7 @@ public class FileSystemController : ControllerBase, IActionFilter
             var range = FsHttp.ParseRange(rangeHeader, stat.Size);
             if (range.Kind == "unsatisfiable")
             {
-                Response.Headers.Remove("Content-Disposition");
+                StripDownloadHeaders();
                 Response.Headers["Content-Range"] = $"bytes */{stat.Size}";
                 return new JsonResult(new { error = "Range not satisfiable", code = "range_not_satisfiable" }, Json) { StatusCode = 416 };
             }
