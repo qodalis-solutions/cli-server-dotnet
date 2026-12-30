@@ -3,6 +3,10 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 3.1.1
+
+No changes of their own. This release keeps every Qodalis package on one version: the Node server fixed a crash in its secrets routes, and this server did not have that crash.
+
 ## 3.1.0
 
 The server is named for what it is: the Qodalis server. `qcli` becomes `qd` everywhere a short form is used, `cli-server` becomes `server`, and the `Qodalis.Cli` packages are `Qodalis.Server` (spec: web-cli `docs/superpowers/specs/2026-12-29-qd-rename-design.md`, issue server-node#154). Nothing changes in what a request, a command or a stored row means; only names change. There is no alias: nothing answers under an old name.
