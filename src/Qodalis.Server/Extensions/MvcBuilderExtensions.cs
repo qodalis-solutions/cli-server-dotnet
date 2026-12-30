@@ -244,6 +244,26 @@ public static class MvcBuilderExtensions
         var fileStorage = qdBuilder.FileStorageProvider ?? new InMemoryFileStorageProvider();
         builder.Services.AddSingleton<IFileStorageProvider>(sp => new QdEventFileStorageProvider(
             fileStorage, sp.GetRequiredService<IQdEventBus>(), sp.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
+        // The filesystem API's service (shared with the MCP tools and plugins as the plugin service filesystem.files) and the registry of file usages (filesystem.usage)
+        if (qdBuilder.FileSystemApiOptions is { } fileSystemApi)
+        {
+            var usageRegistry = new Qodalis.Server.Plugin.FileSystem.FileUsageRegistry();
+            IServiceProvider? fileSystemRoot = null;
+            var fileService = new Qodalis.Server.FileSystem.FileService(
+                new Qodalis.Server.Plugin.FileSystem.DeferredFileStorageProvider("filesystem", () => fileSystemRoot?.GetService<IFileStorageProvider>()), fileSystemApi, usageRegistry);
+            qdBuilder.PluginServices.Set(Qodalis.Server.FileSystem.FileService.ServiceName, fileService);
+            qdBuilder.PluginServices.Set(Qodalis.Server.Plugin.FileSystem.FileUsageRegistry.ServiceName, usageRegistry);
+            builder.Services.AddSingleton(usageRegistry);
+            builder.Services.AddSingleton(sp =>
+            {
+                fileSystemRoot = sp;
+                return fileService;
+            });
+            // the service shared with plugins answers as soon as the host runs
+            builder.Services.AddHostedService(sp => new Qodalis.Server.FileSystem.FileServiceStartup(sp.GetRequiredService<Qodalis.Server.FileSystem.FileService>()));
+            builder.Services.AddSingleton(sp => new Qodalis.Server.FileSystem.FsDownloadTickets(
+                sp.GetRequiredService<Qodalis.Server.Abstractions.Cache.IQdCache>(), sp.GetService<Qodalis.Server.Security.IQdAuthBridge>()));
+        }
         // The flows plugin lists filesystem.read and filesystem.write when it is mounted and a file storage is set (they go through the same storage, so the same path rules)
         if (qdBuilder.FileStorageProvider != null)
             builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new FilesystemFlowSteps(sp.GetRequiredService<IFileStorageProvider>));

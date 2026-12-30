@@ -472,6 +472,7 @@ public sealed class FileService
     public async Task<(string Path, string? Warning)> RemoveAsync(string path, bool recursive = true, bool force = false, CancellationToken ct = default)
     {
         var target = FsPaths.Normalize(path);
+        if (target == "/") throw new FsApiException(400, "invalid_target", "The root cannot be deleted");
         var stat = await Provider.StatAsync(target, ct);
         string? warning = null;
         List<(IFileUsageProvider Provider, IReadOnlyDictionary<string, IReadOnlyList<FileUsage>> Map)> used = [];

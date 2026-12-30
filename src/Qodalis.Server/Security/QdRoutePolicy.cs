@@ -138,7 +138,8 @@ public static class QdRoutePolicy
         "/api/v1/qd/ws/clients", "/api/v1/qd/auth/me", "/api/v1/qd/console",
     ];
 
-    private static readonly string[] FsReadActions = ["ls", "cat", "stat", "download"];
+    private static readonly string[] FsReadActions = ["roots", "ls", "cat", "stat", "download", "search"];
+    private static readonly string[] FsReadPostActions = ["zip", "usage", "ticket"];
 
     public static bool IsQdPath(string path) => QdPrefixes.Any(p => IsUnder(path, p));
 
@@ -212,7 +213,7 @@ public static class QdRoutePolicy
         if (IsUnder(path, "/api/qd/fs"))
         {
             var action = path.Length > "/api/qd/fs/".Length ? path["/api/qd/fs/".Length..].Split('/')[0] : string.Empty;
-            return new(true, false, isGet && FsReadActions.Contains(action) ? FilesRead : FilesWrite, false);
+            return new(true, false, (isGet && FsReadActions.Contains(action)) || (HttpMethodsEquals(method, "POST") && FsReadPostActions.Contains(action)) ? FilesRead : FilesWrite, false);
         }
         if (IsUnder(path, "/api/qd/data-explorer")) return new(true, false, DataQuery, false);
         if (IsUnder(path, "/api/v1/qd/jobs")) return new(true, false, isGet ? JobsRead : JobsManage, false);

@@ -84,6 +84,31 @@ public class UsersAuthMiddleware
             return;
         }
 
+        // A download ticket (GET/HEAD /api/qd/fs/download?ticket=) stands in for the sign-in: the identity is re-validated on every use and its permissions are read afresh
+        if (options.ProtectServer && IsTicketedDownload(context, method, path))
+        {
+            var tickets = context.RequestServices.GetService<Qodalis.Server.FileSystem.FsDownloadTickets>();
+            var live = tickets == null ? null : await tickets.ResolveAsync(context.Request.Query["ticket"].FirstOrDefault(), context.RequestAborted);
+            if (live == null)
+            {
+                await WriteErrorAsync(context, 401, "The download ticket is not valid", "invalid_ticket");
+                return;
+            }
+            if (options.ProtectServer && options.ServerAccessPermission is { Length: > 0 } ticketAccess && !live.Can(ticketAccess))
+            {
+                await WriteErrorAsync(context, 403, QdServerAccess.Message, QdServerAccess.Code);
+                return;
+            }
+            if (!live.Can(QdRoutePolicy.FilesRead))
+            {
+                await WriteErrorAsync(context, 403, $"permission denied: {QdRoutePolicy.FilesRead}");
+                return;
+            }
+            context.SetQdPrincipal(live);
+            await _next(context);
+            return;
+        }
+
         // A plugin's public route (AddPublicRoute): anonymous, but a user's bearer token still tells who calls
         if (rule.OptionalIdentity)
         {
@@ -239,6 +264,11 @@ public class UsersAuthMiddleware
     /// set; anything else (no token, an invalid or expired one, a host token, a password change pending) leaves the
     /// request anonymous.
     /// </summary>
+    private static bool IsTicketedDownload(HttpContext context, string method, string path) =>
+        (HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+        && string.Equals(path.TrimEnd('/'), "/api/qd/fs/download", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrEmpty(context.Request.Query["ticket"].FirstOrDefault());
+
     private async Task TryAttachIdentityAsync(HttpContext context, UsersModuleOptions options)
     {
         if (AuthService.BearerToken(context) == null) return;
