@@ -52,6 +52,7 @@ public sealed class MessagingMcpToolProvider(MessagingService messaging) : IMcpT
                     ["idempotencyKey"] = McpSchema.Property("string", "The same key within 24 hours returns the first message"),
                 }, "channel", "to"),
                 RequiredPermissions = [MessagingPermissions.Send],
+                Annotations = McpToolAnnotations.Destructive,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
                     using var doc = JsonDocument.Parse(args.ToJsonString());

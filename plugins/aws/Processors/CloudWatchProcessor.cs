@@ -222,6 +222,8 @@ internal class CloudWatchMetricsProcessor : CliCommandProcessor, ICliOutputComma
 public class CloudWatchProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "cloudwatch";
 
     /// <inheritdoc />

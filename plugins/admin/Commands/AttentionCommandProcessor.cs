@@ -13,6 +13,8 @@ namespace Qodalis.Server.Plugin.Admin.Commands;
 /// </summary>
 public sealed class AttentionCommandProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public override string Command { get; set; } = "attention";
     public override string Description { get; set; } =
         "Lists what needs attention: failing outside services, failing jobs and what plugins and the host contribute";

@@ -154,6 +154,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ConsoleListProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
         public override string Description { get; set; } = "Lists the Console plugins installed from the plugin store: page id, package, version, who installed them";
@@ -191,6 +193,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ConsoleSearchProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "search";
         public override string Description { get; set; } = "Searches the plugin store's Console plugins: package, version, publisher, whether it can be installed";
         public override string? Module { get; set; } = ModuleName;
@@ -338,6 +342,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ConsoleRemoveProcessor(ConsoleMarketplace marketplace, IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override string Command { get; set; } = "remove";
         public override IEnumerable<string>? Aliases { get; set; } = ["uninstall"];
         public override string Description { get; set; } = "Removes an installed Console plugin after a confirm (--yes skips it): its page, its files and its settings";
@@ -383,6 +389,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ConsoleInfoProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "info";
         public override string Description { get; set; } =
             "Shows an installed Console plugin: version, page, files, and its settings with their values; --store: the plugin store's entry and versions";
@@ -494,6 +502,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ConsoleConfigProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "config";
         public override IEnumerable<string>? Aliases { get; set; } = ["settings"];
         public override string Description { get; set; } =

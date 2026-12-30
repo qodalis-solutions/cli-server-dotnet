@@ -118,6 +118,7 @@ public sealed class ContentMcpToolProvider(ContentService content) : IMcpToolPro
                     ["ids"] = IdsProperty(), ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("approve", "spam", "delete", "pending"), ["description"] = "What to do" },
                 }, "ids", "action"),
                 RequiredPermissions = [ContentPermissions.ModerateComments],
+                Annotations = McpToolAnnotations.Destructive,
                 CallAsync = Guarded(async (args, actor, ct) =>
                     Result(new { updated = await content.ModerateCommentsAsync(Ids(args), McpSchema.GetString(args, "action") ?? "", actor, ct) })),
             },

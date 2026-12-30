@@ -46,6 +46,8 @@ internal static class S3Helpers
 internal class S3LsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "ls";
 
     /// <inheritdoc />
@@ -164,6 +166,8 @@ internal class S3LsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 internal class S3CpProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "cp";
 
     /// <inheritdoc />
@@ -247,6 +251,8 @@ internal class S3CpProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 /// </summary>
 internal class S3RmProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "rm";
 
@@ -387,6 +393,8 @@ internal class S3MbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 /// </summary>
 internal class S3RbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "rb";
 

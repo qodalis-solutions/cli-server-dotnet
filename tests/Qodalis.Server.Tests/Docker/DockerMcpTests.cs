@@ -44,8 +44,11 @@ public sealed class DockerMcpTests
         foreach (var t in (list as JsonArray)!.Where(x => Read.Contains(x!["name"]!.ToString())))
             Assert.True(t!["annotations"]!["readOnlyHint"]!.GetValue<bool>());
         Assert.True(J.Find(list, "name", "docker_exec")!["annotations"]!["destructiveHint"]!.GetValue<bool>());
-        var stop = J.Find(list, "name", "docker_stop")!;
-        Assert.True(stop["annotations"] == null || stop["annotations"]!.AsObject().Count == 0);
+        // Stopping and restarting interrupt what runs: destructive; start only brings it back
+        Assert.True(J.Find(list, "name", "docker_stop")!["annotations"]!["destructiveHint"]!.GetValue<bool>());
+        Assert.True(J.Find(list, "name", "docker_restart")!["annotations"]!["destructiveHint"]!.GetValue<bool>());
+        var start = J.Find(list, "name", "docker_start")!;
+        Assert.True(start["annotations"] == null || start["annotations"]!.AsObject().Count == 0);
     }
 
     [Fact]

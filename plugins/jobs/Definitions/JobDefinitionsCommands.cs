@@ -246,6 +246,8 @@ internal sealed class DefinitionsList : JobsProcessor
 
 internal sealed class DefinitionsShow : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public DefinitionsShow(IServiceProvider services) : base(services, "show", "One job defined at runtime (--yaml prints its YAML)")
     {
         TakesValue();
@@ -377,6 +379,8 @@ internal sealed class DefinitionsTest : JobsProcessor
 
 internal sealed class DefinitionsVersions : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public DefinitionsVersions(IServiceProvider services) : base(services, "versions", "The saved versions of a job, newest first")
     {
         TakesValue();
@@ -399,6 +403,8 @@ internal sealed class DefinitionsVersions : JobsProcessor
 
 internal sealed class DefinitionsRestore : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public DefinitionsRestore(IServiceProvider services) : base(services, "restore", "Saves an earlier version of a job as a new version (jobs definitions restore <name> <version>)")
     {
         TakesValue();
@@ -419,6 +425,8 @@ internal sealed class DefinitionsRestore : JobsProcessor
 
 internal sealed class DefinitionsCheck : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public DefinitionsCheck(IServiceProvider services) : base(services, "check", "Checks YAML text and lists the problems as line:column code message; nothing is saved (exit 1 when there are any)")
     {
         RequiredPermissions = [JobsPermissions.Read];
@@ -439,6 +447,8 @@ internal sealed class DefinitionsCheck : JobsProcessor
 
 internal sealed class DefinitionsImport : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public DefinitionsImport(IServiceProvider services) : base(services, "import", "Imports the jobs of YAML or JSON text, all or none (--overwrite replaces a job of the same name)")
     {
         RequiredPermissions = [JobsPermissions.Edit];
@@ -465,6 +475,8 @@ internal sealed class DefinitionsImport : JobsProcessor
 
 internal sealed class DefinitionsExport : JobsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public DefinitionsExport(IServiceProvider services) : base(services, "export", "Prints a job as YAML (--json: { yaml })")
     {
         TakesValue();

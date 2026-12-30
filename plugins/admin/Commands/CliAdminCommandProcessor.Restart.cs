@@ -41,6 +41,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class RestartStatusProcessor(IQdServerRestart restart) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "status";
         public override string Description { get; set; } =
             "Whether the server can restart itself, how, since when it runs, and the changes waiting for a restart";
@@ -79,6 +81,8 @@ public sealed partial class CliAdminCommandProcessor
     /// </summary>
     private sealed class RestartProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         private readonly IQdServerRestart _restart;
         private readonly IServiceProvider _services;
 

@@ -226,6 +226,8 @@ internal sealed class FlowsList : FlowsProcessor
 
 internal sealed class FlowsShow : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsShow(IServiceProvider services) : base(services, "show", "One flow: state, trigger, steps and the problems of its draft")
     {
         TakesValue();
@@ -357,6 +359,8 @@ internal sealed class FlowsDuplicate : FlowsProcessor
 
 internal sealed class FlowsDelete : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public FlowsDelete(IServiceProvider services) : base(services, "delete", "Deletes a flow and its runs (needs --yes; --force also when runs are active)")
     {
         TakesValue();
@@ -433,6 +437,8 @@ internal sealed class FlowsRun : FlowsProcessor
 
 internal sealed class FlowsRunShow : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsRunShow(IServiceProvider services) : base(services, "show", "A run: its status and, when it is queued or waiting, what it waits for")
     {
         TakesValue();
@@ -456,6 +462,8 @@ internal sealed class FlowsRunShow : FlowsProcessor
 
 internal sealed class FlowsRunTrace : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsRunTrace(IServiceProvider services) : base(services, "trace", "The trace of a debug run: per step its evaluations, decision and events (--step <id> for one step)")
     {
         TakesValue();
@@ -582,6 +590,8 @@ internal sealed class FlowsStatsCommand : FlowsProcessor
 
 internal sealed class FlowsCheck : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsCheck(IServiceProvider services) : base(services, "check", "Checks YAML text and lists the problems as line:column code message; nothing is saved (exit 1 when there are any)")
     {
         RequiredPermissions = [FlowsPermissions.Read];
@@ -664,6 +674,8 @@ internal sealed class FlowsRuns : FlowsProcessor
 
 internal sealed class FlowsRunsList : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsRunsList(IServiceProvider services) : base(services, "list", "Lists runs, newest first")
     {
         RequiredPermissions = [FlowsPermissions.Read];
@@ -700,6 +712,8 @@ internal sealed class FlowsRunsList : FlowsProcessor
 
 internal sealed class FlowsRunsShow : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public FlowsRunsShow(IServiceProvider services) : base(services, "show", "One run with its steps")
     {
         TakesValue();
@@ -758,6 +772,8 @@ internal sealed class FlowsRunsAction : FlowsProcessor
 
 internal sealed class FlowsRunsPrune : FlowsProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public FlowsRunsPrune(IServiceProvider services) : base(services, "prune", "Deletes finished runs older than a duration (needs --yes)")
     {
         RequiredPermissions = [FlowsPermissions.Admin];

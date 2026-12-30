@@ -44,6 +44,19 @@ public interface ICliCommandProcessor
     bool? ExposeToMcp => null;
 
     /// <summary>
+    /// <c>true</c> when the command (and, unless they say otherwise, its sub-commands) only reads: it writes nothing on the server. The commands
+    /// provider turns it into the tool's <c>readOnlyHint</c>. Mark only a command whose sub-commands all read: a sub-command that changes
+    /// something cannot take the mark back. A command cannot be both <see cref="ReadOnly"/> and <see cref="Destructive"/>.
+    /// </summary>
+    bool? ReadOnly => null;
+
+    /// <summary>
+    /// <c>true</c> when the command (and, unless they say otherwise, its sub-commands) deletes, removes, restarts or otherwise cannot be undone. The
+    /// commands provider turns it into the tool's <c>destructiveHint</c>. A command cannot be both <see cref="ReadOnly"/> and <see cref="Destructive"/>.
+    /// </summary>
+    bool? Destructive => null;
+
+    /// <summary>
     /// Gets the version of this command processor.
     /// </summary>
     string Version { get; }

@@ -48,6 +48,8 @@ internal static class DockerTables
 
 internal sealed class PsProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public PsProcessor(DockerService service) : base(service, "ps", "Lists containers (the running ones; --all for every one)",
         [HostParam(), Param("all", "Include stopped containers", CommandParameterType.Boolean, ["a"]), Param("stack", "Only this compose stack", CommandParameterType.String), JsonParam()])
     {
@@ -72,6 +74,8 @@ internal sealed class PsProcessor : DockerProcessor
 
 internal sealed class InspectProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public InspectProcessor(DockerService service) : base(service, "inspect", "Shows a container in detail", [HostParam(), JsonParam()]) => TakesValue();
 
     /// <summary>Output v2: panels Container (key-value), Ports (table), Mounts (table), Networks (table), Environment (key-value).</summary>
@@ -262,6 +266,8 @@ internal sealed class ActionProcessor : DockerProcessor
     public ActionProcessor(DockerService service, string action) : base(service, action, $"{char.ToUpperInvariant(action[0])}{action[1..]}s one or more containers")
     {
         _action = action;
+        // Stopping, restarting and killing interrupt what runs; start, pause and unpause can be undone
+        Destructive = action is "stop" or "restart" or "kill" ? true : null;
         TakesValue();
         RequiredPermissions = [DockerPermissions.Manage];
         Examples = [new($"docker {action} web db")];
@@ -283,6 +289,8 @@ internal sealed class ActionProcessor : DockerProcessor
 
 internal sealed class RmProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RmProcessor(DockerService service) : base(service, "rm", "Removes one or more containers",
         [HostParam(), ForceParam("Remove a running container (kill it first)"), Param("volumes", "Remove the anonymous volumes of the containers too", CommandParameterType.Boolean, ["v"]), YesParam()])
     {

@@ -195,6 +195,8 @@ internal class IamPoliciesProcessor : CliCommandProcessor, ICliOutputCommandProc
 public class IamProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "iam";
 
     /// <inheritdoc />

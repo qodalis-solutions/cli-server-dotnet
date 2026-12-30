@@ -146,6 +146,8 @@ internal sealed class ListArticles : ContentProcessor
 
 internal sealed class ShowArticle : ContentProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ShowArticle(ContentService service, IServiceProvider services) : base(service, services, "show", "Shows an article by id or slug")
     {
         TakesValue();
@@ -195,6 +197,8 @@ internal sealed class StatusArticles : ContentProcessor
 
 internal sealed class RemoveArticles : ContentProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RemoveArticles(ContentService service, IServiceProvider services) : base(service, services, "rm", "Deletes articles for good: an importer may add them again (content:admin). Prefer hide")
     {
         TakesValue();
@@ -228,6 +232,8 @@ internal sealed class SourcesProcessor : ContentProcessor
 
 internal sealed class ListSources : ContentProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ListSources(ContentService service, IServiceProvider services) : base(service, services, "list", "Lists the feed sources")
     {
         Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
@@ -310,6 +316,8 @@ internal sealed class ModerateComments : ContentProcessor
     public ModerateComments(ContentService service, IServiceProvider services, string command, string action, string description) : base(service, services, command, description)
     {
         _action = action;
+        // Approving and marking as spam can be undone by moderating again; deleting cannot
+        Destructive = action == "delete" ? true : null;
         TakesValue();
         RequiredPermissions = [ContentPermissions.ModerateComments];
     }
@@ -326,6 +334,8 @@ internal sealed class ModerateComments : ContentProcessor
 
 internal sealed class StatsProcessor : ContentProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public StatsProcessor(ContentService service, IServiceProvider services) : base(service, services, "stats", "Articles per status, comments waiting, sources and the last import")
     {
         Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean)];

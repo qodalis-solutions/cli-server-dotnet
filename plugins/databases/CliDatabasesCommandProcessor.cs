@@ -18,6 +18,8 @@ namespace Qodalis.Server.Plugin.Databases;
 /// </summary>
 public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     private readonly IServiceProvider _services;
 
     public CliDatabasesCommandProcessor(IServiceProvider services)
@@ -370,6 +372,8 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
             _handle = handle;
             Command = command;
             Description = description;
+            // The databases command reads; applying and rolling back migrations change the data
+            Destructive = command is "up" or "down" ? true : null;
             RequiredPermissions = [permission];
             Parameters = parameters;
             Module = parent.Module;

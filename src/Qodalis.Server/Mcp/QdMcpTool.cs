@@ -12,8 +12,9 @@ namespace Qodalis.Server.Mcp;
 public sealed class QdMcpTool
 {
     internal QdMcpTool(string name, IReadOnlyList<string> path, ICliCommandProcessor processor,
-        IReadOnlyList<string> requiredPermissions)
+        IReadOnlyList<string> requiredPermissions, McpToolAnnotations? annotations = null)
     {
+        Annotations = annotations;
         Name = name;
         Path = path;
         Processor = processor;
@@ -27,6 +28,9 @@ public sealed class QdMcpTool
     public IReadOnlyList<string> Path { get; }
 
     public ICliCommandProcessor Processor { get; }
+
+    /// <summary>The command's own mark (<see cref="ICliCommandProcessor.Destructive"/>, <see cref="ICliCommandProcessor.ReadOnly"/>), else its parent's; none when nothing is marked.</summary>
+    public McpToolAnnotations? Annotations { get; }
 
     /// <summary>Every <see cref="ICliCommandProcessor.RequiredPermissions"/> along the chain.</summary>
     public IReadOnlyList<string> RequiredPermissions { get; }
@@ -138,6 +142,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         Description = tool.Description,
         InputSchema = tool.InputSchema(),
         RequiredPermissions = [QdRoutePolicy.CommandsExecute, .. tool.RequiredPermissions],
+        Annotations = tool.Annotations,
         CallAsync = async (args, context, ct) =>
         {
             var command = QdMcpServer.BuildCommand(tool, args);
@@ -161,7 +166,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
             if (root is Qodalis.Server.Config.CliConfigCommandProcessor) continue;
             // A command that says ExposeToMcp = false is served by its own tools: the tasks plugin's `todo`, and `data` (the data_* tools are its sub-commands, with structured answers)
             if (root.ExposeToMcp == false) continue;
-            Walk(root, [], [], tools, names);
+            Walk(root, [], [], null, tools, names);
         }
         return tools;
     }
@@ -180,8 +185,19 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         return name.Length > MaxToolNameLength ? name[..MaxToolNameLength] : name;
     }
 
+    /// <summary>
+    /// The annotations of a command: its own mark (<see cref="ICliCommandProcessor.Destructive"/>, <see cref="ICliCommandProcessor.ReadOnly"/>), else the
+    /// parent's. A mark cannot be taken back by a sub-command, so a read-only command never has a sub-command that changes something.
+    /// </summary>
+    public static McpToolAnnotations? CommandAnnotations(ICliCommandProcessor processor, McpToolAnnotations? inherited)
+    {
+        if (processor.Destructive == true) return McpToolAnnotations.Destructive;
+        if (processor.ReadOnly == true) return McpToolAnnotations.ReadOnly;
+        return inherited;
+    }
+
     private void Walk(ICliCommandProcessor processor, List<string> parentPath, List<string> parentPermissions,
-        List<QdMcpTool> tools, HashSet<string> names)
+        McpToolAnnotations? inherited, List<QdMcpTool> tools, HashSet<string> names)
     {
         if (string.IsNullOrWhiteSpace(processor.Command)) return;
 
@@ -189,6 +205,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         var permissions = new List<string>(parentPermissions);
         if (processor.RequiredPermissions != null) permissions.AddRange(processor.RequiredPermissions);
 
+        var annotations = CommandAnnotations(processor, inherited);
         var children = processor.Processors?.ToList() ?? [];
         var hasParameters = processor.Parameters?.Any() == true;
         if (children.Count == 0 || hasParameters || QdMcpTool.TakesValueOf(processor))
@@ -197,7 +214,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
             if (names.Add(name))
             {
                 tools.Add(new QdMcpTool(name, path, processor,
-                    permissions.Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
+                    permissions.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), annotations));
             }
             else if (_warnedCollisions.TryAdd(name, 0))
             {
@@ -207,6 +224,6 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         }
 
         foreach (var child in children)
-            Walk(child, path, permissions, tools, names);
+            Walk(child, path, permissions, annotations, tools, names);
     }
 }

@@ -10,6 +10,8 @@ namespace Qodalis.Server.Plugin.Weather;
 /// </summary>
 public class CliWeatherCommandProcessor : Server.CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     internal static readonly HttpClient SharedHttpClient = new();
 
     /// <inheritdoc />

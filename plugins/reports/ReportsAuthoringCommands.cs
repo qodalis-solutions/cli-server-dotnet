@@ -456,6 +456,8 @@ internal sealed class ParamsAdd : ReportsAuthoringProcessor
 
 internal sealed class ParamsRemove : ReportsAuthoringProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ParamsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a parameter from a report: reports params rm <id> <key>")
     {
         TakesValue();
@@ -530,6 +532,8 @@ internal sealed class DatasetsEdit : ReportsAuthoringProcessor
 
 internal sealed class DatasetsRemove : ReportsAuthoringProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public DatasetsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a dataset (the blocks that show it must go first): reports datasets rm <id> <dataset-id>")
     {
         TakesValue();
@@ -605,6 +609,8 @@ internal sealed class BlocksEdit : ReportsAuthoringProcessor
 
 internal sealed class BlocksRemove : ReportsAuthoringProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public BlocksRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a block: reports blocks rm <id> <block-id>")
     {
         TakesValue();

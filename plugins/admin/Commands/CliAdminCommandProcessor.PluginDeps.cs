@@ -14,6 +14,8 @@ public sealed partial class CliAdminCommandProcessor
     /// </summary>
     private sealed class PluginsDepsProcessor(Func<PluginDependencyGraph> graph) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "deps";
         public override IEnumerable<string>? Aliases { get; set; } = ["dependencies"];
         public override string Description { get; set; } =

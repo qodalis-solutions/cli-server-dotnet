@@ -9,6 +9,8 @@ namespace Qodalis.Server.Plugin.Docker;
 
 internal sealed class RegistriesProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public RegistriesProcessor(DockerService service) : base(service, "registries", "Lists the registry logins", [JsonParam()])
     {
         Aliases = ["registry"];
@@ -72,6 +74,8 @@ internal sealed class LoginProcessor : DockerProcessor
 
 internal sealed class LogoutProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public LogoutProcessor(DockerService service) : base(service, "logout", "Removes the login to a registry", [YesParam()])
     {
         TakesValue();

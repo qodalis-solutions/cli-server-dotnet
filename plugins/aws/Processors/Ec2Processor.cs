@@ -14,6 +14,8 @@ namespace Qodalis.Server.Plugin.Aws.Processors;
 internal class Ec2ListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "list";
 
     /// <inheritdoc />
@@ -87,6 +89,8 @@ internal class Ec2ListProcessor : CliCommandProcessor, ICliOutputCommandProcesso
 /// </summary>
 internal class Ec2DescribeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "describe";
 
@@ -237,6 +241,8 @@ internal class Ec2StartProcessor : CliCommandProcessor, ICliOutputCommandProcess
 internal class Ec2StopProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "stop";
 
     /// <inheritdoc />
@@ -313,6 +319,8 @@ internal class Ec2StopProcessor : CliCommandProcessor, ICliOutputCommandProcesso
 internal class Ec2RebootProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "reboot";
 
     /// <inheritdoc />
@@ -378,6 +386,8 @@ internal class Ec2RebootProcessor : CliCommandProcessor, ICliOutputCommandProces
 /// </summary>
 internal class Ec2SgListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "list";
 

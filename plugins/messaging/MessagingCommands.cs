@@ -180,6 +180,8 @@ internal sealed class LogProcessor : MessagingProcessor
 
 internal sealed class ShowProcessor : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ShowProcessor(MessagingService service, IServiceProvider services) : base(service, services, "show", "One message with its timeline")
     {
         TakesValue();
@@ -204,6 +206,8 @@ internal sealed class ShowProcessor : MessagingProcessor
 
 internal sealed class RetryProcessor : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RetryProcessor(MessagingService service, IServiceProvider services) : base(service, services, "retry", "Puts a failed message back in the queue (messaging:manage)")
     {
         TakesValue();
@@ -221,6 +225,8 @@ internal sealed class RetryProcessor : MessagingProcessor
 
 internal sealed class ProvidersProcessor : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ProvidersProcessor(MessagingService service, IServiceProvider services) : base(service, services, "providers", "List the providers and test their credentials")
     {
         RequiredPermissions = [MessagingPermissions.Admin];
@@ -274,6 +280,8 @@ internal sealed class TestProvider : MessagingProcessor
 
 internal sealed class TemplatesProcessor : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public TemplatesProcessor(MessagingService service, IServiceProvider services) : base(service, services, "templates", "List the templates and preview them")
     {
         RequiredPermissions = [MessagingPermissions.Manage];
@@ -340,6 +348,8 @@ internal sealed class SuppressProcessor : MessagingProcessor
 
 internal sealed class ListSuppressions : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ListSuppressions(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the suppressed addresses")
     {
         Parameters = [Param("channel", "email, sms, push or chat"), Param("q", "Search the address"), Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. QdPaging.Parameters()];
@@ -376,6 +386,8 @@ internal sealed class AddSuppression : MessagingProcessor
 
 internal sealed class RemoveSuppression : MessagingProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RemoveSuppression(MessagingService service, IServiceProvider services) : base(service, services, "rm", "Removes an address from the suppression list")
     {
         Parameters = [Param("channel", "email, sms, push or chat", required: true), Param("address", "The address", required: true)];

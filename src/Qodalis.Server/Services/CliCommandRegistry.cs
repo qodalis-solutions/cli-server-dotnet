@@ -27,6 +27,7 @@ public class CliCommandRegistry : ICliCommandRegistry
     /// <inheritdoc />
     public void Register(ICliCommandProcessor processor)
     {
+        AssertMarks(processor, [processor.Command]);
         var existingIndex = _processors.FindIndex(
             p => string.Equals(p.Command, processor.Command, StringComparison.OrdinalIgnoreCase));
 
@@ -36,6 +37,17 @@ public class CliCommandRegistry : ICliCommandRegistry
             _processors.Add(processor);
 
         _logger.LogDebug("Registered command processor: {Command}", processor.Command);
+    }
+
+    /// <summary>A command cannot be both read-only and destructive: refuses the processor (or a sub-command) that is.</summary>
+    private static void AssertMarks(ICliCommandProcessor processor, List<string> path)
+    {
+        if (processor.ReadOnly == true && processor.Destructive == true)
+            throw new InvalidOperationException($"a command cannot be both ReadOnly and Destructive: {string.Join(' ', path)}");
+        foreach (var child in processor.Processors ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(child.Command)) AssertMarks(child, [.. path, child.Command]);
+        }
     }
 
     /// <inheritdoc />

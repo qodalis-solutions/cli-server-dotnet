@@ -233,10 +233,16 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
     private sealed class Sub(string name, string description, string[] permissions, IEnumerable<ICliCommandParameterDescriptor> parameters, Func<CliProcessCommand, ICliOutput, CancellationToken, Task<int>> run)
         : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        // What a sub-command does to the server, by name: the rest changes something
+        private static readonly HashSet<string> ReadSubs = ["list", "tail", "transport", "connections", "subscribers", "stats", "dead-letters", "groups", "scheduled"];
+        private static readonly HashSet<string> DestructiveSubs = ["types", "discard"];
+
         public override string Command { get; set; } = name;
         public override string Description { get; set; } = description;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = permissions;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = parameters;
+        public override bool? ReadOnly { get; set; } = ReadSubs.Contains(name) ? true : null;
+        public override bool? Destructive { get; set; } = DestructiveSubs.Contains(name) ? true : null;
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => run(command, output, cancellationToken);
     }
 
@@ -314,6 +320,8 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             public override string Description { get; set; } = description;
             public override bool? ValueRequired { get; set; } = true;
             public override IEnumerable<string>? RequiredPermissions { get; set; } = [Qodalis.Server.Security.QdRoutePolicy.EventsOperate];
+            // Dropping the pending deliveries and deleting dead letters cannot be undone
+            public override bool? Destructive { get; set; } = name is "purge" or "discard-all" ? true : null;
 
             public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
             [
@@ -371,6 +379,8 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
     /// <summary><c>events cancel &lt;id&gt;</c>: cancels a scheduled event (<c>events:operate</c>).</summary>
     private sealed class CancelProcessor(Func<Events.QdEventsApi> api, Func<QdPrincipal?> who) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override string Command { get; set; } = "cancel";
         public override string Description { get; set; } = "Cancels a scheduled event (events cancel <id>)";
         public override bool? ValueRequired { get; set; } = true;
@@ -398,6 +408,8 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
 
     private sealed class CatalogProcessor(IQdEventCatalog catalog, Func<Events.QdEventsApi?>? api, Func<QdPrincipal?> caller) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "catalog";
         public override string Description { get; set; } = "Lists the event types the server and its plugins publish, sorted by type";
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [ReadPermission];
@@ -437,6 +449,8 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
 
     private sealed class PublishProcessor(IQdEventCatalog catalog, Func<IQdEventBus?> bus, Func<Events.QdEventsApi?>? api, Func<QdPrincipal?> caller) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         private static readonly Regex TypePattern = new(@"^[^\s:*]+:[^\s*]+$", RegexOptions.CultureInvariant);
 
         public override string Command { get; set; } = "publish";

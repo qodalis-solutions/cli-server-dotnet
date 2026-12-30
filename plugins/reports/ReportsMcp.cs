@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Plugin.Reports;
 
@@ -221,6 +222,8 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     ["timeZone"] = McpSchema.Property("string", "IANA time zone, default UTC"),
                 }, "id"),
                 RequiredPermissions = [ReportsPermissions.Run],
+                // Runs the report and keeps the result in its history: a change for the assistant, although it only reads for an MCP client
+                ClassifyAsync = (_, _, _) => Task.FromResult(QdToolClass.Change),
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
@@ -239,6 +242,8 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     ["dataset"] = McpSchema.Property("string", "csv: one dataset"), ["block"] = McpSchema.Property("string", "svg, png: one chart block"),
                 }, "id", "format"),
                 RequiredPermissions = [ReportsPermissions.Run],
+                // Runs the report and keeps the result in its history: a change for the assistant, although it only reads for an MCP client
+                ClassifyAsync = (_, _, _) => Task.FromResult(QdToolClass.Change),
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
@@ -336,6 +341,8 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     ["definition"] = DefinitionObject(), ["params"] = McpSchema.Property("object", "Parameter values by key"), ["timeZone"] = McpSchema.Property("string", "IANA time zone, default UTC"),
                 }, "definition"),
                 RequiredPermissions = [ReportsPermissions.Write],
+                // Writes nothing: only a dry run
+                ClassifyAsync = (_, _, _) => Task.FromResult(QdToolClass.Read),
                 CallAsync = Guarded(async (args, caller, ct) =>
                     RunResult(await service.PreviewAsync(new JsonObject { ["definition"] = args["definition"]?.DeepClone(), ["params"] = args["params"]?.DeepClone(), ["timeZone"] = args["timeZone"]?.DeepClone() }, caller, ct))),
             },
@@ -349,6 +356,8 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     ["model"] = QueryModelSchema(),
                 }, "source", "model"),
                 RequiredPermissions = [ReportsPermissions.Write],
+                // Writes nothing: only a dry run
+                ClassifyAsync = (_, _, _) => Task.FromResult(QdToolClass.Read),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await service.CompileAsync(Body(args), caller, ct))),
             },
             new()

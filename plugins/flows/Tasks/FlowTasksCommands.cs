@@ -35,6 +35,8 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
 
     private sealed class TasksList : FlowTasksProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public TasksList(IServiceProvider services) : base(services, "list", "Your open tasks (those for you and those you claimed); --all lists every task (flows:admin); --status open|completed|cancelled|expired")
         {
             RequiredPermissions = [FlowTasks.Permission];
@@ -65,6 +67,8 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
 
     private sealed class TasksShow : FlowTasksProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public TasksShow(IServiceProvider services) : base(services, "show", "Shows a task: its description, form and outcomes")
         {
             TakesValue();

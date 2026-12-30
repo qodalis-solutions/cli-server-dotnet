@@ -174,6 +174,7 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
 
     private sealed class ListSub(Func<QdConnectionsApi> api) : Sub(api, "list", "Lists the connections: name, type, kind, origin and which one is the default of its kind", QdRoutePolicy.ConnectionsRead)
     {
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("kind", "Only this kind (sql, redis, ...)")];
 
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdConnectionsApi api, QdConnections connections)
@@ -194,6 +195,8 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
 
     private sealed class ShowSub(Func<QdConnectionsApi> api) : Sub(api, "show", "Shows a connection and where it is used (never a secret value)", QdRoutePolicy.ConnectionsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter];
 
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdConnectionsApi api, QdConnections connections)
@@ -273,6 +276,7 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
 
     private sealed class RmSub(Func<QdConnectionsApi> api) : Sub(api, "rm", "Deletes a connection (refused while a setting or source uses it, unless --force)", QdRoutePolicy.ConnectionsWrite)
     {
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter, P("force", "Delete although it is used", type: CommandParameterType.Boolean)];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdConnectionsApi api, QdConnections connections)
@@ -296,6 +300,8 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
 
     private sealed class TestSub(Func<QdConnectionsApi> api) : Sub(api, "test", "Tries a connection: with its plugin's driver, else only whether the host answers", QdRoutePolicy.ConnectionsWrite)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdConnectionsApi api, QdConnections connections)
@@ -329,6 +335,8 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
 
     private sealed class TypesSub(Func<QdConnectionsApi> api) : Sub(api, "types", "Lists the connection types and their fields (a field marked * is a secret)", QdRoutePolicy.ConnectionsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdConnectionsApi api, QdConnections connections)
         {
             output.Table(

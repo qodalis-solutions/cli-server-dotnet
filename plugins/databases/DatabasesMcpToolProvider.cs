@@ -112,6 +112,7 @@ public sealed class DatabasesMcpToolProvider(IServiceProvider services) : IMcpTo
                     ["force"] = McpSchema.Property("boolean", "Run although a migration is changed or missing"),
                 }, "database"),
                 RequiredPermissions = [DatabasesPermissions.Migrate],
+                Annotations = McpToolAnnotations.Destructive,
                 CallAsync = Guarded((args, ctx, ct) => RunAsync("up", args, ctx, ct)),
             },
             new()

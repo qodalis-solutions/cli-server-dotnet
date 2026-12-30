@@ -31,6 +31,8 @@ public sealed partial class CliAdminCommandProcessor
     /// </summary>
     private sealed class PluginsShowProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "show";
         public override IEnumerable<string>? Aliases { get; set; } = ["get"];
         public override string Description { get; set; } =

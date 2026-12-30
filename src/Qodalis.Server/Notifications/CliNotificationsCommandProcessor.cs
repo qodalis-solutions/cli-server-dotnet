@@ -152,6 +152,8 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor, ICli
 
     private sealed class NotificationsClearProcessor(QdNotificationService service, Func<QdNotificationViewer> viewer) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override string Command { get; set; } = "clear";
         public override string Description { get; set; } =
             $"Dismisses a notification for you (notifications clear <id>); --all clears it for everyone ({QdNotificationConstants.ManagePermission})";
