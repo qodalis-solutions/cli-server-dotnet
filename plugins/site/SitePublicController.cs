@@ -76,7 +76,14 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
     private async Task<JsonObject> ReadFormAsync(CancellationToken ct)
     {
         var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
-        if (bytes.Length == 0 || !(Request.ContentType ?? "").StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
+        var type = Request.ContentType ?? "";
+        if (bytes.Length > 0 && type.Contains("json", StringComparison.OrdinalIgnoreCase))
+        {
+            // a script posting JSON (the Node server's body parser reads it too): an object, values as sent (null is an empty value)
+            try { return SiteDocuments.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject ?? new JsonObject(); }
+            catch (System.Text.Json.JsonException) { throw new SiteException("the body is not valid JSON", 400, null, "invalid"); }
+        }
+        if (bytes.Length == 0 || !type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
         var parsed = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(bytes));
         if (parsed.Count > 200) throw new SiteException("the body is too large", 413, null, "too_large");
         return SiteService.FormBody(parsed.Select(p => new KeyValuePair<string, string[]>(p.Key, p.Value.Select(v => v ?? "").ToArray())));

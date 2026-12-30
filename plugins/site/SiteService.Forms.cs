@@ -104,11 +104,11 @@ public sealed partial class SiteService
     private static bool IsRealDate(string value)
     {
         if (!DatePattern.IsMatch(value)) return false;
-        // JavaScript's Date.parse accepts a day up to 31 whatever the month (2026-02-30 is the 2nd of March); only month and day ranges are checked
         var year = int.Parse(value[..4], CultureInfo.InvariantCulture);
         var month = int.Parse(value[5..7], CultureInfo.InvariantCulture);
         var day = int.Parse(value[8..10], CultureInfo.InvariantCulture);
-        return year >= 0 && month is >= 1 and <= 12 && day is >= 1 and <= 31;
+        // a real calendar date, as the Node plugin's isCalendarDate (leap years included)
+        return year >= 1 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month);
     }
 
     /// <summary>One field's value from a form post: the text, a boolean for a checkbox, or null for an optional empty field (400 naming the field otherwise).</summary>
@@ -120,7 +120,7 @@ public sealed partial class SiteService
             if (field.Required && !checkedBox) throw new SiteException($"{field.Label} is required", 400, field.Name, "required");
             return checkedBox;
         }
-        if (present && (raw == null || SiteValidation.AsString(raw) == null)) throw new SiteException($"{field.Name} must be one value", 400, field.Name);
+        if (present && raw != null && SiteValidation.AsString(raw) == null) throw new SiteException($"{field.Name} must be one value", 400, field.Name);
         var value = SiteValidation.JsTrim(SiteValidation.StripNul(SiteValidation.AsString(raw) ?? ""));
         if (value == "")
         {
