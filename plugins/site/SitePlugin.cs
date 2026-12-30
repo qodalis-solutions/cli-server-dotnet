@@ -212,6 +212,8 @@ public static class QdBuilderSiteExtensions
                 if (sp.GetService<IAuditStore>() is { } store) await store.LogAsync(entry);
             },
             Notifications = () => sp.GetService<IQdNotifications>(),
+            Hosts = () => sp.GetService<QdPluginServices>()?.Get<QdServerHosts>(QdServerHosts.Name),
+            Root = () => sp.GetService<QdPluginServices>()?.Get<QdServerRoot>(QdServerRoot.Name),
             // The routing table of this copy is dropped by the service before the change is reported done; the event tells the other copies
             Changed = (evt, properties) =>
             {

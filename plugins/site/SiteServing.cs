@@ -125,7 +125,7 @@ public static partial class SiteServing
     /// the framework's own forwarded-headers middleware is run on a copy of the request (known proxies, forward limit and all), so a forged <c>X-Forwarded-Host</c> from an
     /// untrusted client, or on a host that did not enable it, is ignored exactly as there. The request itself is not changed.
     /// </summary>
-    private static async Task<string?> ResolveHostAsync(HttpContext context)
+    internal static async Task<string?> ResolveHostAsync(HttpContext context)
     {
         var request = context.Request;
         var options = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<ForwardedHeadersOptions>>();

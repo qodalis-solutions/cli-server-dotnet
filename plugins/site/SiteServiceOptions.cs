@@ -37,6 +37,10 @@ public sealed class SiteServiceOptions
     public Func<string, JsonObject, Task>? PublishEvent { get; init; }
     /// <summary>The notifications of the server (null: none).</summary>
     public Func<IQdNotifications?>? Notifications { get; init; }
+    /// <summary>The server's <c>server.hosts</c> service (looked up on every use; null: the server does not publish it, so a host name is never "not allowed").</summary>
+    public Func<Qodalis.Server.Plugins.QdServerHosts?>? Hosts { get; init; }
+    /// <summary>The server's <c>server.root</c> service (null: none, so the address check has no notes).</summary>
+    public Func<Qodalis.Server.Plugins.QdServerRoot?>? Root { get; init; }
     public TimeProvider? TimeProvider { get; init; }
     public ILogger? Logger { get; init; }
 }

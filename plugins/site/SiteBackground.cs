@@ -30,6 +30,9 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // A live site at the root wins over the Console redirect of "/" (the plugin service server.root), whatever order the plugins are mounted in
+        services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name)?.AddOwner(async context =>
+            SiteServing.PickSite(await service.RoutingTableAsync(context.RequestAborted), SiteServing.HostnameOf(await SiteServing.ResolveHostAsync(context)), "/") != null);
         // Another copy of the server changed something: the routing table is read again
         _subscription = services.GetService<IQdEventBus>()?.Subscribe(SiteConstants.ChangedEvent, (_, _) =>
         {

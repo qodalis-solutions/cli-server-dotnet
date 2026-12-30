@@ -242,10 +242,14 @@ public static class QdBuilderAdminExtensions
         // For a server that only serves the Console (setting address.redirectRoot of the console provider, read on every request so a change applies at once):
         // GET and HEAD of exactly "/" go to the Console, behind the path base; nothing else is touched, and when it is off the request falls through to the host
         var console = app.ApplicationServices.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>();
+        // The plugin service server.root: this plugin says whether `/` goes to the Console, and a plugin that serves `/` (a live site at the root) says it owns the request
+        var root = app.ApplicationServices.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name);
+        if (root != null) root.ConsoleRedirect = console.RedirectRoot;
         app.Use(async (context, next) =>
         {
             var request = context.Request;
-            if ((HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) && request.Path.Value == "/" && console.RedirectRoot())
+            if ((HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) && request.Path.Value == "/" && console.RedirectRoot()
+                && !(root != null && await root.OwnedAsync(context)))
             {
                 context.Response.Redirect($"{request.PathBase}/qd/admin/", permanent: false);
                 return;

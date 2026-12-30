@@ -148,6 +148,10 @@ public static class MvcBuilderExtensions
 
         builder.Services.AddSingleton(new QdInstalledPlugins(qdBuilder.InstalledPlugins));
         builder.Services.AddSingleton(qdBuilder.PluginServices);
+        // What plugins ask of the server: which Host it answers, and who answers GET /
+        qdBuilder.PluginServices.Set(QdServerRoot.Name, new QdServerRoot());
+        builder.Services.AddSingleton(sp => new QdServerHosts(sp.GetRequiredService<QdServerOptions>(), sp));
+        builder.Services.AddHostedService(sp => new QdServerHostsStartup(sp.GetRequiredService<QdServerHosts>(), qdBuilder.PluginServices));
         // The runtime registry: the builder's extensions when first resolved, then pages added and removed at runtime
         builder.Services.AddSingleton(_ => new QdConsoleExtensions(qdBuilder.ConsoleExtensions));
 

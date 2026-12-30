@@ -291,15 +291,70 @@ public sealed partial class SiteService
         return value;
     }
 
-    /// <summary>Two sites conflict when their prefixes are equal and either has no hosts or they share a host.</summary>
-    private async Task CheckAddressAsync(string? id, string pathPrefix, IReadOnlyList<string> hosts)
+    /// <summary>The site that has the same address, if any: equal prefixes and either no hosts or a shared host.</summary>
+    private async Task<SiteRecord?> FindClashAsync(string? id, string pathPrefix, IReadOnlyList<string> hosts)
     {
         foreach (var other in await Store.ListSitesAsync())
         {
             if (other.Id == id || other.PathPrefix != pathPrefix) continue;
-            if (other.Hosts.Count == 0 || hosts.Count == 0 || other.Hosts.Any(hosts.Contains))
-                throw new SiteException("another site already has this address (path prefix and hosts)", 409, "pathPrefix", "address_taken");
+            if (other.Hosts.Count == 0 || hosts.Count == 0 || other.Hosts.Any(hosts.Contains)) return other;
         }
+        return null;
+    }
+
+    /// <summary>Two sites conflict when their prefixes are equal and either has no hosts or they share a host.</summary>
+    private async Task CheckAddressAsync(string? id, string pathPrefix, IReadOnlyList<string> hosts)
+    {
+        if (await FindClashAsync(id, pathPrefix, hosts) != null)
+            throw new SiteException("another site already has this address (path prefix and hosts)", 409, "pathPrefix", "address_taken");
+    }
+
+    /// <summary>
+    /// <c>POST /sites/address-check</c>: checks an address without saving it, with the rules of the save path (the same readers, the same clash test). Answers
+    /// <c>{ ok, addresses, errors, notes }</c>: every resulting address with its state (<c>served</c>, <c>host_not_allowed</c> when the server answers only the hosts it lists,
+    /// <c>taken</c> by another site), the problems as <c>{ field, code, message }</c> and the notes (<c>console_root_redirect</c>).
+    /// </summary>
+    public async Task<JsonObject> CheckSiteAddressAsync(JsonNode? bodyNode, string origin)
+    {
+        if (bodyNode is not JsonObject body) throw new SiteException("the body must be a JSON object");
+        var siteId = body["siteId"] is JsonValue sv && sv.TryGetValue<string>(out var sid) && sid != "" ? sid : null;
+        if (siteId != null) await RequireSiteAsync(siteId);
+        var errors = new JsonArray();
+        var pathPrefix = "";
+        List<string> hosts = [];
+        void Attempt(Action read)
+        {
+            try
+            {
+                read();
+            }
+            catch (SiteException ex)
+            {
+                errors.Add(new JsonObject { ["field"] = ex.Field ?? "pathPrefix", ["code"] = ex.Code, ["message"] = ex.Message });
+            }
+        }
+        Attempt(() => pathPrefix = ReadPrefix(body) ?? "");
+        Attempt(() => hosts = ReadHosts(body) ?? []);
+        var addresses = new JsonArray();
+        if (errors.Count == 0)
+        {
+            var clash = await FindClashAsync(siteId, pathPrefix, hosts);
+            if (clash != null) errors.Add(new JsonObject { ["field"] = "pathPrefix", ["code"] = "address_taken", ["message"] = $"the site \"{clash.Name}\" already has this address (path prefix and hosts)" });
+            var policy = Options.Hosts?.Invoke();
+            var originHost = origin.Contains("://", StringComparison.Ordinal) ? origin[(origin.IndexOf("://", StringComparison.Ordinal) + 3)..] : origin;
+            foreach (var host in hosts.Count > 0 ? hosts : [originHost])
+            {
+                var takenBy = clash != null && (clash.Hosts.Count == 0 || hosts.Count == 0 || clash.Hosts.Contains(host)) ? clash : null;
+                var state = takenBy != null ? "taken" : hosts.Count > 0 && policy is { Enforcing: true } && !policy.Knows(host) ? "host_not_allowed" : "served";
+                var entry = new JsonObject { ["url"] = $"{(hosts.Count > 0 ? $"https://{host}" : origin)}{(pathPrefix == "" ? "/" : pathPrefix)}", ["host"] = host, ["state"] = state };
+                if (takenBy != null) entry["takenBy"] = new JsonObject { ["id"] = takenBy.Id, ["name"] = takenBy.Name };
+                addresses.Add(entry);
+            }
+        }
+        // Notes: not problems, things the person should know about the address
+        var notes = new JsonArray();
+        if (errors.Count == 0 && pathPrefix == "" && Options.Root?.Invoke()?.ConsoleRedirect?.Invoke() == true) notes.Add("console_root_redirect");
+        return new JsonObject { ["ok"] = errors.Count == 0, ["addresses"] = addresses, ["errors"] = errors, ["notes"] = notes };
     }
 
     /// <summary>The theme of a request, validated with the engine; a custom font must be a <c>font/woff2</c> upload of the site (<c>unknown_media</c> otherwise).</summary>
