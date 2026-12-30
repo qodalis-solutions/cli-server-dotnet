@@ -258,8 +258,9 @@ public class AiOwnershipTests
 
     // ---- identity ----------------------------------------------------------------------------------------------------------------------------------
 
-    private sealed class FakeBridge(Func<QdPrincipal, QdPrincipal?> revalidate) : IQdAuthBridge
+    private sealed class FakeBridge(Func<QdPrincipal, QdPrincipal?> revalidate, string? serverAccess = null) : IQdAuthBridge
     {
+        public string? ServerAccessPermission { get; } = serverAccess;
         public int Asked { get; private set; }
         public Task<QdAuthLogin> LoginAsync(Microsoft.AspNetCore.Http.HttpContext context, string username, string password) => throw new NotSupportedException();
         public Task<QdPrincipal?> AuthenticateAsync(Microsoft.AspNetCore.Http.HttpContext context) => Task.FromResult<QdPrincipal?>(null);
@@ -278,8 +279,8 @@ public class AiOwnershipTests
         return new JsonObject { ["context"] = ctx, ["at"] = AiBudget.Iso(at) };
     }
 
-    private static AiIdentity Real(AiHarness h, IQdAuthBridge? bridge, bool protect) =>
-        new(() => new AiCaller { UserId = "anonymous", UserName = "Anonymous", Permissions = ["*"] }, () => h.Clock, () => bridge, () => protect);
+    private static AiIdentity Real(AiHarness? h, IQdAuthBridge? bridge, bool protect, Func<DateTimeOffset>? now = null) =>
+        new(() => new AiCaller { UserId = "anonymous", UserName = "Anonymous", Permissions = ["*"] }, now ?? (() => h!.Clock), () => bridge, () => protect);
 
     [Fact]
     public async Task On_an_open_server_the_person_is_an_open_caller_whom_no_tool_sees_as_a_person()
@@ -462,6 +463,15 @@ public class AiOwnershipTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await h.Runner.HaltAsync().WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(watch.ElapsedMilliseconds < 5000, $"the shutdown took {watch.ElapsedMilliseconds} ms");
+        // and the turn is left restarting, the owner let go and the lease over, so the next copy takes it at once and says the outcome of the call is unknown
+        var now = (await h.Store.Conversations.GetAsync(c.Id))!;
+        Assert.Equal("restarting", now.Status);
+        Assert.Null(now.OwnerId);
+        Assert.True(string.CompareOrdinal(now.LeaseUntil, AiBudget.Iso(h.Clock)) < 0);
+        Assert.Contains(await h.EventsAsync(c.Id), e => e.Type == "restarting");
+        Assert.DoesNotContain(await h.EventsAsync(c.Id), e => e.Type == "done");
+        // the call that never came back has no result: the next copy closes it
+        Assert.DoesNotContain(await h.Store.Messages.AllAsync(c.Id), m => m.Result is not null);
     }
 
     [Fact]
@@ -581,5 +591,49 @@ public class AiOwnershipTests
         await Eventually(async () => await h.Store.Conversations.GetAsync(mine.Id) is null);
         Assert.NotNull(await h.Store.Conversations.GetAsync(other.Id));
         Assert.Equal(5, await h.Store.Usage.SumBillableAsync("u9", "0000", "9999"));
+    }
+
+    // ---- fix round 1 -------------------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task An_account_that_lost_the_server_access_permission_ends_the_identity_and_one_that_holds_it_by_group_keeps_it()
+    {
+        await using var h = await AiHarness.StartAsync();
+        var lost = Real(h, new FakeBridge(p => new QdPrincipal(p.UserId, p.UserName, ["other:x"], p.SessionId, p.TokenId), "admin:access"), true);
+        Assert.Null(await lost.CurrentAsync(Stored(h.Clock, session: "s1")));
+        Assert.Null(await lost.CurrentAsync(Stored(h.Clock, token: "t1")));
+        var kept = Real(h, new FakeBridge(p => new QdPrincipal(p.UserId, p.UserName, ["admin:access"], p.SessionId, p.TokenId), "admin:access"), true);
+        Assert.NotNull(await kept.CurrentAsync(Stored(h.Clock, session: "s1")));
+        // access by group (the account's permissions do not say it)
+        var byGroup = Real(h, new FakeBridge(p => new QdPrincipal(p.UserId, p.UserName, ["shell:execute"], p.SessionId, p.TokenId) { ServerAccessGranted = true, Groups = ["admin"] }, "admin:access"), true);
+        var caller = await byGroup.CurrentAsync(Stored(h.Clock, session: "s1"));
+        Assert.NotNull(caller);
+        var principal = caller!.ToPrincipal()!;
+        Assert.True(principal.ServerAccessGranted);
+        Assert.Equal(["admin"], principal.Groups);
+        Assert.True(QdServerAccess.Holds(principal, "admin:access"));
+        // what the conversation stores survives a round trip
+        var again = AiCaller.FromContext(caller.ToContext()).ToPrincipal()!;
+        Assert.True(again.ServerAccessGranted);
+        Assert.Equal(["admin"], again.Groups);
+    }
+
+    [Fact]
+    public async Task A_turn_ends_with_identity_ended_when_the_account_loses_the_server_access_between_two_calls()
+    {
+        FakeBridge? bridge = null;
+        bridge = new FakeBridge(p => new QdPrincipal(p.UserId, p.UserName, bridge!.Asked <= 2 ? ["admin:access", "*"] : ["other:x"], p.SessionId, p.TokenId), "admin:access");
+        await using var h = await AiHarness.StartAsync(script: [new[] { AiChatEvent.ToolCall("c1", "t_read", new JsonObject()), AiChatEvent.ToolCall("c2", "t_read", new JsonObject()), AiChatEvent.End("tool-calls") }, Say("never")],
+            identity: Real(null, bridge, true, () => DateTimeOffset.UtcNow));
+        var c = await h.ConversationAsync();
+        var session = new AiCaller { UserId = "u1", UserName = "Ann", Permissions = ["*", "admin:access"], SessionId = "s1" };
+        await h.Runner.SendAsync(c.Id, session, new AiSendMessage { Text = "go" });
+        await h.Runner.IdleAsync(c.Id);
+        var done = await h.LastDoneAsync(c.Id);
+        Assert.True(done.Data!["code"] is not null, done.Data.ToJsonString() + $" asked={bridge.Asked} calls={h.Calls.Count} reqs={h.Scripted.Requests.Count}");
+        Assert.Equal("identity_ended", done.Data["code"]!.GetValue<string>());
+        Assert.Equal("interrupted", (await h.Store.Conversations.GetAsync(c.Id))!.Status);
+        Assert.Single(h.Calls);
+        Assert.Single(h.Scripted.Requests);
     }
 }

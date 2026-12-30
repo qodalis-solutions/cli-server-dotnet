@@ -139,6 +139,8 @@ public sealed class AiPluginEntry : IQdPluginEntry
             Title = "AI assistant", Description = "An assistant that calls the server's tools as the person it talks to", Settings = [.. BuildSettings(providers.Invalidate, Check)],
         });
         context.Provide(AiConstants.Service, service);
+        // The model pickers: registered before the check for a missing setting, so they answer while the plugin is being set up
+        context.Builder.AddChoiceProvider(AiModelChoices.ProviderId, _ => AiModelChoices.ListAsync(service.Settings, providers, context.Connections.ForSetting("connection")), new QdChoiceProviderOptions { Replace = true });
 
         context.Builder.AddEventsOnce("ai", AiEvents.Declare);
         context.Builder.AddPermissionsOnce("ai", p =>

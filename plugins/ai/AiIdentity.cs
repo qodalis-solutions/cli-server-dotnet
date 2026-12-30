@@ -18,12 +18,18 @@ public sealed class AiCaller
     public bool? ServerAccess { get; init; }
     public bool Open { get; init; }
 
+    /// <summary>Server access held whatever the permissions say (a member of the group <c>admin</c>): what the tools and the shell check beside the permission.</summary>
+    public bool ServerAccessGranted { get; init; }
+
     /// <summary>The caller as the tool service takes it; null on a server that protects nothing (every check applies its anonymous rule).</summary>
-    public QdPrincipal? ToPrincipal() => Open ? null : new QdPrincipal(UserId, UserName, Permissions, SessionId, TokenId);
+    public QdPrincipal? ToPrincipal() => Open ? null : new QdPrincipal(UserId, UserName, Permissions, SessionId, TokenId) { ServerAccessGranted = ServerAccessGranted, Groups = Groups };
 
-    public AiCaller AsOpen() => new() { UserId = UserId, UserName = UserName, Permissions = Permissions, Groups = Groups, SessionId = SessionId, TokenId = TokenId, ServerAccess = ServerAccess, Open = true };
+    public AiCaller AsOpen() => new() { UserId = UserId, UserName = UserName, Permissions = Permissions, Groups = Groups, SessionId = SessionId, TokenId = TokenId, ServerAccess = ServerAccess, ServerAccessGranted = ServerAccessGranted, Open = true };
 
-    public static AiCaller From(QdPrincipal p) => new() { UserId = p.UserId, UserName = p.UserName, Permissions = [.. p.Permissions], SessionId = p.SessionId, TokenId = p.TokenId };
+    public static AiCaller From(QdPrincipal p) => new()
+    {
+        UserId = p.UserId, UserName = p.UserName, Permissions = [.. p.Permissions], Groups = p.Groups is null ? null : [.. p.Groups], SessionId = p.SessionId, TokenId = p.TokenId, ServerAccessGranted = p.ServerAccessGranted,
+    };
 
     public JsonObject ToContext()
     {
@@ -32,6 +38,7 @@ public sealed class AiCaller
         if (SessionId is not null) o["sessionId"] = SessionId;
         if (TokenId is not null) o["tokenId"] = TokenId;
         if (ServerAccess is not null) o["serverAccess"] = ServerAccess;
+        if (ServerAccessGranted) o["serverAccessGranted"] = true;
         return o;
     }
 
@@ -43,6 +50,7 @@ public sealed class AiCaller
         {
             UserId = S(o["userId"]) ?? "", UserName = S(o["userName"]) ?? "", Permissions = L(o["permissions"]), Groups = o["groups"] is JsonArray ? L(o["groups"]) : null,
             SessionId = S(o["sessionId"]), TokenId = S(o["tokenId"]), ServerAccess = o["serverAccess"] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null,
+            ServerAccessGranted = o["serverAccessGranted"] is JsonValue g && g.TryGetValue<bool>(out var granted) && granted,
         };
     }
 }
@@ -78,7 +86,9 @@ public class AiIdentity(Func<AiCaller> anonymous, Func<DateTimeOffset> now, Func
         // A host adapter's identity (no session, no token) cannot be asked again without its request
         if (!real) return Now() - ParseAt(stored) <= Unrevalidated ? context : null;
         var fresh = await auth.RevalidateAsync(new QdPrincipal(context.UserId, context.UserName, context.Permissions, context.SessionId, context.TokenId), false);
-        return fresh is null ? null : AiCaller.From(fresh);
+        // An account the server turns away is not a person it serves any more, whatever else its permissions allow
+        if (fresh is null || (auth.ServerAccessPermission is { } access && !QdServerAccess.Holds(fresh, access))) return null;
+        return AiCaller.From(fresh);
     }
 
     private static DateTimeOffset ParseAt(JsonObject stored) =>
