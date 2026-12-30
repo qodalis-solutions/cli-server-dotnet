@@ -347,6 +347,20 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
         Assert.Equal((403, "forbidden"), (reader.Status, reader.Code));
         Assert.Equal(413, (await Call(HttpMethod.Post, path, T("publisher"), big)).Status);
     }
+
+    [Fact]
+    public async Task A_media_upload_checks_site_edit_before_its_body_is_read_a_reader_gets_403_for_a_file_far_over_the_limit_an_editor_gets_413()
+    {
+        await StartProtected();
+        var w = await Populate();
+        var png = new byte[11 * 1024 * 1024];
+        SiteTestHost.Png.CopyTo(png, 0);
+        Task<Res> Upload(string role) => A.Upload(Id(w.Site), png, "a.png", null, T(role), "image/png");
+        var reader = await Upload("reader");
+        Assert.Equal((403, "forbidden"), (reader.Status, reader.Code));
+        var editor = await Upload("editor");
+        Assert.Equal((413, "too_large"), (editor.Status, editor.Code));
+    }
 }
 
 public sealed class SitePermissionsMemoryTests() : SitePermissionsTests(SiteStoreKind.Memory);
