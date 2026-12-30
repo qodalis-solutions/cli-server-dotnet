@@ -18,6 +18,8 @@ public sealed class InMemorySiteStore : ISiteStore
     private readonly Dictionary<string, Dictionary<string, VersionFileRecord>> _versionFiles = new();
     private readonly Dictionary<string, RedirectRecord> _redirects = new();
     private readonly Dictionary<string, DatasetRecord> _datasets = new();
+    private readonly Dictionary<string, ThemeRecord> _themes = new();
+    private readonly Dictionary<string, Dictionary<string, ThemeFileRecord>> _themeFiles = new();
 
     private static int Text(string a, string b) => string.CompareOrdinal(a, b);
 
@@ -33,6 +35,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static PartRecord Copy(PartRecord p) => p with { Document = Clone(p.Document) };
     private static MenuRecord Copy(MenuRecord m) => m with { Items = Clone(m.Items) };
     private static FormRecord Copy(FormRecord f) => f with { Fields = Clone(f.Fields), PublicFields = f.PublicFields.ToList() };
+    private static ThemeRecord Copy(ThemeRecord t) => t with { Manifest = Clone(t.Manifest) };
     private static DatasetRecord Copy(DatasetRecord d) => d with { Fields = d.Fields.ToList() };
     private static SubmissionRecord Copy(SubmissionRecord s) => s with { Data = Clone(s.Data) };
     private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList() };
@@ -433,6 +436,86 @@ public sealed class InMemorySiteStore : ISiteStore
     {
         lock (_lock) _media.Remove(id);
         return Task.CompletedTask;
+    }
+
+    // ---------------------------------------------------------------- themes
+
+    public Task<ThemeRecord?> GetThemeAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_themes.TryGetValue(id, out var t) ? Copy(t) : null);
+    }
+
+    private static IEnumerable<ThemeRecord> ByName(IEnumerable<ThemeRecord> themes) =>
+        themes.OrderBy(t => t.Name, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal);
+
+    public Task<SitePage<ThemeRecord>> ListThemesAsync(string? q, int skip, int take, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var needle = q?.Trim().ToLowerInvariant();
+            var all = ByName(_themes.Values.Where(t => string.IsNullOrEmpty(needle)
+                || new[] { t.Id, t.Name, t.Author, t.Description }.Any(x => x.ToLowerInvariant().Contains(needle)))).ToList();
+            return Done(new SitePage<ThemeRecord>(all.Skip(skip).Take(take).Select(Copy).ToList(), all.Count));
+        }
+    }
+
+    public Task<IReadOnlyList<ThemeRecord>> AllThemesAsync(CancellationToken ct = default)
+    {
+        lock (_lock) return Done<IReadOnlyList<ThemeRecord>>(ByName(_themes.Values).Select(Copy).ToList());
+    }
+
+    public Task<IReadOnlyList<ThemeFileInfo>> ListThemeFilesAsync(string themeId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<ThemeFileInfo>>(!_themeFiles.TryGetValue(themeId, out var files) ? []
+                : files.Values.OrderBy(f => f.Path, StringComparer.Ordinal).Select(f => new ThemeFileInfo(f.Path, f.ContentType, f.Size, f.Hash)).ToList());
+    }
+
+    public Task<ThemeFileRecord?> GetThemeFileAsync(string themeId, string path, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_themeFiles.TryGetValue(themeId, out var files) && files.TryGetValue(path, out var f) ? f : null);
+    }
+
+    public Task<IReadOnlyList<ThemeFileRecord>> ReadThemeFilesAsync(string themeId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<ThemeFileRecord>>(!_themeFiles.TryGetValue(themeId, out var files) ? [] : files.Values.OrderBy(f => f.Path, StringComparer.Ordinal).ToList());
+    }
+
+    public Task SaveThemeAsync(ThemeRecord theme, IReadOnlyList<ThemeFileRecord> files, bool replace, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!replace && _themes.ContainsKey(theme.Id)) throw new SiteStoreConflictException("theme");
+            if (files.Select(f => f.Path).Distinct(StringComparer.Ordinal).Count() != files.Count) throw new SiteStoreConflictException("theme file");
+            _themes[theme.Id] = Copy(theme);
+            _themeFiles[theme.Id] = files.ToDictionary(f => f.Path, f => f, StringComparer.Ordinal);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (unlessUsed && _sites.Values.Any(s => s.ThemeId == id)) return Done(false);
+            _themes.Remove(id);
+            _themeFiles.Remove(id);
+            return Done(true);
+        }
+    }
+
+    public Task<IReadOnlyList<ThemeSiteRef>> SitesUsingThemeAsync(string themeId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<ThemeSiteRef>>(_sites.Values.Where(s => s.ThemeId == themeId)
+                .OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal).Select(s => new ThemeSiteRef(s.Id, s.Name)).ToList());
+    }
+
+    public Task<IReadOnlyDictionary<string, int>> ThemeUsageAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyDictionary<string, int>>(_sites.Values.Where(s => !string.IsNullOrEmpty(s.ThemeId)).GroupBy(s => s.ThemeId!).ToDictionary(g => g.Key, g => g.Count()));
     }
 
     // ---------------------------------------------------------------- data sets

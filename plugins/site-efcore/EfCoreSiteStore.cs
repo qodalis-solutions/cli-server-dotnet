@@ -246,14 +246,14 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
-        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ThemeId = Blank(s.ThemeId), ThemeVersion = Blank(s.ThemeId) == null ? null : s.ThemeVersion, ThemeScheme = Blank(s.ThemeScheme), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -309,13 +309,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static FormRecord ToForm(SiteFormEntity e) => new()
     {
         Id = e.Id, SiteId = e.SiteId, Name = e.Name, Fields = Arr(e.Fields), SubmitLabel = e.SubmitLabel, SuccessMessage = e.SuccessMessage, ErrorMessage = e.ErrorMessage,
-        ConsentLabel = e.ConsentLabel, Notify = e.Notify, RetentionDays = e.RetentionDays, PublicFields = Strings(e.PublicFields), UpdatedAt = D(e.UpdatedAt),
+        ConsentLabel = e.ConsentLabel, Notify = e.Notify, RetentionDays = e.RetentionDays, PublicFields = Strings(e.PublicFields), Moderation = e.Moderation ?? true, UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteFormEntity Row(FormRecord f) => new()
     {
         Id = f.Id, SiteId = f.SiteId, Name = f.Name, Fields = f.Fields.ToJsonString(), SubmitLabel = f.SubmitLabel, SuccessMessage = f.SuccessMessage, ErrorMessage = f.ErrorMessage,
-        ConsentLabel = f.ConsentLabel, Notify = f.Notify, RetentionDays = f.RetentionDays, PublicFields = Hosts(f.PublicFields), UpdatedAt = f.UpdatedAt,
+        ConsentLabel = f.ConsentLabel, Notify = f.Notify, RetentionDays = f.RetentionDays, PublicFields = Hosts(f.PublicFields), Moderation = f.Moderation, UpdatedAt = f.UpdatedAt,
     };
 
     private static SubmissionRecord ToSubmission(SiteSubmissionEntity e) => new()
@@ -325,13 +325,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     private static MediaRecord ToMedia(SiteMediaEntity e) => new()
     {
-        Id = e.Id, SiteId = e.SiteId, Path = e.Path, Etag = e.Etag, FileName = e.FileName, ContentType = e.ContentType, Size = e.Size, Width = e.Width, Height = e.Height, Alt = e.Alt, CreatedAt = D(e.CreatedAt),
+        Id = e.Id, SiteId = e.SiteId, Path = e.Path, Etag = e.Etag, FileName = e.FileName, ContentType = e.ContentType, Size = e.Size, Width = e.Width, Height = e.Height, Alt = e.Alt, Decorative = e.Decorative ?? false, CreatedAt = D(e.CreatedAt),
         CreatedBy = e.CreatedBy,
     };
 
     private static SiteMediaEntity Row(MediaRecord m) => new()
     {
-        Id = m.Id, SiteId = m.SiteId, Path = m.Path, Etag = m.Etag, FileName = m.FileName, ContentType = m.ContentType, Size = m.Size, Width = m.Width, Height = m.Height, Alt = m.Alt, CreatedAt = m.CreatedAt,
+        Id = m.Id, SiteId = m.SiteId, Path = m.Path, Etag = m.Etag, FileName = m.FileName, ContentType = m.ContentType, Size = m.Size, Width = m.Width, Height = m.Height, Alt = m.Alt, Decorative = m.Decorative, CreatedAt = m.CreatedAt,
         CreatedBy = m.CreatedBy,
     };
 
@@ -339,17 +339,17 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, SiteId = e.SiteId, Number = e.Number, CreatedAt = D(e.CreatedAt), CreatedBy = e.CreatedBy, EngineVersion = e.EngineVersion,
         Routes = Arr(e.Routes).OfType<JsonObject>().Select(r => new SiteRoute(Str(r["pageId"]) ?? "", Str(r["path"]) ?? "")).ToList(), FileCount = e.FileCount, Note = e.Note,
-        Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision,
+        Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision, ThemeId = Blank(e.ThemeId), ThemeVersion = Blank(e.ThemeId) == null ? null : e.ThemeVersion ?? "",
     };
 
     private static SiteVersionEntity Row(VersionRecord v) => new()
     {
         Id = v.Id, SiteId = v.SiteId, Number = v.Number, CreatedAt = v.CreatedAt, CreatedBy = v.CreatedBy, EngineVersion = v.EngineVersion,
         Routes = new JsonArray(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path }).ToArray()).ToJsonString(), FileCount = v.FileCount, Note = v.Note,
-        Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision,
+        Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision, ThemeId = Blank(v.ThemeId), ThemeVersion = Blank(v.ThemeId) == null ? null : v.ThemeVersion ?? "",
     };
 
-    private static VersionFileRecord ToFile(SiteVersionFileEntity e) => new(e.Path, e.ContentType, e.Status, e.Content ?? "", e.ETag);
+    private static VersionFileRecord ToFile(SiteVersionFileEntity e) => new(e.Path, e.ContentType, e.Status, e.Content ?? "", e.ETag, e.Encoding == "base64" ? "base64" : null);
 
     private static RedirectRecord ToRedirect(SiteRedirectEntity e) => new(e.Id, e.SiteId, e.FromPath, e.ToPath, e.Auto, D(e.CreatedAt));
 
@@ -682,6 +682,94 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task DeleteMediaAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SiteMediaEntity>().Where(m => m.Id == id).ExecuteDeleteAsync(ct), ct);
 
+    // ---------------------------------------------------------------- themes
+
+    private static ThemeRecord ToTheme(SiteThemeEntity e) => new()
+    {
+        Id = e.Id, Version = e.Version, Name = e.Name, Author = e.Author ?? "", Description = e.Description ?? "", Source = e.Source, Package = e.Package, Integrity = e.Integrity ?? "",
+        Manifest = Obj(e.Manifest), HasScripts = e.HasScripts, Size = e.Size, InstalledAt = D(e.InstalledAt), InstalledBy = e.InstalledBy,
+    };
+
+    private static SiteThemeEntity Row(ThemeRecord t) => new()
+    {
+        Id = t.Id, Version = t.Version, Name = t.Name, Author = t.Author, Description = t.Description, Source = t.Source, Package = t.Package, Integrity = t.Integrity,
+        Manifest = t.Manifest.ToJsonString(), HasScripts = t.HasScripts, Size = t.Size, InstalledAt = t.InstalledAt, InstalledBy = t.InstalledBy,
+    };
+
+    private static ThemeFileRecord ToThemeFile(SiteThemeFileEntity e) => new(e.Path, e.ContentType, e.Size, e.Hash, e.Content ?? "");
+
+    public Task<ThemeRecord?> GetThemeAsync(string id, CancellationToken ct = default) =>
+        ReadAsync(async db => (await db.Set<SiteThemeEntity>().FirstOrDefaultAsync(t => t.Id == id, ct)) is { } e ? ToTheme(e) : null, ct);
+
+    // A few dozen themes at most: read all, order and search as the memory store does (ordinal, whatever the database's collation)
+    public async Task<SitePage<ThemeRecord>> ListThemesAsync(string? q, int skip, int take, CancellationToken ct = default)
+    {
+        var needle = q?.Trim().ToLowerInvariant();
+        var all = (await AllThemesAsync(ct)).Where(t => string.IsNullOrEmpty(needle)
+            || new[] { t.Id, t.Name, t.Author, t.Description }.Any(x => x.ToLowerInvariant().Contains(needle))).ToList();
+        return new SitePage<ThemeRecord>(all.Skip(skip).Take(take).ToList(), all.Count);
+    }
+
+    public Task<IReadOnlyList<ThemeRecord>> AllThemesAsync(CancellationToken ct = default) => ReadAsync<IReadOnlyList<ThemeRecord>>(async db =>
+        (await db.Set<SiteThemeEntity>().ToListAsync(ct)).Select(ToTheme).OrderBy(t => t.Name, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal).ToList(), ct);
+
+    public Task<IReadOnlyList<ThemeFileInfo>> ListThemeFilesAsync(string themeId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<ThemeFileInfo>>(async db =>
+        (await db.Set<SiteThemeFileEntity>().Where(f => f.ThemeId == themeId).Select(f => new { f.Path, f.ContentType, f.Size, f.Hash }).ToListAsync(ct))
+            .OrderBy(f => f.Path, StringComparer.Ordinal).Select(f => new ThemeFileInfo(f.Path, f.ContentType, f.Size, f.Hash)).ToList(), ct);
+
+    public Task<ThemeFileRecord?> GetThemeFileAsync(string themeId, string path, CancellationToken ct = default) =>
+        ReadAsync(async db => (await db.Set<SiteThemeFileEntity>().FirstOrDefaultAsync(f => f.ThemeId == themeId && f.Path == path, ct)) is { } e ? ToThemeFile(e) : null, ct);
+
+    public Task<IReadOnlyList<ThemeFileRecord>> ReadThemeFilesAsync(string themeId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<ThemeFileRecord>>(async db =>
+        (await db.Set<SiteThemeFileEntity>().Where(f => f.ThemeId == themeId).ToListAsync(ct)).Select(ToThemeFile).OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), ct);
+
+    public async Task SaveThemeAsync(ThemeRecord theme, IReadOnlyList<ThemeFileRecord> files, bool replace, CancellationToken ct = default)
+    {
+        if (files.Select(f => f.Path).Distinct(StringComparer.Ordinal).Count() != files.Count) throw new SiteStoreConflictException("theme file");
+        try
+        {
+            await TxAsync(async db =>
+            {
+                var exists = await db.Set<SiteThemeEntity>().AnyAsync(t => t.Id == theme.Id, ct);
+                if (exists && !replace) throw new SiteStoreConflictException("theme");
+                if (exists)
+                {
+                    await db.Set<SiteThemeFileEntity>().Where(f => f.ThemeId == theme.Id).ExecuteDeleteAsync(ct);
+                    await db.Set<SiteThemeEntity>().Where(t => t.Id == theme.Id).ExecuteDeleteAsync(ct);
+                }
+                db.Set<SiteThemeEntity>().Add(Row(theme));
+                await db.SaveChangesAsync(ct);
+                // One file per save: a file is up to 5 MB of text, never batch them
+                foreach (var f in files)
+                {
+                    db.ChangeTracker.Clear();
+                    db.Set<SiteThemeFileEntity>().Add(new SiteThemeFileEntity { ThemeId = theme.Id, Path = f.Path, ContentType = f.ContentType, Size = f.Size, Hash = f.Hash, Content = f.Content });
+                    await db.SaveChangesAsync(ct);
+                }
+                db.ChangeTracker.Clear();
+            }, ct);
+        }
+        catch (Exception ex) when (ex is not SiteStoreConflictException && IsUniqueViolation(ex))
+        {
+            throw new SiteStoreConflictException("theme");
+        }
+    }
+
+    public Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        if (unlessUsed && await db.Set<SiteEntity>().AnyAsync(s => s.ThemeId == id, ct)) return false;
+        await db.Set<SiteThemeFileEntity>().Where(f => f.ThemeId == id).ExecuteDeleteAsync(ct);
+        await db.Set<SiteThemeEntity>().Where(t => t.Id == id).ExecuteDeleteAsync(ct);
+        return true;
+    }, ct);
+
+    public Task<IReadOnlyList<ThemeSiteRef>> SitesUsingThemeAsync(string themeId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<ThemeSiteRef>>(async db =>
+        (await db.Set<SiteEntity>().Where(s => s.ThemeId == themeId).Select(s => new { s.Id, s.Name }).ToListAsync(ct))
+            .OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal).Select(s => new ThemeSiteRef(s.Id, s.Name)).ToList(), ct);
+
+    public Task<IReadOnlyDictionary<string, int>> ThemeUsageAsync(CancellationToken ct = default) => ReadAsync<IReadOnlyDictionary<string, int>>(async db =>
+        (await db.Set<SiteEntity>().Where(s => s.ThemeId != null).GroupBy(s => s.ThemeId!).Select(g => new { Id = g.Key, N = g.Count() }).ToListAsync(ct)).ToDictionary(x => x.Id, x => x.N), ct);
+
     // ---------------------------------------------------------------- versions
 
     public Task<VersionRecord?> GetVersionAsync(string id, CancellationToken ct = default) =>
@@ -724,7 +812,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
                 await db.SaveChangesAsync(ct);
                 foreach (var part in commit.Files.Chunk(FilesPerSave))
                 {
-                    db.Set<SiteVersionFileEntity>().AddRange(part.Select(f => new SiteVersionFileEntity { VersionId = v.Id, Path = f.Path, ContentType = f.ContentType, Status = f.Status, Content = f.Content, ETag = f.Etag }));
+                    db.Set<SiteVersionFileEntity>().AddRange(part.Select(f => new SiteVersionFileEntity { VersionId = v.Id, Path = f.Path, ContentType = f.ContentType, Status = f.Status, Content = f.Content, ETag = f.Etag, Encoding = f.Encoding == "base64" ? "base64" : null }));
                     await db.SaveChangesAsync(ct);
                     db.ChangeTracker.Clear();
                 }

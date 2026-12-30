@@ -75,8 +75,8 @@ public class SiteColumnWidthsTests
         var expected = new[]
         {
             "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Theme", "SiteFormEntity.Fields",
-            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteVersionEntity.Routes",
-            "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
+            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteThemeEntity.Manifest",
+            "SiteThemeFileEntity.Content", "SiteVersionEntity.Routes", "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
         }.Order(StringComparer.Ordinal).ToList();
         Assert.Equal(expected, unbounded);
     }
@@ -102,6 +102,18 @@ public class SiteColumnWidthsTests
     {
         Assert.Equal([typeof(SitePartEntity)], SiteModelBuilderExtensions.Step4Entities);
         Assert.Contains(SiteModelBuilderExtensions.CodePointColumns, c => c.Entity == typeof(SitePartEntity) && c.Property == nameof(SitePartEntity.Name));
+    }
+
+    [Fact]
+    public void Step_7_entities_are_the_theme_tables_and_their_free_text_is_widened_on_SQL_Server()
+    {
+        Assert.Equal([typeof(SiteThemeEntity), typeof(SiteThemeFileEntity)], SiteModelBuilderExtensions.Step7Entities);
+        var model = SqlServerModel();
+        Assert.True(model.FindEntityType(typeof(SiteThemeEntity))!.FindProperty(nameof(SiteThemeEntity.Name))!.GetMaxLength() >= 400);
+        Assert.True(model.FindEntityType(typeof(SiteThemeEntity))!.FindProperty(nameof(SiteThemeEntity.Description))!.GetMaxLength() >= 1000);
+        // the path is part of the key and never doubled
+        Assert.Equal(160, model.FindEntityType(typeof(SiteThemeFileEntity))!.FindProperty(nameof(SiteThemeFileEntity.Path))!.GetMaxLength());
+        Assert.Equal(40, model.FindEntityType(typeof(SiteThemeEntity))!.FindProperty(nameof(SiteThemeEntity.Id))!.GetMaxLength());
     }
 
     [Fact]

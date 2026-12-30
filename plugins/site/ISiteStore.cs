@@ -117,6 +117,29 @@ public interface ISiteStore
     Task SaveDatasetAsync(DatasetRecord dataset, bool create, CancellationToken ct = default);
     Task DeleteDatasetAsync(string id, CancellationToken ct = default);
 
+    // Themes (installed packages: global, not per site; migration step 7. Node: getTheme ... themeUsage)
+    Task<ThemeRecord?> GetThemeAsync(string id, CancellationToken ct = default);
+    /// <summary>Installed themes by name, then id (ordinal); <paramref name="q"/> matches id, name, author or description (case-insensitive).</summary>
+    Task<SitePage<ThemeRecord>> ListThemesAsync(string? q, int skip, int take, CancellationToken ct = default);
+    /// <summary>Every installed theme (the bundled-theme sync, the usage of themes); a few dozen at most.</summary>
+    Task<IReadOnlyList<ThemeRecord>> AllThemesAsync(CancellationToken ct = default);
+    /// <summary>The files of a theme without their bytes, ordered by path (ordinal).</summary>
+    Task<IReadOnlyList<ThemeFileInfo>> ListThemeFilesAsync(string themeId, CancellationToken ct = default);
+    Task<ThemeFileRecord?> GetThemeFileAsync(string themeId, string path, CancellationToken ct = default);
+    /// <summary>Every file of the theme with its bytes (a build, an export, a check), ordered by path.</summary>
+    Task<IReadOnlyList<ThemeFileRecord>> ReadThemeFilesAsync(string themeId, CancellationToken ct = default);
+    /// <summary>
+    /// Installs or replaces (the old files go in the same transaction). Without <c>replace</c>, an id that exists throws <see cref="SiteStoreConflictException"/> (<c>theme</c>);
+    /// two files with one path throw it as <c>theme file</c>.
+    /// </summary>
+    Task SaveThemeAsync(ThemeRecord theme, IReadOnlyList<ThemeFileRecord> files, bool replace, CancellationToken ct = default);
+    /// <summary>Removes the theme and its files. With <paramref name="unlessUsed"/> nothing is removed (false) when a site uses it, decided in the same transaction as the delete.</summary>
+    Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default);
+    /// <summary>The sites that have this theme (id and name), by name, then id.</summary>
+    Task<IReadOnlyList<ThemeSiteRef>> SitesUsingThemeAsync(string themeId, CancellationToken ct = default);
+    /// <summary>How many sites use each theme id.</summary>
+    Task<IReadOnlyDictionary<string, int>> ThemeUsageAsync(CancellationToken ct = default);
+
     // Versions
     Task<VersionRecord?> GetVersionAsync(string id, CancellationToken ct = default);
     /// <summary>Newest first.</summary>

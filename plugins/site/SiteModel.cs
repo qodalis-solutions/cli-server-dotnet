@@ -164,6 +164,12 @@ public sealed record SiteRecord
     public string? Footer { get; init; }
     /// <summary>The collections (<c>&lt;source&gt;/&lt;collection&gt;</c>) the site may show; its own form collections are always allowed.</summary>
     public IReadOnlyList<string> DataCollections { get; init; } = [];
+    /// <summary>The installed theme the site uses; null: the built-in look <c>base</c> (migration step 7).</summary>
+    public string? ThemeId { get; init; }
+    /// <summary>The version of that theme the site was last applied or published with.</summary>
+    public string? ThemeVersion { get; init; }
+    /// <summary>The colour scheme of the theme the site picked; null: the theme's own tokens.</summary>
+    public string? ThemeScheme { get; init; }
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
@@ -283,6 +289,8 @@ public sealed record FormRecord
     public int RetentionDays { get; init; }
     /// <summary>Names of the fields of an approved submission that a site may show; empty: the form is not a collection.</summary>
     public IReadOnlyList<string> PublicFields { get; init; } = [];
+    /// <summary>Whether the public list of the form shows only approved submissions (migration step 7; null in a row of before reads as true, the behaviour before the setting).</summary>
+    public bool Moderation { get; init; } = true;
     public string UpdatedAt { get; init; } = "";
 }
 
@@ -332,6 +340,8 @@ public sealed record MediaRecord
     public int? Width { get; init; }
     public int? Height { get; init; }
     public string Alt { get; init; } = "";
+    /// <summary>A picture marked decorative: an empty alt text on purpose (migration step 7; null in a row of before reads as false).</summary>
+    public bool Decorative { get; init; }
     public string CreatedAt { get; init; } = "";
     public string? CreatedBy { get; init; }
 }
@@ -374,9 +384,54 @@ public sealed record VersionRecord
     public IReadOnlyList<string> Warnings { get; init; } = [];
     /// <summary>The <c>revision</c> of the site at the moment the version was built; set once when the version is made, never changed (activation and later saves leave it). Null for a version of before the field: the JSON omits it.</summary>
     public int? SiteRevision { get; init; }
+    /// <summary>The theme the version was built with (kept even if the theme is removed later); null: the built-in look (migration step 7).</summary>
+    public string? ThemeId { get; init; }
+    /// <summary>The version of that theme; null exactly when <see cref="ThemeId"/> is null.</summary>
+    public string? ThemeVersion { get; init; }
 }
 
-public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag);
+/// <summary>A file of a built version. <paramref name="Encoding"/> is null (the text of the file) or <c>base64</c> (the bytes of a picture or a font of a theme, decoded when served or exported).</summary>
+public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag, string? Encoding = null);
+
+/// <summary>Where an installed theme came from.</summary>
+public static class ThemeSources
+{
+    public const string Bundled = "bundled", Store = "store", Upload = "upload", Export = "export";
+    public static readonly string[] All = [Bundled, Store, Upload, Export];
+}
+
+/// <summary>An installed theme (a package, global, not per site). Node: <c>ThemeRecord</c>. The files are <see cref="ThemeFileRecord"/>s; the zip itself is not kept (the download packs the files again).</summary>
+public sealed record ThemeRecord
+{
+    /// <summary><c>[a-z][a-z0-9-]{1,39}</c> and never <c>base</c>.</summary>
+    public string Id { get; init; } = "";
+    public string Version { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Author { get; init; } = "";
+    public string Description { get; init; } = "";
+    /// <summary>One of <see cref="ThemeSources"/>.</summary>
+    public string Source { get; init; } = ThemeSources.Upload;
+    /// <summary>The npm name of the package when it came from the Plugin store.</summary>
+    public string? Package { get; init; }
+    /// <summary><c>sha512-&lt;base64&gt;</c> of the package as it was installed.</summary>
+    public string Integrity { get; init; } = "";
+    /// <summary>The manifest (<c>theme.json</c>) as JSON.</summary>
+    public JsonObject Manifest { get; init; } = new();
+    public bool HasScripts { get; init; }
+    /// <summary>The size of the packed file in bytes.</summary>
+    public long Size { get; init; }
+    public string InstalledAt { get; init; } = "";
+    public string? InstalledBy { get; init; }
+}
+
+/// <summary>A file of an installed theme. <see cref="Content"/> is the bytes as base64; <see cref="Hash"/> is the SHA-256 of the bytes, 64 lowercase hex characters.</summary>
+public sealed record ThemeFileRecord(string Path, string ContentType, long Size, string Hash, string Content);
+
+/// <summary>A theme file without its bytes (the list of a theme's files).</summary>
+public sealed record ThemeFileInfo(string Path, string ContentType, long Size, string Hash);
+
+/// <summary>A site that uses a theme (id and name).</summary>
+public sealed record ThemeSiteRef(string Id, string Name);
 
 public sealed record RedirectRecord(string Id, string SiteId, string FromPath, string ToPath, bool Auto, string CreatedAt);
 

@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets and parts tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), SiteRevisionUpgrade(), MediaOnFilesUpgrade());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets, parts, themes and theme files tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), SiteRevisionUpgrade(), MediaOnFilesUpgrade(), ThemesUpgrade());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -119,7 +119,8 @@ public static class EfCoreSiteExtensions
             foreach (var (entity, name) in SiteModelBuilderExtensions.CodePointColumns)
             {
                 // the columns of step 4 are made at their width by step 4 (a database that is at step 3 does not have them)
-                if (SiteModelBuilderExtensions.Step4Entities.Contains(entity)) continue;
+                // (the themes of step 7 likewise)
+                if (SiteModelBuilderExtensions.Step4Entities.Contains(entity) || SiteModelBuilderExtensions.Step7Entities.Contains(entity)) continue;
                 var type = lease.Context.Model.FindEntityType(entity);
                 var property = type?.FindProperty(name);
                 if (type?.GetTableName() is not { } table || property?.GetMaxLength() is not { } width) continue;
@@ -257,6 +258,55 @@ public static class EfCoreSiteExtensions
             }
             if (model.FindEntityType(typeof(SiteEntity)) is { } sites && sites.GetTableName() is { } siteTable)
                 await DropColumnAsync(session, siteTable, sites.GetSchema(), nameof(SiteEntity.MediaFolder));
+        }),
+    };
+
+    /// <summary>The columns step 7 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>), all nullable: a row of before is on the built-in look, has no encoding, is not decorative and has moderation on.</summary>
+    private static readonly (Type Entity, string Column)[] Step7Columns =
+    [
+        (typeof(SiteEntity), nameof(SiteEntity.ThemeId)), (typeof(SiteEntity), nameof(SiteEntity.ThemeVersion)), (typeof(SiteEntity), nameof(SiteEntity.ThemeScheme)),
+        (typeof(SiteVersionEntity), nameof(SiteVersionEntity.ThemeId)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.ThemeVersion)),
+        (typeof(SiteVersionFileEntity), nameof(SiteVersionFileEntity.Encoding)),
+        (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Decorative)),
+        (typeof(SiteFormEntity), nameof(SiteFormEntity.Moderation)),
+    ];
+
+    /// <summary>
+    /// Migration <c>7</c>, site themes (the ids follow the Node store's step 7, in its amended form: no <c>Archive</c> column): the tables <c>QdSiteThemes</c> and <c>QdSiteThemeFiles</c> (created
+    /// only when missing), the nullable columns <c>ThemeId</c>, <c>ThemeVersion</c>, <c>ThemeScheme</c> (sites), <c>ThemeId</c>, <c>ThemeVersion</c> (versions), <c>Encoding</c> (version files),
+    /// <c>Decorative</c> (media) and <c>Moderation</c> (forms), each added only when the table lacks it, and the index <c>IX_&lt;sites&gt;_ThemeId</c>, created when missing. Re-runnable after a
+    /// failure part way. <c>Down</c> drops the index, the columns in the reverse order of adding and the two tables (files first); every other column and row stays.
+    /// </summary>
+    private static QdMigration ThemesUpgrade() => new()
+    {
+        Id = "7",
+        Name = "site themes: installed themes and their files, the theme of a site and of a version",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), session.CancellationToken);
+            foreach (var (entity, column) in Step7Columns)
+                if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                    await QdEfStoreSchema.EnsureColumnsAsync(db, table, [column], session.CancellationToken);
+            await QdEfStoreSchema.EnsureIndexesAsync(db, session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var model = lease.Context.Model;
+            if (model.FindEntityType(typeof(SiteEntity)) is { } sites && sites.GetTableName() is { } siteTable
+                && await QdSqlSchema.IndexExistsAsync(session, siteTable, $"IX_{siteTable}_ThemeId", sites.GetSchema()))
+                await session.ExecuteAsync(session.Dialect is QdSqlDialects.SqlServer or QdSqlDialects.MySql
+                    ? $"DROP INDEX {QdSqlSchema.QuoteIdent(session.Dialect, $"IX_{siteTable}_ThemeId")} ON {QdSqlSchema.QuoteTable(session.Dialect, siteTable, sites.GetSchema())}"
+                    : $"DROP INDEX {QdSqlSchema.QuoteTable(session.Dialect, $"IX_{siteTable}_ThemeId", sites.GetSchema())}");
+            foreach (var (entity, column) in Step7Columns.Reverse())
+                if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table)
+                    await DropColumnAsync(session, table, type.GetSchema(), column);
+            foreach (var entity in new[] { typeof(SiteThemeFileEntity), typeof(SiteThemeEntity) })
+                if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table && await QdSqlSchema.TableExistsAsync(session, table, type.GetSchema()))
+                    await session.ExecuteAsync($"DROP TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, type.GetSchema())}");
         }),
     };
 

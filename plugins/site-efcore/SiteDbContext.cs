@@ -24,10 +24,10 @@ public static class SiteModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QdSiteSites</c>, … with the default prefix).</summary>
     public const string Sites = "SiteSites", Pages = "SitePages", Revisions = "SiteRevisions", Menus = "SiteMenus", Forms = "SiteForms", Submissions = "SiteSubmissions",
-        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets", Parts = "SiteParts";
+        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets", Parts = "SiteParts", Themes = "SiteThemes", ThemeFiles = "SiteThemeFiles";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets, Parts];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets, Parts, Themes, ThemeFiles];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddSiteSchema</c>).</summary>
     public const string MigrationSource = "qd-site";
@@ -60,6 +60,9 @@ public static class SiteModelBuilderExtensions
         (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)),
         // Phase 4 (migration step 4 creates them at these widths; step 3 never touches them): the part name and the two names of who wrote it
         (typeof(SitePartEntity), nameof(SitePartEntity.Name)), (typeof(SitePartEntity), nameof(SitePartEntity.CreatedBy)), (typeof(SitePartEntity), nameof(SitePartEntity.UpdatedBy)),
+        // Themes (migration step 7 creates them at these widths; step 3 never touches them)
+        (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Name)), (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Author)), (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Description)),
+        (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Package)), (typeof(SiteThemeEntity), nameof(SiteThemeEntity.InstalledBy)),
     ];
 
     /// <summary>
@@ -67,6 +70,9 @@ public static class SiteModelBuilderExtensions
     /// at the widths of the model. The header, footer and warnings columns are ASCII ids or JSON and are not in <see cref="CodePointColumns"/>.
     /// </summary>
     public static readonly IReadOnlyList<Type> Step4Entities = [typeof(SitePartEntity)];
+
+    /// <summary>The entities that exist since migration step 7 (themes): step 3 leaves them alone, step 7 creates them at the widths of the model.</summary>
+    public static readonly IReadOnlyList<Type> Step7Entities = [typeof(SiteThemeEntity), typeof(SiteThemeFileEntity)];
 
     /// <summary>Tests only: builds the model with the SQL Server widths without the SQL Server provider (its package is not referenced by the tests, so a test of a missing provider stays true).</summary>
     public static readonly AsyncLocal<bool> ForceSqlServerWidths = new();
@@ -110,7 +116,7 @@ public static class SiteModelBuilderExtensions
         string Name(string baseName) => table?.Invoke(baseName) ?? "Qd" + baseName;
         caseSensitiveCollation ??= DetectCollation(modelBuilder);
         // widths of the Node store's column kinds: key 32, short 200, title 500, path 400, url 700, time 30
-        const int Key = 32, Short = 200, Title = 500, Path = 400, Url = 700, Time = 30;
+        const int ThemeKey = 40, ThemePath = 160, Key = 32, Short = 200, Title = 500, Path = 400, Url = 700, Time = 30;
 
         modelBuilder.Entity<SiteEntity>(e =>
         {
@@ -135,6 +141,11 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.DataCollections);
             e.Property(s => s.Header).HasMaxLength(Key);
             e.Property(s => s.Footer).HasMaxLength(Key);
+            // migration step 7: the theme of the site (the id is at most 40 characters, the version and the scheme as in the package)
+            e.HasIndex(s => s.ThemeId).HasDatabaseName($"IX_{Name(Sites)}_ThemeId");
+            e.Property(s => s.ThemeId).HasMaxLength(ThemeKey);
+            e.Property(s => s.ThemeVersion).HasMaxLength(100);
+            e.Property(s => s.ThemeScheme).HasMaxLength(ThemeKey);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
@@ -197,6 +208,7 @@ public static class SiteModelBuilderExtensions
             e.Property(f => f.ErrorMessage).HasMaxLength(Title);
             e.Property(f => f.ConsentLabel).HasMaxLength(Title);
             e.Property(f => f.PublicFields);
+            e.Property(f => f.Moderation);
             e.Property(f => f.UpdatedAt).HasMaxLength(Time);
         });
         modelBuilder.Entity<SiteSubmissionEntity>(e =>
@@ -230,6 +242,7 @@ public static class SiteModelBuilderExtensions
             // wider than the Node store's key (32): a content type with a charset ("application/javascript; charset=utf-8") does not fit in it
             e.Property(m => m.ContentType).HasMaxLength(100);
             e.Property(m => m.Alt).HasMaxLength(Title);
+            e.Property(m => m.Decorative);
             e.Property(m => m.CreatedAt).HasMaxLength(Time);
             e.Property(m => m.CreatedBy).HasMaxLength(Short);
         });
@@ -246,6 +259,8 @@ public static class SiteModelBuilderExtensions
             e.Property(v => v.Note).HasMaxLength(Title);
             e.Property(v => v.Warnings);
             e.Property(v => v.SiteRevision);
+            e.Property(v => v.ThemeId).HasMaxLength(ThemeKey);
+            e.Property(v => v.ThemeVersion).HasMaxLength(100);
         });
         modelBuilder.Entity<SiteVersionFileEntity>(e =>
         {
@@ -256,6 +271,7 @@ public static class SiteModelBuilderExtensions
             CaseSensitive(e.Property(f => f.Path), caseSensitiveCollation);
             e.Property(f => f.ContentType).HasMaxLength(100);
             e.Property(f => f.ETag).HasMaxLength(100);
+            e.Property(f => f.Encoding).HasMaxLength(Key);
         });
         modelBuilder.Entity<SiteRedirectEntity>(e =>
         {
@@ -294,6 +310,32 @@ public static class SiteModelBuilderExtensions
             e.Property(p => p.UpdatedAt).HasMaxLength(Time);
             e.Property(p => p.CreatedBy).HasMaxLength(Short);
             e.Property(p => p.UpdatedBy).HasMaxLength(Short);
+        });
+        modelBuilder.Entity<SiteThemeEntity>(e =>
+        {
+            e.ToTable(Name(Themes), schema);
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasMaxLength(ThemeKey);
+            e.Property(t => t.Version).HasMaxLength(100);
+            e.Property(t => t.Name).HasMaxLength(Short);
+            e.Property(t => t.Author).HasMaxLength(Short);
+            e.Property(t => t.Description).HasMaxLength(Title);
+            e.Property(t => t.Source).HasMaxLength(Key);
+            e.Property(t => t.Package).HasMaxLength(Short);
+            e.Property(t => t.Integrity).HasMaxLength(100);
+            e.Property(t => t.InstalledAt).HasMaxLength(Time);
+            e.Property(t => t.InstalledBy).HasMaxLength(Short);
+        });
+        modelBuilder.Entity<SiteThemeFileEntity>(e =>
+        {
+            e.ToTable(Name(ThemeFiles), schema);
+            // (ThemeId, Path): 40 + 160 characters, 400 bytes on SQL Server (900 allowed); the path is case sensitive and never doubled
+            e.HasKey(f => new { f.ThemeId, f.Path });
+            e.Property(f => f.ThemeId).HasMaxLength(ThemeKey);
+            e.Property(f => f.Path).HasMaxLength(ThemePath);
+            CaseSensitive(e.Property(f => f.Path), caseSensitiveCollation);
+            e.Property(f => f.ContentType).HasMaxLength(100);
+            e.Property(f => f.Hash).HasMaxLength(100);
         });
         if (IsSqlServer(modelBuilder))
             foreach (var (entity, name) in CodePointColumns)

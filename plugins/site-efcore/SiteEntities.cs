@@ -29,6 +29,10 @@ public class SiteEntity
     /// <summary>The header part pages use by default; null: the built-in one (migration step 4 adds the column).</summary>
     public string? Header { get; set; }
     public string? Footer { get; set; }
+    /// <summary>The installed theme the site uses; null: the built-in look (migration step 7 adds the three theme columns, nullable).</summary>
+    public string? ThemeId { get; set; }
+    public string? ThemeVersion { get; set; }
+    public string? ThemeScheme { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
     public string CreatedAt { get; set; } = "";
@@ -118,6 +122,8 @@ public class SiteFormEntity
     public int RetentionDays { get; set; }
     /// <summary>A JSON array of field names; null on a row written before dynamic data.</summary>
     public string? PublicFields { get; set; }
+    /// <summary>Migration step 7 adds the column, nullable: null reads as true (the behaviour before the setting).</summary>
+    public bool? Moderation { get; set; }
     public string UpdatedAt { get; set; } = "";
 }
 
@@ -163,6 +169,8 @@ public class SiteMediaEntity
     public int? Width { get; set; }
     public int? Height { get; set; }
     public string Alt { get; set; } = "";
+    /// <summary>Marked decorative (migration step 7 adds the column, nullable: null reads as false).</summary>
+    public bool? Decorative { get; set; }
     public string CreatedAt { get; set; } = "";
     public string? CreatedBy { get; set; }
 }
@@ -184,6 +192,9 @@ public class SiteVersionEntity
     public string? Warnings { get; set; }
     /// <summary>The site's revision when the version was built; null on a row written before migration step 5 added the column.</summary>
     public int? SiteRevision { get; set; }
+    /// <summary>The theme the version was built with (migration step 7, nullable): kept even when the theme is removed later.</summary>
+    public string? ThemeId { get; set; }
+    public string? ThemeVersion { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteVersionFiles</c> (key: version, path).</summary>
@@ -195,6 +206,8 @@ public class SiteVersionFileEntity
     public int Status { get; set; }
     public string Content { get; set; } = "";
     public string ETag { get; set; } = "";
+    /// <summary>Null (the text of the file) or <c>base64</c> (the bytes of a built picture or font); migration step 7 adds the column, nullable.</summary>
+    public string? Encoding { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteRedirects</c>.</summary>
@@ -206,4 +219,35 @@ public class SiteRedirectEntity
     public string ToPath { get; set; } = "";
     public bool Auto { get; set; }
     public string CreatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteThemes</c> (migration step 7): an installed theme. The files are rows of <c>QdSiteThemeFiles</c>; the zip is not kept.</summary>
+public class SiteThemeEntity
+{
+    public string Id { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Author { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary><c>bundled</c>, <c>store</c>, <c>upload</c> or <c>export</c>.</summary>
+    public string Source { get; set; } = "";
+    public string? Package { get; set; }
+    public string Integrity { get; set; } = "";
+    /// <summary>The manifest as JSON text.</summary>
+    public string Manifest { get; set; } = "{}";
+    public bool HasScripts { get; set; }
+    public long Size { get; set; }
+    public string InstalledAt { get; set; } = "";
+    public string? InstalledBy { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteThemeFiles</c> (key: theme, path). <see cref="Content"/> is the bytes as base64.</summary>
+public class SiteThemeFileEntity
+{
+    public string ThemeId { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public long Size { get; set; }
+    public string Hash { get; set; } = "";
+    public string Content { get; set; } = "";
 }
