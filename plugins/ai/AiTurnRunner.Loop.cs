@@ -267,23 +267,28 @@ public sealed partial class AiTurnRunner
     }
 
     /// <summary>Ends the turn: the conversation is <c>idle</c> (written before the <c>done</c> event, so a client that reads on <c>done</c> sees it), then the event.</summary>
-    private Task FinishAsync(AiRun run, string status, string? code = null, string? message = null) => LockedAsync(run.ConversationId, async () =>
+    private async Task FinishAsync(AiRun run, string status, string? code = null, string? message = null)
     {
-        if (await NotOursAsync(run)) return;
-        if (status is "stopped" or "error")
+        await LockedAsync(run.ConversationId, async () =>
         {
-            await AiResults.CloseOpenCallsAsync(this, run.ConversationId, AiSentences.Stopped, expireApproved: true);
-            await Deps.Store.Approvals.ExpireAsync(run.ConversationId);
-        }
-        var patch = new AiConversationPatch { Status = "idle", UpdatedAt = Stamp() };
-        LetGo(patch);
-        if (!await Deps.Store.Conversations.UpdateAsync(run.ConversationId, patch, Owner())) { Lose(run.ConversationId); return; }
-        var data = new JsonObject { ["status"] = status };
-        if (!string.IsNullOrEmpty(code)) data["code"] = code;
-        if (!string.IsNullOrEmpty(message)) data["message"] = message;
-        await EmitAsync(run.ConversationId, "done", data);
-        Release(run);
-    });
+            if (await NotOursAsync(run)) return;
+            if (status is "stopped" or "error")
+            {
+                await AiResults.CloseOpenCallsAsync(this, run.ConversationId, AiSentences.Stopped, expireApproved: true);
+                await Deps.Store.Approvals.ExpireAsync(run.ConversationId);
+            }
+            var patch = new AiConversationPatch { Status = "idle", UpdatedAt = Stamp() };
+            LetGo(patch);
+            if (!await Deps.Store.Conversations.UpdateAsync(run.ConversationId, patch, Owner())) { Lose(run.ConversationId); return; }
+            var data = new JsonObject { ["status"] = status };
+            if (!string.IsNullOrEmpty(code)) data["code"] = code;
+            if (!string.IsNullOrEmpty(message)) data["message"] = message;
+            await EmitAsync(run.ConversationId, "done", data);
+            Release(run);
+        });
+        // After the first completed turn the conversation gets its title (the turn is over for the person; this goes on in the background of the run)
+        if (status == "completed" && Deps.Completion is { } completion) Track(() => AiTitles.MakeAsync(this, completion, run.ConversationId, run.UserId, () => run.Lost, _backgroundAbort.Token));
+    }
 
     /// <summary>
     /// Waits when an approval of the batch is pending. A decision another copy made between the read of the pending approvals and the write of <c>waiting_approval</c> found the status <c>running</c> and could not
@@ -338,6 +343,7 @@ public sealed partial class AiTurnRunner
         var conversation = await Deps.Store.Conversations.GetAsync(run.ConversationId);
         var stored = await Deps.Store.Messages.AllAsync(run.ConversationId);
         var request = await BuildRequestAsync(run, model, stored, conversation!);
+        var squeezed = false;
         var state = new StreamState();
         Exception? failure = null;
         try
@@ -352,6 +358,18 @@ public sealed partial class AiTurnRunner
                 }
                 catch (Exception e)
                 {
+                    // The provider says the request is too long: summarise the oldest turns (once) and ask again
+                    if (e is AiProviderError { Code: "context_too_long" } && !squeezed && Deps.Completion is not null && !state.Forwarded && !run.Stop.IsCancellationRequested && !Halted(run))
+                    {
+                        squeezed = true;
+                        var squeeze = new Squeeze();
+                        var smaller = await BuildRequestAsync(run, model, stored, conversation!, squeeze);
+                        if (squeeze.Changed)
+                        {
+                            request = smaller;
+                            continue;
+                        }
+                    }
                     var retry = e is AiProviderError pe && Retryable.Contains(pe.Code) && attempt < ModelTries && !state.Forwarded && !run.Stop.IsCancellationRequested && !Halted(run);
                     if (!retry) throw;
                     var error = (AiProviderError)e;
@@ -582,7 +600,44 @@ public sealed partial class AiTurnRunner
         }
     }
 
-    private async Task<AiChatRequest> BuildRequestAsync(AiRun run, AiModelResolution model, IReadOnlyList<AiStoredMessage> stored, AiConversation conversation)
+    /// <summary>How a request is squeezed when the provider found it too long: <see cref="Changed"/> is set when a summary made it smaller.</summary>
+    private sealed class Squeeze
+    {
+        public bool Changed { get; set; }
+    }
+
+    private const string SummarySystem =
+        "Summarise the conversation so far for the assistant that will continue it: what the person wants, what was decided, what was done (with the names and ids of things), and what is still open. Be complete and brief. Answer with the summary only.";
+
+    /// <summary>The history for the call, with the oldest turns summarised (and the summary stored) when it is too big for the model; null when that failed.</summary>
+    private async Task<AiFittedHistory?> FitSummaryAsync(AiRun run, AiModelResolution model, IReadOnlyList<AiStoredMessage> stored, AiConversation conversation, long overheadTokens, bool force)
+    {
+        var completion = Deps.Completion!;
+        async Task<string> Summarise(string text) => (await completion.GenerateAsync(new AiGenerateInput
+        {
+            Purpose = "summary", UserId = run.UserId, ConversationId = run.ConversationId, Which = AiCompletion.Small, System = SummarySystem, MaxOutputTokens = 1500,
+            Messages = [new AiMessage { Role = "user", Parts = [new JsonObject { ["kind"] = "text", ["text"] = text }] }],
+        }, run.Stop.Token)).Text;
+        try
+        {
+            var fitted = await AiHistory.FitAsync(new AiFitInput
+            {
+                Messages = stored, Summary = conversation.Summary, SummaryUpTo = conversation.SummaryUpTo, ContextWindow = (model.Capabilities ?? AiCompletion.UnknownCapabilities()).ContextWindow,
+                Summarise = Summarise, ProviderType = model.Provider.Type, OverheadTokens = overheadTokens, Force = force,
+            });
+            if (fitted.SummaryUpTo is not null && fitted.SummaryUpTo != conversation.SummaryUpTo)
+                await Deps.Store.Conversations.UpdateAsync(run.ConversationId, new AiConversationPatch { Summary = fitted.Summary, SummaryUpTo = fitted.SummaryUpTo }, Owner());
+            return fitted;
+        }
+        catch (Exception e)
+        {
+            // No summary (a budget, a provider that fails): the call goes on with the whole history and the provider may refuse it
+            Debug($"ai: the history of conversation {run.ConversationId} could not be summarised: {AiResults.RedactText(e.Message)}");
+            return null;
+        }
+    }
+
+    private async Task<AiChatRequest> BuildRequestAsync(AiRun run, AiModelResolution model, IReadOnlyList<AiStoredMessage> stored, AiConversation conversation, Squeeze? squeeze = null)
     {
         var settings = Deps.Settings();
         var lastUser = stored.LastOrDefault(m => m.Role == "user");
@@ -617,6 +672,15 @@ public sealed partial class AiTurnRunner
             Model = settings.Model, System = system, Messages = AiHistory.ToModelMessages(stored, model.Provider.Type), Tools = tools,
             MaxOutputTokens = Math.Min(capabilities is { MaxOutput: > 0 } ? capabilities.MaxOutput : 4096, MaxOutputTokens),
         };
+        if (Deps.Completion is not null)
+        {
+            var overhead = AiHistory.EstimateTokens(system.Length + AiJson.Serialize(tools).Length);
+            if (await FitSummaryAsync(run, model, stored, conversation, overhead, squeeze is not null) is { } fitted)
+            {
+                request.Messages = fitted.Messages;
+                if (squeeze is not null) squeeze.Changed = fitted.SummaryUpTo != conversation.SummaryUpTo;
+            }
+        }
         if (!string.IsNullOrEmpty(settings.Effort) && capabilities is { Reasoning: true }) request.Effort = settings.Effort;
         return request;
     }

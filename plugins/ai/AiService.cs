@@ -29,10 +29,35 @@ public sealed class AiService
     /// <summary>The turn runner (null until the plugin has started).</summary>
     public AiTurnRunner? Runner { get; private set; }
 
+    /// <summary>The model calls of the plugin (null while the plugin is not configured).</summary>
+    public AiCompletion? Completion { get; private set; }
+
     internal void SetStore(IAiStore store) => _store = store;
+
+    /// <summary>Gives the service the model calls of the plugin (called once the plugin is configured).</summary>
+    internal void Bind(AiCompletion completion) => Completion = completion;
+
+    /// <summary>
+    /// One model call without tools. It counts against the budget of <paramref name="caller"/> and writes a usage row with <see cref="AiCompleteRequest.Purpose"/>. With a schema the answer is parsed and
+    /// checked (<see cref="AiCompleteResult.Structured"/>), with one repair call for a model that cannot answer in a schema by itself. Throws <see cref="AiCapabilityError"/> when the request needs a capability the model
+    /// lacks (naming it), and <see cref="AiError"/> (<c>not_configured</c>, <c>budget_user</c>, ...) otherwise.
+    /// </summary>
+    public Task<AiCompleteResult> CompleteAsync(AiCompleteRequest request, Qodalis.Server.Security.QdPrincipal caller, CancellationToken cancellationToken = default) =>
+        Completion is null ? Task.FromException<AiCompleteResult>(new AiError("not_configured", AiSentences.NotConfigured, 503)) : Completion.CompleteAsync(request, caller.UserId, cancellationToken);
+
+    /// <summary>What the model can do (<see cref="AiCompletion.Assistant"/> or <see cref="AiCompletion.Small"/>); null when the assistant is not configured.</summary>
+    public AiCapabilities? Capabilities(string model = AiCompletion.Assistant) => Completion?.Capabilities(model);
+
+    /// <summary>Asks the provider for its models now (kept 10 minutes), so that <see cref="Capabilities"/> is exact.</summary>
+    public Task RefreshAsync() => Completion?.RefreshAsync() ?? Task.CompletedTask;
 
     internal void SetRunner(AiTurnRunner runner) => Runner = runner;
 
     /// <summary>Joins a model provider (the provider plugins call it while they start).</summary>
-    public void RegisterProvider(IQdAiProvider provider) => Providers.Register(provider);
+    public void RegisterProvider(IQdAiProvider provider)
+    {
+        Providers.Register(provider);
+        // The first list of models is asked now, so that `Capabilities` knows the model by the time it is needed
+        _ = Completion?.RefreshAsync();
+    }
 }

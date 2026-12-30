@@ -39,14 +39,16 @@ internal sealed class AiHarness : IAsyncDisposable
 
     private static long? Num(JsonNode? n) => n is null ? null : System.Text.Json.JsonSerializer.SerializeToElement(n).GetInt64();
 
-    public static AiSettings DefaultSettings(JsonObject? o = null)
+    public AiCompletion? Completion { get; private set; }
+
+    public static AiSettings DefaultSettings(JsonObject? o = null, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null)
     {
         static IReadOnlyList<string> L(JsonNode? n, params string[] fallback) => n is JsonArray a ? [.. a.Select(x => x!.GetValue<string>())] : fallback;
         return new AiSettings
         {
             Model = "test-model", Connection = "main", Tools = L(o?["tools"], "t_*", "shell_*", "plugins_settings_set", "f_*", "server_info"), Exclude = L(o?["exclude"]), AlwaysAsk = L(o?["alwaysAsk"]),
             Shell = o?["shell"]?.GetValue<bool>() ?? false, MaxSteps = (int?)Num(o?["maxSteps"]) ?? 25, DailyTokensPerUser = Num(o?["dailyTokensPerUser"]) ?? 2_000_000,
-            MonthlyTokens = Num(o?["monthlyTokens"]) ?? 0,
+            MonthlyTokens = Num(o?["monthlyTokens"]) ?? 0, Models = models ?? [], SmallModel = smallModel ?? "",
         };
     }
 
@@ -116,17 +118,19 @@ internal sealed class AiHarness : IAsyncDisposable
     }
 
     public static async Task<AiHarness> StartAsync(JsonObject? settings = null, IEnumerable<AiScriptStep>? script = null, string store = "memory", IQdAiProvider? provider = null, AiIdentity? identity = null, Func<AiHarness, IAiLease>? lease = null, int? idleMs = null, int? graceMs = null, int? forceMs = null,
-        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null)
+        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null)
     {
         var rig = await AiTestHelpers.Rig.MakeAsync(store);
-        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings) };
+        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel) };
         var host = await McpPlainHost.StartAsync(_ => { }, services => services.AddMcpToolProvider(new FakeToolProvider("fake", [.. h.Tools()])));
         h.Host = host;
         h.Provider = provider ?? h.Scripted;
         var providers = new AiProviders();
         providers.Register(h.Provider);
+        if (completion) h.Completion = new AiCompletion(() => rig.Store, providers, () => h.Settings, () => AiTestHelpers.Connection(), () => h.Clock, (_, _) => 0);
         var deps = new AiTurnDeps
         {
+            Completion = h.Completion,
             Store = rig.Store, Tools = host.Host.Services.GetRequiredService<IQdTools>(), Providers = providers, Settings = () => h.Settings, Connection = () => AiTestHelpers.Connection(),
             Now = () => h.Clock, RetryDelayMs = (_, _) => 0, Audit = h.Audit.Add, IdleTimeoutMs = idleMs, Identity = identity, Lease = lease?.Invoke(h), ShutdownGraceMs = graceMs, ForceMs = forceMs, Bus = bus, Shell = shell,
         };
