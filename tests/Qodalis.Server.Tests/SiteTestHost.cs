@@ -381,6 +381,13 @@ public sealed class SiteApi
         return new Res(response, await response.Content.ReadAsByteArrayAsync());
     }
 
+    /// <summary>Any request with a content (a multipart body without a file, say), as the signed-out caller.</summary>
+    public async Task<Res> SendRaw(HttpMethod method, string url, HttpContent content)
+    {
+        var response = await Host.Client.SendAsync(new HttpRequestMessage(method, url) { Content = content });
+        return new Res(response, await response.Content.ReadAsByteArrayAsync());
+    }
+
     /// <summary>A visitor's form post with one more request header (a forwarded address).</summary>
     public async Task<Res> PostFormWithHeader(string formId, Dictionary<string, string> fields, string header, string value)
     {
