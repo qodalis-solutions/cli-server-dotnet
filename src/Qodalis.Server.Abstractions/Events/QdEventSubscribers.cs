@@ -122,7 +122,7 @@ public static class QdEventSubscribers
     /// </summary>
     public static readonly IReadOnlySet<string> OfficialPluginIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "admin", "audit", "audit-efcore", "aws", "cache-redis", "config-efcore", "config-redis", "content", "content-efcore",
+        "admin", "ai", "ai-anthropic", "ai-ollama", "ai-openai", "audit", "audit-efcore", "aws", "cache-redis", "config-efcore", "config-redis", "content", "content-efcore",
         "data-explorer-efcore", "data-explorer-elasticsearch", "data-explorer-mongo", "data-explorer-mssql", "data-explorer-mysql", "data-explorer-postgres", "data-explorer-redis", "data-explorer-sql",
         "database-mssql", "database-postgres", "databases", "databases-efcore", "docker", "docs", "events-efcore", "events-rabbitmq",
         "filesystem", "filesystem-efcore", "filesystem-json", "filesystem-s3", "filesystem-sqlite", "flows", "flows-efcore", "identity", "identity-github", "jobs", "jobs-efcore", "logs-seq",
@@ -136,7 +136,8 @@ public static class QdEventSubscribers
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string> OfficialAssemblies = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["admin"] = "Qodalis.Server.Plugin.Admin", ["audit"] = "Qodalis.Server.Plugin.Audit", ["audit-efcore"] = "Qodalis.Server.Plugin.Audit.EfCore", ["aws"] = "Qodalis.Server.Plugin.Aws",
+        ["admin"] = "Qodalis.Server.Plugin.Admin", ["ai"] = "Qodalis.Server.Plugin.Ai", ["ai-anthropic"] = "Qodalis.Server.Plugin.Ai.Anthropic", ["ai-ollama"] = "Qodalis.Server.Plugin.Ai.Ollama",
+        ["ai-openai"] = "Qodalis.Server.Plugin.Ai.OpenAi", ["audit"] = "Qodalis.Server.Plugin.Audit", ["audit-efcore"] = "Qodalis.Server.Plugin.Audit.EfCore", ["aws"] = "Qodalis.Server.Plugin.Aws",
         ["cache-redis"] = "Qodalis.Server.Plugin.Cache.Redis", ["config-efcore"] = "Qodalis.Server.Plugin.Config.EfCore", ["config-redis"] = "Qodalis.Server.Plugin.Config.Redis",
         ["content"] = "Qodalis.Server.Plugin.Content", ["content-efcore"] = "Qodalis.Server.Plugin.Content.EfCore",
         ["data-explorer-efcore"] = "Qodalis.Server.Plugin.DataExplorer.EfCore", ["data-explorer-elasticsearch"] = "Qodalis.Server.Plugin.DataExplorer.Elasticsearch", ["data-explorer-mongo"] = "Qodalis.Server.Plugin.DataExplorer.Mongo",
