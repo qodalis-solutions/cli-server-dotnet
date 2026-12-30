@@ -21,6 +21,17 @@ internal sealed class FlowsNamesAdapter(FlowsService service) : IFlowsNames
 internal sealed class FlowsScopesAdapter(FlowsService service) : IFlowsScopes
 {
     public Task<int> DisableScopeAsync(string plugin, string id, string by, CancellationToken cancellationToken = default) => service.DisableScopeAsync(new FlowScope(plugin, id), by, cancellationToken);
+
+    public async Task<System.Text.Json.Nodes.JsonObject?> ListScopeAsync(string plugin, string id, string? userId, string? userName, Func<string, bool> can, int page, int size, CancellationToken cancellationToken = default)
+    {
+        // the caller as a principal that holds flows:read only when the caller does (the list asks for nothing else)
+        var caller = new QdPrincipal(userId ?? "system", userName ?? userId ?? "system", can(FlowsPermissions.Read) ? [FlowsPermissions.Read] : []);
+        var result = await service.ListAsync(caller, new FlowQuery { Page = page.ToString(System.Globalization.CultureInfo.InvariantCulture), Size = size.ToString(System.Globalization.CultureInfo.InvariantCulture), Scope = $"{plugin}:{id}" }, cancellationToken);
+        var items = new System.Text.Json.Nodes.JsonArray();
+        foreach (var f in result.Items)
+            items.Add(new System.Text.Json.Nodes.JsonObject { ["name"] = f.Name, ["title"] = f.Title, ["enabled"] = f.Enabled, ["publishedVersion"] = f.PublishedVersion });
+        return new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["total"] = result.Total };
+    }
 }
 
 /// <summary>

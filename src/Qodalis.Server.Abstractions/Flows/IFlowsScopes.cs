@@ -11,4 +11,11 @@ public interface IFlowsScopes
     /// hand. A flow a definition source switches by its file is left alone. <paramref name="by"/> names who asked. Answers how many flows were disabled.
     /// </summary>
     Task<int> DisableScopeAsync(string plugin, string id, string by, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The flows of a scope as <c>{ items: [{ name, title, enabled, publishedVersion }], total }</c>, one page (<paramref name="page"/> from 1, <paramref name="size"/> 1 to 100), for the caller
+    /// <paramref name="can"/> (a caller without <c>flows:read</c> is refused with the flows plugin's 403 error). The default answers null: this flows plugin cannot list.
+    /// </summary>
+    Task<System.Text.Json.Nodes.JsonObject?> ListScopeAsync(string plugin, string id, string? userId, string? userName, Func<string, bool> can, int page, int size, CancellationToken cancellationToken = default) =>
+        Task.FromResult<System.Text.Json.Nodes.JsonObject?>(null);
 }

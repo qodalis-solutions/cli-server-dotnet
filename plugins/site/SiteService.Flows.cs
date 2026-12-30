@@ -21,6 +21,12 @@ public sealed partial class SiteService
     private void EmitPageSaved(SiteRecord site, PageRecord page, string action) =>
         _ = EmitAsync(SiteConstants.PageSavedEvent, site, new JsonObject { ["pageId"] = page.Id, ["title"] = page.Title, ["slug"] = page.Slug, ["revision"] = page.Revision, ["action"] = action });
 
+    /// <summary>The file service when the filesystem plugin is loaded (the terminal commands read <c>--file</c> values through it), else null.</summary>
+    public Qodalis.Server.FileSystem.FileService? OpenFiles() => _options.Files();
+
+    /// <summary>The flows plugin's view of the flows that belong to things of other plugins, null without the flows plugin.</summary>
+    public Qodalis.Server.Abstractions.Flows.IFlowsScopes? OpenFlowScopes() => _options.FlowScopes?.Invoke();
+
     /// <summary>A site by its id, else by its exact name (a flow names the site it works on); null when none.</summary>
     public async Task<SiteRecord?> FindSiteAsync(string reference)
     {
