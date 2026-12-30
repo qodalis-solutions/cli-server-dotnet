@@ -340,8 +340,13 @@ public sealed class QdPluginContext
         if (Builder.SecretsRuntime is { } vault) provider.SetSecretResolver(new Qodalis.Server.Secrets.QdBootSecretResolver(vault));
         provider.AttachStoreAsync(store).GetAwaiter().GetResult();
         lock (_ownProviders) _ownProviders.Add(provider);
+        // The setup wizard's kept answers are in before the plugin reads its first value (it chooses its backend from them while it registers)
+        BootApply?.Invoke(provider);
         return provider;
     }
+
+    /// <summary>Applies the setup wizard's kept answers to a boot settings provider (set for a Plugin store plugin that may take them).</summary>
+    internal Action<QdStoredConfigProvider>? BootApply { get; set; }
 }
 
 /// <summary>How a server plugin was added.</summary>
