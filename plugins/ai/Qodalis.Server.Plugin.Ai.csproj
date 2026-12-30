@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Qodalis.Server.Plugin.Ai</RootNamespace>
+    <Version>3.2.0</Version>
+    <Description>AI assistant core plugin for Qodalis Server: the contract of a model provider, the conversation stores, the turn that calls the server's tools as the person with their approval, and who a turn runs as</Description>
+    <Authors>Nicolae Lupei</Authors>
+    <Company>Qodalis Solutions</Company>
+    <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/qodalis-solutions/server-dotnet</RepositoryUrl>
+    <PackageTags>cli;qodalis;ai;assistant;plugin</PackageTags>
+    <PackageOutputPath>nupkg\</PackageOutputPath>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>logo.png</PackageIcon>
+    <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
+    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\assets\logo.png" Pack="True" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="True" PackagePath="\" />
+    <None Include="README.md" Pack="True" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Qodalis.Server.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Qodalis.Server\Qodalis.Server.csproj" />
+    <ProjectReference Include="..\databases\Qodalis.Server.Plugin.Databases.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's icon on the Console's plugins page (QdInstalledPlugin.Icon) -->
+    <AssemblyMetadata Include="QodalisCliIcon" Value="✨" />
+  </ItemGroup>
+</Project>

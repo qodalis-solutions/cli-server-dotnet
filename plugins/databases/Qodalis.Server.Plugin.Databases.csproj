@@ -21,6 +21,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Qodalis.Server.Tests" />
     <InternalsVisibleTo Include="Qodalis.Server.Plugin.Databases.EfCore" />
+    <InternalsVisibleTo Include="Qodalis.Server.Plugin.Ai" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\assets\logo.png" Pack="True" PackagePath="\" />

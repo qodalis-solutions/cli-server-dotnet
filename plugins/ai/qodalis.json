@@ -1,0 +1,189 @@
+{
+  "order": 66,
+  "config": {
+    "entries": [
+      {
+        "key": "connection",
+        "label": "Model connection",
+        "description": "The connection (kind ai) of the model provider the assistant talks to",
+        "type": "connection",
+        "default": null,
+        "required": true,
+        "connection": {
+          "kind": "ai"
+        },
+        "group": "Model"
+      },
+      {
+        "key": "model",
+        "label": "Model",
+        "description": "The model the assistant uses; it must be able to call tools",
+        "type": "string",
+        "default": null,
+        "validation": {
+          "max": 200
+        },
+        "required": true,
+        "choices": {
+          "provider": "ai.models",
+          "allowCustom": true
+        },
+        "group": "Model"
+      },
+      {
+        "key": "smallModel",
+        "label": "Small model",
+        "description": "A cheaper model for titles and summaries; empty: the model",
+        "type": "string",
+        "default": null,
+        "validation": {
+          "max": 200
+        },
+        "choices": {
+          "provider": "ai.models",
+          "allowCustom": true
+        },
+        "group": "Model"
+      },
+      {
+        "key": "effort",
+        "label": "Effort",
+        "description": "How much a reasoning model thinks (ignored by a model that does not reason)",
+        "type": "enum",
+        "default": "medium",
+        "validation": {
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "group": "Model"
+      },
+      {
+        "key": "models",
+        "label": "Extra models",
+        "description": "Models the provider does not list (or lists wrongly): { id, title?, capabilities { tools, parallelTools, streaming, images, files, reasoning, structuredOutput, promptCaching, contextWindow, maxOutput, prices? } }",
+        "type": "json",
+        "default": [],
+        "group": "Model",
+        "advanced": true
+      },
+      {
+        "key": "database",
+        "label": "Database",
+        "description": "Where the conversations are kept (a SQL connection); empty: in memory, lost on a restart",
+        "type": "connection",
+        "default": null,
+        "requiresRestart": true,
+        "connection": {
+          "kind": "sql",
+          "optional": true,
+          "noneLabel": "None (in memory)"
+        },
+        "group": "Storage"
+      },
+      {
+        "key": "instructions",
+        "label": "Instructions",
+        "description": "Added to the assistant's system prompt (how to talk, what this server is for)",
+        "type": "string",
+        "default": "",
+        "validation": {
+          "max": 8000
+        },
+        "editor": "multiline",
+        "group": "Behaviour",
+        "advanced": true
+      },
+      {
+        "key": "tools",
+        "label": "Tools allowed",
+        "description": "Only these tools (names or prefix*); empty: every tool the person may use",
+        "type": "string[]",
+        "default": [],
+        "group": "Tools",
+        "advanced": true
+      },
+      {
+        "key": "exclude",
+        "label": "Tools excluded",
+        "description": "Tools (names or prefix*) the assistant never sees",
+        "type": "string[]",
+        "default": [],
+        "group": "Tools",
+        "advanced": true
+      },
+      {
+        "key": "alwaysAsk",
+        "label": "Always ask",
+        "description": "Tools (names or prefix*) that always ask for approval, even after the person approved them for the conversation",
+        "type": "string[]",
+        "default": [
+          "plugins_install",
+          "plugins_update"
+        ],
+        "group": "Tools",
+        "advanced": true
+      },
+      {
+        "key": "shell",
+        "label": "Shell tools",
+        "description": "Let the assistant run shell commands (every one asks for approval)",
+        "type": "boolean",
+        "default": false,
+        "group": "Tools"
+      },
+      {
+        "key": "maxSteps",
+        "label": "Steps per turn",
+        "description": "The most model calls in one turn",
+        "type": "number",
+        "default": 25,
+        "validation": {
+          "min": 1,
+          "max": 200
+        },
+        "group": "Limits"
+      },
+      {
+        "key": "dailyTokensPerUser",
+        "label": "Daily tokens per person",
+        "description": "Billable tokens one person may use per UTC day; 0: no limit",
+        "type": "number",
+        "default": 2000000,
+        "validation": {
+          "min": 0
+        },
+        "unit": "tokens",
+        "group": "Limits"
+      },
+      {
+        "key": "monthlyTokens",
+        "label": "Monthly tokens",
+        "description": "Billable tokens the whole server may use per UTC month; 0: no limit",
+        "type": "number",
+        "default": 0,
+        "validation": {
+          "min": 0
+        },
+        "unit": "tokens",
+        "group": "Limits"
+      },
+      {
+        "key": "retentionDays",
+        "label": "Retention",
+        "description": "Conversations not touched for this long are deleted; 0: keep them",
+        "type": "number",
+        "default": 90,
+        "validation": {
+          "min": 0,
+          "max": 36500
+        },
+        "unit": "days",
+        "group": "Limits"
+      }
+    ],
+    "needsConfiguration": true
+  }
+}

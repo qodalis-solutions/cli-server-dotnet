@@ -125,6 +125,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Site"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Site.EfCore", "..\plugins\site-efcore\Qodalis.Server.Plugin.Site.EfCore.csproj", "{4876A52F-B08D-491D-9227-3BD264356F1A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Ai", "..\plugins\ai\Qodalis.Server.Plugin.Ai.csproj", "{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -867,6 +869,18 @@ Global
 		{4876A52F-B08D-491D-9227-3BD264356F1A}.Release|x64.Build.0 = Release|Any CPU
 		{4876A52F-B08D-491D-9227-3BD264356F1A}.Release|x86.ActiveCfg = Release|Any CPU
 		{4876A52F-B08D-491D-9227-3BD264356F1A}.Release|x86.Build.0 = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|x64.Build.0 = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Debug|x86.Build.0 = Debug|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|x64.ActiveCfg = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|x64.Build.0 = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|x86.ActiveCfg = Release|Any CPU
+		{5061FB82-53CA-4686-9CC4-ADF8AA7A6423}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
