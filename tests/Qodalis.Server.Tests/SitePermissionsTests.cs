@@ -363,12 +363,23 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
         var registry = H.Host.Services.GetRequiredService<ICliCommandRegistry>();
         var site = registry.FindProcessor("site")!;
         Dictionary<string, string> Perms(string name) => site.Processors!.First(p => p.Command == name).Processors!.ToDictionary(p => p.Command, p => string.Join(",", p.RequiredPermissions ?? []));
-        Assert.Equal(["list=site:read"], Perms("sites").Select(p => $"{p.Key}={p.Value}"));
-        Assert.Equal(["list=site:read", "publish=site:publish", "unpublish=site:publish", "rm=site:edit"], Perms("pages").Select(p => $"{p.Key}={p.Value}"));
-        Assert.Equal(["list=site:read", "activate=site:publish"], Perms("versions").Select(p => $"{p.Key}={p.Value}"));
-        Assert.Equal(["list=site:read", "add=site:publish", "rm=site:publish"], Perms("redirects").Select(p => $"{p.Key}={p.Value}"));
-        Assert.Equal(["list=site:read", "submissions=site:forms"], Perms("forms").Select(p => $"{p.Key}={p.Value}"));
-        Assert.Equal(["list=site:read", "rm=site:edit"], Perms("media").Select(p => $"{p.Key}={p.Value}"));
+        // the groups also hold other commands (create, show, set, rm, ...), each with the permission of its action; only the named ones are pinned, as in Node (toMatchObject)
+        void Has(string group, params string[] expected)
+        {
+            var perms = Perms(group);
+            foreach (var e in expected)
+            {
+                var i = e.IndexOf('=');
+                Assert.True(perms.TryGetValue(e[..i], out var got), $"{group} has no command {e[..i]}");
+                Assert.Equal(e[(i + 1)..], got);
+            }
+        }
+        Has("sites", "list=site:read");
+        Has("pages", "list=site:read", "publish=site:publish", "unpublish=site:publish", "rm=site:edit");
+        Has("versions", "list=site:read", "activate=site:publish");
+        Has("redirects", "list=site:read", "add=site:publish", "rm=site:publish");
+        Has("forms", "list=site:read", "submissions=site:forms");
+        Has("media", "list=site:read", "rm=site:edit");
         var direct = site.Processors!.ToDictionary(p => p.Command, p => string.Join(",", p.RequiredPermissions ?? []));
         Assert.Equal("site:publish", direct["publish"]);
         Assert.Equal("site:admin", direct["export"]);
