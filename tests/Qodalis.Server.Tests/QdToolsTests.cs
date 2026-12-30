@@ -299,3 +299,31 @@ public class QdToolsTests
         Assert.Contains(result.Blocks, b => b is TableOutput t && t.Rows!.Length == 2);
     }
 }
+
+/// <summary>What a plugin that starts with the host (the assistant) finds in the plugin services when the MCP endpoint is off.</summary>
+public class QdToolsPluginServiceTests
+{
+    private sealed class Reader(Qodalis.Server.Plugins.QdPluginServices services) : Microsoft.Extensions.Hosting.IHostedService
+    {
+        public IQdTools? Found { get; private set; }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            Found = services.Get<IQdTools>(QdTools.PluginService);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_plugin_that_starts_with_the_host_finds_the_tool_service_without_the_MCP_endpoint()
+    {
+        Reader? reader = null;
+        await using var h = await McpPlainHost.StartAsync(_ => { }, services =>
+            services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => reader = new Reader(sp.GetRequiredService<Qodalis.Server.Plugins.QdPluginServices>())));
+        Assert.NotNull(reader?.Found);
+        Assert.Same(h.Host.Services.GetRequiredService<IQdTools>(), reader!.Found);
+        Assert.NotEmpty(await reader.Found!.ListAsync(null));
+    }
+}
