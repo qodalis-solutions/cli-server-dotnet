@@ -701,22 +701,19 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
     }
 
     [Fact]
-    public async Task T10g_a_public_form_post_takes_only_urlencoded_a_json_body_is_not_read_so_the_fields_are_missing_as_with_the_node_body_parser()
+    public async Task T10g_a_public_form_post_null_json_for_a_non_checkbox_field_is_empty_required_applies_an_optional_one_is_left_out_not_a_type_error()
     {
         await Start();
         var site = await A.Site();
         var siteId = Id(site);
         var form = (await A.Post($"/sites/{siteId}/forms", """{ "name": "F", "fields": [{ "name": "name", "label": "Name", "type": "text", "required": true }, { "name": "note", "label": "Note", "type": "text" }] }""")).Body!;
-        var json = await A.PostJsonBody(Id(form), """{ "name": "Ann", "note": null }""");
-        Assert.Equal(Res.Err(400, "required", "name"), json.Error);
-        Assert.Equal(0, (await A.Get($"/forms/{Id(form)}/submissions")).Body!["total"]!.GetValue<int>());
-        // a body of another type, however large, is not read either
-        var big = await A.PostJsonBody(Id(form), "{\"name\":\"" + new string('x', 100 * 1024) + "\"}");
-        Assert.Equal(Res.Err(400, "required", "name"), big.Error);
-        // an optional field sent empty is left out of the submission
-        var ok = await A.PostFormJson(Id(form), new() { ["name"] = "Ann", ["note"] = "" });
+        var required = await A.PostJsonBody(Id(form), """{ "name": null, "note": null }""");
+        Assert.Equal(Res.Err(400, "required", "name"), required.Error);
+        var ok = await A.PostJsonBody(Id(form), """{ "name": "Ann", "note": null }""");
         Assert.Equal(201, ok.Status);
         Assert.True((await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!["data"].Same("""{ "name": "Ann" }"""));
+        var notOne = await A.PostJsonBody(Id(form), """{ "name": ["a", "b"] }""");
+        Assert.Equal((400, "name"), (notOne.Status, notOne.Field));
     }
 
     [Fact]

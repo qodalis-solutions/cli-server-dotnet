@@ -9,7 +9,7 @@ namespace Qodalis.Server.Plugin.Site;
 /// <summary>
 /// The public routes at <c>/api/qd/site/public</c> (anonymous: <c>AddPublicRoute</c>): the uploads of a site and the form posts of its pages.
 /// <c>GET|HEAD /media/{id}/{fileName}</c>: the file, <c>Cache-Control: public, max-age=31536000, immutable</c>, <c>nosniff</c>, <c>Content-Security-Policy: default-src 'none'; sandbox</c>, its ETag.
-/// <c>POST /forms/{formId}</c>: <c>application/x-www-form-urlencoded</c>, at most 64 KB. A browser form gets <c>303</c> back to the page (<c>#&lt;block&gt;-sent</c> or <c>#&lt;block&gt;-error</c>);
+/// <c>POST /forms/{formId}</c>: <c>application/x-www-form-urlencoded</c> or JSON, at most 64 KB. A browser form gets <c>303</c> back to the page (<c>#&lt;block&gt;-sent</c> or <c>#&lt;block&gt;-error</c>);
 /// a request with <c>Accept: application/json</c> gets <c>201 { "ok": true }</c> or <c>{ error, code, field? }</c> with 400 / 429.
 /// </summary>
 [ApiController]
@@ -75,15 +75,24 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
     }
 
     /// <summary>
-    /// The posted fields: only <c>application/x-www-form-urlencoded</c>, at most 64 KB and 200 parameters (Node's <c>urlencoded({ limit, parameterLimit: 200 })</c>; more is 413 <c>too_large</c>).
-    /// Any other body (JSON included) is not read and leaves the fields empty, so the form answers its field errors, as Node's body parser does.
+    /// The posted fields, as Node reads them: a declared <c>Content-Length</c> over 64 KB is 413 <c>too_large</c> before the body is read; a JSON object (64 KB) or
+    /// <c>application/x-www-form-urlencoded</c> (64 KB, 200 parameters; more is 413). Any other body leaves the fields empty. The service reads only the form's declared fields.
     /// </summary>
     private async Task<JsonObject> ReadFormAsync(CancellationToken ct)
     {
+        if (Request.ContentLength > SiteLimits.MaxFormBodyBytes) throw new SiteException("the body is too large", 413, null, "too_large");
         var type = Request.ContentType ?? "";
-        if (!type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
+        var json = type.Contains("json", StringComparison.OrdinalIgnoreCase);
+        var urlencoded = type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
+        if (!json && !urlencoded) return new JsonObject();
         var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
         if (bytes.Length == 0) return new JsonObject();
+        if (json)
+        {
+            // a script posting JSON: an object, values as sent (null is an empty value); the body parser only takes an object or an array
+            try { return SiteDocuments.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject ?? new JsonObject(); }
+            catch (System.Text.Json.JsonException) { throw new SiteException("the body is not valid JSON", 400, null, "invalid"); }
+        }
         // body-parser counts parameters as one more than the `&` signs, however many names are alike
         if (bytes.Count(b => b == (byte)'&') + 1 > MaxFormParameters) throw new SiteException("the body is too large", 413, null, "too_large");
         var parsed = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(bytes));
