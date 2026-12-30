@@ -238,7 +238,7 @@ public sealed class FileService
 
     private static int ByName(string a, string b)
     {
-        var order = string.CompareOrdinal(a.ToLowerInvariant(), b.ToLowerInvariant());
+        var order = string.CompareOrdinal(JsText.Lower(a), JsText.Lower(b));
         return order != 0 ? order : string.CompareOrdinal(a, b);
     }
 
@@ -255,10 +255,10 @@ public sealed class FileService
             if (kind == "all" || e.Type == "directory") return true;
             return FileMime.KindOf(e.Mime ?? FileMime.Of(e.Name))?.ToString().ToLowerInvariant() == kind;
         }).ToList();
-        if (!string.IsNullOrWhiteSpace(query.Q))
+        if (!JsText.IsBlank(query.Q))
         {
-            var needle = query.Q.Trim().ToLowerInvariant();
-            result = [.. result.Where(e => e.Name.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))];
+            var needle = JsText.Lower(JsText.Trim(query.Q!));
+            result = [.. result.Where(e => JsText.Lower(e.Name).Contains(needle, StringComparison.Ordinal))];
         }
         if (!defaultOrder && query.Sort == null && query.Dir == null) return result;
         var sort = query.Sort ?? "name";
@@ -709,7 +709,7 @@ public sealed class FileService
     /// <summary>Entries below <paramref name="root"/> whose name contains <paramref name="q"/>: stops at <c>MaxVisited</c> entries or <c>SearchTimeoutMs</c> (<c>truncated</c>).</summary>
     public async Task<FsSearchOutcome> SearchAsync(string root, string? q, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(q)) throw FsApiException.BadRequest("Missing required query parameter: q", "q");
+        if (JsText.IsBlank(q)) throw FsApiException.BadRequest("Missing required query parameter: q", "q");
         var result = await Provider.SearchAsync(FsPaths.Canonical(root), q, new SearchOptions { Limit = MaxSearchHits, MaxVisited = Options.MaxVisited, TimeoutMs = Options.SearchTimeoutMs }, ct);
         var hits = result.Items.Select(h => (Path: h.Path, Entry: Enrich(h.Entry))).ToList();
         hits.Sort((a, b) => ByName(a.Path, b.Path));

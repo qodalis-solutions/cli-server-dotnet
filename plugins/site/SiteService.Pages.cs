@@ -106,7 +106,7 @@ public sealed partial class SiteService
         var parent = SiteValidation.QueryString(query, "parent");
         var state = SiteValidation.QueryString(query, "state");
         if (state != null && state is not ("draft" or "published" or "changed")) throw new SiteException("state must be one of: draft, published, changed", 400, "state");
-        var q = SiteValidation.QueryString(query, "q")?.ToLowerInvariant();
+        var q = SiteValidation.QueryString(query, "q") is { } qText ? Qodalis.Server.Plugin.FileSystem.JsText.Lower(qText) : null;
         var (_, size, skip) = SiteValidation.PageParams(query);
         var pages = await Store.ListPagesAsync(siteId);
         var paths = PathsOf(pages);
@@ -115,7 +115,7 @@ public sealed partial class SiteService
         var filtered = TreeOrder(pages).Where(p =>
             (parent == null || (parent == "root" ? p.ParentId == "" : p.ParentId == parent))
             && (state == null || p.State() == state)
-            && (q == null || p.Title.ToLowerInvariant().Contains(q) || paths.GetValueOrDefault(p.Id, "").ToLowerInvariant().Contains(q))).ToList();
+            && (q == null || Qodalis.Server.Plugin.FileSystem.JsText.Lower(p.Title).Contains(q, StringComparison.Ordinal) || Qodalis.Server.Plugin.FileSystem.JsText.Lower(paths.GetValueOrDefault(p.Id, "")).Contains(q, StringComparison.Ordinal))).ToList();
         return new JsonObject
         {
             ["items"] = Arr(filtered.Skip(skip).Take(size).Select(p => (JsonNode?)Summary(p, paths.GetValueOrDefault(p.Id, "/"), counts.GetValueOrDefault(p.Id)))),

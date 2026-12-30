@@ -26,8 +26,8 @@ public sealed partial class SiteService
         return text[..i] + suffix;
     }
 
-    /// <summary>What two names are compared by: trimmed, NFC, the Unicode default lower-casing (<c>ToLowerInvariant</c>; no case folding: <c>Straße</c> and <c>STRASSE</c> differ).</summary>
-    public static string NameKey(string name) => SiteValidation.JsTrim(name).Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
+    /// <summary>What two names are compared by: trimmed, NFC, JavaScript's <c>toLowerCase</c> (<c>JsText.Lower</c>: the Unicode default lower-casing with the final sigma, so <c>ΟΔΟΣ</c> and <c>οδος</c> are one name; no case folding: <c>Straße</c> and <c>STRASSE</c> differ).</summary>
+    public static string NameKey(string name) => Qodalis.Server.Plugin.FileSystem.JsText.Lower(SiteValidation.JsTrim(name).Normalize(System.Text.NormalizationForm.FormC));
 
     // ---------------------------------------------------------------- header and footer choices
 

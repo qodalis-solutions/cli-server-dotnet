@@ -95,7 +95,7 @@ public static class FileStorageDefaults
     /// <summary>Default for <see cref="IFileStorageProvider.SearchAsync"/>.</summary>
     public static async Task<SearchResult> SearchAsync(IFileStorageProvider provider, string root, string q, SearchOptions options, CancellationToken ct)
     {
-        var needle = q.Trim().ToLowerInvariant();
+        var needle = JsText.Lower(JsText.Trim(q));
         var result = new SearchResult();
         var clock = Stopwatch.StartNew();
         var visited = 0;
@@ -123,7 +123,7 @@ public static class FileStorageDefaults
                 }
                 visited++;
                 var path = Join(folder, entry.Name);
-                if (needle.Length == 0 || entry.Name.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))
+                if (needle.Length == 0 || JsText.Lower(entry.Name).Contains(needle, StringComparison.Ordinal))
                 {
                     if (result.Items.Count >= options.Limit)
                     {

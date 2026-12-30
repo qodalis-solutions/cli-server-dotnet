@@ -242,10 +242,10 @@ public sealed partial class SiteService
     public async Task<JsonObject> ListSitesAsync(IReadOnlyDictionary<string, string?>? query)
     {
         var (_, size, skip) = SiteValidation.PageParams(query);
-        var q = SiteValidation.QueryString(query, "q") is { } text ? SiteValidation.JsTrim(text).ToLowerInvariant() : "";
+        var q = SiteValidation.QueryString(query, "q") is { } text ? Qodalis.Server.Plugin.FileSystem.JsText.Lower(SiteValidation.JsTrim(text)) : "";
         var every = await Store.ListSitesAsync();
         // `q` is a part of the name, the path prefix or any host name (an empty `q` is no filter)
-        var all = q == "" ? every : every.Where(s => new[] { s.Name, s.PathPrefix }.Concat(s.Hosts).Any(t => t.ToLowerInvariant().Contains(q, StringComparison.Ordinal))).ToList();
+        var all = q == "" ? every : every.Where(s => new[] { s.Name, s.PathPrefix }.Concat(s.Hosts).Any(t => Qodalis.Server.Plugin.FileSystem.JsText.Lower(t).Contains(q, StringComparison.Ordinal))).ToList();
         var items = new List<JsonNode?>();
         foreach (var s in all.Skip(skip).Take(size)) items.Add(await SiteJsonAsync(s));
         return new JsonObject { ["items"] = Arr(items), ["total"] = all.Count };
