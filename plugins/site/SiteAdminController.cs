@@ -118,7 +118,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         var caller = Caller;
         site.RequirePublish(caller);
         // a host that lowered the server's own limit still accepts a build here
-        if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature && feature.MaxRequestBodySize < BuildLimit) feature.MaxRequestBodySize = BuildLimit;
+        RaiseBodyLimit(BuildLimit);
         var body = await SiteHttp.ReadJsonAsync(Request, BuildLimit, ct);
         return Json(await site.CreateVersionAsync(id, body, caller), 201);
     }
@@ -252,8 +252,16 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         var caller = Caller;
         // no file is read for a caller who may not upload
         site.Require(caller, SitePermissions.Edit);
+        // Kestrel stops a body at 30 MB unless told otherwise: `maxUploadMb` decides (the file, and 2 MB for the fields and the multipart framing)
+        RaiseBodyLimit(site.MaxUploadBytes + 2 * 1024 * 1024);
         var (file, fields) = await ReadUploadAsync(ct);
         return Json(await site.UploadMediaAsync(id, file, fields, caller), 201);
+    }
+
+    /// <summary>Lets this request's body be at least <paramref name="bytes"/> long (the server's own limit stays when it is higher already).</summary>
+    private void RaiseBodyLimit(long bytes)
+    {
+        if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature && feature.MaxRequestBodySize < bytes) feature.MaxRequestBodySize = bytes;
     }
 
     private async Task<(SiteUpload? File, JsonObject Fields)> ReadUploadAsync(CancellationToken ct)
