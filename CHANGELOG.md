@@ -3,7 +3,7 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 3.2.0
 
 ### Added
 

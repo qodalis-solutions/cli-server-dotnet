@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Messaging</RootNamespace>
-    <Version>3.1.1</Version>
+    <Version>3.2.0</Version>
     <Description>Messaging plugin for Qodalis Server: email, SMS, push and chat through provider plugins with queued and retried delivery, failover, templates, a delivery log, suppressions, commands, MCP tools and a Console page</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

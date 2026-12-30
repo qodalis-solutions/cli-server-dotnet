@@ -1915,7 +1915,7 @@ The image runs the bundled host (`src/Qodalis.Server.Demo`) on port 8046. `./doc
 
 ## Versioning
 
-Every package in this repository (`Qodalis.Server`, `Qodalis.Server.Abstractions` and every `Qodalis.Server.Plugin.*`) has the same version, and so do the Node and Python servers' packages: `3.1.1` today. A release bumps all of them together, even packages that did not change, so one version number describes a whole server release. Use the same version for every `Qodalis.Server*` package you reference.
+Every package in this repository (`Qodalis.Server`, `Qodalis.Server.Abstractions` and every `Qodalis.Server.Plugin.*`) has the same version, and so do the Node and Python servers' packages: `3.2.0` today. A release bumps all of them together, even packages that did not change, so one version number describes a whole server release. Use the same version for every `Qodalis.Server*` package you reference.
 
 ## Development
 
