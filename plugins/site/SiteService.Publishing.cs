@@ -1,0 +1,387 @@
+using Microsoft.Extensions.Logging;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Qodalis.Server.Plugin.Site;
+
+public sealed partial class SiteService
+{
+    private static readonly Regex BuildPath = new(@"^/[A-Za-z0-9._~/-]*\z", RegexOptions.Compiled);
+    private static readonly string[] BuildTypes = ["text/html", "text/css", "application/xml", "text/plain"];
+    private static readonly string[] AllowedFrameHosts = ["https://www.youtube-nocookie.com/", "https://player.vimeo.com/"];
+    private static readonly string[] ForbiddenInHtml = ["<script", "http-equiv", "<base", "javascript:"];
+    private static readonly Regex IframeTag = new(@"<iframe\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex SrcAttribute = new(@"\bsrc\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private sealed record BundleResult(JsonObject Bundle, HashSet<string> PageIds, Dictionary<string, int> Revisions, Dictionary<string, PageRecord> Pages, Dictionary<string, string> PagePaths);
+
+    private sealed record Chosen(PageRecord Page, PageSnapshot Snapshot, string UpdatedAt, int Revision);
+
+    private sealed record BuildFile(string Path, string ContentType, string Content, JsonNode? Status);
+
+    private static string MediaUrl(MediaRecord m) => $"{SiteConstants.PublicPrefix}/media/{m.Id}/{m.FileName}";
+
+    private static List<string> ReadIdList(JsonObject body, string field)
+    {
+        var value = body[field];
+        if (value == null) return [];
+        if (value is not JsonArray list || list.Any(x => SiteValidation.AsString(x) == null)) throw new SiteException($"{field} must be a list of page ids", 400, field);
+        if (list.Count > SiteLimits.MaxPagesPerSite) throw new SiteException($"{field} has too many pages", 400, field);
+        return list.Select(x => SiteValidation.AsString(x)!).Distinct().ToList();
+    }
+
+    /// <summary>A page link to a page that is not published is left out of a menu.</summary>
+    private static JsonArray KeepMenuItems(JsonArray items, HashSet<string> chosen)
+    {
+        var result = new JsonArray();
+        foreach (var node in items)
+        {
+            if (node is not JsonObject item) continue;
+            var link = item["link"] as JsonObject;
+            if (SiteValidation.AsString(link?["type"]) == "page" && !chosen.Contains(SiteValidation.AsString(link?["pageId"]) ?? "")) continue;
+            var copy = (JsonObject)item.DeepClone();
+            if (item["children"] is JsonArray children) copy["children"] = KeepMenuItems(children, chosen);
+            result.Add(copy);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The bundle of a site (the engine's input) for a publish: the pages published after the change (the ones in <c>publish</c> at their current
+    /// revision, the other published ones at their published revision), or with <c>draft</c> every page at its current revision. Menus, forms, the
+    /// theme and uploads are taken as they are. The revision recorded for a page is the one it was bundled at.
+    /// </summary>
+    private async Task<BundleResult> MakeBundleAsync(SiteRecord site, IReadOnlyList<string> publish, IReadOnlyList<string> unpublish, bool draft)
+    {
+        var pages = await Store.ListPagesAsync(site.Id);
+        var known = pages.Select(p => p.Id).ToHashSet();
+        foreach (var (field, ids) in new[] { ("publish", publish), ("unpublish", unpublish) })
+            if (ids.FirstOrDefault(id => !known.Contains(id)) is { } unknown)
+                throw new SiteException($"{field}: the page {unknown} does not exist in this site", 400, field, "unknown_page");
+        if (publish.Any(unpublish.Contains)) throw new SiteException("a page cannot be in both publish and unpublish", 400, "unpublish");
+        var publishSet = publish.ToHashSet();
+        var unpublishSet = unpublish.ToHashSet();
+        var chosen = new Dictionary<string, Chosen>();
+        foreach (var p in pages)
+        {
+            var include = draft || publishSet.Contains(p.Id) || (p.Status == "published" && !unpublishSet.Contains(p.Id));
+            if (!include) continue;
+            var current = draft || publishSet.Contains(p.Id) || p.PublishedRevision == null || p.PublishedRevision == p.Revision;
+            var revision = current ? null : await Store.GetRevisionAsync(p.Id, p.PublishedRevision!.Value);
+            chosen[p.Id] = revision != null ? new Chosen(p, revision.Snapshot, revision.CreatedAt, p.PublishedRevision!.Value) : new Chosen(p, p.Snapshot(), p.UpdatedAt, p.Revision);
+        }
+        if (!draft && !chosen.ContainsKey(site.HomePageId)) throw new SiteException("the home page must be published", 409, null, "home_not_published");
+        var paths = PathsOf(pages, p => chosen.TryGetValue(p.Id, out var c) ? c.Snapshot.Slug : p.Slug);
+        var seen = new Dictionary<string, string>();
+        foreach (var id in chosen.Keys)
+        {
+            var path = paths[id];
+            if (!seen.TryAdd(path, id)) throw new SiteException($"two pages would have the path {path}", 409, null, "path_conflict");
+        }
+        var menus = await Store.ListMenusAsync(site.Id);
+        var forms = await Store.ListFormsAsync(site.Id);
+        var media = await Store.AllMediaAsync(site.Id);
+        var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList());
+        var catalog = SiteCatalog.Load();
+        var errors = new JsonArray();
+        var usedMedia = new HashSet<string>(new[] { site.LogoMediaId, site.FaviconMediaId }.Where(x => !string.IsNullOrEmpty(x))!);
+        foreach (var c in chosen.Values)
+        {
+            foreach (var e in SiteDocuments.Validate(c.Snapshot.Document, catalog, refs))
+            {
+                var o = SiteTheme.ErrorJson(e);
+                o["pageId"] = c.Page.Id;
+                errors.Add(o);
+            }
+            foreach (var m in SiteBundles.CollectRefs(c.Snapshot.Document, catalog).Media) usedMedia.Add(m);
+            if (!string.IsNullOrEmpty(c.Snapshot.SeoOgImageMediaId)) usedMedia.Add(c.Snapshot.SeoOgImageMediaId);
+        }
+        if (errors.Count > 0) throw new SiteException("a page document is not valid", 400, null, "invalid_document", new Dictionary<string, JsonNode?> { ["errors"] = errors });
+        var chosenIds = chosen.Keys.ToHashSet();
+        var bundleMedia = new JsonObject();
+        foreach (var m in media.Where(m => usedMedia.Contains(m.Id)))
+            bundleMedia[m.Id] = new JsonObject { ["url"] = MediaUrl(m), ["alt"] = m.Alt, ["width"] = m.Width, ["height"] = m.Height, ["contentType"] = m.ContentType };
+        var bundlePages = chosen.Values.Select(c => new
+        {
+            c.Page.Id, Path = paths[c.Page.Id],
+            Json = new JsonObject
+            {
+                ["id"] = c.Page.Id, ["path"] = paths[c.Page.Id], ["title"] = c.Snapshot.Title, ["layout"] = c.Snapshot.Layout, ["document"] = Clone(c.Snapshot.Document),
+                ["seo"] = c.Snapshot.SeoJson(), ["inSitemap"] = c.Snapshot.InSitemap, ["updatedAt"] = c.UpdatedAt,
+            },
+        }).OrderBy(p => p.Path, StringComparer.Ordinal).ToList();
+        var bundle = new JsonObject
+        {
+            ["engine"] = 1,
+            ["site"] = new JsonObject
+            {
+                ["id"] = site.Id, ["name"] = site.Name, ["language"] = site.Language, ["baseUrl"] = site.BaseUrl, ["basePath"] = site.PathPrefix, ["title"] = site.Title,
+                ["description"] = site.Description, ["logoMediaId"] = site.LogoMediaId, ["faviconMediaId"] = site.FaviconMediaId, ["headerMenuId"] = site.HeaderMenuId,
+                ["footerMenuId"] = site.FooterMenuId, ["footerText"] = site.FooterText, ["indexable"] = site.Indexable, ["theme"] = Clone(site.Theme), ["homePageId"] = site.HomePageId,
+            },
+            ["pages"] = Arr(bundlePages.Select(p => (JsonNode?)p.Json)),
+            ["menus"] = Arr(menus.Select(m => (JsonNode?)new JsonObject { ["id"] = m.Id, ["items"] = KeepMenuItems(m.Items, chosenIds) })),
+            ["forms"] = Arr(forms.Select(f => (JsonNode?)new JsonObject
+            {
+                ["id"] = f.Id, ["action"] = $"{SiteConstants.PublicPrefix}/forms/{f.Id}", ["fields"] = Clone(f.Fields), ["submitLabel"] = f.SubmitLabel,
+                ["successMessage"] = f.SuccessMessage, ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel,
+            })),
+            ["media"] = bundleMedia,
+        };
+        return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id), bundlePages.ToDictionary(p => p.Id, p => p.Path));
+    }
+
+    /// <summary><c>POST /sites/{id}/bundle</c>: the bundle a client renders (with its stamp), or with <c>draft</c> the whole site at the current revisions (no stamp).</summary>
+    public async Task<JsonObject> BundleAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = bodyNode as JsonObject ?? new JsonObject();
+        var site = await RequireSiteAsync(siteId);
+        if (SiteValidation.Boolean(body, "draft") == true)
+        {
+            Require(caller, SitePermissions.Read);
+            return new JsonObject { ["bundle"] = (await MakeBundleAsync(site, [], [], true)).Bundle };
+        }
+        Require(caller, SitePermissions.Publish);
+        var made = await MakeBundleAsync(site, ReadIdList(body, "publish"), ReadIdList(body, "unpublish"), false);
+        return new JsonObject { ["bundle"] = made.Bundle, ["stamp"] = SiteBundles.StampOf(made.Bundle) };
+    }
+
+    /// <summary><c>POST /sites/{id}/publish</c>: the .NET server does not render, so after the permission check this is always 409 <c>render_on_client</c>.</summary>
+    public Task<JsonObject> PublishAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        Body(bodyNode);
+        Require(caller, SitePermissions.Publish);
+        throw new SiteException("this server does not render sites; build in the Console or with site-engine publish and upload with /versions", 409, null, "render_on_client");
+    }
+
+    /// <summary><c>POST /sites/{id}/versions</c> (client render): the stamp must match the bundle the server makes again now.</summary>
+    public async Task<JsonObject> CreateVersionAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Publish);
+        var stamp = SiteValidation.Text(body, "stamp", 100, required: true)!;
+        return await PublishWithAsync(siteId, body, caller, bundle =>
+        {
+            if (SiteBundles.StampOf(bundle) != stamp) throw new SiteException("the site changed since the bundle was made; make the bundle again", 409, "stamp", "stale");
+            return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]));
+        });
+    }
+
+    private static List<BuildFile> ReadUploadedFiles(JsonNode? value)
+    {
+        if (value is not JsonArray list) throw new SiteException("files must be a list", 400, "files", "invalid_build");
+        return list.Select(node =>
+        {
+            if (node is not JsonObject f || SiteValidation.AsString(f["path"]) is not { } path || SiteValidation.AsString(f["contentType"]) is not { } type || SiteValidation.AsString(f["content"]) is not { } content)
+                throw new SiteException("every file needs a path, contentType and content (text)", 400, "files", "invalid_build");
+            return new BuildFile(path, type, content, f["status"]);
+        }).ToList();
+    }
+
+    private static List<SiteRoute> ReadUploadedRoutes(JsonNode? value)
+    {
+        if (value is not JsonArray list) throw new SiteException("routes must be a list", 400, "routes", "invalid_build");
+        return list.Select(node =>
+        {
+            if (node is not JsonObject r || SiteValidation.AsString(r["pageId"]) is not { } pageId || SiteValidation.AsString(r["path"]) is not { } path)
+                throw new SiteException("every route needs a pageId and a path", 400, "routes", "invalid_build");
+            return new SiteRoute(pageId, path);
+        }).ToList();
+    }
+
+    private static string ImpliedContentType(string path) =>
+        path.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : path.EndsWith(".xml", StringComparison.Ordinal) ? "application/xml" : path.EndsWith(".txt", StringComparison.Ordinal) ? "text/plain" : "text/html";
+
+    /// <summary>The checks of a build ("Publishing" in the spec): files, paths, types, content of HTML, statuses, routes.</summary>
+    private static void CheckBuild(IReadOnlyList<BuildFile> files, IReadOnlyList<SiteRoute> routes, BundleResult bundle)
+    {
+        static SiteException Bad(string message, string field = "files") => new(message, 400, field, "invalid_build");
+        if (files.Count > SiteLimits.MaxBuildFiles) throw Bad($"a build has at most {SiteLimits.MaxBuildFiles} files");
+        long bytes = 0;
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in files)
+        {
+            if (!BuildPath.IsMatch(f.Path) || f.Path.Contains("//") || f.Path.Length > SiteLimits.MaxPathLength || f.Path.Split('/').Contains("..")) throw Bad($"the file path \"{f.Path}\" is not allowed");
+            if (!paths.Add(f.Path)) throw Bad($"the file path \"{f.Path}\" appears twice");
+            var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]).ToLowerInvariant();
+            if (!BuildTypes.Contains(type)) throw Bad($"the content type of {f.Path} must be one of: {string.Join(", ", BuildTypes)}");
+            var implied = ImpliedContentType(f.Path);
+            if (type != implied) throw Bad($"the content type of {f.Path} must be {implied}");
+            if (f.Status != null && (SiteValidation.AsNumber(f.Status) != 404 || f.Path != "/404")) throw Bad($"status is only allowed as 404 on /404 ({f.Path})");
+            if (type == "text/html") CheckHtml(f);
+            bytes += SiteValidation.Utf8Length(f.Content);
+        }
+        if (bytes > SiteLimits.MaxBuildBytes) throw Bad("a build is at most 20 MB");
+        foreach (var r in routes)
+        {
+            if (!bundle.PagePaths.TryGetValue(r.PageId, out var pagePath)) throw Bad($"the route of {r.PageId} names a page that is not in the bundle", "routes");
+            if (pagePath != r.Path || !paths.Contains(r.Path)) throw Bad($"the route {r.Path} has no file or is not the page's path", "routes");
+        }
+    }
+
+    /// <summary>A page of a site holds no script, meta refresh, base tag or javascript: link, and no frame beyond the two video hosts of the CSP.</summary>
+    private static void CheckHtml(BuildFile f)
+    {
+        var lower = f.Content.ToLowerInvariant();
+        foreach (var forbidden in ForbiddenInHtml)
+            if (lower.Contains(forbidden, StringComparison.Ordinal)) throw new SiteException($"{f.Path} contains \"{forbidden}\", which a site page cannot have", 400, "files", "invalid_build");
+        foreach (Match tag in IframeTag.Matches(f.Content))
+        {
+            var src = SrcAttribute.Match(tag.Value);
+            var url = src.Success ? (src.Groups[1].Success ? src.Groups[1].Value : src.Groups[2].Success ? src.Groups[2].Value : src.Groups[3].Value).Trim() : "";
+            if (!AllowedFrameHosts.Any(h => url.StartsWith(h, StringComparison.OrdinalIgnoreCase)))
+                throw new SiteException($"{f.Path} has a frame that is not a video of the allowed hosts", 400, "files", "invalid_build");
+        }
+    }
+
+    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes)> produce)
+    {
+        var publish = ReadIdList(body, "publish");
+        var unpublish = ReadIdList(body, "unpublish");
+        var note = SiteValidation.Text(body, "note", 500) ?? "";
+        var (site, version) = await LockedAsync($"publish:{siteId}", async () =>
+        {
+            var site = await RequireSiteAsync(siteId);
+            var made = await MakeBundleAsync(site, publish, unpublish, false);
+            var (files, routes) = produce(made.Bundle);
+            CheckBuild(files, routes, made);
+            var now = Iso();
+            var previous = site.ActiveVersionId != null ? await Store.GetVersionAsync(site.ActiveVersionId) : null;
+            var redirects = await Store.AllRedirectsAsync(siteId);
+            var livePaths = files.Select(f => f.Path).ToHashSet();
+            var oldPath = new Dictionary<string, string>();
+            foreach (var r in previous?.Routes ?? []) oldPath[r.PageId] = r.Path;
+            var toSave = new Dictionary<string, RedirectRecord>();
+            var toDelete = redirects.Where(r => livePaths.Contains(r.FromPath)).Select(r => r.Id).ToHashSet();
+            var moved = new Dictionary<string, string>();
+            foreach (var r in routes)
+                if (oldPath.TryGetValue(r.PageId, out var was) && was != "" && was != r.Path) moved[was] = r.Path;
+            foreach (var (from, to) in moved)
+            {
+                if (livePaths.Contains(from)) continue;
+                var existing = redirects.FirstOrDefault(r => r.FromPath == from);
+                if (existing is { Auto: false }) continue;
+                toSave[from] = new RedirectRecord(existing?.Id ?? NewId(), siteId, from, to, true, existing?.CreatedAt ?? now);
+            }
+            // An automatic redirect that pointed at a path that moved follows it, so a visitor makes one hop
+            foreach (var r in redirects)
+            {
+                if (!r.Auto || toDelete.Contains(r.Id) || toSave.ContainsKey(r.FromPath)) continue;
+                if (!moved.TryGetValue(r.ToPath, out var to)) continue;
+                if (to == r.FromPath) toDelete.Add(r.Id);
+                else toSave[r.FromPath] = r with { ToPath = to };
+            }
+            var number = await Store.LastVersionNumberAsync(siteId) + 1;
+            var version = new VersionRecord
+            {
+                Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
+                Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note,
+            };
+            var saved = toSave.Values.ToList();
+            try
+            {
+                await Store.CommitPublishAsync(new PublishCommit
+                {
+                    SiteId = siteId,
+                    Version = version,
+                    Files = files.Select(f => new VersionFileRecord(f.Path, f.ContentType, f.Status != null ? 404 : 200, f.Content, $"\"{SiteBundles.Sha256(f.Content)[..32]}\"")).ToList(),
+                    // The revision a page is published at is the one its bundle held, never a later read of the page
+                    Publish = publish.Where(id => made.PageIds.Contains(id) && made.Pages[id].PublishedRevision != made.Revisions[id])
+                        .Select(id => new PublishPageChange(id, made.Revisions[id], now)).ToList(),
+                    Unpublish = unpublish.Where(id => made.Pages.TryGetValue(id, out var p) && p.Status == "published").ToList(),
+                    RedirectsToSave = saved,
+                    RedirectIdsToDelete = toDelete.Where(id => !saved.Any(r => r.Id == id)).ToList(),
+                    KeepVersions = Math.Max(1, _options.KeepVersions),
+                });
+            }
+            catch (SiteStoreConflictException)
+            {
+                throw new SiteException("another publish was made at the same moment; try again", 409, null, "conflict");
+            }
+            return (site, version);
+        });
+        await AuditAsync("site.publish", caller, $"site:{siteId}", $"Site \"{site.Name}\" published as version {version.Number}",
+            new() { ["siteId"] = siteId, ["versionId"] = version.Id, ["number"] = version.Number });
+        if (_options.PublishEvent != null)
+        {
+            try { await _options.PublishEvent(SiteConstants.PublishedEvent, new JsonObject { ["siteId"] = siteId, ["versionId"] = version.Id, ["number"] = version.Number }); }
+            catch (Exception ex) { _logger?.LogWarning("site: publishing the event failed: {Message}", ex.Message); }
+        }
+        return VersionJson(version, version.Id);
+    }
+
+    private static JsonObject VersionJson(VersionRecord v, string? activeId) => new()
+    {
+        ["id"] = v.Id, ["siteId"] = v.SiteId, ["number"] = v.Number, ["createdAt"] = v.CreatedAt, ["createdBy"] = v.CreatedBy, ["engineVersion"] = v.EngineVersion,
+        ["fileCount"] = v.FileCount, ["note"] = v.Note, ["active"] = v.Id == activeId,
+        ["routes"] = Arr(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path })),
+    };
+
+    public async Task<JsonObject> ListVersionsAsync(string siteId, IReadOnlyDictionary<string, string?>? query)
+    {
+        var site = await RequireSiteAsync(siteId);
+        var (_, size, skip) = SiteValidation.PageParams(query);
+        var result = await Store.ListVersionsAsync(siteId, skip, size);
+        return new JsonObject { ["items"] = Arr(result.Items.Select(x => (JsonNode?)VersionJson(x, site.ActiveVersionId))), ["total"] = result.Total };
+    }
+
+    private async Task<(VersionRecord Version, SiteRecord Site)> RequireVersionAsync(string id)
+    {
+        var version = ValidId(id) ? await Store.GetVersionAsync(id) : null;
+        if (version == null) throw new SiteException("version not found", 404);
+        return (version, await RequireSiteAsync(version.SiteId));
+    }
+
+    public async Task<JsonObject> GetVersionAsync(string id)
+    {
+        var (version, site) = await RequireVersionAsync(id);
+        return VersionJson(version, site.ActiveVersionId);
+    }
+
+    public async Task<JsonObject> ActivateVersionAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Publish);
+        var (version, site) = await RequireVersionAsync(id);
+        await Store.SetActiveVersionAsync(site.Id, version.Id, Iso());
+        await AuditAsync("site.version.activate", caller, $"version:{id}", $"Version {version.Number} of \"{site.Name}\" activated", new() { ["siteId"] = site.Id, ["versionId"] = id, ["number"] = version.Number });
+        return VersionJson(version, version.Id);
+    }
+
+    public async Task DeleteVersionAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Admin);
+        var (version, site) = await RequireVersionAsync(id);
+        if (site.ActiveVersionId == id) throw new SiteException("the active version cannot be deleted; activate another one first", 409, null, "active_version");
+        await Store.DeleteVersionAsync(id);
+        await AuditAsync("site.version.delete", caller, $"version:{id}", $"Version {version.Number} of \"{site.Name}\" deleted", new() { ["siteId"] = site.Id, ["versionId"] = id });
+    }
+
+    private static readonly Regex MediaInFile = new(@"/api/qd/site/public/media/([0-9A-Z]{26})/([A-Za-z0-9._-]+)", RegexOptions.Compiled);
+
+    /// <summary>The version as a zip (pages as <c>&lt;path&gt;/index.html</c>) with the uploads its files use at <c>api/qd/site/public/media/&lt;id&gt;/&lt;fileName&gt;</c>.</summary>
+    public async Task<SiteExport> ExportVersionAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Admin);
+        var (version, site) = await RequireVersionAsync(id);
+        var files = await Store.ListVersionFilesAsync(id);
+        var entries = new List<SiteZipEntry>();
+        var used = new List<string>();
+        foreach (var f in files)
+        {
+            var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]);
+            var name = f.Path == "/" ? "index.html" : f.Path == "/404" ? "404.html" : type == "text/html" ? $"{f.Path[1..]}/index.html" : f.Path[1..];
+            entries.Add(new SiteZipEntry(name, System.Text.Encoding.UTF8.GetBytes(f.Content)));
+            foreach (Match m in MediaInFile.Matches(f.Content))
+                if (!used.Contains(m.Groups[1].Value)) used.Add(m.Groups[1].Value);
+        }
+        foreach (var mediaId in used)
+        {
+            var media = await Store.GetMediaAsync(mediaId);
+            var bytes = media != null && media.SiteId == site.Id ? await Files.GetAsync(mediaId) : null;
+            if (media != null && bytes != null) entries.Add(new SiteZipEntry($"{SiteConstants.PublicPrefix[1..]}/media/{media.Id}/{media.FileName}", bytes));
+        }
+        var slug = SiteSlug.Slugify(site.Name);
+        return new SiteExport($"{(slug == "" ? "site" : slug)}-v{version.Number.ToString(CultureInfo.InvariantCulture)}.zip", SiteZip.Zip(entries, DateTimeOffset.Parse(version.CreatedAt, CultureInfo.InvariantCulture)));
+    }
+}
