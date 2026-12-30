@@ -70,6 +70,8 @@
         <Content Update="reports\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="flows\**\*.flow.yaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Jobs\**\*.job.yaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <!-- The demo site's files, built by the site engine (scripts/build-demo-site.sh); DemoSiteSeed uploads them -->
+        <EmbeddedResource Include="site-build\build.json" LogicalName="site-build.build.json" Condition="Exists('site-build/build.json')" />
     </ItemGroup>
 
 </Project>
