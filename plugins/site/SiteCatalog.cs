@@ -113,6 +113,9 @@ public sealed class SiteCatalog
     private static List<SiteField> Fields(JsonNode? node) =>
         node is JsonArray a ? a.Select(f => Field((JsonObject)f!)).ToList() : [];
 
+    /// <summary>One field from its JSON (the shape of <c>catalog.json</c>), for tests that build fields from vectors.</summary>
+    internal static SiteField ParseField(JsonObject o) => Field(o);
+
     private static SiteField Field(JsonObject o) => new()
     {
         Name = Str(o, "name") ?? "",
