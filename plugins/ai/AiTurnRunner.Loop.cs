@@ -59,15 +59,23 @@ public sealed partial class AiTurnRunner
         if (restTasks.Length > 0) await Task.WhenAny(Task.WhenAll(restTasks), Task.Delay(Deps.ForceMs ?? HaltForceMs));
     }
 
+    private static string? Text(QdEvent e, string key) => e.Data.TryGetValue(key, out var v) ? v switch
+    {
+        string s => s,
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } j => j.GetString(),
+        JsonValue n when n.TryGetValue<string>(out var s) => s,
+        _ => null,
+    } : null;
+
     private Task OnStopEvent(QdEvent e, CancellationToken ct)
     {
-        if (e.Data.TryGetValue("conversationId", out var id) && id is string cid && RunOf(cid) is not null) Track(() => StopAsync(cid));
+        if (Text(e, "conversationId") is { } cid && RunOf(cid) is not null) Track(() => StopAsync(cid));
         return Task.CompletedTask;
     }
 
     private Task OnDecidedEvent(QdEvent e, CancellationToken ct)
     {
-        if (e.Data.TryGetValue("conversationId", out var id) && id is string cid && e.Data.TryGetValue("userId", out var u) && u is string userId && RunOf(cid) is null)
+        if (Text(e, "conversationId") is { } cid && Text(e, "userId") is { } userId && RunOf(cid) is null)
             Track(() => ResumeIfSettledAsync(cid, new AiCaller { UserId = userId, UserName = "", Permissions = [] }));
         return Task.CompletedTask;
     }
@@ -104,7 +112,11 @@ public sealed partial class AiTurnRunner
     {
         if (await NotOursAsync(run)) return;
         var patch = new AiConversationPatch { Status = "restarting", UpdatedAt = Stamp() };
-        if (Deps.Lease is { } lease) patch.LeaseUntil = lease.Expired();
+        if (Deps.Lease is { } lease)
+        {
+            patch.OwnerId = (string?)null;
+            patch.LeaseUntil = lease.Expired();
+        }
         if (!await Deps.Store.Conversations.UpdateAsync(run.ConversationId, patch, Owner())) { Lose(run.ConversationId); return; }
         await EmitAsync(run.ConversationId, "restarting", new JsonObject());
         Release(run);
