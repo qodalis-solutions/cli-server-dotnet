@@ -43,10 +43,18 @@ internal sealed class FakeUsageProvider(string plugin) : IFileUsageProvider
     public List<string> Removed { get; } = [];
     public List<string> Changed { get; } = [];
     public bool Throws { get; set; }
+    public bool ThrowOnMoved { get; set; }
+    /// <summary>When set, answers <c>UsagesUnderAsync</c> (a prefix query) instead of letting the API walk the folder.</summary>
+    public Func<string, IReadOnlyDictionary<string, IReadOnlyList<FileUsage>>>? Under { get; set; }
+    public List<IReadOnlyList<string>> UsagesCalls { get; } = [];
     public string Plugin => plugin;
+
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<FileUsage>>?> UsagesUnderAsync(string folder, CancellationToken ct = default) =>
+        Task.FromResult(Under == null ? null : Under(folder))!;
 
     public Task<IReadOnlyDictionary<string, IReadOnlyList<FileUsage>>> UsagesAsync(IReadOnlyList<string> paths, CancellationToken ct = default)
     {
+        UsagesCalls.Add(paths);
         if (Throws) throw new InvalidOperationException("provider down");
         return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<FileUsage>>>(
             paths.Where(Used.ContainsKey).ToDictionary(p => p, p => (IReadOnlyList<FileUsage>)Used[p]));
@@ -54,6 +62,7 @@ internal sealed class FakeUsageProvider(string plugin) : IFileUsageProvider
 
     public Task OnMovedAsync(string from, string to, CancellationToken ct = default)
     {
+        if (ThrowOnMoved) throw new InvalidOperationException("hook failed");
         Moved.Add((from, to));
         return Task.CompletedTask;
     }
