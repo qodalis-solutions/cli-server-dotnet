@@ -1,0 +1,347 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>Permissions of the site plugin (the API, the terminal commands and the MCP tools check them).</summary>
+public static class SitePermissions
+{
+    public const string Read = "site:read";
+    public const string Edit = "site:edit";
+    public const string Publish = "site:publish";
+    public const string Design = "site:design";
+    public const string Forms = "site:forms";
+    public const string Admin = "site:admin";
+}
+
+/// <summary>Limits of the spec ("Data model", "Publishing"), shared by the service and the tests.</summary>
+public static class SiteLimits
+{
+    public const int MaxPagesPerSite = 2000;
+    public const int MaxDepth = 4;
+    public const int MaxHosts = 20;
+    public const int MaxMenuItems = 50;
+    public const int MaxFormFields = 30;
+    public const int MaxSelectOptions = 50;
+    public const int MaxBuildFiles = 2500;
+    public const int MaxBuildBytes = 20 * 1024 * 1024;
+    public const int MaxRevisions = 50;
+    /// <summary>A page path (and a build file path) longer than this is refused: it is the width of the key columns.</summary>
+    public const int MaxPathLength = 400;
+    public const int MaxFormBodyBytes = 64 * 1024;
+}
+
+/// <summary>Names and constants of the site plugin.</summary>
+public static class SiteConstants
+{
+    public static readonly string[] PageLayouts = ["default", "narrow", "landing"];
+    public static readonly string[] SubmissionStatuses = ["new", "read", "spam"];
+    public static readonly string[] ReservedRootSlugs = ["api", "ws", "qd", "assets", "404"];
+    public static readonly string[] ReservedPrefixSegments = ["api", "ws", "qd"];
+    /// <summary>The admin API.</summary>
+    public const string AdminPrefix = "/api/v1/qd/site";
+    /// <summary>The anonymous routes: uploads and form posts.</summary>
+    public const string PublicPrefix = "/api/qd/site/public";
+    public const string PurgeJobId = "site-purge-submissions";
+    public const string ChangedEvent = "site:changed";
+    public const string PublishedEvent = "site:published";
+    public const string FormSubmittedEvent = "site:form-submitted";
+    public const string EventSource = "Qodalis.Server.Plugin.Site";
+}
+
+/// <summary>An error the API answers with <see cref="Status"/> and <c>{ error, code, field?, ...extra }</c> (<see cref="Extra"/>: <c>errors</c> of a document, <c>usage</c> of a file in use).</summary>
+public sealed class SiteException : Exception
+{
+    public int Status { get; }
+    public string Code { get; }
+    public string? Field { get; }
+    public IReadOnlyDictionary<string, JsonNode?>? Extra { get; }
+
+    public SiteException(string message, int status = 400, string? field = null, string? code = null, IReadOnlyDictionary<string, JsonNode?>? extra = null) : base(message)
+    {
+        Status = status;
+        Field = field;
+        Code = code ?? DefaultCode(status);
+        Extra = extra;
+    }
+
+    /// <summary>The generic <c>code</c> of an error without a specific one: by status.</summary>
+    public static string DefaultCode(int status) => status switch
+    {
+        400 => "invalid", 401 => "sign_in_required", 403 => "forbidden", 404 => "not_found", 409 => "conflict",
+        413 => "too_large", 415 => "unsupported_type", 429 => "too_many_requests", _ => "invalid",
+    };
+
+    /// <summary>The JSON body of the answer.</summary>
+    public JsonObject ToJson()
+    {
+        var o = new JsonObject { ["error"] = Message, ["code"] = Code };
+        if (!string.IsNullOrEmpty(Field)) o["field"] = Field;
+        if (Extra != null) foreach (var (k, v) in Extra) o[k] = v?.DeepClone();
+        return o;
+    }
+}
+
+/// <summary>An optimistic update found a newer revision (page or site).</summary>
+public sealed class SiteRevisionConflictException() : Exception("the record was changed by someone else");
+
+/// <summary>Two sites cannot share an address, a version number cannot be taken twice: the store reports it, the service answers 409.</summary>
+public sealed class SiteStoreConflictException(string what) : Exception($"{what} already exists")
+{
+    public string What { get; } = what;
+}
+
+/// <summary>Who makes a request: the signed-in user (protected servers), or an open server's anonymous caller who may do everything.</summary>
+public sealed class SiteCaller
+{
+    public string? Name { get; init; }
+    public string? UserId { get; init; }
+    public bool SignedIn { get; init; }
+    public required Func<string, bool> Can { get; init; }
+    /// <summary>The client's address, for the form rate limit (hashed before it is stored).</summary>
+    public string? Ip { get; init; }
+
+    /// <summary>The caller of code (jobs, startup): may do everything.</summary>
+    public static SiteCaller System { get; } = new() { Can = _ => true };
+}
+
+public sealed record SiteRoute(string PageId, string Path);
+
+public sealed record SiteRecord
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string PathPrefix { get; init; } = "";
+    public IReadOnlyList<string> Hosts { get; init; } = [];
+    public string BaseUrl { get; init; } = "";
+    public string Language { get; init; } = "en";
+    public string Title { get; init; } = "";
+    public string Description { get; init; } = "";
+    public string? LogoMediaId { get; init; }
+    public string? FaviconMediaId { get; init; }
+    public string? HeaderMenuId { get; init; }
+    public string? FooterMenuId { get; init; }
+    public string FooterText { get; init; } = "";
+    public bool Indexable { get; init; } = true;
+    /// <summary>The theme tokens (the engine's <c>ThemeTokens</c>) as JSON.</summary>
+    public JsonObject Theme { get; init; } = new();
+    public string HomePageId { get; init; } = "";
+    public string? ActiveVersionId { get; init; }
+    public int Revision { get; init; } = 1;
+    /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
+    public string CreatedAt { get; init; } = "";
+    public string UpdatedAt { get; init; } = "";
+}
+
+/// <summary>What a revision keeps of a page.</summary>
+public sealed record PageSnapshot
+{
+    public string Title { get; init; } = "";
+    public string Slug { get; init; } = "";
+    public string Layout { get; init; } = "default";
+    public JsonObject Document { get; init; } = new();
+    public string SeoTitle { get; init; } = "";
+    public string SeoDescription { get; init; } = "";
+    public string? SeoOgImageMediaId { get; init; }
+    public string SeoCanonicalUrl { get; init; } = "";
+    public bool SeoNoindex { get; init; }
+    public bool InSitemap { get; init; } = true;
+
+    public JsonObject SeoJson() => new()
+    {
+        ["title"] = SeoTitle, ["description"] = SeoDescription, ["ogImageMediaId"] = SeoOgImageMediaId, ["canonicalUrl"] = SeoCanonicalUrl, ["noindex"] = SeoNoindex,
+    };
+}
+
+public sealed record PageRecord
+{
+    public string Id { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    /// <summary>Empty at the root.</summary>
+    public string ParentId { get; init; } = "";
+    /// <summary>Empty only for the home page.</summary>
+    public string Slug { get; init; } = "";
+    public string Title { get; init; } = "";
+    public int Position { get; init; }
+    public string Layout { get; init; } = "default";
+    public JsonObject Document { get; init; } = new();
+    public string SeoTitle { get; init; } = "";
+    public string SeoDescription { get; init; } = "";
+    public string? SeoOgImageMediaId { get; init; }
+    public string SeoCanonicalUrl { get; init; } = "";
+    public bool SeoNoindex { get; init; }
+    public bool InSitemap { get; init; } = true;
+    /// <summary><c>draft</c> or <c>published</c>.</summary>
+    public string Status { get; init; } = "draft";
+    public int? PublishedRevision { get; init; }
+    public string? PublishedAt { get; init; }
+    public int Revision { get; init; } = 1;
+    public string CreatedAt { get; init; } = "";
+    public string UpdatedAt { get; init; } = "";
+    public string? CreatedBy { get; init; }
+    public string? UpdatedBy { get; init; }
+
+    public PageSnapshot Snapshot() => new()
+    {
+        Title = Title, Slug = Slug, Layout = Layout, Document = Document, SeoTitle = SeoTitle, SeoDescription = SeoDescription,
+        SeoOgImageMediaId = SeoOgImageMediaId, SeoCanonicalUrl = SeoCanonicalUrl, SeoNoindex = SeoNoindex, InSitemap = InSitemap,
+    };
+
+    /// <summary><c>draft</c>, <c>published</c> (the published revision is the current one) or <c>changed</c>.</summary>
+    public string State() => PublishedRevision == null ? "draft" : PublishedRevision == Revision ? "published" : "changed";
+}
+
+public sealed record RevisionRecord(string PageId, int Revision, PageSnapshot Snapshot, string CreatedAt, string? CreatedBy);
+
+/// <summary>A revision without its snapshot (the list).</summary>
+public sealed record RevisionSummary(int Revision, string CreatedAt, string? CreatedBy);
+
+public sealed record MenuRecord(string Id, string SiteId, string Name, JsonArray Items, string UpdatedAt);
+
+public sealed record FormRecord
+{
+    public string Id { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    public string Name { get; init; } = "";
+    /// <summary>The engine's <c>FormField[]</c> as JSON.</summary>
+    public JsonArray Fields { get; init; } = [];
+    public string SubmitLabel { get; init; } = "Send";
+    public string SuccessMessage { get; init; } = "";
+    public string ErrorMessage { get; init; } = "";
+    public string? ConsentLabel { get; init; }
+    public bool Notify { get; init; }
+    public int RetentionDays { get; init; }
+    public string UpdatedAt { get; init; } = "";
+}
+
+public sealed record SubmissionRecord
+{
+    public string Id { get; init; } = "";
+    public string FormId { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    public string CreatedAt { get; init; } = "";
+    /// <summary>Text and boolean values by field name.</summary>
+    public JsonObject Data { get; init; } = new();
+    public string PagePath { get; init; } = "";
+    public string IpHash { get; init; } = "";
+    /// <summary><c>new</c>, <c>read</c> or <c>spam</c>.</summary>
+    public string Status { get; init; } = "new";
+}
+
+public sealed record MediaRecord
+{
+    public string Id { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    public string FileName { get; init; } = "";
+    public string ContentType { get; init; } = "";
+    public long Size { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public string Alt { get; init; } = "";
+    public string CreatedAt { get; init; } = "";
+    public string? CreatedBy { get; init; }
+}
+
+public sealed record VersionRecord
+{
+    public string Id { get; init; } = "";
+    public string SiteId { get; init; } = "";
+    public int Number { get; init; }
+    public string CreatedAt { get; init; } = "";
+    public string? CreatedBy { get; init; }
+    public string EngineVersion { get; init; } = "";
+    public IReadOnlyList<SiteRoute> Routes { get; init; } = [];
+    public int FileCount { get; init; }
+    public string Note { get; init; } = "";
+}
+
+public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag);
+
+public sealed record RedirectRecord(string Id, string SiteId, string FromPath, string ToPath, bool Auto, string CreatedAt);
+
+/// <summary>The routing table's row: what the serving handler needs of a site that has an active version.</summary>
+public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId);
+
+public sealed record SitePage<T>(IReadOnlyList<T> Items, int Total);
+
+public sealed record PublishPageChange(string PageId, int Revision, string At);
+
+/// <summary>What the publish transaction writes together (see "Publishing" in the spec).</summary>
+public sealed record PublishCommit
+{
+    public string SiteId { get; init; } = "";
+    public VersionRecord Version { get; init; } = new();
+    public IReadOnlyList<VersionFileRecord> Files { get; init; } = [];
+    /// <summary>The pages published at their current revision.</summary>
+    public IReadOnlyList<PublishPageChange> Publish { get; init; } = [];
+    /// <summary>The pages back to drafts.</summary>
+    public IReadOnlyList<string> Unpublish { get; init; } = [];
+    /// <summary>Redirects saved (an existing row of the same <c>FromPath</c> is replaced).</summary>
+    public IReadOnlyList<RedirectRecord> RedirectsToSave { get; init; } = [];
+    public IReadOnlyList<string> RedirectIdsToDelete { get; init; } = [];
+    /// <summary>Versions beyond this count (newest first) are deleted, never the active one.</summary>
+    public int KeepVersions { get; init; } = 20;
+}
+
+public sealed record PageMove(string Id, string ParentId, int Position, bool Touch);
+
+public sealed record SubmissionCount(int Total, int New);
+
+/// <summary>Ids and dates of the plugin.</summary>
+public static class SiteIds
+{
+    private const string Encoding = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    private static readonly object Lock = new();
+    private static long _lastTime;
+    private static byte[] _lastRandom = [];
+
+    /// <summary>An uppercase ULID: 10 characters of time, 16 of randomness; strictly increasing within a process.</summary>
+    public static string NewId(long? nowMs = null)
+    {
+        lock (Lock)
+        {
+            var time = Math.Max(nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _lastTime);
+            if (time == _lastTime && _lastRandom.Length == 16)
+            {
+                var next = (byte[])_lastRandom.Clone();
+                for (var i = 15; i >= 0; i--)
+                {
+                    if (next[i] < 31) { next[i]++; break; }
+                    next[i] = 0;
+                }
+                _lastRandom = next;
+            }
+            else
+            {
+                var bytes = RandomNumberGenerator.GetBytes(16);
+                for (var i = 0; i < 16; i++) bytes[i] = (byte)(i == 0 ? bytes[i] % 16 : bytes[i] % 32);
+                _lastRandom = bytes;
+                _lastTime = time;
+            }
+            var chars = new char[26];
+            var t = time;
+            for (var i = 9; i >= 0; i--) { chars[i] = Encoding[(int)(t % 32)]; t /= 32; }
+            for (var i = 0; i < 16; i++) chars[10 + i] = Encoding[_lastRandom[i]];
+            return new string(chars);
+        }
+    }
+
+    /// <summary>A date as this plugin writes it: <c>2026-12-14T10:00:00.000Z</c>.</summary>
+    public static string Iso(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string IsoNow() => Iso(DateTimeOffset.UtcNow);
+
+    /// <summary>Normalizes a date of a database (a <see cref="DateTime"/>, <see cref="DateTimeOffset"/> or text) to <see cref="Iso"/>, or null.</summary>
+    public static string? ToIso(object? value) => value switch
+    {
+        null => null,
+        string { Length: 0 } => null,
+        DateTimeOffset o => Iso(o),
+        DateTime d => Iso(new DateTimeOffset(d.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : d)),
+        string s => DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var p) ? Iso(p) : s,
+        _ => value.ToString(),
+    };
+
+    /// <summary>The path of a page: parent path + <c>/</c> + slug (home: <c>/</c>).</summary>
+    public static string JoinPath(string parentPath, string slug) => slug == "" ? "/" : parentPath == "/" ? $"/{slug}" : $"{parentPath}/{slug}";
+}

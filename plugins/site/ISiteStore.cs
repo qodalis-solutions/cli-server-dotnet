@@ -1,0 +1,106 @@
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>
+/// Where the site plugin keeps its data: <see cref="InMemorySiteStore"/> (tests, the demo) or a database (<c>Qodalis.Server.Plugin.Site.EfCore</c>).
+/// Implementations are singletons and thread-safe; they only keep and find, the rules live in <see cref="SiteService"/>. Dates are ISO strings
+/// (<see cref="SiteIds.Iso"/>), ids are ULIDs. It mirrors the Node plugin's <c>SiteStore</c> (<c>server-node/plugins/site/store.ts</c>) method for method.
+/// </summary>
+public interface ISiteStore
+{
+    // Sites
+    Task<SiteRecord?> GetSiteAsync(string id, CancellationToken ct = default);
+    Task<IReadOnlyList<SiteRecord>> ListSitesAsync(CancellationToken ct = default);
+    /// <summary>Inserts (<paramref name="create"/>) or updates; an update with <paramref name="expectedRevision"/> only applies when the stored revision is that one, else throws <see cref="SiteRevisionConflictException"/>.</summary>
+    Task SaveSiteAsync(SiteRecord site, bool create, int? expectedRevision = null, CancellationToken ct = default);
+    /// <summary>Removes the site and every row it owns.</summary>
+    Task DeleteSiteAsync(string id, CancellationToken ct = default);
+    /// <summary>The sites that have an active version, for the serving handler.</summary>
+    Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default);
+    Task<int> CountSitesAsync(CancellationToken ct = default);
+
+    // Pages
+    Task<PageRecord?> GetPageAsync(string id, CancellationToken ct = default);
+    /// <summary>Every page of the site (at most 2000), ordered by parent, position, slug.</summary>
+    Task<IReadOnlyList<PageRecord>> ListPagesAsync(string siteId, CancellationToken ct = default);
+    Task<int> CountPagesAsync(string? siteId = null, CancellationToken ct = default);
+    /// <summary>
+    /// Writes the page and, with <paramref name="revision"/>, its revision (older ones beyond <paramref name="keepRevisions"/> are dropped, the published one stays).
+    /// With <paramref name="expectedRevision"/> the update only applies when the stored revision is that one (else <see cref="SiteRevisionConflictException"/>).
+    /// A second page with the same (site, parent, slug) throws <see cref="SiteStoreConflictException"/>.
+    /// </summary>
+    Task SavePageAsync(PageRecord page, bool create, RevisionRecord? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default);
+    /// <summary>Sets parent and position of several pages in one transaction (a move renumbers the siblings); <c>Touch</c> also sets the page's <c>UpdatedAt</c>/<c>UpdatedBy</c>. A slug taken in the new place throws <see cref="SiteStoreConflictException"/>.</summary>
+    Task MovePagesAsync(IReadOnlyList<PageMove> moves, string updatedAt, string? updatedBy, CancellationToken ct = default);
+    Task DeletePageAsync(string id, CancellationToken ct = default);
+
+    // Revisions
+    Task<SitePage<RevisionSummary>> ListRevisionsAsync(string pageId, int skip, int take, CancellationToken ct = default);
+    Task<RevisionRecord?> GetRevisionAsync(string pageId, int revision, CancellationToken ct = default);
+
+    // Menus
+    Task<IReadOnlyList<MenuRecord>> ListMenusAsync(string siteId, CancellationToken ct = default);
+    Task<MenuRecord?> GetMenuAsync(string id, CancellationToken ct = default);
+    Task SaveMenuAsync(MenuRecord menu, bool create, CancellationToken ct = default);
+    Task DeleteMenuAsync(string id, CancellationToken ct = default);
+
+    // Forms and submissions
+    Task<IReadOnlyList<FormRecord>> ListFormsAsync(string siteId, CancellationToken ct = default);
+    Task<FormRecord?> GetFormAsync(string id, CancellationToken ct = default);
+    Task SaveFormAsync(FormRecord form, bool create, CancellationToken ct = default);
+    /// <summary>Removes the form and its submissions.</summary>
+    Task DeleteFormAsync(string id, CancellationToken ct = default);
+    /// <summary>Submissions per form: all and <c>new</c>.</summary>
+    Task<IReadOnlyDictionary<string, SubmissionCount>> SubmissionCountsAsync(IReadOnlyList<string> formIds, CancellationToken ct = default);
+    Task<int> NewSubmissionCountAsync(CancellationToken ct = default);
+    Task<SubmissionRecord?> GetSubmissionAsync(string id, CancellationToken ct = default);
+    Task SaveSubmissionAsync(SubmissionRecord submission, CancellationToken ct = default);
+    Task SetSubmissionStatusAsync(string id, string status, CancellationToken ct = default);
+    Task DeleteSubmissionAsync(string id, CancellationToken ct = default);
+    /// <summary>Newest first.</summary>
+    Task<SitePage<SubmissionRecord>> ListSubmissionsAsync(string formId, string? status, int skip, int take, CancellationToken ct = default);
+    /// <summary>Every submission of the form, oldest first (CSV export).</summary>
+    Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default);
+    /// <summary>Submissions of the form from this hashed address since <paramref name="since"/> (any status).</summary>
+    Task<int> CountSubmissionsByIpAsync(string formId, string ipHash, string since, CancellationToken ct = default);
+    /// <summary>Removes the form's submissions created before <paramref name="before"/>; returns how many.</summary>
+    Task<int> PurgeSubmissionsAsync(string formId, string before, CancellationToken ct = default);
+
+    // Media (the bytes are kept by the service's <see cref="ISiteMediaFiles"/>)
+    Task<MediaRecord?> GetMediaAsync(string id, CancellationToken ct = default);
+    Task<SitePage<MediaRecord>> ListMediaAsync(string siteId, string? q, int skip, int take, CancellationToken ct = default);
+    /// <summary>Every media of the site (for the bundle and the usage checks).</summary>
+    Task<IReadOnlyList<MediaRecord>> AllMediaAsync(string siteId, CancellationToken ct = default);
+    Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default);
+    Task DeleteMediaAsync(string id, CancellationToken ct = default);
+
+    // Versions
+    Task<VersionRecord?> GetVersionAsync(string id, CancellationToken ct = default);
+    /// <summary>Newest first.</summary>
+    Task<SitePage<VersionRecord>> ListVersionsAsync(string siteId, int skip, int take, CancellationToken ct = default);
+    /// <summary>The highest version number of the site (0 when none).</summary>
+    Task<int> LastVersionNumberAsync(string siteId, CancellationToken ct = default);
+    Task<VersionFileRecord?> GetVersionFileAsync(string versionId, string path, CancellationToken ct = default);
+    Task<IReadOnlyList<VersionFileRecord>> ListVersionFilesAsync(string versionId, CancellationToken ct = default);
+    /// <summary>Deletes the version and its files (the service refuses the active one).</summary>
+    Task DeleteVersionAsync(string id, CancellationToken ct = default);
+    Task SetActiveVersionAsync(string siteId, string? versionId, string updatedAt, CancellationToken ct = default);
+    /// <summary>The publish transaction. A version number taken meanwhile throws <see cref="SiteStoreConflictException"/>. Returns the ids of the versions it pruned.</summary>
+    Task<IReadOnlyList<string>> CommitPublishAsync(PublishCommit commit, CancellationToken ct = default);
+
+    // Redirects
+    Task<SitePage<RedirectRecord>> ListRedirectsAsync(string siteId, int skip, int take, CancellationToken ct = default);
+    Task<IReadOnlyList<RedirectRecord>> AllRedirectsAsync(string siteId, CancellationToken ct = default);
+    Task<RedirectRecord?> GetRedirectAsync(string id, CancellationToken ct = default);
+    Task<RedirectRecord?> FindRedirectAsync(string siteId, string fromPath, CancellationToken ct = default);
+    /// <summary>Inserts; a redirect from the same path already there throws <see cref="SiteStoreConflictException"/>.</summary>
+    Task SaveRedirectAsync(RedirectRecord redirect, CancellationToken ct = default);
+    Task DeleteRedirectAsync(string id, CancellationToken ct = default);
+}
+
+/// <summary>The bytes of uploads, by media id (a folder on disk, or memory in tests).</summary>
+public interface ISiteMediaFiles
+{
+    Task PutAsync(string id, byte[] bytes, CancellationToken ct = default);
+    Task<byte[]?> GetAsync(string id, CancellationToken ct = default);
+    Task DeleteAsync(string id, CancellationToken ct = default);
+}
