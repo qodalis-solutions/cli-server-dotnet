@@ -249,6 +249,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             var rows = _flows.Values
                 .Where(f => string.IsNullOrEmpty(needle) || f.Name.ToLowerInvariant().Contains(needle, StringComparison.Ordinal) || f.Title.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))
                 .Where(f => query.Enabled == null || f.Enabled == query.Enabled)
+                .Where(f => query.Scope == null || f.Scope == query.Scope)
                 .Where(f => string.IsNullOrEmpty(query.Origin) || (query.Origin is FlowOrigins.Ui or FlowOrigins.Code ? f.Origin == query.Origin : f.OriginSource == query.Origin))
                 .OrderBy(f => f.Name, StringComparer.Ordinal)
                 .Select(f => f.ToListRow())
@@ -340,6 +341,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
                 Trigger = patch.Trigger ?? f.Trigger,
                 Limits = patch.Limits ?? f.Limits,
                 Runners = patch.Runners is { } rn ? rn.Value : f.Runners,
+                Scope = patch.Scope is { } sc ? sc.Value : f.Scope,
                 ContentHash = patch.ContentHash is { } ch ? ch.Value : f.ContentHash,
                 Origin = patch.Origin ?? f.Origin,
                 OriginSource = patch.OriginSource is { } os ? os.Value : f.OriginSource,

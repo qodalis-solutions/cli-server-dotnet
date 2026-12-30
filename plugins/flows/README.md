@@ -309,6 +309,18 @@ permission actor matches). `SetTaskSweep(TimeSpan)` sets the sweep (zero: none).
 A job or custom action of kind flow is checked when it is saved (403 `permission_escalation` with `details.flow`) and then runs unchecked. `canRun` is on the list and detail answers.
 `lane` on a node is text of 1 to 40 characters naming who does the step: it only groups the picture and changes nothing about a run. Both are in the YAML (`runners:` after `permissions:`, `lane:` after `name:`).
 
+## Scope: what a flow belongs to
+
+A definition may carry `scope: { plugin, id }` (optional, no other meaning for the flows plugin): the plugin that owns the thing the flow is about and that thing's id (the site plugin writes `{ plugin: 'site', id: '<site id>' }` on the flows it makes for a site). Rules shared with the Node and Python servers:
+
+- **Canonical form**: `{ plugin, id }` only, in this order, after `limits` and before `runners`; omitted when there is none (a definition without it is unchanged).
+- **Validation**: `plugin` matches `^[a-z][a-z0-9-]{0,39}$`; `id` is 1 to 100 characters with no white space or control character; nothing else is allowed. Otherwise the issue is `invalid_field` on `scope` and the flow cannot be published; a malformed scope belongs to nothing.
+- **YAML**: a `scope` map with `plugin` and `id`, after `runners` and before `variables`.
+- **List**: every row carries `scope` (`{ plugin, id }` or `null`); `GET /flows?scope=<plugin>:<id>` keeps the flows of that scope (split at the first colon, paged, combined with `q`, `enabled` and `origin`; anything else is 400 `invalid_field` on `scope`).
+- **Store**: two nullable columns on the flows table, `ScopePlugin` and `ScopeId`, with an index on both (EF Core migration `12`, up and down); `FlowListQuery.Scope` and `FlowStatePatch.Scope` in the store contract.
+- **For plugins**: `IFlowsScopes.DisableScopeAsync(plugin, id, by)` (`Qodalis.Server.Abstractions.Flows`, resolved from DI, null without the flows plugin) disables every enabled flow of a scope that a person switches (a flow a definition source switches by its file is left) and answers how many; the site plugin calls it when a site is deleted.
+- **Step names**: a plugin's step may have up to three parts joined by dots (`site.page.unpublish`).
+
 ## More blocks
 
 | Step (YAML) | What it does |

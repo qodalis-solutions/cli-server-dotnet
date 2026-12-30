@@ -115,6 +115,19 @@ public class FlowsPluginStepsTests
         Assert.Equal(ok, problem == null);
     }
 
+    [Theory]
+    [InlineData("site.publish", "site", true)]
+    [InlineData("site.page.unpublish", "site", true)]
+    [InlineData("data.a.b.c", "data", true)]
+    [InlineData("data.a.b.c.d", "data", false)]
+    [InlineData("site.page.", "site", false)]
+    [InlineData("site..x", "site", false)]
+    [InlineData("site.page.Un-publish", "site", false)]
+    [InlineData("site.1.x", "site", false)]
+    [InlineData("other.page.unpublish", "site", false)]
+    public void TheNameOfAPluginsStep_HasUpToThreeParts_JoinedByDots(string type, string pluginId, bool ok) =>
+        Assert.Equal(ok, FlowPluginSteps.StepNameProblem(type, pluginId) == null);
+
     [Fact]
     public void AStepNameEndingInANewline_IsNotAValidName()
     {

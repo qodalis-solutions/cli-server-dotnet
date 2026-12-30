@@ -17,6 +17,12 @@ internal sealed class FlowsNamesAdapter(FlowsService service) : IFlowsNames
         service.FailEventWaitsAsync(flowId, stepType, error, filter, cancellationToken);
 }
 
+/// <summary>What a plugin asks of flows about the flows of its things (<see cref="IFlowsScopes"/>): disabling the flows of a scope.</summary>
+internal sealed class FlowsScopesAdapter(FlowsService service) : IFlowsScopes
+{
+    public Task<int> DisableScopeAsync(string plugin, string id, string by, CancellationToken cancellationToken = default) => service.DisableScopeAsync(new FlowScope(plugin, id), by, cancellationToken);
+}
+
 /// <summary>
 /// The flows plugin's My work provider (spec section 19): kind <c>approval</c>, one item per open task for people the person may act on, linking to its page in Approvals. A person without
 /// <c>flows:tasks</c> has none. Acting on an item happens in flows' own page and routes.

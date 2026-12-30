@@ -45,7 +45,10 @@ public static class FlowsModelBuilderExtensions
             e.ToTable(Name(Flows), schema);
             e.HasKey(f => f.Id);
             e.HasIndex(f => f.Name).IsUnique();
+            e.HasIndex(f => new { f.ScopePlugin, f.ScopeId });
             e.Property(f => f.Id).HasMaxLength(64);
+            e.Property(f => f.ScopePlugin).HasMaxLength(40);
+            e.Property(f => f.ScopeId).HasMaxLength(100);
             e.Property(f => f.Name).HasMaxLength(200);
             e.Property(f => f.Title).HasMaxLength(500);
             e.Property(f => f.TriggerType).HasMaxLength(64);

@@ -263,6 +263,7 @@ public static class FlowValidator
                 }
             }
         }
+        if (definition["scope"] is { } scope && FlowModel.ScopeProblem(scope) is { } scopeProblem) output.Add(Problem("invalid_field", scopeProblem, field: "scope"));
         if (definition["runners"] is { } runners)
             foreach (var i in FlowActorRules.Validate(runners, "runners")) output.Add(Problem("invalid_field", i.Message, field: i.Field));
         foreach (var node in nodes)

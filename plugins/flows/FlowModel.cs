@@ -39,6 +39,10 @@ public static class FlowModel
     public const int MaxNodeNameLength = 80;
 
     public static readonly Regex FlowNamePattern = new(@"^[a-z][a-z0-9-]{0,59}\z", RegexOptions.CultureInvariant);
+    /// <summary>The plugin of a scope (<c>site</c>): a letter, then letters, digits and <c>-</c>, at most 40.</summary>
+    public static readonly Regex ScopePluginPattern = new(@"^[a-z][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant);
+    /// <summary>The id of a scope: 1 to 100 characters, no white space or control character.</summary>
+    public static readonly Regex ScopeIdPattern = new(@"^[^\s\u0000-\u001f\u007f]{1,100}\z", RegexOptions.CultureInvariant);
     public static readonly Regex NodeIdPattern = new(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.CultureInvariant);
     public const string NodeIdPatternSource = "^[a-z][a-z0-9_]{0,39}$";
 
@@ -127,6 +131,11 @@ public static class FlowModel
         if (definition["variables"] is JsonObject variables && variables.Count > 0) result["variables"] = variables.DeepClone();
         if (definition["permissions"] is JsonArray permissions && permissions.Count > 0) result["permissions"] = permissions.DeepClone();
         if (CanonicalLimits(definition["limits"]) is { } limits) result["limits"] = limits;
+        if (definition["scope"] is { } scope)
+        {
+            // A malformed value is kept as written, so validation can name it
+            result["scope"] = ScopeProblem(scope) != null ? scope.DeepClone() : new JsonObject { ["plugin"] = ((JsonObject)scope)["plugin"]!.DeepClone(), ["id"] = ((JsonObject)scope)["id"]!.DeepClone() };
+        }
         if (definition["runners"] is { } runners)
         {
             // A malformed value is kept as written, so validation can name it
@@ -134,6 +143,17 @@ public static class FlowModel
             else if (!(FlowActors.FromJson(written) ?? new FlowActors()).IsEmpty) result["runners"] = FlowActorRules.Canonical(written);
         }
         return result;
+    }
+
+    /// <summary>Why a value is not a scope (<c>{ plugin, id }</c>, nothing else), or null.</summary>
+    public static string? ScopeProblem(JsonNode? scope)
+    {
+        if (scope is not JsonObject o) return "scope must be an object: plugin, id";
+        var extra = o.Select(p => p.Key).FirstOrDefault(k => k != "plugin" && k != "id");
+        if (extra != null) return $"scope has an unknown key: {extra}";
+        if (!FlowExpression.IsString(o["plugin"], out var plugin) || !ScopePluginPattern.IsMatch(plugin)) return "scope.plugin must be a plugin id (a letter, then letters, digits and -, at most 40)";
+        if (!FlowExpression.IsString(o["id"], out var id) || !ScopeIdPattern.IsMatch(id)) return "scope.id must be 1 to 100 characters without white space";
+        return null;
     }
 
     private static JsonObject? CanonicalPolicy(JsonObject node, bool errorEdge)

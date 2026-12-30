@@ -26,6 +26,10 @@ public class FlowEntity
     /// <summary>Who may start the flow by hand (JSON of the actors); null: anyone with <c>flows:run</c>.</summary>
     public string? RunnersJson { get; set; }
 
+    /// <summary>What the flow belongs to: the plugin (<c>site</c>) and its id; both null when it belongs to nothing.</summary>
+    public string? ScopePlugin { get; set; }
+    public string? ScopeId { get; set; }
+
     public string Origin { get; set; } = "ui";
     public string? OriginSource { get; set; }
     public string? OriginDetail { get; set; }

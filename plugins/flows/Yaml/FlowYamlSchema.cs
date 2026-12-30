@@ -193,6 +193,15 @@ public static class FlowYamlSchema
                         ["permission"] = new JsonObject { ["type"] = "string" },
                     },
                 },
+                ["scope"] = new JsonObject
+                {
+                    ["type"] = "object", ["additionalProperties"] = false, ["description"] = "What the flow belongs to (a plugin and its id, e.g. a site)", ["required"] = new JsonArray("plugin", "id"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["plugin"] = new JsonObject { ["type"] = "string", ["pattern"] = "^[a-z][a-z0-9-]{0,39}$" },
+                        ["id"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 100 },
+                    },
+                },
                 ["variables"] = new JsonObject { ["type"] = "object", ["description"] = "The initial vars" },
                 ["limits"] = new JsonObject
                 {

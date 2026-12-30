@@ -108,6 +108,8 @@ public static class QdEfStoreSchema
         foreach (var index in indexes)
         {
             if (await IndexExistsAsync(db, index, cancellationToken)) continue;
+            // An index on a column a later migration adds: the table of an earlier version lacks the column now, and the migration that adds it creates the index
+            if (await ColumnMissingAsync(db, index, cancellationToken)) continue;
             try
             {
                 // Identifiers from the model, delimited by the provider: no user input reaches these statements
@@ -170,6 +172,18 @@ public static class QdEfStoreSchema
             }
         }
         return added;
+    }
+
+    private static async Task<bool> ColumnMissingAsync(DbContext db, CreateIndexOperation index, CancellationToken ct)
+    {
+        var missing = false;
+        await WithSessionAsync(db, ct, async session =>
+        {
+            if (!await QdSqlSchema.TableExistsAsync(session, index.Table, index.Schema)) return;
+            foreach (var column in index.Columns)
+                if (!await QdSqlSchema.ColumnExistsAsync(session, index.Table, column, index.Schema)) { missing = true; return; }
+        });
+        return missing;
     }
 
     private static async Task<bool> IndexExistsAsync(DbContext db, CreateIndexOperation index, CancellationToken ct)

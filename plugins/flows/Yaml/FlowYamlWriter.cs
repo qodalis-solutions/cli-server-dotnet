@@ -175,6 +175,7 @@ public static class FlowYamlWriter
         if (flow.Enabled != null) doc.Set("enabled", flow.Enabled.Value);
         if (definition["permissions"] is JsonArray { Count: > 0 } permissions) doc.Set("permissions", permissions);
         if (definition["runners"] is JsonObject runners && !(FlowActors.FromJson(runners) ?? new FlowActors()).IsEmpty) doc.Set("runners", FlowActorRules.Canonical(runners));
+        if (definition["scope"] is JsonObject scope) { var m = new YamlOrdered(); m.Set("plugin", scope["plugin"]); m.Set("id", scope["id"]); doc.Set("scope", m); }
         if (definition["variables"] is JsonObject { Count: > 0 } variables) doc.Set("variables", variables);
         if (definition["limits"] is JsonObject { Count: > 0 } limits)
         {

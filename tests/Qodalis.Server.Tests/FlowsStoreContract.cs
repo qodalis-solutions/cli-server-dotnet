@@ -178,6 +178,36 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(["gamma"], second.Items.Select(f => f.Name));
     }
 
+    [SkippableFact]
+    public async Task ListFlows_FiltersByScope_SetFlowStateSetsAndClearsIt_AndTheRowCarriesIt()
+    {
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "a", Scope = new FlowScope("site", "s1") }));
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "b", Scope = new FlowScope("site", "s1"), Enabled = true }));
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "c", Scope = new FlowScope("site", "s2") }));
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "d", Scope = new FlowScope("other", "s1") }));
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "e" }));
+        async Task<List<string>> Names(FlowListQuery q) => (await Store.ListFlowsAsync(q with { Paging = Paging() })).Items.Select(f => f.Name).ToList();
+        Assert.Equal(["a", "b"], await Names(new FlowListQuery { Scope = new FlowScope("site", "s1") }));
+        Assert.Equal(["b"], await Names(new FlowListQuery { Scope = new FlowScope("site", "s1"), Enabled = true }));
+        Assert.Equal(["d"], await Names(new FlowListQuery { Scope = new FlowScope("other", "s1") }));
+        Assert.Empty(await Names(new FlowListQuery { Scope = new FlowScope("site", "nope") }));
+        var page = await Store.ListFlowsAsync(new FlowListQuery { Scope = new FlowScope("site", "s1"), Paging = Paging(2, 1) });
+        Assert.Equal(2, page.Total);
+        Assert.Equal(["b"], page.Items.Select(f => f.Name));
+        var all = (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items;
+        Assert.Null(all.Single(f => f.Name == "e").Scope);
+        Assert.Equal(new FlowScope("site", "s2"), all.Single(f => f.Name == "c").Scope);
+        var c = all.Single(f => f.Name == "c");
+        await Store.SetFlowStateAsync(c.Id, new FlowStatePatch { Scope = new FlowSet<FlowScope?>(null) }, new FlowStamp(At(5)));
+        Assert.Null((await Store.GetFlowAsync(c.Id))!.Scope);
+        await Store.SetFlowStateAsync(c.Id, new FlowStatePatch { Scope = new FlowSet<FlowScope?>(new FlowScope("site", "s1")) }, new FlowStamp(At(6)));
+        Assert.Equal(["a", "b", "c"], await Names(new FlowListQuery { Scope = new FlowScope("site", "s1") }));
+        // an update of the flow carries the scope with the rest
+        var a = (await Store.GetFlowAsync("a"))!;
+        Assert.True(await Store.UpdateFlowAsync(a with { Scope = new FlowScope("site", "s9"), UpdatedAt = At(7) }, a.DraftRevision));
+        Assert.Equal(new FlowScope("site", "s9"), (await Store.GetFlowAsync("a"))!.Scope);
+    }
+
     internal static FlowActionRecord Action(string name, Func<FlowActionRecord, FlowActionRecord>? over = null)
     {
         var action = new FlowActionRecord

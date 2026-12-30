@@ -38,6 +38,9 @@ public sealed record FlowLimitColumns(int MaxConcurrentRuns = 10, string Overlap
 /// <summary>The last run of a flow: its id, status and start (its creation time while it has not started).</summary>
 public sealed record FlowLastRun(string Id, string Status, string StartedAt);
 
+/// <summary>What a flow belongs to: the id of a plugin and an id of that plugin's (<c>site</c> and a site id). Optional, no other meaning for the flows plugin.</summary>
+public sealed record FlowScope(string Plugin, string Id);
+
 /// <summary>A flow without its draft document: what <c>GET /flows</c> lists.</summary>
 public record FlowListRow
 {
@@ -58,6 +61,9 @@ public record FlowListRow
 
     /// <summary>Who may start the flow by hand (the <c>runners</c> of the published version, else of the draft); null when it names nobody.</summary>
     public FlowActors? Runners { get; init; }
+
+    /// <summary>What the flow belongs to (the draft's <c>scope</c>); null: nothing.</summary>
+    public FlowScope? Scope { get; init; }
 
     public string Origin { get; init; } = FlowOrigins.Ui;
     public string? OriginSource { get; init; }
@@ -97,7 +103,7 @@ public sealed record FlowRecord : FlowListRow
 
     public FlowListRow ToListRow() => new()
     {
-        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners,
+        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners, Scope = Scope,
         Origin = Origin, OriginSource = OriginSource, OriginDetail = OriginDetail, ContentHash = ContentHash, Missing = Missing, EnabledBySource = EnabledBySource, LastRun = LastRun, LastTriggerError = LastTriggerError,
         CreatedAt = CreatedAt, CreatedBy = CreatedBy, UpdatedAt = UpdatedAt, UpdatedBy = UpdatedBy,
     };
@@ -307,6 +313,9 @@ public sealed record FlowListQuery
     /// <summary><c>ui</c>, <c>code</c> or a source id.</summary>
     public string? Origin { get; init; }
 
+    /// <summary>Only the flows whose scope is this one.</summary>
+    public FlowScope? Scope { get; init; }
+
     public FlowPageRequest Paging { get; init; } = new(1, 20);
 }
 
@@ -359,6 +368,7 @@ public sealed record FlowStatePatch
     public FlowTrigger? Trigger { get; init; }
     public FlowLimitColumns? Limits { get; init; }
     public FlowSet<FlowActors?>? Runners { get; init; }
+    public FlowSet<FlowScope?>? Scope { get; init; }
     public FlowSet<string?>? ContentHash { get; init; }
     public string? Origin { get; init; }
     public FlowSet<string?>? OriginSource { get; init; }

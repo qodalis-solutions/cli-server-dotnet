@@ -712,6 +712,10 @@ public sealed partial class FlowsService
     /// <summary>Who may start the flow: the definition's <c>runners</c>, null when it names nobody.</summary>
     public static FlowActors? RunnersOf(JsonObject definition) => FlowActors.FromJson(definition["runners"]) is { IsEmpty: false } actors ? actors : null;
 
+    /// <summary>What the flow belongs to: the definition's <c>scope</c>, null when it has none (or a malformed one, which validation refuses).</summary>
+    public static FlowScope? ScopeOf(JsonObject definition) =>
+        definition["scope"] is JsonObject o && FlowModel.ScopeProblem(o) == null ? new FlowScope((string)o["plugin"]!, (string)o["id"]!) : null;
+
     // ------------------------------------------------------------------ flows
 
     public async Task<FlowPage<FlowListItem>> ListAsync(QdPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
@@ -725,7 +729,14 @@ public sealed partial class FlowsService
             if (query.Enabled is not ("true" or "false")) throw FlowsException.InvalidField("enabled", "enabled must be true or false");
             enabled = query.Enabled == "true";
         }
-        var page = await _store.ListFlowsAsync(new FlowListQuery { Q = Blank(query.Q), Enabled = enabled, Origin = Blank(query.Origin), Paging = paging }, ct);
+        FlowScope? scope = null;
+        if (!string.IsNullOrEmpty(query.Scope))
+        {
+            var colon = query.Scope.IndexOf(':');
+            if (colon > 0) scope = new FlowScope(query.Scope[..colon], query.Scope[(colon + 1)..]);
+            if (scope == null || FlowModel.ScopeProblem(new JsonObject { ["plugin"] = scope.Plugin, ["id"] = scope.Id }) != null) throw FlowsException.InvalidField("scope", "scope must be <plugin>:<id>");
+        }
+        var page = await _store.ListFlowsAsync(new FlowListQuery { Q = Blank(query.Q), Enabled = enabled, Origin = Blank(query.Origin), Scope = scope, Paging = paging }, ct);
         var items = new List<FlowListItem>();
         foreach (var row in page.Items) items.Add(Titled(row) with { CanRun = await CanRunAsync(caller, row.Runners, ct) });
         return new FlowPage<FlowListItem>(items, page.Total);
@@ -794,7 +805,7 @@ public sealed partial class FlowsService
         var flow = new FlowRecord
         {
             Id = Guid.NewGuid().ToString(), Name = name, Title = title, Description = description, Enabled = false, PublishedVersion = null, HasDraftChanges = true,
-            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Runners = RunnersOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
+            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Runners = RunnersOf(draft), Scope = ScopeOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
             Draft = draft, DraftRevision = 1,
         };
         await InsertAsync(flow, ct);
@@ -838,6 +849,7 @@ public sealed partial class FlowsService
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
             Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
             Runners = flow.PublishedVersion == null ? RunnersOf(draft) : flow.Runners,
+            Scope = ScopeOf(draft),
             UpdatedAt = Now(),
             UpdatedBy = Actor(caller),
         };
@@ -888,7 +900,7 @@ public sealed partial class FlowsService
         var now = Now();
         var flow = source with
         {
-            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft), Runners = RunnersOf(source.Draft),
+            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft), Runners = RunnersOf(source.Draft), Scope = ScopeOf(source.Draft),
             Origin = FlowOrigins.Ui, OriginSource = null, OriginDetail = null, ContentHash = null, Missing = false, EnabledBySource = false, LastRun = null,
             CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller), Draft = (JsonObject)source.Draft.DeepClone(), DraftRevision = 1,
         };
@@ -958,6 +970,32 @@ public sealed partial class FlowsService
         return flow.ToListRow() with { Enabled = enabled, UpdatedAt = now, UpdatedBy = Actor(caller) };
     }
 
+    /// <summary>
+    /// Disables every enabled flow of a scope (what a plugin does when the thing the flows belong to is deleted); the flows stay, so they can be moved or read. A flow a
+    /// definition source switches by its file (<c>EnabledBySource</c>) is left alone. Done by the plugin on its own account (<paramref name="by"/> names who asked); answers how many were disabled.
+    /// </summary>
+    public async Task<int> DisableScopeAsync(FlowScope scope, string by, CancellationToken ct = default)
+    {
+        // The rows are collected first: disabling a flow takes it out of the enabled list, which would move every later page
+        var rows = new List<FlowListRow>();
+        for (var page = 1; ; page++)
+        {
+            var batch = await _store.ListFlowsAsync(new FlowListQuery { Scope = scope, Enabled = true, Paging = new FlowPageRequest(page, 200) }, ct);
+            rows.AddRange(batch.Items);
+            if ((long)page * 200 >= batch.Total) break;
+        }
+        var disabled = 0;
+        foreach (var row in rows)
+        {
+            if (row.EnabledBySource) continue;
+            await _store.SetFlowStateAsync(row.Id, new FlowStatePatch { Enabled = false }, new FlowStamp(Now(), new FlowSet<string?>(by)), ct);
+            await AuditAsync("flows.disable", SystemCaller, $"flow:{row.Name}", $"Disabled flow {row.Name}: {scope.Plugin} {scope.Id} was deleted", new() { ["flowId"] = row.Id, ["scope"] = $"{scope.Plugin}:{scope.Id}" }, ct);
+            await EmitAsync("flow:disabled", row, ct);
+            disabled++;
+        }
+        return disabled;
+    }
+
     public async Task<FlowPage<FlowVersionListRow>> VersionsAsync(QdPrincipal caller, string idOrName, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
@@ -987,6 +1025,7 @@ public sealed partial class FlowsService
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
             Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
             Runners = flow.PublishedVersion == null ? RunnersOf(draft) : flow.Runners,
+            Scope = ScopeOf(draft),
             UpdatedAt = Now(),
             UpdatedBy = Actor(caller),
         };

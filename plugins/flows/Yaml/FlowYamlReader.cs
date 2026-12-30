@@ -161,6 +161,11 @@ public static class FlowYamlReader
                 if (runners.Value is not YMap) Error(At(runners.Value), "invalid_type", "runners must be a map: users, groups, permission");
                 else definition["runners"] = ToJson(runners.Value);
             }
+            if (Get("scope") is { } scope)
+            {
+                if (scope.Value is not YMap) Error(At(scope.Value), "invalid_type", "scope must be a map: plugin, id");
+                else definition["scope"] = ToJson(scope.Value);
+            }
             if (Get("variables") is { } variables)
             {
                 if (variables.Value is not YMap) Error(At(variables.Value), "invalid_type", "variables must be a map");

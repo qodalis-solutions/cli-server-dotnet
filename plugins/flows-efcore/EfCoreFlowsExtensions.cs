@@ -55,7 +55,7 @@ public static class EfCoreFlowsExtensions
     /// The flows tables as source <c>qd-flows</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the
     /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL, <c>2</c> adds the <c>(Status, CreatedAt)</c> and <c>(Status, FlowId)</c> indexes of the
     /// runs table to tables of the first release, <c>3</c> the custom actions table (<c>QdFlowActions</c>) to tables of an earlier version, <c>4</c> the tables of
-    /// the tasks for people (<c>QdFlowTasks</c>, <c>QdFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) <c>6</c> the webhook tokens table (<c>QdFlowHooks</c>) <c>7</c> the column <c>PendingJson</c> of the runs table (signals that came before their step parked) and <c>8</c> the columns that say why a run waits and whether it is a debug run (<c>WaitKind</c>, <c>WaitNodeId</c>, <c>WaitSince</c>, <c>WaitRef</c>, <c>WaitDetail</c>, <c>Debug</c>) and the <c>TraceJson</c> column of the step rows and <c>9</c> the column <c>WaitDataJson</c> (the facts of a wait as fields) and <c>10</c> the event waits table (<c>QdFlowEventWaits</c>: the runs parked on <c>wait_for_event</c>) and <c>11</c> the column <c>LastTriggerErrorJson</c> of the flows table (the last trigger error of a flow). Call
+    /// the tasks for people (<c>QdFlowTasks</c>, <c>QdFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) <c>6</c> the webhook tokens table (<c>QdFlowHooks</c>) <c>7</c> the column <c>PendingJson</c> of the runs table (signals that came before their step parked) and <c>8</c> the columns that say why a run waits and whether it is a debug run (<c>WaitKind</c>, <c>WaitNodeId</c>, <c>WaitSince</c>, <c>WaitRef</c>, <c>WaitDetail</c>, <c>Debug</c>) and the <c>TraceJson</c> column of the step rows and <c>9</c> the column <c>WaitDataJson</c> (the facts of a wait as fields) and <c>10</c> the event waits table (<c>QdFlowEventWaits</c>: the runs parked on <c>wait_for_event</c>) and <c>11</c> the column <c>LastTriggerErrorJson</c> of the flows table (the last trigger error of a flow) and <c>12</c> the columns <c>ScopePlugin</c> and <c>ScopeId</c> of the flows table with their index (what a flow belongs to; <c>Down</c> drops the index and the columns). Call
     /// <see cref="AddFlowsEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreFlowsStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddFlowsSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
@@ -71,5 +71,39 @@ public static class EfCoreFlowsExtensions
                 (typeof(FlowRunStepEntity), [nameof(FlowRunStepEntity.TraceJson)])),
             QdEfStoreSchema.ColumnUpgrade<FlowsDbContext>("9", "The facts of a wait as fields", typeof(FlowRunEntity), nameof(FlowRunEntity.WaitDataJson)),
             QdEfStoreSchema.TableUpgrade<FlowsDbContext>("10", "Event waits table"),
-            QdEfStoreSchema.ColumnUpgrade<FlowsDbContext>("11", "The last trigger error of a flow", typeof(FlowEntity), nameof(FlowEntity.LastTriggerErrorJson)));
+            QdEfStoreSchema.ColumnUpgrade<FlowsDbContext>("11", "The last trigger error of a flow", typeof(FlowEntity), nameof(FlowEntity.LastTriggerErrorJson)),
+            ScopeUpgrade());
+
+    /// <summary>
+    /// Migration <c>12</c>, the scope of a flow: <c>ScopePlugin</c> and <c>ScopeId</c> (nullable, no default), each added only when the table lacks it, then the index on both, created when missing.
+    /// Re-runnable after a failure part way; a new database has all of it from migration 1 (the model). <c>Down</c> drops the index, then both columns; the flows stay without a scope.
+    /// </summary>
+    private static QdMigration ScopeUpgrade() => new()
+    {
+        Id = "12",
+        Name = "The scope of a flow (what it belongs to)",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<FlowsDbContext>(session);
+            var db = lease.Context;
+            if (db.Model.FindEntityType(typeof(FlowEntity))?.GetTableName() is { } table)
+                await QdEfStoreSchema.EnsureColumnsAsync(db, table, [nameof(FlowEntity.ScopePlugin), nameof(FlowEntity.ScopeId)], session.CancellationToken);
+            await QdEfStoreSchema.EnsureIndexesAsync(db, session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<FlowsDbContext>(session);
+            if (lease.Context.Model.FindEntityType(typeof(FlowEntity)) is not { } type || type.GetTableName() is not { } table) return;
+            var schema = type.GetSchema();
+            var index = $"IX_{table}_{nameof(FlowEntity.ScopePlugin)}_{nameof(FlowEntity.ScopeId)}";
+            if (await QdSqlSchema.IndexExistsAsync(session, table, index, schema))
+                await session.ExecuteAsync(session.Dialect is QdSqlDialects.SqlServer or QdSqlDialects.MySql
+                    ? $"DROP INDEX {QdSqlSchema.QuoteIdent(session.Dialect, index)} ON {QdSqlSchema.QuoteTable(session.Dialect, table, schema)}"
+                    : $"DROP INDEX {QdSqlSchema.QuoteTable(session.Dialect, index, schema)}");
+            foreach (var column in new[] { nameof(FlowEntity.ScopeId), nameof(FlowEntity.ScopePlugin) })
+                if (await QdSqlSchema.ColumnExistsAsync(session, table, column, schema))
+                    await session.ExecuteAsync($"ALTER TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, schema)} DROP COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, column)}");
+        }),
+    };
 }

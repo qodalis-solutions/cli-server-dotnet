@@ -77,8 +77,8 @@ public sealed class FlowsVectors2Tests
     public void TheFilesHaveTheirCases()
     {
         Assert.Equal(90, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Validation2)["cases"]!).Count);
-        Assert.Equal(28, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["read"]!).Count);
-        Assert.Equal(12, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["write"]!).Count);
+        Assert.Equal(29, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["read"]!).Count);
+        Assert.Equal(13, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["write"]!).Count);
     }
 
     // ---------------------------------------------------------------------------------------------------- validation

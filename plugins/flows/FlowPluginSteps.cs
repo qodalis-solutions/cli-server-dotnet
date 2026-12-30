@@ -20,6 +20,9 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
     private static readonly Regex PluginId = new(@"^[a-z][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant);
     private static readonly Regex StepName = new(@"^[a-z][a-zA-Z0-9_]{0,39}\z", RegexOptions.CultureInvariant);
 
+    /// <summary>The name of a plugin's step: one to three segments joined by dots (<c>publish</c>, <c>page.unpublish</c>, <c>data.add</c>), each as <see cref="StepName"/>. A trigger type keeps the single segment.</summary>
+    private static readonly Regex PluginStepName = new(@"^[a-z][a-zA-Z0-9_]{0,39}(\.[a-z][a-zA-Z0-9_]{0,39}){0,2}\z", RegexOptions.CultureInvariant);
+
     private readonly Dictionary<string, Dictionary<string, FlowStepType>> _contributed = new(StringComparer.Ordinal);
     private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
     private readonly object _lock = new();
@@ -44,7 +47,7 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
         }
         if (ReservedPrefixes.Contains(prefix)) return $"the step type {type} uses the reserved prefix {prefix}.";
         if (!PluginId.IsMatch(prefix)) return $"the step type {type} has an invalid prefix";
-        if (!StepName.IsMatch(name)) return $"the step type {type} has an invalid name (a letter, then letters, digits and _, at most 40)";
+        if (!PluginStepName.IsMatch(name)) return $"the step type {type} has an invalid name (up to three parts joined by dots, each a letter, then letters, digits and _, at most 40)";
         if (pluginId != null && prefix != pluginId) return $"the step type {type} must start with {pluginId}.";
         return null;
     }

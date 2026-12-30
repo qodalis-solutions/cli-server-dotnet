@@ -57,7 +57,7 @@ public static class FlowYamlNames
     public static readonly IReadOnlyList<string> StepReservedKeys = ["id", "name", "lane", "type", "with", "next", "then", "else", "cases", "default", "retry", "timeout", "on_error"];
 
     /// <summary>The keys of a document, in the order they are written.</summary>
-    public static readonly IReadOnlyList<string> DocumentKeys = ["name", "title", "description", "enabled", "permissions", "runners", "variables", "limits", "trigger", "steps", "layout"];
+    public static readonly IReadOnlyList<string> DocumentKeys = ["name", "title", "description", "enabled", "permissions", "runners", "scope", "variables", "limits", "trigger", "steps", "layout"];
 
     /// <summary>
     /// Steps whose ports are not the usual <c>out</c>: the key that wires the primary port (the one that defaults to the following step in the list) and the keys of the

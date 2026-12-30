@@ -278,7 +278,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(["QdFlowActions", "QdFlowEventWaits", "QdFlowHooks", "QdFlowRunSteps", "QdFlowRuns", "QdFlowTaskActors", "QdFlowTasks", "QdFlowVersions", "QdFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             ["Id", "Name", "Title", "Description", "Enabled", "DraftJson", "DraftRevision", "PublishedVersion", "DraftChanged", "TriggerType", "TriggerEvent", "TriggerCron", "TriggerTimeZone", "TriggerFilter",
-             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastTriggerErrorJson", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
+             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "ScopePlugin", "ScopeId", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastTriggerErrorJson", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
             Query("SELECT name FROM pragma_table_info('QdFlows') ORDER BY cid"));
         Assert.Equal(["FlowId", "Version", "DefinitionJson", "Note", "PublishedAt", "PublishedBy"], Query("SELECT name FROM pragma_table_info('QdFlowVersions') ORDER BY cid"));
         Assert.Equal(
@@ -288,7 +288,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(["RunId", "Seq", "NodeId", "Type", "Status", "Visit", "Attempt", "Port", "InputJson", "OutputJson", "ErrorJson", "StartedAt", "CompletedAt", "TraceJson"], Query("SELECT name FROM pragma_table_info('QdFlowRunSteps') ORDER BY cid"));
         Assert.Equal(["Id", "Name", "Title", "GroupName", "DefinitionJson", "Revision", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"], Query("SELECT name FROM pragma_table_info('QdFlowActions') ORDER BY cid"));
         Assert.Equal(["IX_QdFlowActions_Name"], Query("SELECT name FROM pragma_index_list('QdFlowActions') WHERE origin = 'c'"));
-        Assert.Equal(["IX_QdFlows_Name"], Query("SELECT name FROM pragma_index_list('QdFlows') WHERE origin = 'c'"));
+        Assert.Equal(["IX_QdFlows_Name", "IX_QdFlows_ScopePlugin_ScopeId"], Query("SELECT name FROM pragma_index_list('QdFlows') WHERE origin = 'c' ORDER BY name"));
         Assert.Equal(["IX_QdFlowRuns_CompletedAt", "IX_QdFlowRuns_CreatedAt", "IX_QdFlowRuns_DedupKey", "IX_QdFlowRuns_FlowId_CreatedAt", "IX_QdFlowRuns_Status_CreatedAt", "IX_QdFlowRuns_Status_FlowId", "IX_QdFlowRuns_Status_WakeAt"],
             Query("SELECT name FROM pragma_index_list('QdFlowRuns') WHERE origin = 'c' ORDER BY name"));
         Assert.Equal(1, Query("SELECT \"unique\" FROM pragma_index_list('QdFlowRuns') WHERE name = 'IX_QdFlowRuns_DedupKey'").Count);
