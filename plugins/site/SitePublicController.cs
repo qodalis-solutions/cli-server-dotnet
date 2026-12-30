@@ -20,6 +20,8 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
 {
     public const string Prefix = SiteConstants.PublicPrefix;
 
+    private const int MaxFormParameters = 200;
+
     private static readonly System.Text.RegularExpressions.Regex BlockId = new(@"^[A-Za-z0-9_-]{1,32}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     [AcceptVerbs("GET", "HEAD", Route = "media/{id}/{fileName}")]
@@ -72,20 +74,19 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
         return StatusCode(StatusCodes.Status303SeeOther);
     }
 
-    /// <summary>The posted fields (<c>application/x-www-form-urlencoded</c>, at most 64 KB and 200 fields; another type is an empty body, as Node's body parser).</summary>
+    /// <summary>
+    /// The posted fields: only <c>application/x-www-form-urlencoded</c>, at most 64 KB and 200 parameters (Node's <c>urlencoded({ limit, parameterLimit: 200 })</c>; more is 413 <c>too_large</c>).
+    /// Any other body (JSON included) is not read and leaves the fields empty, so the form answers its field errors, as Node's body parser does.
+    /// </summary>
     private async Task<JsonObject> ReadFormAsync(CancellationToken ct)
     {
-        var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
         var type = Request.ContentType ?? "";
-        if (bytes.Length > 0 && type.Contains("json", StringComparison.OrdinalIgnoreCase))
-        {
-            // a script posting JSON (the Node server's body parser reads it too): an object, values as sent (null is an empty value)
-            try { return SiteDocuments.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject ?? new JsonObject(); }
-            catch (System.Text.Json.JsonException) { throw new SiteException("the body is not valid JSON", 400, null, "invalid"); }
-        }
-        if (bytes.Length == 0 || !type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
+        if (!type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
+        var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
+        if (bytes.Length == 0) return new JsonObject();
+        // body-parser counts parameters as one more than the `&` signs, however many names are alike
+        if (bytes.Count(b => b == (byte)'&') + 1 > MaxFormParameters) throw new SiteException("the body is too large", 413, null, "too_large");
         var parsed = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(bytes));
-        if (parsed.Count > 200) throw new SiteException("the body is too large", 413, null, "too_large");
         return SiteService.FormBody(parsed.Select(p => new KeyValuePair<string, string[]>(p.Key, p.Value.Select(v => v ?? "").ToArray())));
     }
 

@@ -245,6 +245,52 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
+    public async Task The_lock_of_a_form_and_address_is_dropped_when_its_last_holder_is_done_many_addresses_leave_none_behind()
+    {
+        await StartForm(o => o.SubmissionsPerHour = 5);
+        var fields = new Dictionary<string, string[]> { ["name"] = ["Ana"], ["email"] = ["ana@example.com"] };
+        var tasks = Enumerable.Range(0, 300).Select(i => Task.Run(() => H.Service.SubmitFormAsync(_formId, fields, $"10.1.{i / 250}.{i % 250 + 1}")));
+        await Task.WhenAll(tasks);
+        // the same address many times at once: one lock shared, all dropped at the end
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(async () =>
+        {
+            try { await H.Service.SubmitFormAsync(_formId, fields, "10.9.9.9"); }
+            catch (SiteException ex) when (ex.Status == 429) { }
+        })));
+        Assert.Equal(0, H.Service.LiveLockCount);
+        Assert.Equal(300 + 5, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task More_than_200_urlencoded_parameters_or_a_body_over_64_KB_is_413_too_large_never_a_500()
+    {
+        await StartForm();
+        async Task<Res> Raw(string body)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, $"{SiteTestHost.Public}/forms/{_formId}") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/x-www-form-urlencoded") };
+            request.Headers.TryAddWithoutValidation("Accept", "application/json");
+            var response = await H.Client.SendAsync(request);
+            return new Res(response, await response.Content.ReadAsByteArrayAsync());
+        }
+        var base_ = "name=Ana&email=ana%40example.com";
+        // 200 parameters are fine, 201 are not, whatever their names (repeated names count too)
+        var fine = await Raw(base_ + string.Concat(Enumerable.Range(0, 198).Select(i => $"&x{i}=1")));
+        Assert.Equal(201, fine.Status);
+        foreach (var many in new[] { base_ + string.Concat(Enumerable.Range(0, 199).Select(i => $"&x{i}=1")), base_ + string.Concat(Enumerable.Repeat("&x=1", 199)) })
+        {
+            var res = await Raw(many);
+            Assert.Equal((413, "too_large"), (res.Status, res.Code));
+        }
+        var big = await Raw(base_ + "&message=" + new string('x', 65 * 1024));
+        Assert.Equal((413, "too_large"), (big.Status, big.Code));
+        // the browser form gets the same answer, not a redirect
+        var browser = await H.Client.PostAsync($"{SiteTestHost.Public}/forms/{_formId}", new StringContent(base_ + string.Concat(Enumerable.Range(0, 300).Select(i => $"&x{i}=1")), System.Text.Encoding.UTF8, "application/x-www-form-urlencoded"));
+        Assert.Equal(413, (int)browser.StatusCode);
+        // only the post with 200 parameters was stored
+        Assert.Equal(1, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Json_mode_201_ok_true()
     {
         await StartForm();
