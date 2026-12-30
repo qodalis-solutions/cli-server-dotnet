@@ -67,11 +67,14 @@ public sealed partial class SiteService
         return depth;
     }
 
+    /// <summary>The address pattern of an item page named <paramref name="path"/> in the tree: its parent's path and <c>[key]</c> (<c>/blog/post</c> is <c>/blog/[key]</c>, <c>/post</c> is <c>/[key]</c>).</summary>
+    public static string ItemAddress(string path) => $"{path[..path.LastIndexOf('/')]}/[key]";
+
     private static JsonObject Summary(PageRecord p, string path, int childCount) => new()
     {
-        ["id"] = p.Id, ["siteId"] = p.SiteId, ["parentId"] = p.ParentId == "" ? null : p.ParentId, ["slug"] = p.Slug, ["path"] = path, ["title"] = p.Title,
-        ["position"] = p.Position, ["layout"] = p.Layout, ["state"] = p.State(), ["publishedAt"] = p.PublishedAt, ["updatedAt"] = p.UpdatedAt, ["updatedBy"] = p.UpdatedBy,
-        ["childCount"] = childCount,
+        ["id"] = p.Id, ["siteId"] = p.SiteId, ["parentId"] = p.ParentId == "" ? null : p.ParentId, ["slug"] = p.Slug, ["path"] = p.Kind == "item" ? ItemAddress(path) : path, ["title"] = p.Title,
+        ["position"] = p.Position, ["layout"] = p.Layout, ["kind"] = p.Kind, ["itemCollection"] = p.ItemCollection == "" ? null : p.ItemCollection, ["state"] = p.State(), ["publishedAt"] = p.PublishedAt,
+        ["updatedAt"] = p.UpdatedAt, ["updatedBy"] = p.UpdatedBy, ["childCount"] = childCount,
     };
 
     private static JsonObject PageJson(PageRecord p, string path, int childCount)
@@ -129,6 +132,47 @@ public sealed partial class SiteService
             throw new SiteException($"the page path is longer than {SiteLimits.MaxPathLength} characters", 400, "slug", "path_too_long");
     }
 
+    /// <summary><c>kind</c> (<c>page</c> or <c>item</c>) and <c>itemCollection</c> (<c>&lt;source&gt;/&lt;collection&gt;</c>, only for an item page) of a request; absent: the current values.</summary>
+    private static (string Kind, string ItemCollection) ReadPageKind(JsonObject body, (string Kind, string ItemCollection)? current = null)
+    {
+        var kind = SiteValidation.OneOf(body, "kind", ["page", "item"]) ?? current?.Kind ?? "page";
+        var itemCollection = current?.ItemCollection ?? "";
+        if (body.ContainsKey("itemCollection"))
+        {
+            var raw = body["itemCollection"];
+            if (raw != null && SiteValidation.AsString(raw) == null) throw new SiteException("itemCollection must be a collection like content/articles or null", 400, "itemCollection");
+            itemCollection = SiteValidation.AsString(raw) ?? "";
+            if (itemCollection.Length > 100) throw new SiteException("itemCollection is at most 100 characters", 400, "itemCollection");
+        }
+        return (kind, kind == "item" ? itemCollection : "");
+    }
+
+    /// <summary>A parent has at most one item page (its children's keys are what its address <c>&lt;parent path&gt;/&lt;key&gt;</c> shows): 409 <c>item_page_exists</c>.</summary>
+    private static void CheckOneItemPage(IReadOnlyList<PageRecord> pages, string parentId, string exceptId, string field)
+    {
+        if (pages.Any(p => p.Kind == "item" && p.ParentId == parentId && p.Id != exceptId)) throw new SiteException("this place already has an item page", 409, field, "item_page_exists");
+    }
+
+    /// <summary>The collections a site may use (as the bundle has them) and its item pages (page id to collection): what the engine's validation needs besides <see cref="SiteRefs"/>.</summary>
+    public sealed record SiteDataRefs(JsonObject Collections, IReadOnlyDictionary<string, string> ItemPages);
+
+    /// <summary>The page the document belongs to: an ordinary page or an item page of a collection.</summary>
+    public sealed record SitePageContext(string Kind, string? ItemCollection);
+
+    /// <summary>The dynamic refs of a site: the collections it may use and its item pages.</summary>
+    public async Task<SiteDataRefs> DataRefsOfAsync(SiteRecord site, IReadOnlyList<PageRecord>? pages = null)
+    {
+        pages ??= await Store.ListPagesAsync(site.Id);
+        return new SiteDataRefs(await Data.BundleCollectionsAsync(site), pages.Where(p => p.Kind == "item" && p.ItemCollection != "").ToDictionary(p => p.Id, p => p.ItemCollection));
+    }
+
+    /// <summary>
+    /// The one place a document is checked with what the dynamic blocks need (the collections a site may use, its item pages and the page's kind and collection). It passes them on to
+    /// the engine's validator once <c>SiteDocuments.Validate</c> takes them.
+    /// </summary>
+    private static IReadOnlyList<SiteValidationError> ValidateDocument(JsonNode document, SiteCatalog catalog, SiteRefs refs, SiteDataRefs data, SitePageContext? page) =>
+        SiteDocuments.Validate(document, catalog, refs);
+
     private async Task<SiteRefs> RefsOfAsync(string siteId)
     {
         var media = await Store.AllMediaAsync(siteId);
@@ -140,14 +184,15 @@ public sealed partial class SiteService
     private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };
 
     /// <summary>Normalizes a document and checks it against the catalogue and the site's own references (400 <c>invalid_document</c> with <c>errors</c>).</summary>
-    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value)
+    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value, SitePageContext? page = null)
     {
         if (value is not JsonObject)
             throw new SiteException("document must be an object", 400, "document", "invalid_document",
                 ErrorsExtra([new SiteValidationError("", null, "invalid_document", "document must be an object")]));
         var catalog = SiteCatalog.Load();
         var doc = SiteDocuments.Normalize(value, catalog)!;
-        var errors = SiteDocuments.Validate(doc, catalog, await RefsOfAsync(siteId));
+        var site = await Store.GetSiteAsync(siteId);
+        var errors = ValidateDocument(doc, catalog, await RefsOfAsync(siteId), site == null ? new SiteDataRefs(new JsonObject(), new Dictionary<string, string>()) : await DataRefsOfAsync(site), page);
         if (errors.Count > 0) throw new SiteException("the document is not valid", 400, "document", "invalid_document", ErrorsExtra(errors));
         return (JsonObject)doc;
     }
@@ -224,14 +269,18 @@ public sealed partial class SiteService
             CheckSlug(slug, parentId, parentPath);
         }
         var layout = ReadLayout(body) ?? "default";
+        var (kind, itemCollection) = ReadPageKind(body);
+        if (kind == "item") CheckOneItemPage(pages, parentId, "", "kind");
+        if (parent?.Kind == "item") throw new SiteException("an item page has no child pages", 400, "parentId", "invalid_parent");
+        var context = new SitePageContext(kind, itemCollection == "" ? null : itemCollection);
         JsonObject document;
-        if (body.ContainsKey("document")) document = await CheckDocumentAsync(siteId, body["document"]);
+        if (body.ContainsKey("document")) document = await CheckDocumentAsync(siteId, body["document"], context);
         else
         {
             var templateId = SiteValidation.Text(body, "template", 50) ?? "blank";
             var template = SiteTheme.Templates.FirstOrDefault(t => t.Id == (templateId == "" ? "blank" : templateId))
                 ?? throw new SiteException($"template must be one of: {string.Join(", ", SiteTheme.Templates.Select(t => t.Id))}", 400, "template");
-            document = await CheckDocumentAsync(siteId, template.Document.DeepClone());
+            document = await CheckDocumentAsync(siteId, template.Document.DeepClone(), context);
         }
         var seo = await ReadSeoAsync(siteId, body, new Seo("", "", null, "", false));
         var inSitemap = SiteValidation.Boolean(body, "inSitemap") ?? true;
@@ -240,7 +289,8 @@ public sealed partial class SiteService
         {
             Id = NewId(), SiteId = siteId, ParentId = parentId, Slug = slug, Title = title, Position = siblings.Aggregate(0, (m, p) => Math.Max(m, p.Position + 1)), Layout = layout,
             Document = document, SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl,
-            SeoNoindex = seo.Noindex, InSitemap = inSitemap, Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now, CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
+            SeoNoindex = seo.Noindex, InSitemap = inSitemap, Kind = kind, ItemCollection = itemCollection, Status = "draft", Revision = 1, CreatedAt = now, UpdatedAt = now,
+            CreatedBy = ActorName(caller), UpdatedBy = ActorName(caller),
         };
         await WritePageAsync(page, true, new RevisionRecord(page.Id, 1, page.Snapshot(), now, ActorName(caller)));
         await AuditAsync("site.page.create", caller, $"page:{page.Id}", $"Page \"{title}\" created", new() { ["siteId"] = siteId, ["pageId"] = page.Id });
@@ -257,9 +307,11 @@ public sealed partial class SiteService
         {
             throw new SiteException("the page was changed by someone else; reload it", 409, "revision", "conflict");
         }
-        catch (SiteStoreConflictException)
+        catch (SiteStoreConflictException ex)
         {
-            throw new SiteException("another page in this place has this slug", 409, "slug", "slug_taken");
+            throw ex.What == "page slug"
+                ? new SiteException("another page in this place has this slug", 409, "slug", "slug_taken")
+                : new SiteException($"the page could not be saved: a {ex.What} exists already", 409, null, "conflict");
         }
     }
 
@@ -295,7 +347,19 @@ public sealed partial class SiteService
         }
         var layout = ReadLayout(body);
         if (layout != null) next = next with { Layout = layout };
-        if (body.ContainsKey("document")) next = next with { Document = await CheckDocumentAsync(site.Id, body["document"]) };
+        var pageKind = ReadPageKind(body, (page.Kind, page.ItemCollection));
+        var kindChanged = pageKind.Kind != page.Kind || pageKind.ItemCollection != page.ItemCollection;
+        if (kindChanged && pageKind.Kind == "item")
+        {
+            if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be an item page", 400, "kind", "home_page");
+            var all = await Store.ListPagesAsync(site.Id);
+            if (all.Any(p => p.ParentId == page.Id)) throw new SiteException("a page with child pages cannot be an item page", 409, "kind", "has_children");
+            if (page.Kind != "item") CheckOneItemPage(all, page.ParentId, page.Id, "kind");
+        }
+        next = next with { Kind = pageKind.Kind, ItemCollection = pageKind.ItemCollection };
+        // A changed kind or collection checks the (possibly unchanged) document again: data-text and data-image belong to item pages, tokens to their collection
+        if (body.ContainsKey("document") || kindChanged)
+            next = next with { Document = await CheckDocumentAsync(site.Id, body.ContainsKey("document") ? body["document"] : next.Document, new SitePageContext(pageKind.Kind, pageKind.ItemCollection == "" ? null : pageKind.ItemCollection)) };
         var seo = await ReadSeoAsync(site.Id, body, new Seo(page.SeoTitle, page.SeoDescription, page.SeoOgImageMediaId, page.SeoCanonicalUrl, page.SeoNoindex));
         next = next with { SeoTitle = seo.Title, SeoDescription = seo.Description, SeoOgImageMediaId = seo.OgImageMediaId, SeoCanonicalUrl = seo.CanonicalUrl, SeoNoindex = seo.Noindex };
         var inSitemap = SiteValidation.Boolean(body, "inSitemap");
@@ -336,10 +400,12 @@ public sealed partial class SiteService
         if (parentId != "") byId.TryGetValue(parentId, out parent);
         if (parentId != "" && parent == null) throw new SiteException("the parent page does not exist in this site", 400, "parentId", "unknown_page");
         if (parent != null && parent.Id == site.HomePageId) throw new SiteException("the home page cannot have child pages", 400, "parentId", "home_page");
+        if (parent?.Kind == "item") throw new SiteException("an item page has no child pages", 400, "parentId", "invalid_parent");
         for (var p = parent; p != null; p = p.ParentId != "" ? byId.GetValueOrDefault(p.ParentId) : null)
             if (p.Id == page.Id) throw new SiteException("a page cannot be moved into itself or its own descendants", 400, "parentId", "invalid_parent");
         int Height(PageRecord p, int depth) => pages.Where(c => c.ParentId == p.Id).Aggregate(depth, (m, c) => Math.Max(m, Height(c, depth + 1)));
         if ((parent != null ? DepthOf(byId, parent) : 0) + Height(page, 1) > SiteLimits.MaxDepth) throw new SiteException($"pages are at most {SiteLimits.MaxDepth} levels deep", 400, "parentId", "too_deep");
+        if (page.Kind == "item") CheckOneItemPage(pages, parentId, page.Id, "parentId");
         var paths = PathsOf(pages);
         var parentPath = parent != null ? paths[parent.Id] : "/";
         CheckSlug(page.Slug, parentId, parentPath);
@@ -374,6 +440,8 @@ public sealed partial class SiteService
         if (page.Id == site.HomePageId) throw new SiteException("the home page cannot be duplicated", 400, null, "home_page");
         var pages = await Store.ListPagesAsync(site.Id);
         if (pages.Count >= SiteLimits.MaxPagesPerSite) throw new SiteException($"a site has at most {SiteLimits.MaxPagesPerSite} pages", 409, null, "too_many_pages");
+        // Node does not check this (a copy of an item page is a second one under the same parent: suspected bug); here the copy is refused like a second item page anywhere else
+        if (page.Kind == "item") CheckOneItemPage(pages, page.ParentId, "", "kind");
         var siblings = pages.Where(p => p.ParentId == page.ParentId).ToList();
         var slug = SiteSlug.Unique(page.Slug, s => siblings.Any(p => p.Slug == s));
         var now = Iso();

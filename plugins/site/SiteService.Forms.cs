@@ -48,6 +48,12 @@ public sealed partial class SiteService
         var s = await RequireSubmissionAsync(id);
         var status = SiteValidation.OneOf(body, "status", SiteConstants.SubmissionStatuses) ?? throw new SiteException("status is required", 400, "status");
         await Store.SetSubmissionStatusAsync(id, status);
+        if ((status == "approved") != (s.Status == "approved"))
+        {
+            await AuditAsync($"site.submission.{(status == "approved" ? "approve" : "unapprove")}", caller, $"submission:{id}", status == "approved" ? "Submission approved" : "Submission no longer approved",
+                new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId });
+            await DataChangedAsync(SiteData.FormsSource);
+        }
         return SubmissionJson(s with { Status = status });
     }
 
@@ -56,6 +62,7 @@ public sealed partial class SiteService
         Require(caller, SitePermissions.Forms);
         var s = await RequireSubmissionAsync(id);
         await Store.DeleteSubmissionAsync(id);
+        if (s.Status == "approved") await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.submission.delete", caller, $"submission:{id}", "Submission deleted", new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId });
     }
 

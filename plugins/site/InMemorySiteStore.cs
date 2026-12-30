@@ -16,6 +16,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private readonly Dictionary<string, VersionRecord> _versions = new();
     private readonly Dictionary<string, Dictionary<string, VersionFileRecord>> _versionFiles = new();
     private readonly Dictionary<string, RedirectRecord> _redirects = new();
+    private readonly Dictionary<string, DatasetRecord> _datasets = new();
 
     private static int Text(string a, string b) => string.CompareOrdinal(a, b);
 
@@ -24,12 +25,13 @@ public sealed class InMemorySiteStore : ISiteStore
     private static JsonObject Clone(JsonObject o) => (JsonObject)o.DeepClone();
     private static JsonArray Clone(JsonArray a) => (JsonArray)a.DeepClone();
 
-    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme) };
+    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList() };
     private static PageRecord Copy(PageRecord p) => p with { Document = Clone(p.Document) };
     private static PageSnapshot Copy(PageSnapshot s) => s with { Document = Clone(s.Document) };
     private static RevisionRecord Copy(RevisionRecord r) => r with { Snapshot = Copy(r.Snapshot) };
     private static MenuRecord Copy(MenuRecord m) => m with { Items = Clone(m.Items) };
-    private static FormRecord Copy(FormRecord f) => f with { Fields = Clone(f.Fields) };
+    private static FormRecord Copy(FormRecord f) => f with { Fields = Clone(f.Fields), PublicFields = f.PublicFields.ToList() };
+    private static DatasetRecord Copy(DatasetRecord d) => d with { Fields = d.Fields.ToList() };
     private static SubmissionRecord Copy(SubmissionRecord s) => s with { Data = Clone(s.Data) };
     private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList() };
 
@@ -310,7 +312,7 @@ public sealed class InMemorySiteStore : ISiteStore
     {
         lock (_lock)
         {
-            var old = _submissions.Values.Where(s => s.FormId == formId && Text(s.CreatedAt, before) < 0).ToList();
+            var old = _submissions.Values.Where(s => s.FormId == formId && Text(s.CreatedAt, before) < 0 && s.Status != "approved").ToList();
             foreach (var s in old) _submissions.Remove(s.Id);
             return Done(old.Count);
         }
@@ -353,6 +355,41 @@ public sealed class InMemorySiteStore : ISiteStore
     public Task DeleteMediaAsync(string id, CancellationToken ct = default)
     {
         lock (_lock) _media.Remove(id);
+        return Task.CompletedTask;
+    }
+
+    // ---------------------------------------------------------------- data sets
+
+    public Task<DatasetRecord?> GetDatasetAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_datasets.TryGetValue(id, out var d) ? Copy(d) : null);
+    }
+
+    private List<DatasetRecord> AllDatasets() => _datasets.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.Id, StringComparer.Ordinal).ToList();
+
+    public Task<IReadOnlyList<DatasetRecord>> AllDatasetsAsync(CancellationToken ct = default)
+    {
+        lock (_lock) return Done<IReadOnlyList<DatasetRecord>>(AllDatasets().Select(Copy).ToList());
+    }
+
+    public Task<SitePage<DatasetRecord>> ListDatasetsAsync(int skip, int take, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(Slice(AllDatasets(), skip, take, Copy));
+    }
+
+    public Task SaveDatasetAsync(DatasetRecord dataset, bool create, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (create && _datasets.ContainsKey(dataset.Id)) throw new SiteStoreConflictException("dataset");
+            _datasets[dataset.Id] = Copy(dataset);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteDatasetAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) _datasets.Remove(id);
         return Task.CompletedTask;
     }
 
@@ -412,6 +449,8 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             if (!_sites.TryGetValue(c.SiteId, out var site)) throw new SiteStoreConflictException("site");
             if (_versions.Values.Any(v => v.SiteId == c.SiteId && v.Number == c.Version.Number)) throw new SiteStoreConflictException("version number");
+            if (_versions.ContainsKey(c.Version.Id)) throw new SiteStoreConflictException("version file");
+            if (c.Files.Select(f => f.Path).Distinct(StringComparer.Ordinal).Count() != c.Files.Count) throw new SiteStoreConflictException("version file");
             foreach (var p in c.Publish)
                 if (_pages.TryGetValue(p.PageId, out var page)) _pages[p.PageId] = page with { Status = "published", PublishedRevision = p.Revision, PublishedAt = p.At };
             foreach (var id in c.Unpublish)

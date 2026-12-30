@@ -210,6 +210,36 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return NoContent();
     }
 
+    // ---------------------------------------------------------------- dynamic data
+
+    [HttpGet("sites/{id}/data/collections")]
+    public async Task<IActionResult> ListCollections(string id) => Json(await site.ListCollectionsAsync(id, Q, Caller));
+
+    [HttpPost("sites/{id}/data/rows")]
+    public async Task<IActionResult> SampleRows(string id, CancellationToken ct) => Json(await site.SampleRowsAsync(id, await Body(ct), Caller));
+
+    [HttpGet("datasets")]
+    public async Task<IActionResult> ListDatasets() => Json(await site.ListDatasetsAsync(Q, Caller));
+
+    [HttpPost("datasets")]
+    public async Task<IActionResult> CreateDataset(CancellationToken ct) => Json(await site.CreateDatasetAsync(await Body(ct), Caller), 201);
+
+    [HttpPost("datasets/test")]
+    public async Task<IActionResult> TestDataset(CancellationToken ct) => Json(await site.TestDatasetAsync(await Body(ct), Caller));
+
+    [HttpGet("datasets/{id}")]
+    public async Task<IActionResult> GetDataset(string id) => Json(await site.GetDatasetAsync(id, Caller));
+
+    [HttpPut("datasets/{id}")]
+    public async Task<IActionResult> UpdateDataset(string id, CancellationToken ct) => Json(await site.UpdateDatasetAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("datasets/{id}")]
+    public async Task<IActionResult> DeleteDataset(string id)
+    {
+        await site.DeleteDatasetAsync(id, Caller);
+        return NoContent();
+    }
+
     // ---------------------------------------------------------------- media
 
     [HttpGet("sites/{id}/media")]

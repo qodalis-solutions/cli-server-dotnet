@@ -29,13 +29,19 @@ public static class SiteLimits
     /// <summary>A page path (and a build file path) longer than this is refused: it is the width of the key columns.</summary>
     public const int MaxPathLength = 400;
     public const int MaxFormBodyBytes = 64 * 1024;
+    /// <summary>Dynamic data: collections a site may use, rows of a preview, fields of a data set, public fields of a form, the largest <c>dataMaxRows</c>.</summary>
+    public const int MaxDataCollections = 100;
+    public const int MaxPreviewRows = 50;
+    public const int MaxDatasetFields = 64;
+    public const int MaxPublicFields = 30;
+    public const int MaxDataMaxRows = 5000;
 }
 
 /// <summary>Names and constants of the site plugin.</summary>
 public static class SiteConstants
 {
     public static readonly string[] PageLayouts = ["default", "narrow", "landing"];
-    public static readonly string[] SubmissionStatuses = ["new", "read", "spam"];
+    public static readonly string[] SubmissionStatuses = ["new", "read", "spam", "approved"];
     public static readonly string[] ReservedRootSlugs = ["api", "ws", "qd", "assets", "404"];
     public static readonly string[] ReservedPrefixSegments = ["api", "ws", "qd"];
     /// <summary>The admin API.</summary>
@@ -100,6 +106,12 @@ public sealed class SiteCaller
     public required Func<string, bool> Can { get; init; }
     /// <summary>The client's address, for the form rate limit (hashed before it is stored).</summary>
     public string? Ip { get; init; }
+    /// <summary>The caller as the data explorer service knows them (<c>CanQuery</c>): data sets are written and tested only on sources this caller may query. Null: the system (may do everything).</summary>
+    public Qodalis.Server.Abstractions.DataExplorer.DataExplorerCaller? Explorer { get; init; }
+
+    /// <summary>The caller as the data explorer knows them, from a signed-in account (a server without sign-in has none: the system).</summary>
+    public static Qodalis.Server.Abstractions.DataExplorer.DataExplorerCaller ExplorerOf(string? userId, string? userName, Func<string, bool> can, string? ip) =>
+        new() { UserId = userId, UserName = userName, RemoteAddress = ip, HasPermission = can };
 
     /// <summary>The caller of code (jobs, startup): may do everything.</summary>
     public static SiteCaller System { get; } = new() { Can = _ => true };
@@ -126,6 +138,8 @@ public sealed record SiteRecord
     /// <summary>The theme tokens (the engine's <c>ThemeTokens</c>) as JSON.</summary>
     public JsonObject Theme { get; init; } = new();
     public string HomePageId { get; init; } = "";
+    /// <summary>The collections (<c>&lt;source&gt;/&lt;collection&gt;</c>) the site may show; its own form collections are always allowed.</summary>
+    public IReadOnlyList<string> DataCollections { get; init; } = [];
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
@@ -171,6 +185,10 @@ public sealed record PageRecord
     public string SeoCanonicalUrl { get; init; } = "";
     public bool SeoNoindex { get; init; }
     public bool InSitemap { get; init; } = true;
+    /// <summary><c>item</c>: served once per row of <see cref="ItemCollection"/>, at <c>&lt;path&gt;/&lt;key&gt;</c>; else <c>page</c>.</summary>
+    public string Kind { get; init; } = "page";
+    /// <summary><c>&lt;source&gt;/&lt;collection&gt;</c> of an item page; empty otherwise.</summary>
+    public string ItemCollection { get; init; } = "";
     /// <summary><c>draft</c> or <c>published</c>.</summary>
     public string Status { get; init; } = "draft";
     public int? PublishedRevision { get; init; }
@@ -211,6 +229,24 @@ public sealed record FormRecord
     public string? ConsentLabel { get; init; }
     public bool Notify { get; init; }
     public int RetentionDays { get; init; }
+    /// <summary>Names of the fields of an approved submission that a site may show; empty: the form is not a collection.</summary>
+    public IReadOnlyList<string> PublicFields { get; init; } = [];
+    public string UpdatedAt { get; init; } = "";
+}
+
+/// <summary>A field of a data set: a column of its query as a field of a collection.</summary>
+public sealed record DatasetField(string Name, string Label, Qodalis.Server.Abstractions.Site.SiteFieldType Type);
+
+/// <summary>A data set: rows of a read-only query on a data explorer source, offered to sites as the collection <c>datasets/&lt;id&gt;</c>.</summary>
+public sealed record DatasetRecord
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Source { get; init; } = "";
+    public string Query { get; init; } = "";
+    public string? KeyField { get; init; }
+    public IReadOnlyList<DatasetField> Fields { get; init; } = [];
+    public string CreatedAt { get; init; } = "";
     public string UpdatedAt { get; init; } = "";
 }
 
@@ -224,7 +260,7 @@ public sealed record SubmissionRecord
     public JsonObject Data { get; init; } = new();
     public string PagePath { get; init; } = "";
     public string IpHash { get; init; } = "";
-    /// <summary><c>new</c>, <c>read</c> or <c>spam</c>.</summary>
+    /// <summary><c>new</c>, <c>read</c>, <c>spam</c> or <c>approved</c> (shown by a site that uses the form's collection).</summary>
     public string Status { get; init; } = "new";
 }
 

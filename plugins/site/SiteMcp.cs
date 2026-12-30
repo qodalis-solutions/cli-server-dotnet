@@ -170,9 +170,37 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_data_collections",
+                Description = "The collections of data the server offers a site (articles of the content plugin, data sets, forms with public fields, other plugins): id <source>/<collection>, key field, fields with types, and whether the site may use it (allowed). Only allowed collections work in data-list blocks and item pages",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["siteId"] = Str("The site id") }, Paging()), "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var result = await site.ListCollectionsAsync(McpSchema.GetString(args, "siteId") ?? "", Paged(args), caller);
+                    var text = string.Join("\n", Items(result).Select(c => $"{S(c["id"])} {(c["allowed"]?.GetValue<bool>() == true ? "allowed" : "not allowed")} key={(c["keyField"] == null ? "-" : S(c["keyField"]))} fields={string.Join(",", (c["fields"] as JsonArray ?? []).Select(f => $"{S(f?["name"])}:{S(f?["type"])}"))}"));
+                    return Json(result, text.Length == 0 ? "No collections" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_datasets_list",
+                Description = "The data sets: collections made of a query of the data explorer (id, name, source, key field, fields). A site uses one as datasets/<id> once its data collections allow it",
+                InputSchema = McpSchema.Object(Props(Paging())),
+                RequiredPermissions = [SitePermissions.Admin],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var result = await site.ListDatasetsAsync(Paged(args), caller);
+                    var text = string.Join("\n", Items(result).Select(d => $"{S(d["id"])} {S(d["name"])} source={S(d["source"])} fields={string.Join(",", (d["fields"] as JsonArray ?? []).Select(f => S(f?["name"])))}"));
+                    return Json(result, text.Length == 0 ? "No data sets" : text);
+                }),
+            },
+            new()
+            {
                 Name = "site_form_submissions_list",
-                Description = "The submissions of a form, newest first: time, status (new, read, spam), page and the data. Filter by status",
-                InputSchema = McpSchema.Object(Props(new JsonObject { ["formId"] = Str("The form id"), ["status"] = Str("new, read or spam") }, Paging()), "formId"),
+                Description = "The submissions of a form, newest first: time, status (new, read, spam, approved), page and the data. Filter by status",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["formId"] = Str("The form id"), ["status"] = Str("new, read, spam or approved") }, Paging()), "formId"),
                 RequiredPermissions = [SitePermissions.Forms],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller) =>

@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Qodalis.Server.Abstractions.Audit;
 using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.DataExplorer;
+using Qodalis.Server.Abstractions.Site;
 using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Abstractions.Notifications;
 using Qodalis.Server.Extensions;
@@ -55,6 +57,16 @@ public sealed class SitePluginEntry : IQdPluginEntry
             Key = "keepVersions", Label = "Versions kept", Description = "The versions kept per site, newest first (the live one is never deleted)", Type = QdConfigEntryTypes.Number, Default = 20,
             Validation = new QdConfigValidation { Min = 1, Max = 1000 },
         },
+        new()
+        {
+            Key = "dataMaxRows", Unit = "rows", Label = "Data rows", Description = "The most rows a site reads of one collection of dynamic data", Type = QdConfigEntryTypes.Number, Default = 1000,
+            Validation = new QdConfigValidation { Min = 1, Max = 5000 },
+        },
+        new()
+        {
+            Key = "dataCacheSeconds", Unit = "seconds", Label = "Data cache seconds", Description = "How long the rows of dynamic data are kept per process (0: not at all)", Type = QdConfigEntryTypes.Number, Default = 30,
+            Validation = new QdConfigValidation { Min = 0, Max = 86400 },
+        },
     ];
 
     public void Register(QdPluginContext context)
@@ -70,6 +82,8 @@ public sealed class SitePluginEntry : IQdPluginEntry
             o.CacheSeconds = (int)settings.Number("cacheSeconds", 60);
             o.SubmissionsPerHour = (int)settings.Number("submissionsPerHour", 10);
             o.KeepVersions = (int)settings.Number("keepVersions", 20);
+            o.DataMaxRows = (int)settings.Number("dataMaxRows", 1000);
+            o.DataCacheSeconds = (int)settings.Number("dataCacheSeconds", 30);
         });
     }
 }
@@ -178,6 +192,19 @@ public static class QdBuilderSiteExtensions
             CacheSeconds = options.CacheSeconds,
             SubmissionsPerHour = options.SubmissionsPerHour,
             KeepVersions = options.KeepVersions,
+            DataMaxRows = options.DataMaxRows,
+            DataCacheSeconds = options.DataCacheSeconds,
+            Sources = () =>
+            {
+                var plugins = sp.GetService<QdPluginServices>();
+                if (plugins == null) return [];
+                var result = new List<ISiteDataSource>();
+                foreach (var name in plugins.Names.Where(n => n.StartsWith(SiteDataConstants.SourcesPrefix, StringComparison.Ordinal)).OrderBy(n => n, StringComparer.Ordinal))
+                    if (plugins.Get<ISiteDataSource>(name) is { } source) result.Add(source);
+                return result;
+            },
+            // the service is always there; with no source registered the data explorer is as good as not loaded
+            Explorer = () => sp.GetService<IQdDataExplorerService>() is { } explorer && explorer.Sources().Count > 0 ? explorer : null,
             TimeProvider = sp.GetService<TimeProvider>(),
             Logger = logger,
             Audit = async entry =>
@@ -188,10 +215,9 @@ public static class QdBuilderSiteExtensions
             // The routing table of this copy is dropped by the service before the change is reported done; the event tells the other copies
             Changed = (evt, properties) =>
             {
-                // site.page.update -> kind page, action update
-                var parts = evt.Split('.');
-                var kind = parts.Length > 1 ? parts[1] : "site";
-                var data = new Dictionary<string, object?> { ["kind"] = kind, ["action"] = parts.Length > 2 ? parts[2] : kind, ["siteId"] = properties?.GetValueOrDefault("siteId")?.ToString() ?? "" };
+                // site.page.update -> kind page, action update; site.publish -> kind site, action publish
+                var (kind, action) = SiteChanges.ChangeOf(evt);
+                var data = new Dictionary<string, object?> { ["kind"] = kind, ["action"] = action, ["siteId"] = properties?.GetValueOrDefault("siteId")?.ToString() ?? "" };
                 _ = Bus()?.PublishAsync(SiteConstants.ChangedEvent, data, new QdEventAudience(Internal: true))?.ContinueWith(_ => { }, TaskScheduler.Default);
                 return Task.CompletedTask;
             },

@@ -46,13 +46,13 @@ internal static class SiteHttp
     {
         var ip = http.Connection.RemoteIpAddress?.ToString();
         return http.GetQdPrincipal() is { } principal
-            ? new SiteCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can, Ip = ip }
+            ? new SiteCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can, Ip = ip, Explorer = SiteCaller.ExplorerOf(principal.UserId, principal.UserName, principal.Can, ip) }
             : new SiteCaller { Can = _ => true, Ip = ip };
     }
 
     /// <summary>The caller of a terminal command or an MCP tool.</summary>
     public static SiteCaller CallerOf(QdPrincipal? principal) =>
-        principal == null ? SiteCaller.System : new SiteCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can };
+        principal == null ? SiteCaller.System : new SiteCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can, Explorer = SiteCaller.ExplorerOf(principal.UserId, principal.UserName, principal.Can, null) };
 
     public static ContentResult Json(System.Text.Json.Nodes.JsonNode? node, int status = 200) =>
         new() { Content = node?.ToJsonString(Out) ?? "null", ContentType = "application/json; charset=utf-8", StatusCode = status };

@@ -35,10 +35,10 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_settings_are_the_five_of_the_entry_in_order_with_their_defaults_and_limits()
+    public void The_settings_are_the_seven_of_the_entry_in_order_with_their_defaults_and_limits()
     {
         var settings = SitePluginEntry.Settings;
-        Assert.Equal(["mediaDir", "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions"], settings.Select(s => s.Key));
+        Assert.Equal(["mediaDir", "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds"], settings.Select(s => s.Key));
         string DefaultOf(string key) => (settings.First(s => s.Key == key).Default as JsonNode)?.ToJsonString() ?? settings.First(s => s.Key == key).Default?.ToString() ?? "";
         Assert.Equal(["\"\"", "10", "60", "10", "20"], new[] { "mediaDir", "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(k => DefaultOf(k) is "" ? "\"\"" : DefaultOf(k)));
         Assert.All(settings.Where(s => s.Key is "mediaDir" or "maxUploadMb"), s => Assert.True(s.RequiresRestart));
@@ -61,7 +61,7 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         _host = await SiteTestHost.StartAsync();
         var catalog = _host.Host.Services.GetRequiredService<IQdEventCatalog>();
         var entries = catalog.All().Where(e => e.Type.StartsWith("site:")).ToList();
-        Assert.Equal(["site:changed", "site:form-submitted", "site:published"], entries.Select(e => e.Type));
+        Assert.Equal(["site:changed", "site:data-changed", "site:form-submitted", "site:published"], entries.Select(e => e.Type));
         string Audience(string type) => catalog.Find(type)!.Audience.ToJson().ToJsonString();
         Assert.Equal("\"internal\"", Audience("site:changed"));
         Assert.Equal("{\"permission\":\"site:read\"}", Audience("site:published"));

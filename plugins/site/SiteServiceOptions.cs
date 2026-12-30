@@ -21,6 +21,14 @@ public sealed class SiteServiceOptions
     public int SubmissionsPerHour { get; init; } = 10;
     /// <summary>Setting <c>keepVersions</c> (default 20).</summary>
     public int KeepVersions { get; init; } = 20;
+    /// <summary>Setting <c>dataMaxRows</c> (default 1000, at most 5000): rows fetched of a collection.</summary>
+    public int DataMaxRows { get; init; } = 1000;
+    /// <summary>Setting <c>dataCacheSeconds</c> (default 30; 0: no cache).</summary>
+    public int DataCacheSeconds { get; init; } = 30;
+    /// <summary>The sources other plugins share (<c>site.sources:&lt;id&gt;</c>), looked up when needed.</summary>
+    public Func<IReadOnlyList<Qodalis.Server.Abstractions.Site.ISiteDataSource>>? Sources { get; init; }
+    /// <summary>The data explorer service, when the server has one.</summary>
+    public Func<Qodalis.Server.Abstractions.DataExplorer.IQdDataExplorerService?>? Explorer { get; init; }
     /// <summary>Writes an audit entry (the service fills event, user, target, details and properties).</summary>
     public Func<AuditEntry, Task>? Audit { get; init; }
     /// <summary>Called after every change (an audited action): the plugin drops its routing table's copies and publishes <c>site:changed</c> from it.</summary>

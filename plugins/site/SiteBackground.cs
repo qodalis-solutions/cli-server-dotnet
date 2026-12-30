@@ -25,6 +25,7 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
 {
     private readonly CancellationTokenSource _stop = new();
     private IDisposable? _subscription;
+    private IDisposable? _dataSubscription;
     private Task? _loop;
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -33,6 +34,14 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         _subscription = services.GetService<IQdEventBus>()?.Subscribe(SiteConstants.ChangedEvent, (_, _) =>
         {
             service.InvalidateRouting();
+            return Task.CompletedTask;
+        });
+        // Rows of a source changed on this or another copy: the kept rows are dropped (all of them when the event names no source)
+        _dataSubscription = services.GetService<IQdEventBus>()?.Subscribe(Qodalis.Server.Abstractions.Site.SiteDataConstants.DataChangedEvent, (e, _) =>
+        {
+            var source = e.Data.GetValueOrDefault("source") as string;
+            var collection = e.Data.GetValueOrDefault("collection") as string;
+            service.Data.Invalidate(string.IsNullOrEmpty(source) ? null : source, string.IsNullOrEmpty(source) ? null : collection);
             return Task.CompletedTask;
         });
         if (!options.Background) return Task.CompletedTask;
@@ -62,6 +71,7 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _subscription?.Dispose();
+        _dataSubscription?.Dispose();
         try
         {
             await _stop.CancelAsync();

@@ -109,14 +109,14 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         await A.PostForm(Id(form), new() { ["a"] = "x" });
         var submission = (await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!;
         var summary = (await A.Get($"/sites/{siteId}/pages")).Items[0]!;
-        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "description", "faviconMediaId", "footerMenuId", "footerText", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
-        Assert.Equal(Sorted("childCount", "id", "layout", "parentId", "path", "position", "publishedAt", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(summary));
+        Assert.Equal(Sorted("activeVersionId", "baseUrl", "createdAt", "dataCollections", "description", "faviconMediaId", "footerMenuId", "footerText", "headerMenuId", "hosts", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "pageCount", "pathPrefix", "revision", "theme", "title", "updatedAt", "url"), Keys((await A.Get($"/sites/{siteId}")).Body!));
+        Assert.Equal(Sorted("childCount", "id", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(summary));
         var fullPage = (await A.Get($"/pages/{Id(page)}")).Body!;
-        Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "id", "inSitemap", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
+        Assert.Equal(Sorted("childCount", "createdAt", "createdBy", "document", "id", "inSitemap", "itemCollection", "kind", "layout", "parentId", "path", "position", "publishedAt", "publishedRevision", "revision", "seo", "siteId", "slug", "state", "title", "updatedAt", "updatedBy"), Keys(fullPage));
         Assert.Equal(Sorted("canonicalUrl", "description", "noindex", "ogImageMediaId", "title"), Keys(fullPage["seo"]!));
         Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId"), Keys(version));
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
-        Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
+        Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
         Assert.Equal(Sorted("alt", "contentType", "createdAt", "createdBy", "fileName", "height", "id", "siteId", "size", "url", "width"), Keys(media));
         Assert.Equal(Sorted("auto", "createdAt", "fromPath", "id", "siteId", "toPath"), Keys(redirect));
@@ -742,7 +742,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal((2000, 4, 20, 50, 30, 50, 2500, 20 * 1024 * 1024, 50, 64 * 1024), (SiteLimits.MaxPagesPerSite, SiteLimits.MaxDepth, SiteLimits.MaxHosts, SiteLimits.MaxMenuItems, SiteLimits.MaxFormFields, SiteLimits.MaxSelectOptions, SiteLimits.MaxBuildFiles, SiteLimits.MaxBuildBytes, SiteLimits.MaxRevisions, SiteLimits.MaxFormBodyBytes));
         Assert.Equal(["404", "api", "assets", "qd", "ws"], SiteConstants.ReservedRootSlugs.Order(StringComparer.Ordinal));
         Assert.Equal(["default", "narrow", "landing"], SiteConstants.PageLayouts);
-        Assert.Equal(["new", "read", "spam"], SiteConstants.SubmissionStatuses);
+        Assert.Equal(["new", "read", "spam", "approved"], SiteConstants.SubmissionStatuses);
     }
 }
 

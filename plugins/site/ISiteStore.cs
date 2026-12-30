@@ -20,7 +20,7 @@ public interface ISiteStore
 
     // Pages
     Task<PageRecord?> GetPageAsync(string id, CancellationToken ct = default);
-    /// <summary>Every page of the site (at most 2000), ordered by parent, position, slug.</summary>
+    /// <summary>Every page of the site, ordered by parent, position, slug. Not limited by the query: creating a page is refused at <see cref="SiteLimits.MaxPagesPerSite"/> (2000), which bounds it.</summary>
     Task<IReadOnlyList<PageRecord>> ListPagesAsync(string siteId, CancellationToken ct = default);
     Task<int> CountPagesAsync(string? siteId = null, CancellationToken ct = default);
     /// <summary>
@@ -29,7 +29,10 @@ public interface ISiteStore
     /// A second page with the same (site, parent, slug) throws <see cref="SiteStoreConflictException"/>.
     /// </summary>
     Task SavePageAsync(PageRecord page, bool create, RevisionRecord? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default);
-    /// <summary>Sets parent and position of several pages in one transaction (a move renumbers the siblings); <c>Touch</c> also sets the page's <c>UpdatedAt</c>/<c>UpdatedBy</c>. A slug taken in the new place throws <see cref="SiteStoreConflictException"/>.</summary>
+    /// <summary>
+    /// Sets parent and position of several pages in one transaction (a move renumbers the siblings); <c>Touch</c> also sets the page's <c>UpdatedAt</c>/<c>UpdatedBy</c>. When two pages of one
+    /// site and parent have the same slug afterwards, nothing is moved and <see cref="SiteStoreConflictException"/> (<c>page slug</c>) is thrown.
+    /// </summary>
     Task MovePagesAsync(IReadOnlyList<PageMove> moves, string updatedAt, string? updatedBy, CancellationToken ct = default);
     Task DeletePageAsync(string id, CancellationToken ct = default);
 
@@ -62,7 +65,7 @@ public interface ISiteStore
     Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default);
     /// <summary>Submissions of the form from this hashed address since <paramref name="since"/> (any status).</summary>
     Task<int> CountSubmissionsByIpAsync(string formId, string ipHash, string since, CancellationToken ct = default);
-    /// <summary>Removes the form's submissions created before <paramref name="before"/>; returns how many.</summary>
+    /// <summary>Removes the form's submissions created before <paramref name="before"/>, except the approved ones (they are published content); returns how many.</summary>
     Task<int> PurgeSubmissionsAsync(string formId, string before, CancellationToken ct = default);
 
     // Media (the bytes are kept by the service's <see cref="ISiteMediaFiles"/>)
@@ -72,6 +75,15 @@ public interface ISiteStore
     Task<IReadOnlyList<MediaRecord>> AllMediaAsync(string siteId, CancellationToken ct = default);
     Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default);
     Task DeleteMediaAsync(string id, CancellationToken ct = default);
+
+    // Data sets (global, not per site)
+    Task<DatasetRecord?> GetDatasetAsync(string id, CancellationToken ct = default);
+    /// <summary>By name, then id.</summary>
+    Task<SitePage<DatasetRecord>> ListDatasetsAsync(int skip, int take, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetRecord>> AllDatasetsAsync(CancellationToken ct = default);
+    /// <summary>A new data set with an id that exists throws <see cref="SiteStoreConflictException"/> (<c>dataset</c>).</summary>
+    Task SaveDatasetAsync(DatasetRecord dataset, bool create, CancellationToken ct = default);
+    Task DeleteDatasetAsync(string id, CancellationToken ct = default);
 
     // Versions
     Task<VersionRecord?> GetVersionAsync(string id, CancellationToken ct = default);
@@ -84,7 +96,10 @@ public interface ISiteStore
     /// <summary>Deletes the version and its files (the service refuses the active one).</summary>
     Task DeleteVersionAsync(string id, CancellationToken ct = default);
     Task SetActiveVersionAsync(string siteId, string? versionId, string updatedAt, CancellationToken ct = default);
-    /// <summary>The publish transaction. A version number taken meanwhile throws <see cref="SiteStoreConflictException"/>. Returns the ids of the versions it pruned.</summary>
+    /// <summary>
+    /// The publish transaction. Throws <see cref="SiteStoreConflictException"/> naming what failed: <c>version number</c> (the number is taken: another publish at the same moment),
+    /// <c>version file</c> (a duplicate file path or version id inside one commit). Returns the ids of the versions it pruned.
+    /// </summary>
     Task<IReadOnlyList<string>> CommitPublishAsync(PublishCommit commit, CancellationToken ct = default);
 
     // Redirects

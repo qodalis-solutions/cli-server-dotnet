@@ -163,7 +163,7 @@ public sealed partial class SiteService
         return new JsonObject
         {
             ["id"] = f.Id, ["siteId"] = f.SiteId, ["name"] = f.Name, ["fields"] = Clone(f.Fields), ["submitLabel"] = f.SubmitLabel, ["successMessage"] = f.SuccessMessage,
-            ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel, ["notify"] = f.Notify, ["retentionDays"] = f.RetentionDays, ["updatedAt"] = f.UpdatedAt,
+            ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel, ["notify"] = f.Notify, ["retentionDays"] = f.RetentionDays, ["publicFields"] = Arr(f.PublicFields), ["updatedAt"] = f.UpdatedAt,
             ["submissionCount"] = c.Total, ["newCount"] = c.New,
         };
     }
@@ -215,18 +215,36 @@ public sealed partial class SiteService
             SiteValidation.Integer(body, "retentionDays", 0, 3650) ?? current?.RetentionDays ?? 0);
     }
 
+    /// <summary><c>publicFields</c>: names of fields of the form (at most 30, no repeats, never <c>id</c> or <c>createdAt</c>); absent: kept, and names of fields that no longer exist are dropped.</summary>
+    private static List<string> ReadPublicFields(JsonObject body, JsonArray fields, IReadOnlyList<string>? current = null)
+    {
+        var names = fields.OfType<JsonObject>().Select(f => SiteValidation.AsString(f["name"]) ?? "").ToHashSet(StringComparer.Ordinal);
+        if (!body.ContainsKey("publicFields")) return (current ?? []).Where(n => names.Contains(n) && !SiteData.ReservedFormColumns.Contains(n)).ToList();
+        var message = $"publicFields must be a list of at most {SiteLimits.MaxPublicFields} field names of the form, other than id and createdAt";
+        if (body["publicFields"] is not JsonArray list || list.Count > SiteLimits.MaxPublicFields) throw new SiteException(message, 400, "publicFields");
+        var result = new List<string>();
+        foreach (var node in list)
+        {
+            if (SiteValidation.AsString(node) is not { } name || !names.Contains(name) || SiteData.ReservedFormColumns.Contains(name)) throw new SiteException(message, 400, "publicFields");
+            if (!result.Contains(name)) result.Add(name);
+        }
+        return result;
+    }
+
     public async Task<JsonObject> CreateFormAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
         await RequireSiteAsync(siteId);
         var flat = ReadFormFlat(body, null);
+        var formFields = ReadFormFields(body["fields"]);
         var form = new FormRecord
         {
             Id = NewId(), SiteId = siteId, Name = flat.Name, SubmitLabel = flat.SubmitLabel, SuccessMessage = flat.SuccessMessage, ErrorMessage = flat.ErrorMessage,
-            ConsentLabel = flat.ConsentLabel, Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = ReadFormFields(body["fields"]), UpdatedAt = Iso(),
+            ConsentLabel = flat.ConsentLabel, Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields), UpdatedAt = Iso(),
         };
         await Store.SaveFormAsync(form, true);
+        if (form.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.form.create", caller, $"form:{form.Id}", $"Form \"{form.Name}\" created", new() { ["siteId"] = siteId });
         return await FormJsonAsync(form);
     }
@@ -237,12 +255,14 @@ public sealed partial class SiteService
         Require(caller, SitePermissions.Edit);
         var current = await RequireFormAsync(id);
         var flat = ReadFormFlat(body, current);
+        var formFields = body["fields"] == null ? current.Fields : ReadFormFields(body["fields"]);
         var form = current with
         {
             Name = flat.Name, SubmitLabel = flat.SubmitLabel, SuccessMessage = flat.SuccessMessage, ErrorMessage = flat.ErrorMessage, ConsentLabel = flat.ConsentLabel,
-            Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = body["fields"] == null ? current.Fields : ReadFormFields(body["fields"]), UpdatedAt = Iso(),
+            Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields, current.PublicFields), UpdatedAt = Iso(),
         };
         await Store.SaveFormAsync(form, false);
+        if (form.PublicFields.Count > 0 || current.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.form.update", caller, $"form:{id}", $"Form \"{form.Name}\" changed", new() { ["siteId"] = form.SiteId });
         return await FormJsonAsync(form);
     }
@@ -254,6 +274,7 @@ public sealed partial class SiteService
         var usage = await UsageOfAsync(form.SiteId, (refs, _) => refs.Forms.Contains(id));
         if (usage.Pages.Count > 0) throw new SiteException("the form is used by a page", 409, null, "in_use", new Dictionary<string, JsonNode?> { ["usage"] = usage.ToJson() });
         await Store.DeleteFormAsync(id);
+        if (form.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.form.delete", caller, $"form:{id}", $"Form \"{form.Name}\" deleted", new() { ["siteId"] = form.SiteId });
     }
 

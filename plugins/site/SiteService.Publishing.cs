@@ -294,9 +294,11 @@ public sealed partial class SiteService
                     KeepVersions = Math.Max(1, _options.KeepVersions),
                 });
             }
-            catch (SiteStoreConflictException)
+            catch (SiteStoreConflictException ex)
             {
-                throw new SiteException("another publish was made at the same moment; try again", 409, null, "conflict");
+                // the store says what failed: the number (another publish at the same moment) or the files of the commit
+                if (ex.What == "version number") throw new SiteException("another publish was made at the same moment; try again", 409, null, "conflict");
+                throw new SiteException($"the version could not be saved: a {ex.What} exists already", 409, null, "conflict");
             }
             return (site, version);
         });

@@ -30,7 +30,7 @@ public sealed class SiteCommands : SiteProcessor
         Processors =
         [
             _sites, new PagesProcessor(service, services), new PublishProcessor(service, services), new VersionsProcessor(service, services), new RedirectsProcessor(service, services),
-            new FormsProcessor(service, services), new MediaProcessor(service, services), new ExportProcessor(service, services),
+            new FormsProcessor(service, services), new MediaProcessor(service, services), new DataProcessor(service, services), new ExportProcessor(service, services),
         ];
     }
 
@@ -44,7 +44,7 @@ public abstract class SiteProcessor : CliCommandProcessor, ICliOutputCommandProc
 
     protected static readonly Dictionary<string, string> StatusTones = new()
     {
-        ["published"] = CliTones.Success, ["changed"] = CliTones.Info, ["draft"] = CliTones.Warning, ["new"] = CliTones.Warning, ["read"] = CliTones.Muted, ["spam"] = CliTones.Error,
+        ["published"] = CliTones.Success, ["changed"] = CliTones.Info, ["draft"] = CliTones.Warning, ["new"] = CliTones.Warning, ["read"] = CliTones.Muted, ["spam"] = CliTones.Error, ["approved"] = CliTones.Success,
     };
 
     private readonly IServiceProvider _services;
@@ -396,7 +396,7 @@ internal sealed class FormsSubmissions : SiteProcessor
     {
         TakesValue();
         RequiredPermissions = [SitePermissions.Forms];
-        Parameters = [Param("status", "new, read or spam"), JsonParam, .. QdPaging.Parameters()];
+        Parameters = [Param("status", "new, read, spam or approved"), JsonParam, .. QdPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
@@ -412,6 +412,54 @@ internal sealed class FormsSubmissions : SiteProcessor
                 var data = string.Join("; ", (s["data"] as JsonObject ?? []).Select(p => $"{p.Key}={S(p.Value)}"));
                 return [S(s["id"]), S(s["createdAt"]), S(s["status"]), S(s["pagePath"]), data.Length > 120 ? data[..120] : data];
             }, page);
+    }
+}
+
+internal sealed class DataProcessor : SiteProcessor
+{
+    public DataProcessor(SiteService service, IServiceProvider services) : base(service, services, "data", "Dynamic data: collections of a site, data sets")
+    {
+        Processors = [new DataCollectionsList(service, services), new DataSetsList(service, services)];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct) => ((DataCollectionsList)Processors!.First()).RunDefaultAsync(command, output, caller, ct);
+}
+
+internal sealed class DataCollectionsList : SiteProcessor
+{
+    public DataCollectionsList(SiteService service, IServiceProvider services) : base(service, services, "collections", "Lists the collections the server offers a site, and whether the site may use them: site data collections <site>")
+    {
+        TakesValue();
+        RequiredPermissions = [SitePermissions.Read];
+        Parameters = [JsonParam, .. QdPaging.Parameters()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
+    {
+        var siteId = One(command, "name the site: site data collections <site>");
+        var (page, query) = Paging(command);
+        var result = await Service.ListCollectionsAsync(siteId, query, caller);
+        if (Flag(command, "json")) return Json(output, result);
+        return Table(output, result, "No collections.", [Col.Code("Collection"), Col.Text("Label"), Col.Text("Key"), Col.Text("Fields"), Col.Text("Allowed")],
+            c => [S(c["id"]), S(c["label"]), S(c["keyField"]), string.Join(", ", (c["fields"] as JsonArray ?? []).Select(f => S(f?["name"]))), c["allowed"]?.GetValue<bool>() == true ? "yes" : "no"], page);
+    }
+}
+
+internal sealed class DataSetsList : SiteProcessor
+{
+    public DataSetsList(SiteService service, IServiceProvider services) : base(service, services, "sets", "Lists the data sets (collections made of a query of the data explorer): site data sets")
+    {
+        RequiredPermissions = [SitePermissions.Admin];
+        Parameters = [JsonParam, .. QdPaging.Parameters()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, SiteCaller caller, CancellationToken ct)
+    {
+        var (page, query) = Paging(command);
+        var result = await Service.ListDatasetsAsync(query, caller);
+        if (Flag(command, "json")) return Json(output, result);
+        return Table(output, result, "No data sets.", [Col.Code("Id"), Col.Text("Name"), Col.Text("Source"), Col.Text("Key"), Col.Text("Fields")],
+            d => [S(d["id"]), S(d["name"]), S(d["source"]), S(d["keyField"]), (d["fields"] as JsonArray)?.Count.ToString() ?? "0"], page);
     }
 }
 

@@ -15,7 +15,7 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed partial class SiteService
 {
     private static readonly TimeSpan RoutingTtl = TimeSpan.FromSeconds(5);
-    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable"];
+    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections"];
     private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme"];
     /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
     private const string IpHashPrefix = "qd-site:";
@@ -23,6 +23,8 @@ public sealed partial class SiteService
     private static readonly Regex PrefixPattern = new(@"^(/[a-z0-9][a-z0-9-]{0,62}){1,3}\z", RegexOptions.Compiled);
     private static readonly Regex HostPattern = new(@"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\z", RegexOptions.Compiled);
     private static readonly Regex IdPattern = new(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.Compiled);
+    /// <summary>A collection of a site's allow-list: <c>&lt;source&gt;/&lt;collection&gt;</c>.</summary>
+    private static readonly Regex CollectionPattern = new(@"^[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,63}\z", RegexOptions.Compiled);
 
     private readonly SiteServiceOptions _options;
     private readonly TimeProvider _time;
@@ -39,6 +41,39 @@ public sealed partial class SiteService
         _options = options;
         _time = options.TimeProvider ?? TimeProvider.System;
         _logger = options.Logger;
+        Data = new SiteData(new SiteDataOptions
+        {
+            Store = options.Store, Sources = options.Sources ?? (() => []), Explorer = options.Explorer ?? (() => null), MaxRows = () => DataMaxRows, CacheSeconds = () => DataCacheSeconds,
+            Time = _time, Logger = _logger,
+        });
+    }
+
+    /// <summary>Rows of the collections sites use: what is offered, allowed, fetched and cached.</summary>
+    public SiteData Data { get; }
+
+    /// <summary>Setting <c>dataMaxRows</c>, 1 to 5000.</summary>
+    public int DataMaxRows => Math.Min(SiteLimits.MaxDataMaxRows, Math.Max(1, _options.DataMaxRows));
+
+    /// <summary>Setting <c>dataCacheSeconds</c> (0: no cache).</summary>
+    public int DataCacheSeconds => Math.Max(0, _options.DataCacheSeconds);
+
+    /// <summary>Own writes that change rows: drops this process's cache and tells the other copies (<c>site:data-changed</c>).</summary>
+    private async Task DataChangedAsync(string source, string? collection = null)
+    {
+        Data.Invalidate(source, collection);
+        try
+        {
+            if (_options.PublishEvent != null)
+            {
+                var data = new JsonObject { ["source"] = source };
+                if (collection != null) data["collection"] = collection;
+                await _options.PublishEvent(Qodalis.Server.Abstractions.Site.SiteDataConstants.DataChangedEvent, data);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("site: publishing the event failed: {Message}", ex.Message);
+        }
     }
 
     public ISiteStore Store => _options.Store;
@@ -200,7 +235,7 @@ public sealed partial class SiteService
     {
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
-        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["activeVersionId"] = s.ActiveVersionId,
+        ["footerText"] = s.FooterText, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
@@ -273,6 +308,21 @@ public sealed partial class SiteService
         return (JsonObject)theme;
     }
 
+    /// <summary><c>dataCollections</c>: a list of <c>&lt;source&gt;/&lt;collection&gt;</c> (at most 100, no repeats); what the sources offer is not checked here, a source may load later.</summary>
+    private static List<string>? ReadDataCollections(JsonObject body)
+    {
+        if (!body.ContainsKey("dataCollections")) return null;
+        var message = $"dataCollections must be a list of at most {SiteLimits.MaxDataCollections} collections like content/articles";
+        if (body["dataCollections"] is not JsonArray list || list.Count > SiteLimits.MaxDataCollections) throw new SiteException(message, 400, "dataCollections");
+        var result = new List<string>();
+        foreach (var node in list)
+        {
+            if (SiteValidation.AsString(node) is not { } id || !CollectionPattern.IsMatch(id)) throw new SiteException(message, 400, "dataCollections");
+            if (!result.Contains(id)) result.Add(id);
+        }
+        return result;
+    }
+
     public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
@@ -343,6 +393,12 @@ public sealed partial class SiteService
         {
             if (SiteBundles.CanonicalJson(theme) != SiteBundles.CanonicalJson(site.Theme)) Touch("theme");
             next = next with { Theme = (JsonObject)theme.DeepClone() };
+        }
+        var dataCollections = ReadDataCollections(body);
+        if (dataCollections != null)
+        {
+            if (!dataCollections.SequenceEqual(site.DataCollections)) Touch("dataCollections");
+            next = next with { DataCollections = dataCollections };
         }
         foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
         {
