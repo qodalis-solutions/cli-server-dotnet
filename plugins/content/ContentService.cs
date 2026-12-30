@@ -72,7 +72,13 @@ public sealed partial class ContentService
             var data = new Dictionary<string, object?> { ["kind"] = parts[1], ["action"] = parts[2] };
             if (properties?.GetValueOrDefault("slug") is string slug) data["slug"] = slug;
             if (_services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>() is { } bus)
-                _ = Qodalis.Server.Abstractions.Events.QdEventBusSourceExtensions.ForSource(bus, ContentEvents.Source)!.PublishAsync(ContentEvents.Changed, data, new Qodalis.Server.Abstractions.Events.QdEventAudience(Internal: true));
+            {
+                var source = Qodalis.Server.Abstractions.Events.QdEventBusSourceExtensions.ForSource(bus, ContentEvents.Source)!;
+                _ = source.PublishAsync(ContentEvents.Changed, data, new Qodalis.Server.Abstractions.Events.QdEventAudience(Internal: true));
+                // Sites that show articles drop the rows they kept (the site plugin declares this event)
+                _ = source.PublishAsync(Qodalis.Server.Abstractions.Site.SiteDataConstants.DataChangedEvent,
+                    new Dictionary<string, object?> { ["source"] = ContentSiteSource.SourceId, ["collection"] = ContentSiteSource.Articles });
+            }
         }
         catch (Exception ex)
         {

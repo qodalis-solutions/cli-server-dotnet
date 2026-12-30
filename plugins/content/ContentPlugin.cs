@@ -125,6 +125,10 @@ public static class QdBuilderContentExtensions
         builder.Services.AddSingleton<ContentService>();
         builder.Services.AddSingleton<ContentImporter>();
         builder.Services.AddHostedService<ContentBackground>();
+        // The articles as a data source for the site plugin (service site.sources:content)
+        var siteSource = new ContentSiteSource();
+        builder.PluginServices.Set(Qodalis.Server.Abstractions.Site.SiteDataConstants.SourceService(ContentSiteSource.SourceId), siteSource);
+        builder.Services.AddHostedService(sp => new ContentSiteSourceBinder(siteSource, sp));
         builder.AddProcessor<ContentCommands>();
         builder.Services.AddMcpToolProvider<ContentMcpToolProvider>();
         builder.AddApplicationPart(assembly);
