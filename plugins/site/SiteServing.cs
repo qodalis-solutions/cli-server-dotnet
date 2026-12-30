@@ -119,6 +119,29 @@ public static partial class SiteServing
         return (p.Length == 0 ? "/" : p, context.Request.QueryString.Value ?? "");
     }
 
+    /// <summary>
+    /// The host name the request was made to, as the host application sees it. This middleware runs first in the pipeline (before the host's own <c>UseForwardedHeaders</c>),
+    /// so <c>Request.Host</c> is still the connection's: when the host configured the forwarded headers with <c>X-Forwarded-Host</c> (the options the server's host gate reads too),
+    /// the framework's own forwarded-headers middleware is run on a copy of the request (known proxies, forward limit and all), so a forged <c>X-Forwarded-Host</c> from an
+    /// untrusted client, or on a host that did not enable it, is ignored exactly as there. The request itself is not changed.
+    /// </summary>
+    private static async Task<string?> ResolveHostAsync(HttpContext context)
+    {
+        var request = context.Request;
+        var options = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<ForwardedHeadersOptions>>();
+        if (options == null || !options.Value.ForwardedHeaders.HasFlag(Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost) || !request.Headers.ContainsKey("X-Forwarded-Host"))
+            return request.Host.Value;
+        var copy = new DefaultHttpContext();
+        copy.Request.Host = request.Host;
+        copy.Request.Scheme = request.Scheme;
+        copy.Connection.RemoteIpAddress = context.Connection.RemoteIpAddress;
+        foreach (var name in new[] { "X-Forwarded-Host", "X-Forwarded-For", "X-Forwarded-Proto" })
+            if (request.Headers.TryGetValue(name, out var values)) copy.Request.Headers[name] = values;
+        var loggers = context.RequestServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance;
+        await new Microsoft.AspNetCore.HttpOverrides.ForwardedHeadersMiddleware(_ => Task.CompletedTask, loggers, options).Invoke(copy);
+        return copy.Request.Host.Value;
+    }
+
     /// <summary>The middleware: serves the request, or calls <paramref name="next"/> for what is not a site's.</summary>
     public static async Task HandleAsync(HttpContext context, Func<Task> next)
     {
@@ -147,7 +170,7 @@ public static partial class SiteServing
             return;
         }
         var ct = context.RequestAborted;
-        var host = HostnameOf(request.Host.Value);
+        var host = HostnameOf(await ResolveHostAsync(context));
         var site = PickSite(await service.RoutingTableAsync(ct), host, path);
         if (site == null)
         {

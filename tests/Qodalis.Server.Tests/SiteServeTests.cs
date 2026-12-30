@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Plugin.Site;
@@ -269,6 +271,64 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
         await A.Put($"/sites/{_siteId}", """{ "indexable": false }""");
         await A.Publish(_siteId);
         Assert.Matches("Disallow: /", (await A.Fetch("/demo/robots.txt")).Text);
+    }
+
+    // ---- a site that lists a host, behind a proxy: the host is the one the host application resolves
+
+    private async Task StartBehindProxy(bool forwardedHeaders)
+    {
+        await Start(
+            qd: c =>
+            {
+                // the serving middleware runs first, before the test host gives the connection its address: a filter registered before the plugin's does it
+                c.Services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, TestAddressFilter>();
+                if (forwardedHeaders) c.Services.Configure<ForwardedHeadersOptions>(o => o.ForwardedHeaders = ForwardedHeaders.XForwardedHost);
+            },
+            beforeRouting: forwardedHeaders ? app => app.UseForwardedHeaders() : null);
+        var site = await A.Site("""{ "hosts": ["demo.example.com"] }""");
+        await A.Publish(Id(site), [Id(site, "homePageId")]);
+    }
+
+    private sealed class TestAddressFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, go) =>
+            {
+                context.Connection.RemoteIpAddress ??= context.Request.Headers.TryGetValue("X-Test-Ip", out var ip) && System.Net.IPAddress.TryParse(ip, out var parsed) ? parsed : System.Net.IPAddress.Loopback;
+                return go();
+            });
+            next(app);
+        };
+    }
+
+    private Task<Res> ThroughProxy(string forwardedHost, string? from = null) =>
+        // the proxy reaches the server under its own name (an allowed one); the visitor's name is in X-Forwarded-Host
+        A.Fetch("/demo", "a.example.com", null, r =>
+        {
+            r.Headers.TryAddWithoutValidation("X-Forwarded-Host", forwardedHost);
+            if (from != null) r.Headers.TryAddWithoutValidation("X-Test-Ip", from);
+        });
+
+    [Fact]
+    public async Task A_site_that_lists_a_host_is_served_behind_a_proxy_that_rewrites_the_Host_when_the_host_application_trusts_X_Forwarded_Host()
+    {
+        await StartBehindProxy(forwardedHeaders: true);
+        var served = await ThroughProxy("demo.example.com");
+        Assert.Equal((200, Csp), (served.Status, served.Header("Content-Security-Policy")));
+        // the connection's own host is not a host of the site
+        Assert.NotEqual(Csp, (await A.Fetch("/demo", "a.example.com")).Header("Content-Security-Policy"));
+        // a proxy the host does not trust is not believed
+        Assert.NotEqual(Csp, (await ThroughProxy("demo.example.com", "203.0.113.9")).Header("Content-Security-Policy"));
+    }
+
+    [Fact]
+    public async Task Without_forwarded_headers_enabled_by_the_host_application_a_forged_X_Forwarded_Host_does_not_select_a_site()
+    {
+        await StartBehindProxy(forwardedHeaders: false);
+        Assert.NotEqual(Csp, (await ThroughProxy("demo.example.com")).Header("Content-Security-Policy"));
+        // the Host itself still does
+        Assert.Equal(200, (await A.Fetch("/demo", "demo.example.com")).Status);
     }
 
     [Theory]
