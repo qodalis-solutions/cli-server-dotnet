@@ -81,29 +81,33 @@ public static class SiteDocuments
     private static string RemoveNul(string s) => s.Contains('\0') ? s.Replace("\0", "") : s;
 
     /// <summary>
-    /// A copy of the document without the settings keys the catalogue does not define (list rows: the keys of the item fields),
-    /// without NUL characters in any string or key, and without the keys <c>__proto__</c>, <c>constructor</c> and <c>prototype</c>
-    /// at any level. Nothing else changes: invalid values stay for <see cref="Validate"/>. Not an object: returned as is.
+    /// A copy of the document in two steps. Clean: every string, and every object key at every level, loses its NUL characters; a key is
+    /// cleaned first and the cleaned key is then checked, so <c>__proto__</c>, <c>constructor</c> and <c>prototype</c> are never copied; two keys
+    /// that become equal: the later one in input order wins. Pick: for every block of a catalogue type (by its cleaned <c>type</c>) the settings keep
+    /// only the catalogue's keys (list rows: the item fields'). Nothing else changes: invalid values stay for <see cref="Validate"/>.
+    /// Not an object: returned as is. No recursion over the document's depth.
     /// </summary>
     public static JsonNode? Normalize(JsonNode? document, SiteCatalog catalog)
     {
-        if (document is not JsonObject root) return document;
-        var outRoot = new JsonObject();
+        if (document is not JsonObject) return document;
         var work = new Stack<Action>();
-        foreach (var (key, value) in root)
-        {
-            if (ForbiddenKeys.Contains(key)) continue;
-            var name = RemoveNul(key);
-            if (key == "blocks" && value is JsonArray blocks)
-            {
-                var copy = new JsonArray();
-                outRoot[name] = copy;
-                work.Push(() => NormalizeBlocks(blocks, copy, catalog, work));
-            }
-            else outRoot[name] = Clean(value, work);
-        }
+        var cleaned = (JsonObject)Clean(document, work)!;
         Drain(work);
-        return outRoot;
+        if (cleaned.TryGetPropertyValue("blocks", out var blocks) && blocks is JsonArray top)
+        {
+            var pending = new Stack<JsonArray>();
+            pending.Push(top);
+            while (pending.Count > 0)
+                foreach (var b in pending.Pop())
+                {
+                    if (b is not JsonObject block) continue;
+                    var def = TypeOf(block) is { } t ? catalog.Find(t) : null;
+                    if (def != null && block.TryGetPropertyValue("settings", out var settings) && settings is JsonObject so)
+                        block["settings"] = PickFields(so, def.Fields);
+                    if (block.TryGetPropertyValue("children", out var children) && children is JsonArray ca) pending.Push(ca);
+                }
+        }
+        return cleaned;
     }
 
     private static void Drain(Stack<Action> work)
@@ -111,7 +115,7 @@ public static class SiteDocuments
         while (work.Count > 0) work.Pop()();
     }
 
-    /// <summary>Copies a value, removing NULs and forbidden keys; containers are filled later from <paramref name="work"/> (no recursion).</summary>
+    /// <summary>Copies a value, removing NULs (values and keys) and forbidden keys; containers are filled later from <paramref name="work"/> (no recursion).</summary>
     private static JsonNode? Clean(JsonNode? value, Stack<Action> work)
     {
         switch (value)
@@ -123,7 +127,10 @@ public static class SiteDocuments
                 work.Push(() =>
                 {
                     foreach (var (k, v) in o)
-                        if (!ForbiddenKeys.Contains(k)) copy[RemoveNul(k)] = Clean(v, work);
+                    {
+                        var key = RemoveNul(k);
+                        if (!ForbiddenKeys.Contains(key)) copy[key] = Clean(v, work);
+                    }
                 });
                 return copy;
             }
@@ -137,58 +144,27 @@ public static class SiteDocuments
                 return copy;
             }
             default:
-                if (value.GetValueKind() == JsonValueKind.String)
-                {
-                    var s = value.GetValue<string>();
-                    return JsonValue.Create(RemoveNul(s));
-                }
-                return value.DeepClone();
+                return value.GetValueKind() == JsonValueKind.String ? JsonValue.Create(RemoveNul(value.GetValue<string>())) : value.DeepClone();
         }
     }
 
-    private static void NormalizeBlocks(JsonArray blocks, JsonArray into, SiteCatalog catalog, Stack<Action> work)
+    /// <summary>Moves the catalogue's keys out of <paramref name="raw"/> (a copy made by <see cref="Clean"/>, so it may be taken apart) into a new object.</summary>
+    private static JsonObject PickFields(JsonObject raw, IReadOnlyList<SiteField> fields)
     {
-        foreach (var block in blocks)
-        {
-            if (block is not JsonObject node) { into.Add(Clean(block, work)); continue; }
-            var copy = new JsonObject();
-            into.Add(copy);
-            var def = TypeOf(node) is { } t ? catalog.Find(t) : null;
-            work.Push(() =>
-            {
-                foreach (var (k, v) in node)
-                {
-                    if (ForbiddenKeys.Contains(k)) continue;
-                    if (k == "settings" && v is JsonObject settings && def != null)
-                        copy[k] = NormalizeFields(settings, def.Fields, work);
-                    else if (k == "children" && v is JsonArray children)
-                    {
-                        var childCopy = new JsonArray();
-                        copy[k] = childCopy;
-                        work.Push(() => NormalizeBlocks(children, childCopy, catalog, work));
-                    }
-                    else copy[RemoveNul(k)] = Clean(v, work);
-                }
-            });
-        }
-    }
-
-    private static JsonObject NormalizeFields(JsonObject raw, IReadOnlyList<SiteField> fields, Stack<Action> work)
-    {
-        var copy = new JsonObject();
+        var picked = new JsonObject();
         foreach (var f in fields)
         {
-            if (!raw.TryGetPropertyValue(f.Name, out var v)) continue;
-            if (f.Type == "list" && v is JsonArray rows)
+            if (!raw.TryGetPropertyValue(f.Name, out _)) continue;
+            raw.Remove(f.Name, out var v);
+            if (f.Type == "list" && v is JsonArray rows && f.ItemFields != null)
             {
-                var listCopy = new JsonArray();
-                copy[f.Name] = listCopy;
-                foreach (var row in rows)
-                    listCopy.Add(row is JsonObject r && f.ItemFields != null ? NormalizeFields(r, f.ItemFields, work) : Clean(row, work));
+                var items = rows.ToList();
+                rows.Clear();
+                foreach (var row in items) rows.Add(row is JsonObject r ? PickFields(r, f.ItemFields) : row);
             }
-            else copy[f.Name] = Clean(v, work);
+            picked[f.Name] = v;
         }
-        return copy;
+        return picked;
     }
 
     private static string? TypeOf(JsonObject node) => node.TryGetPropertyValue("type", out var t) ? AsString(t) : null;
