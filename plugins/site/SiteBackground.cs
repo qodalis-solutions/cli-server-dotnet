@@ -39,6 +39,8 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         // The files of Files the sites link to: the filesystem plugin asks this provider where a file is used and tells it when a file moves or changes
         _fileUsage = services.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugin.FileSystem.FileUsageRegistry>(Qodalis.Server.Plugin.FileSystem.FileUsageRegistry.ServiceName)
             ?.Register(new SiteFileUsage(service, logger));
+        // The bundled themes are installed when missing or older (in the background; every theme read waits for it)
+        _ = service.StartBundledThemesAsync();
         // Another copy of the server changed something: the routing table is read again
         _subscription = services.GetService<IQdEventBus>()?.Subscribe(SiteConstants.ChangedEvent, (_, _) =>
         {
