@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.Configuration.Memory;
 using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Plugin.FileSystem;
 using Qodalis.Server.Security;
 
 namespace Qodalis.Server.Config;
@@ -467,8 +468,18 @@ public static class QdRuntimeConfigProviders
     /// <c>filesystem</c> (read-only): the filesystem API's storage and allowed roots. Read-only on purpose: widening what
     /// the server may read is a deployment decision, not a form field.
     /// </summary>
-    public static QdStoredConfigProvider FileSystem(string storage, IReadOnlyList<string>? roots) =>
-        new(new QdStoredConfigProviderOptions
+    public static QdStoredConfigProvider FileSystem(string storage, IReadOnlyList<string>? roots, FileSystemOptions? limits = null)
+    {
+        limits ??= new FileSystemOptions();
+        // A whole number within [min, max]; every limit is read per request from the options
+        QdConfigSettingDefinition Limit(string key, string label, string description, double min, double max, long initial, Action<long> apply, string? unit = null) => new()
+        {
+            Key = key, Label = label, Description = description, Type = QdConfigEntryTypes.Number, Default = JsonValue.Create(initial), Unit = unit,
+            Validation = new QdConfigValidation { Min = min, Max = max },
+            Validate = value => QdConfigValues.AsNumber(value) is { } n && n == Math.Floor(n) ? null : "must be a whole number",
+            Apply = value => apply(QdConfigValues.AsNumber(value) is { } n ? (long)n : initial),
+        };
+        return new QdStoredConfigProvider(new QdStoredConfigProviderOptions
         {
             Id = "filesystem",
             Title = "Filesystem",
@@ -489,8 +500,17 @@ public static class QdRuntimeConfigProviders
                             Type = QdConfigEntryTypes.StringList, Mutable = false, RequiresRestart = true,
                             Default = QdConfigValues.StringList(roots ?? []),
                         },
+                        Limit("maxUploadBytes", "Upload limit", "Largest file accepted by POST /upload and PUT /write, in bytes", 1, 10L * 1024 * 1024 * 1024, limits.MaxUploadBytes, v => limits.MaxUploadBytes = v),
+                        Limit("maxTextBytes", "Text file limit", "Largest text file GET /cat answers (and the Console editor opens), in bytes", 1, 1024L * 1024 * 1024, limits.MaxTextBytes, v => limits.MaxTextBytes = v),
+                        Limit("maxUploadFiles", "Files per upload", "Most files in one POST /upload", 1, 1000, limits.MaxUploadFiles, v => limits.MaxUploadFiles = (int)v),
+                        Limit("maxUploadTotalBytes", "Upload total limit", "Largest POST /upload request, all its files together, in bytes (counted while the bytes stream)", 1, 100L * 1024 * 1024 * 1024, limits.MaxUploadTotalBytes, v => limits.MaxUploadTotalBytes = v),
+                        Limit("maxZipEntries", "Zip entries limit", "Most files and folders in one zip", 1, 1_000_000, limits.MaxZipEntries, v => limits.MaxZipEntries = (int)v),
+                        Limit("maxZipBytes", "Zip size limit", "Most bytes of one zip", 1, 100L * 1024 * 1024 * 1024, limits.MaxZipBytes, v => limits.MaxZipBytes = v),
+                        Limit("maxVisited", "Search entries limit", "Most entries one search looks at", 1, 10_000_000, limits.MaxVisited, v => limits.MaxVisited = (int)v),
+                        Limit("searchTimeoutMs", "Search time limit", "Longest search, in milliseconds", 100, 600_000, limits.SearchTimeoutMs, v => limits.SearchTimeoutMs = (int)v, "ms"),
                     ],
                 },
             ],
         });
+    }
 }

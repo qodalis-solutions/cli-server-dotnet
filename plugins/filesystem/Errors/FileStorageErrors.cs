@@ -94,3 +94,23 @@ public class FileStorageIsADirectoryError : Exception
     /// <param name="path">The path that is a directory.</param>
     public FileStorageIsADirectoryError(string path) : base($"Is a directory: {path}") { Path = path; }
 }
+
+/// <summary>
+/// Thrown by <see cref="IFileStorageProvider.WriteFileIfAsync"/> when <c>IfMatch</c> differs from the current etag or the file is gone
+/// (412 <c>conflict</c> from the API).
+/// </summary>
+public class FileStorageWriteConflictError : Exception
+{
+    /// <summary>The path that changed.</summary>
+    public string Path { get; }
+
+    /// <summary>The current etag; null when the file is gone.</summary>
+    public string? Etag { get; }
+
+    /// <summary>Initializes a new instance.</summary>
+    public FileStorageWriteConflictError(string path, string? etag) : base($"The file changed or is gone: {path}")
+    {
+        Path = path;
+        Etag = etag;
+    }
+}

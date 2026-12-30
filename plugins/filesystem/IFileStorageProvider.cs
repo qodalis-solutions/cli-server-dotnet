@@ -105,4 +105,42 @@ public interface IFileStorageProvider
     /// <param name="content">The binary content to upload.</param>
     /// <param name="ct">Cancellation token.</param>
     Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default);
+
+    // ----- Optional members: each has a default (FileStorageDefaults), so a storage with only the members above works.
+    // A built-in storage implements the ones it can do cheaper.
+
+    /// <summary>The top-level folders. Default: one root <c>/</c>, writable.</summary>
+    Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) => FileStorageDefaults.RootsAsync(this, ct);
+
+    /// <summary>
+    /// A value that changes whenever the file's content changes: an opaque token of letters, digits, <c>.</c>, <c>_</c> and <c>-</c>.
+    /// Default: the first 32 hex characters of SHA-256 of <c>"&lt;size&gt;:&lt;modified&gt;"</c> (never a hash of the content). The value
+    /// <see cref="ListAsync"/> and <see cref="StatAsync"/> put in <c>Etag</c> must be the same. A folder is <see cref="FileStorageIsADirectoryError"/>.
+    /// </summary>
+    Task<string> EtagAsync(string path, CancellationToken ct = default) => FileStorageDefaults.EtagAsync(this, path, ct);
+
+    /// <summary>A stream of the bytes <paramref name="start"/> to <paramref name="end"/> (both inclusive, end &lt; size). Default: the full stream, skipped and cut.</summary>
+    Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => FileStorageDefaults.ReadRangeAsync(this, path, start, end, ct);
+
+    /// <summary>At most <paramref name="max"/> bytes from the start of a file. Default: from the download stream.</summary>
+    Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => FileStorageDefaults.ReadBytesAsync(this, path, max, ct);
+
+    /// <summary>
+    /// Writes a file when the condition holds, else throws <see cref="FileStorageWriteConflictError"/> (<c>IfMatch</c> differs, or the file is
+    /// gone) or <see cref="FileStorageExistsError"/> (<c>IfNoneMatch: *</c> and the file exists); answers the new etag. Default: compare the
+    /// etag, then write, under a per-path lock of this process.
+    /// </summary>
+    Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default) => FileStorageDefaults.WriteFileIfAsync(this, path, content, condition, ct);
+
+    /// <summary>
+    /// Writes a file from a stream of exactly <paramref name="size"/> bytes without holding it in memory. Default: the stream is collected
+    /// into a buffer and written with <see cref="UploadFileAsync"/>.
+    /// </summary>
+    Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default) => FileStorageDefaults.WriteStreamAsync(this, path, content, size, ct);
+
+    /// <summary>
+    /// Entries below <paramref name="root"/> whose name contains <paramref name="q"/> (case-insensitive), breadth first. Default: a bounded walk
+    /// over <see cref="ListAsync"/> that never follows entries marked <see cref="FileEntry.Symlink"/>.
+    /// </summary>
+    Task<SearchResult> SearchAsync(string root, string q, SearchOptions options, CancellationToken ct = default) => FileStorageDefaults.SearchAsync(this, root, q, options, ct);
 }

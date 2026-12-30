@@ -12,6 +12,8 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
     public string Name => "in-memory";
 
     private readonly FileNode _root;
+    private readonly object _gate = new();
+    private long _counter;
 
     /// <summary>
     /// Initializes a new instance with an empty root directory.
@@ -42,6 +44,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
             Size = child.Size,
             Modified = child.ModifiedAt.ToString("o"),
             Permissions = child.Permissions,
+            Etag = child.Type == "file" ? EtagOf(child) : null,
         }).ToList();
 
         return Task.FromResult(entries);
@@ -88,6 +91,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
             existing.Content = content;
             existing.Size = content.Length;
             existing.ModifiedAt = DateTime.UtcNow;
+            existing.Version = ++_counter;
         }
         else
         {
@@ -99,6 +103,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
                 Size = content.Length,
                 CreatedAt = DateTime.UtcNow,
                 ModifiedAt = DateTime.UtcNow,
+                Version = ++_counter,
             };
         }
 
@@ -120,6 +125,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
             Created = node.CreatedAt.ToString("o"),
             Modified = node.ModifiedAt.ToString("o"),
             Permissions = node.Permissions,
+            Etag = node.Type == "file" ? EtagOf(node) : null,
         };
 
         return Task.FromResult(stat);
@@ -285,6 +291,45 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
         return WriteFileAsync(path, content, ct);
     }
 
+    /// <summary>The etag of a file node: its size, modification time and write count (a native etag changes with every write, even one that keeps the size within one tick).</summary>
+    private static string EtagOf(FileNode node) => FileStorageDefaults.DefaultEtag(node.Size, $"{node.ModifiedAt:o}:{node.Version}");
+
+    /// <inheritdoc />
+    public Task<string> EtagAsync(string path, CancellationToken ct = default)
+    {
+        var node = Resolve(path);
+        if (node == null)
+            throw new FileStorageNotFoundError(path);
+        if (node.Type != "file")
+            throw new FileStorageIsADirectoryError(path);
+        return Task.FromResult(EtagOf(node));
+    }
+
+    /// <inheritdoc />
+    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default)
+    {
+        var node = Resolve(path);
+        if (node == null)
+            throw new FileStorageNotFoundError(path);
+        if (node.Type != "file")
+            throw new FileStorageIsADirectoryError(path);
+        var content = node.Content ?? [];
+        return Task.FromResult(content.Length <= max ? (byte[])content.Clone() : content[..(int)max]);
+    }
+
+    /// <inheritdoc />
+    public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default)
+    {
+        var node = Resolve(path);
+        if (node == null)
+            throw new FileStorageNotFoundError(path);
+        if (node.Type != "file")
+            throw new FileStorageIsADirectoryError(path);
+        var content = node.Content ?? [];
+        Stream stream = new MemoryStream(content, (int)start, (int)Math.Min(end - start + 1, content.Length - start), writable: false);
+        return Task.FromResult(stream);
+    }
+
     private static string[] SplitPath(string path)
     {
         return path.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -319,7 +364,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
         return current;
     }
 
-    private static FileNode CloneNode(FileNode source, string newName)
+    private FileNode CloneNode(FileNode source, string newName)
     {
         var clone = new FileNode
         {
@@ -330,6 +375,7 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
             CreatedAt = DateTime.UtcNow,
             ModifiedAt = DateTime.UtcNow,
             Permissions = source.Permissions,
+            Version = ++_counter,
         };
 
         if (source.Children != null)
@@ -354,5 +400,6 @@ public class InMemoryFileStorageProvider : IFileStorageProvider
         public DateTime ModifiedAt { get; set; } = DateTime.UtcNow;
         public long Size { get; set; }
         public string? Permissions { get; set; }
+        public long Version { get; set; }
     }
 }

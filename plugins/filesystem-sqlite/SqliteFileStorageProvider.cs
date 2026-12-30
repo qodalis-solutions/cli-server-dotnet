@@ -113,6 +113,14 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
                     await db.ExecuteAsync($"CREATE INDEX IF NOT EXISTS {index} ON {t} ({Col("ParentPath")})");
                 }),
             },
+            new QdMigration
+            {
+                Id = "3",
+                Name = "revision of a file (its etag)",
+                // Raised by every write; the etag is "<row id hex>-<revision hex>" (ids are never reused: AUTOINCREMENT)
+                Up = QdMigrationStep.FromCode(async db =>
+                    await db.ExecuteAsync($"ALTER TABLE {t} ADD COLUMN \"Revision\" INTEGER NOT NULL DEFAULT 1")),
+            },
         ]);
     }
 
@@ -145,7 +153,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
 
         using var conn = CreateConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT name, type, size, {_modified}, permissions FROM {_t} WHERE {_parent} = @parent";
+        cmd.CommandText = $"SELECT name, type, size, {_modified}, permissions, id, \"Revision\" FROM {_t} WHERE {_parent} = @parent";
         cmd.Parameters.AddWithValue("@parent", normalizedPath);
 
         var entries = new List<FileEntry>();
@@ -159,6 +167,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
                 Size = reader.GetInt64(2),
                 Modified = reader.GetString(3),
                 Permissions = reader.IsDBNull(4) ? null : reader.GetString(4),
+                Etag = reader.GetString(1) == "file" ? EtagOf(reader.GetInt64(5), reader.GetInt64(6)) : null,
             });
         }
 
@@ -209,7 +218,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
 
             using var conn = CreateConnection();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"UPDATE {_t} SET content = @content, size = @size, {_modified} = @modified WHERE path = @path";
+            cmd.CommandText = $"UPDATE {_t} SET content = @content, size = @size, {_modified} = @modified, \"Revision\" = \"Revision\" + 1 WHERE path = @path";
             cmd.Parameters.AddWithValue("@content", content);
             cmd.Parameters.AddWithValue("@size", content.Length);
             cmd.Parameters.AddWithValue("@modified", DateTime.UtcNow.ToString("o"));
@@ -253,6 +262,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
             Created = node.CreatedAt,
             Modified = node.ModifiedAt,
             Permissions = node.Permissions,
+            Etag = node.Type == "file" ? EtagOf(node.Id, node.Revision) : null,
         };
 
         return Task.FromResult(stat);
@@ -336,9 +346,9 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         {
             using var conn = CreateConnection();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"DELETE FROM {_t} WHERE path = @path OR path LIKE @prefix";
+            cmd.CommandText = $"DELETE FROM {_t} WHERE path = @path OR substr(path, 1, length(@prefix)) = @prefix";
             cmd.Parameters.AddWithValue("@path", normalizedPath);
-            cmd.Parameters.AddWithValue("@prefix", normalizedPath + "/%");
+            cmd.Parameters.AddWithValue("@prefix", normalizedPath + "/");
             cmd.ExecuteNonQuery();
         }
         else
@@ -378,20 +388,46 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         var now = DateTime.UtcNow.ToString("o");
 
         using var conn = CreateConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = $@"
-            INSERT OR REPLACE INTO {_t} (path, name, type, content, size, permissions, {_created}, {_modified}, {_parent})
-            VALUES (@path, @name, @type, @content, @size, @permissions, @created, @modified, @parent)";
-        cmd.Parameters.AddWithValue("@path", destPath);
-        cmd.Parameters.AddWithValue("@name", destName);
-        cmd.Parameters.AddWithValue("@type", srcNode.Type);
-        cmd.Parameters.AddWithValue("@content", srcNode.Content != null ? (object)srcNode.Content : DBNull.Value);
-        cmd.Parameters.AddWithValue("@size", srcNode.Size);
-        cmd.Parameters.AddWithValue("@permissions", srcNode.Permissions != null ? (object)srcNode.Permissions : DBNull.Value);
-        cmd.Parameters.AddWithValue("@created", now);
-        cmd.Parameters.AddWithValue("@modified", now);
-        cmd.Parameters.AddWithValue("@parent", destParent);
-        cmd.ExecuteNonQuery();
+        using var tx = conn.BeginTransaction();
+        // The node and everything below it, parents first (by path length); each copy is a new row (a new etag)
+        var rows = new List<(string Path, string Name, string Type, byte[]? Content, long Size, string? Permissions, string Parent)>();
+        using (var read = conn.CreateCommand())
+        {
+            read.Transaction = tx;
+            read.CommandText = $"SELECT path, name, type, content, size, permissions, {_parent} FROM {_t} WHERE path = @path OR substr(path, 1, length(@prefix)) = @prefix ORDER BY length(path)";
+            read.Parameters.AddWithValue("@path", srcPath);
+            read.Parameters.AddWithValue("@prefix", srcPath + "/");
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                var rowPath = reader.GetString(0);
+                var isRoot = rowPath == srcPath;
+                var newPath = isRoot ? destPath : destPath + rowPath[srcPath.Length..];
+                var newParent = isRoot ? destParent : GetParentPath(newPath);
+                rows.Add((newPath, isRoot ? destName : reader.GetString(1), reader.GetString(2),
+                    reader.IsDBNull(3) ? null : (byte[])reader.GetValue(3), reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetString(5), newParent));
+            }
+        }
+
+        foreach (var row in rows)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = $@"
+                INSERT OR REPLACE INTO {_t} (path, name, type, content, size, permissions, {_created}, {_modified}, {_parent})
+                VALUES (@path, @name, @type, @content, @size, @permissions, @created, @modified, @parent)";
+            cmd.Parameters.AddWithValue("@path", row.Path);
+            cmd.Parameters.AddWithValue("@name", row.Name);
+            cmd.Parameters.AddWithValue("@type", row.Type);
+            cmd.Parameters.AddWithValue("@content", row.Content != null ? (object)row.Content : DBNull.Value);
+            cmd.Parameters.AddWithValue("@size", row.Size);
+            cmd.Parameters.AddWithValue("@permissions", row.Permissions != null ? (object)row.Permissions : DBNull.Value);
+            cmd.Parameters.AddWithValue("@created", now);
+            cmd.Parameters.AddWithValue("@modified", now);
+            cmd.Parameters.AddWithValue("@parent", row.Parent);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
 
         return Task.CompletedTask;
     }
@@ -419,7 +455,23 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         }
 
         using var conn = CreateConnection();
+        using var tx = conn.BeginTransaction();
+        if (srcNode.Type == "directory")
+        {
+            // everything below follows the folder: its path and its parent path change by the same prefix
+            using var below = conn.CreateCommand();
+            below.Transaction = tx;
+            below.CommandText = $@"
+                UPDATE {_t} SET path = @newPrefix || substr(path, length(@oldPrefix) + 1), {_parent} = @newPath || substr({_parent}, length(@oldPath) + 1)
+                WHERE substr(path, 1, length(@oldPrefix)) = @oldPrefix";
+            below.Parameters.AddWithValue("@newPrefix", destPath + "/");
+            below.Parameters.AddWithValue("@oldPrefix", srcPath + "/");
+            below.Parameters.AddWithValue("@newPath", destPath);
+            below.Parameters.AddWithValue("@oldPath", srcPath);
+            below.ExecuteNonQuery();
+        }
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = $@"
             UPDATE {_t} SET path = @newPath, name = @newName, {_parent} = @newParent, {_modified} = @modified
             WHERE path = @oldPath";
@@ -429,6 +481,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         cmd.Parameters.AddWithValue("@modified", DateTime.UtcNow.ToString("o"));
         cmd.Parameters.AddWithValue("@oldPath", srcPath);
         cmd.ExecuteNonQuery();
+        tx.Commit();
 
         return Task.CompletedTask;
     }
@@ -458,6 +511,66 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
     public Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default)
     {
         return WriteFileAsync(path, content, ct);
+    }
+
+    /// <summary>The etag of a file: <c>&lt;row id hex&gt;-&lt;revision hex&gt;</c> (ids are never reused, so a deleted and re-created file does not get its old etag back).</summary>
+    private static string EtagOf(long id, long revision) =>
+        $"{id.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}-{revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <inheritdoc />
+    public Task<string> EtagAsync(string path, CancellationToken ct = default)
+    {
+        var node = GetNode(NormalizePath(path));
+        if (node == null)
+            throw new FileStorageNotFoundError(path);
+        if (node.Type != "file")
+            throw new FileStorageIsADirectoryError(path);
+        return Task.FromResult(EtagOf(node.Id, node.Revision));
+    }
+
+    /// <inheritdoc />
+    public Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default)
+    {
+        var normalizedPath = NormalizePath(path);
+        var existing = GetNode(normalizedPath);
+        if (existing is { Type: "directory" })
+            throw new FileStorageIsADirectoryError(path);
+        string? current = existing == null ? null : EtagOf(existing.Id, existing.Revision);
+        FileStorageDefaults.Check(path, current, condition);
+
+        if (existing == null)
+        {
+            // the unique path makes a second creator fail here, not overwrite
+            try
+            {
+                WriteFileAsync(path, content, ct).GetAwaiter().GetResult();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                throw new FileStorageExistsError(path);
+            }
+        }
+        else if (condition.IfMatch != null)
+        {
+            // one statement checks the revision and writes: a second writer with the same etag matches no row
+            using var conn = CreateConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"UPDATE {_t} SET content = @content, size = @size, {_modified} = @modified, \"Revision\" = \"Revision\" + 1 WHERE path = @path AND id = @id AND \"Revision\" = @revision";
+            cmd.Parameters.AddWithValue("@content", content);
+            cmd.Parameters.AddWithValue("@size", content.Length);
+            cmd.Parameters.AddWithValue("@modified", DateTime.UtcNow.ToString("o"));
+            cmd.Parameters.AddWithValue("@path", normalizedPath);
+            cmd.Parameters.AddWithValue("@id", existing.Id);
+            cmd.Parameters.AddWithValue("@revision", existing.Revision);
+            if (cmd.ExecuteNonQuery() == 0)
+                throw new FileStorageWriteConflictError(path, GetNode(normalizedPath) is { Type: "file" } now ? EtagOf(now.Id, now.Revision) : null);
+        }
+        else
+        {
+            WriteFileAsync(path, content, ct).GetAwaiter().GetResult();
+        }
+        var written = GetNode(normalizedPath)!;
+        return Task.FromResult(EtagOf(written.Id, written.Revision));
     }
 
     private SqliteConnection CreateConnection()
@@ -507,7 +620,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
     {
         using var conn = CreateConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT name, type, content, size, permissions, {_created}, {_modified}, {_parent} FROM {_t} WHERE path = @path";
+        cmd.CommandText = $"SELECT name, type, content, size, permissions, {_created}, {_modified}, {_parent}, id, \"Revision\" FROM {_t} WHERE path = @path";
         cmd.Parameters.AddWithValue("@path", normalizedPath);
 
         using var reader = cmd.ExecuteReader();
@@ -524,6 +637,8 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
             CreatedAt = reader.GetString(5),
             ModifiedAt = reader.GetString(6),
             ParentPath = reader.IsDBNull(7) ? null : reader.GetString(7),
+            Id = reader.GetInt64(8),
+            Revision = reader.GetInt64(9),
         };
     }
 
@@ -559,5 +674,7 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         public string CreatedAt { get; set; } = "";
         public string ModifiedAt { get; set; } = "";
         public string? ParentPath { get; set; }
+        public long Id { get; set; }
+        public long Revision { get; set; }
     }
 }

@@ -26,7 +26,7 @@
     <ProjectReference Include="../filesystem/Qodalis.Server.Plugin.FileSystem.csproj" />
     <!-- The plugin entry (installs from the Console, qd.AddPlugin) -->
     <ProjectReference Include="../../src/Qodalis.Server/Qodalis.Server.csproj" />
-    <PackageReference Include="AWSSDK.S3" Version="3.7.305.23" />
+    <PackageReference Include="AWSSDK.S3" Version="3.7.511.8" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's icon on the Console's plugins page (QdInstalledPlugin.Icon) -->

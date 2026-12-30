@@ -36,6 +36,13 @@ public sealed class DeferredFileStorageProvider(string name, Func<IFileStoragePr
     public Task<bool> ExistsAsync(string path, CancellationToken ct = default) => Storage(path).ExistsAsync(path, ct);
     public Task<Stream> GetDownloadStreamAsync(string path, CancellationToken ct = default) => Storage(path).GetDownloadStreamAsync(path, ct);
     public Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default) => Storage(path).UploadFileAsync(path, content, ct);
+    public Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) => Storage("/").RootsAsync(ct);
+    public Task<string> EtagAsync(string path, CancellationToken ct = default) => Storage(path).EtagAsync(path, ct);
+    public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => Storage(path).ReadRangeAsync(path, start, end, ct);
+    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => Storage(path).ReadBytesAsync(path, max, ct);
+    public Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default) => Storage(path).WriteFileIfAsync(path, content, condition, ct);
+    public Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default) => Storage(path).WriteStreamAsync(path, content, size, ct);
+    public Task<SearchResult> SearchAsync(string root, string q, SearchOptions options, CancellationToken ct = default) => Storage(root).SearchAsync(root, q, options, ct);
 }
 
 /// <summary>A storage that lists, reads and downloads; writes, new folders, copies, moves and deletes throw <see cref="FileStorageReadOnlyError"/>.</summary>
@@ -57,4 +64,12 @@ public sealed class ReadOnlyFileStorageProvider(IFileStorageProvider inner) : IF
     public Task<bool> ExistsAsync(string path, CancellationToken ct = default) => inner.ExistsAsync(path, ct);
     public Task<Stream> GetDownloadStreamAsync(string path, CancellationToken ct = default) => inner.GetDownloadStreamAsync(path, ct);
     public Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default) => throw new FileStorageReadOnlyError(path);
+    public async Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) =>
+        [.. (await inner.RootsAsync(ct)).Select(r => new FileRoot { Path = r.Path, Name = r.Name, Writable = false })];
+    public Task<string> EtagAsync(string path, CancellationToken ct = default) => inner.EtagAsync(path, ct);
+    public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => inner.ReadRangeAsync(path, start, end, ct);
+    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => inner.ReadBytesAsync(path, max, ct);
+    public Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default) => throw new FileStorageReadOnlyError(path);
+    public Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default) => throw new FileStorageReadOnlyError(path);
+    public Task<SearchResult> SearchAsync(string root, string q, SearchOptions options, CancellationToken ct = default) => inner.SearchAsync(root, q, options, ct);
 }

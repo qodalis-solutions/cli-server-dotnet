@@ -54,4 +54,7 @@ public class FileEntity
     /// Gets or sets the normalized path of the parent directory, or null for root entries.
     /// </summary>
     public string? ParentPath { get; set; }
+
+    /// <summary>The number of the last write of a file, raised by every one; with the id it is the file's etag.</summary>
+    public long Revision { get; set; } = 1;
 }

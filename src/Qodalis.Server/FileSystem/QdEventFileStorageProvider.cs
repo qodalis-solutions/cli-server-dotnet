@@ -102,6 +102,36 @@ public sealed class QdEventFileStorageProvider : IFileStorageProvider
         await PublishAsync("upload", path);
     }
 
+    /// <inheritdoc />
+    public Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) => Inner.RootsAsync(ct);
+
+    /// <inheritdoc />
+    public Task<string> EtagAsync(string path, CancellationToken ct = default) => Inner.EtagAsync(path, ct);
+
+    /// <inheritdoc />
+    public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default) => Inner.ReadRangeAsync(path, start, end, ct);
+
+    /// <inheritdoc />
+    public Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default) => Inner.ReadBytesAsync(path, max, ct);
+
+    /// <inheritdoc />
+    public Task<SearchResult> SearchAsync(string root, string q, SearchOptions options, CancellationToken ct = default) => Inner.SearchAsync(root, q, options, ct);
+
+    /// <inheritdoc />
+    public async Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default)
+    {
+        var etag = await Inner.WriteFileIfAsync(path, content, condition, ct);
+        await PublishAsync("write", path);
+        return etag;
+    }
+
+    /// <inheritdoc />
+    public async Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default)
+    {
+        await Inner.WriteStreamAsync(path, content, size, ct);
+        await PublishAsync("upload", path);
+    }
+
     private Task PublishAsync(string action, string path, string? newPath = null)
     {
         var data = new Dictionary<string, object?> { ["action"] = action, ["path"] = path };

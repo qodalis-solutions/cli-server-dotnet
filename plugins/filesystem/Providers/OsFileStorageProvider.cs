@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Qodalis.Server.Plugin.FileSystem;
 
@@ -47,6 +49,8 @@ public class OsFileStorageProvider : IFileStorageProvider
                 Size = entry is FileInfo fi ? fi.Length : 0L,
                 Modified = entry.LastWriteTimeUtc.ToString("o"),
                 Permissions = GetPermissions(entry),
+                Etag = entry is FileInfo etagged ? EtagOf(etagged) : null,
+                Symlink = entry.LinkTarget != null ? true : null,
             })
             .ToList();
 
@@ -111,6 +115,7 @@ public class OsFileStorageProvider : IFileStorageProvider
                 Created = fi.CreationTimeUtc.ToString("o"),
                 Modified = fi.LastWriteTimeUtc.ToString("o"),
                 Permissions = GetPermissions(fi),
+                Etag = EtagOf(fi),
             });
         }
 
@@ -181,12 +186,18 @@ public class OsFileStorageProvider : IFileStorageProvider
         var resolvedSrc = ValidatePath(src);
         var resolvedDest = ValidatePath(dest);
 
-        if (!File.Exists(resolvedSrc))
+        var parent = Path.GetDirectoryName(resolvedDest);
+        if (parent != null && !Directory.Exists(parent))
+            throw new FileStorageNotFoundError(Path.GetDirectoryName(dest) ?? dest);
+
+        if (Directory.Exists(resolvedSrc))
         {
-            if (Directory.Exists(resolvedSrc))
-                throw new FileStorageIsADirectoryError(src);
-            throw new FileStorageNotFoundError(src);
+            CopyDirectory(new DirectoryInfo(resolvedSrc), resolvedDest);
+            return Task.CompletedTask;
         }
+
+        if (!File.Exists(resolvedSrc))
+            throw new FileStorageNotFoundError(src);
 
         File.Copy(resolvedSrc, resolvedDest, overwrite: true);
         return Task.CompletedTask;
@@ -247,6 +258,93 @@ public class OsFileStorageProvider : IFileStorageProvider
     /// <c>/srv/files</c> allowed: <c>srv</c>), as directories without size or date; empty for any other path (a folder
     /// above no root, a file).
     /// </summary>
+    private static void CopyDirectory(DirectoryInfo source, string dest)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var entry in source.EnumerateFileSystemInfos())
+        {
+            // a link inside a folder is not followed (it could lead outside the allowed folders)
+            if (entry.LinkTarget != null) continue;
+            var target = Path.Combine(dest, entry.Name);
+            if (entry is DirectoryInfo directory) CopyDirectory(directory, target);
+            else File.Copy(entry.FullName, target, overwrite: true);
+        }
+    }
+
+    /// <summary>The etag of a file on disk: its size and its modification time to the finest the file system keeps (not only to the millisecond).</summary>
+    private static string EtagOf(FileInfo file) =>
+        FileStorageDefaults.DefaultEtag(file.Length, file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <inheritdoc />
+    public Task<List<FileRoot>> RootsAsync(CancellationToken ct = default) =>
+        Task.FromResult(_options.AllowedPaths
+            .Select(p =>
+            {
+                var trimmed = Path.TrimEndingDirectorySeparator(p);
+                var name = Path.GetFileName(trimmed);
+                return new FileRoot { Path = p, Name = string.IsNullOrEmpty(name) ? p : name, Writable = true };
+            })
+            .ToList());
+
+    /// <inheritdoc />
+    public Task<string> EtagAsync(string path, CancellationToken ct = default)
+    {
+        var resolved = ValidatePath(path);
+        if (File.Exists(resolved)) return Task.FromResult(EtagOf(new FileInfo(resolved)));
+        if (Directory.Exists(resolved)) throw new FileStorageIsADirectoryError(path);
+        throw new FileStorageNotFoundError(path);
+    }
+
+    /// <inheritdoc />
+    public Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default)
+    {
+        var resolved = ValidatePath(path);
+        if (!File.Exists(resolved))
+        {
+            if (Directory.Exists(resolved)) throw new FileStorageIsADirectoryError(path);
+            throw new FileStorageNotFoundError(path);
+        }
+        var stream = new FileStream(resolved, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Task.FromResult(FileStorageDefaults.Slice(stream, start, end - start + 1));
+    }
+
+    /// <inheritdoc />
+    public async Task<byte[]> ReadBytesAsync(string path, long max, CancellationToken ct = default)
+    {
+        var resolved = ValidatePath(path);
+        if (!File.Exists(resolved))
+        {
+            if (Directory.Exists(resolved)) throw new FileStorageIsADirectoryError(path);
+            throw new FileStorageNotFoundError(path);
+        }
+        await using var stream = new FileStream(resolved, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return await FileStorageDefaults.ReadUpToAsync(stream, max, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default)
+    {
+        var resolved = ValidatePath(path);
+        var dir = Path.GetDirectoryName(resolved);
+        if (dir != null && !Directory.Exists(dir))
+            throw new FileStorageNotFoundError(Path.GetDirectoryName(path) ?? path);
+        if (Directory.Exists(resolved))
+            throw new FileStorageIsADirectoryError(path);
+        // Beside the target (same device, so the rename is atomic); a failed or aborted stream leaves nothing behind
+        var temp = $"{resolved}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()}.qdtmp";
+        try
+        {
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await content.CopyToAsync(output, ct);
+            File.Move(temp, resolved, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch (IOException) { }
+            throw;
+        }
+    }
+
     private List<FileEntry> TowardRoots(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || _options.AllowedPaths.Count == 0) return [];

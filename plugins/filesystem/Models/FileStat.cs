@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Qodalis.Server.Plugin.FileSystem;
 
 /// <summary>
@@ -34,4 +36,12 @@ public class FileStat
     /// Gets or sets the file permissions string, if available.
     /// </summary>
     public string? Permissions { get; set; }
+
+    /// <summary>Files only (see <see cref="FileEntry.Etag"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Etag { get; set; }
+
+    /// <summary>Files only (see <see cref="FileEntry.Mime"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Mime { get; set; }
 }

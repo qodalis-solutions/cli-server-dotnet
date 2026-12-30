@@ -112,6 +112,7 @@ public class S3FileStorageProvider : IFileStorageProvider, IDisposable
                     Type = "file",
                     Size = obj.Size,
                     Modified = obj.LastModified.ToString("o"),
+                    Etag = Unquote(obj.ETag),
                 });
             }
 
@@ -198,6 +199,7 @@ public class S3FileStorageProvider : IFileStorageProvider, IDisposable
                 Size = obj.ContentLength,
                 Created = obj.LastModified.ToString("o"),
                 Modified = obj.LastModified.ToString("o"),
+                Etag = Unquote(obj.ETag),
             };
         }
 
@@ -476,6 +478,76 @@ public class S3FileStorageProvider : IFileStorageProvider, IDisposable
             InputStream = new MemoryStream([]),
             ContentType = "application/x-directory",
         };
+        await _client.PutObjectAsync(request, ct);
+    }
+
+    /// <summary>S3's own ETag without its quotes (null stays null).</summary>
+    private static string? Unquote(string? etag) => etag?.Trim('"');
+
+    /// <inheritdoc />
+    public async Task<string> EtagAsync(string path, CancellationToken ct = default)
+    {
+        var key = ToKey(path);
+        var meta = await GetMetadataSafeAsync(key, ct);
+        if (meta != null && !key.EndsWith('/')) return Unquote(meta.ETag) ?? "";
+        if (await IsDirectoryAsync(key.TrimEnd('/') + "/", ct)) throw new FileStorageIsADirectoryError(path);
+        throw new FileStorageNotFoundError(path);
+    }
+
+    /// <inheritdoc />
+    public async Task<Stream> ReadRangeAsync(string path, long start, long end, CancellationToken ct = default)
+    {
+        var key = ToKey(path);
+        try
+        {
+            var response = await _client.GetObjectAsync(new GetObjectRequest { BucketName = _options.Bucket, Key = key, ByteRange = new ByteRange(start, end) }, ct);
+            return response.ResponseStream;
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new FileStorageNotFoundError(path);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default)
+    {
+        var key = ToKey(path);
+        using var stream = new MemoryStream(content);
+        var request = new PutObjectRequest { BucketName = _options.Bucket, Key = key, InputStream = stream };
+        // S3's own conditions: If-Match with the etag in quotes, If-None-Match: *
+        if (condition.IfMatch != null) request.IfMatch = $"\"{condition.IfMatch}\"";
+        if (condition.IfNoneMatch != null) request.IfNoneMatch = condition.IfNoneMatch;
+        try
+        {
+            var response = await _client.PutObjectAsync(request, ct);
+            return Unquote(response.ETag) ?? "";
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
+        {
+            if (condition.IfNoneMatch == "*") throw new FileStorageExistsError(path);
+            string? current = null;
+            try
+            {
+                current = Unquote((await GetMetadataSafeAsync(key, ct))?.ETag);
+            }
+            catch (AmazonS3Exception)
+            {
+                // the current etag is only extra information
+            }
+            throw new FileStorageWriteConflictError(path, current);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound && condition.IfMatch != null)
+        {
+            throw new FileStorageWriteConflictError(path, null);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task WriteStreamAsync(string path, Stream content, long size, CancellationToken ct = default)
+    {
+        var request = new PutObjectRequest { BucketName = _options.Bucket, Key = ToKey(path), InputStream = content, AutoCloseStream = false };
+        request.Headers.ContentLength = size;
         await _client.PutObjectAsync(request, ct);
     }
 

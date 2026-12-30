@@ -342,7 +342,7 @@ public static class MvcBuilderExtensions
             if (serverOptions.QdRoutes && sp.GetService<FileSystemOptions>() is { } fileSystem)
             {
                 var storage = fileSystem.Provider?.Name ?? qdBuilder.FileStorageProvider?.Name ?? "os";
-                BuiltIn(QdRuntimeConfigProviders.FileSystem(storage, fileSystem.AllowedPaths));
+                BuiltIn(QdRuntimeConfigProviders.FileSystem(storage, fileSystem.AllowedPaths, fileSystem));
             }
             BuiltIn(QdSecretsConfigProvider.Create(qdBuilder.SecretsRuntime!.Live));
             BuiltIn(QdCustomConfigProvider.Create());
