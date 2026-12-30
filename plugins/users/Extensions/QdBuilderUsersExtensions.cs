@@ -85,7 +85,7 @@ public static class QdBuilderUsersExtensions
         services.AddSingleton<UsersService>();
         // The setup wizard of the plugins from the Plugin store grants permissions to groups through this seam (the admin plugin does not reference this one)
         services.AddSingleton<Qodalis.Server.Abstractions.Security.IQdGroupDirectory>(sp => new UsersGroupDirectory(
-            sp.GetRequiredService<UsersService>(), sp.GetRequiredService<IUserStore>(), sp.GetRequiredService<IGroupStore>()));
+            sp.GetRequiredService<UsersService>(), sp.GetRequiredService<IUserStore>(), sp.GetRequiredService<IGroupStore>(), sp.GetRequiredService<UsersModuleOptions>()));
         services.AddSingleton<IpRateLimiter>();
         services.AddSingleton<LinkService>();
         services.AddSingleton<IQdAuthBridge, UsersAuthBridge>();

@@ -103,6 +103,8 @@ public class PluginSetupWizardTests : IAsyncLifetime
 
     private sealed class GroupsFake : IQdGroupDirectory
     {
+        public bool ReadOnly { get; set; }
+
         public readonly Dictionary<string, List<string>> Groups = new() { ["viewers"] = ["admin:access"], ["installers"] = ["probe:read"], ["admin"] = ["*"] };
 
         public Task<IReadOnlyList<QdDirectoryGroup>> ListGroupsAsync() =>
@@ -707,6 +709,26 @@ public class PluginSetupWizardTests : IAsyncLifetime
         Assert.Equal(["admin:access", "probe:read"], groups.Groups["viewers"].Order());
         Assert.Contains("viewers", res.Body!["permissions"]![0]!["groups"]!.AsArray().Select(g => g!.GetValue<string>()));
         Assert.Equal(["probe:read->viewers"], (IEnumerable<string>)_audit.Single(a => a.Event == "server.plugin.setup").Properties!["grants"]!);
+    }
+
+    [Fact]
+    public async Task When_the_host_manages_the_groups_there_is_no_permissions_step_and_grants_answer_501()
+    {
+        var groups = new GroupsFake { ReadOnly = true };
+        var (_, client, token, dir) = await InstalledAsync(groups: groups);
+        var view = (await Send(client, token, HttpMethod.Get, SetupUrl, user: Installer)).Body!;
+        Assert.DoesNotContain("permissions", view["steps"]!.AsArray().Select(s => s!["id"]!.GetValue<string>()));
+        Assert.False(((JsonObject)view).ContainsKey("permissions"));
+        Assert.False(((JsonObject)view).ContainsKey("groups"));
+        var res = await Send(client, token, HttpMethod.Put, SetupUrl,
+            new { values = new { region = "eu" }, grants = new Dictionary<string, string[]> { ["probe:read"] = ["viewers"] } }, user: Installer);
+        Assert.Equal(501, res.Status);
+        Assert.Equal("Groups are managed by the host application", res.Body!["error"]!.GetValue<string>());
+        // refused before anything is saved
+        Assert.False(File.Exists(AnswersFile(dir)));
+        Assert.Equal(["admin:access"], groups.Groups["viewers"]);
+        // the same save without grants goes through
+        Assert.Equal(200, (await Send(client, token, HttpMethod.Put, SetupUrl, new { values = new { region = "eu" } }, user: Installer)).Status);
     }
 
     [Fact]

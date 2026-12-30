@@ -168,7 +168,7 @@ public sealed class PluginSetupService(PluginSetupDeps deps)
         var setup = QdPluginSetup.ParseOf(manifest);
         var directory = deps.Directory();
         var canGroups = QdConfigContext.HasQdPermission(caller.Permissions, GroupsUpdate);
-        var plan = QdPluginSetup.Plan(manifest, new QdPluginSetupPlanOptions { UsersPlugin = directory != null, CanUpdateGroups = canGroups, Held = caller.Permissions });
+        var plan = QdPluginSetup.Plan(manifest, new QdPluginSetupPlanOptions { UsersPlugin = directory != null && !directory.ReadOnly, CanUpdateGroups = canGroups, Held = caller.Permissions });
         var providers = LoadedProviders(record);
         var kept = Plugins.Plugins.SetupAnswers.Get(record.Name);
         var wanted = plan.Steps.Where(s => s.Id != QdPluginSetupStepIds.Permissions).SelectMany(s => s.Keys).ToList();
@@ -182,7 +182,7 @@ public sealed class PluginSetupService(PluginSetupDeps deps)
         var restartRequired = Plugins.RestartPendingFor(record.Name) || Plugins.View(record).Status == QdServerPluginStatuses.NeedsConfiguration;
         IReadOnlyList<PluginSetupViewPermission>? permissions = null;
         IReadOnlyList<PluginSetupViewGroup>? groupViews = null;
-        if (plan.Steps.Any(s => s.Id == QdPluginSetupStepIds.Permissions) && directory != null)
+        if (plan.Steps.Any(s => s.Id == QdPluginSetupStepIds.Permissions) && directory is { ReadOnly: false })
         {
             var groups = (await directory.ListGroupsAsync()).Where(g => !string.Equals(g.Name, AdminGroup, StringComparison.OrdinalIgnoreCase)).ToList();
             var names = groups.Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
@@ -323,6 +323,8 @@ public sealed class PluginSetupService(PluginSetupDeps deps)
         {
             var (record, manifest) = Target(name);
             var input = Parse(body);
+            // Before anything is saved: the group routes' own refusal
+            if (deps.Directory() is { ReadOnly: true } readOnly && input.Grants.Values.Any(g => g.Count > 0)) throw new ConsoleMarketplaceException(501, readOnly.ReadOnlyMessage);
             var entries = ManifestEntries(manifest);
             var changedKeys = await SaveValuesAsync(record, manifest, entries, input.Values);
             var granted = await SaveGrantsAsync(manifest, input.Grants, caller);

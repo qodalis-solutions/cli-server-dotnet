@@ -10,8 +10,12 @@ namespace Qodalis.Server.Plugin.Users;
 /// The groups as the admin plugin's setup wizard sees them (<see cref="IQdGroupDirectory"/>; the admin plugin does not reference this one). A grant goes
 /// through <see cref="UsersService.UpdateGroupAsync"/> as the signed-in caller, so every rule of the group routes holds (permission to grant, the admin group).
 /// </summary>
-internal sealed class UsersGroupDirectory(UsersService users, IUserStore userStore, IGroupStore groupStore) : IQdGroupDirectory
+internal sealed class UsersGroupDirectory(UsersService users, IUserStore userStore, IGroupStore groupStore, UsersModuleOptions options) : IQdGroupDirectory
 {
+    public bool ReadOnly => options.GroupsReadOnly;
+
+    public string ReadOnlyMessage => Controllers.UsersApiFilterAttribute.GroupsReadOnlyMessage;
+
     private static QdDirectoryGroup Of(Group g) => new(g.Name, g.Description, [.. g.Permissions], g.BuiltIn);
 
     public async Task<IReadOnlyList<QdDirectoryGroup>> ListGroupsAsync() => [.. (await groupStore.GetGroupsAsync()).Select(Of)];
