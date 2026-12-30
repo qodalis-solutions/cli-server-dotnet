@@ -58,6 +58,8 @@ public sealed class InMemorySiteStore : ISiteStore
             _sites.TryGetValue(site.Id, out var current);
             if (create && current != null) throw new SiteStoreConflictException("site");
             if (!create && expectedRevision != null && current?.Revision != expectedRevision) throw new SiteRevisionConflictException();
+            // an ordinary save never writes the publish state: the active version is the one stored (publish and activate own it)
+            if (!create && current != null) site = site with { ActiveVersionId = current.ActiveVersionId };
             _sites[site.Id] = Copy(site);
         }
         return Task.CompletedTask;
@@ -117,6 +119,8 @@ public sealed class InMemorySiteStore : ISiteStore
             if (create && current != null) throw new SiteStoreConflictException("page");
             if (!create && expectedRevision != null && current?.Revision != expectedRevision) throw new SiteRevisionConflictException();
             if (_pages.Values.Any(o => o.Id != page.Id && o.SiteId == page.SiteId && o.ParentId == page.ParentId && o.Slug == page.Slug)) throw new SiteStoreConflictException("page slug");
+            // an ordinary save never writes status, published revision or published time (publish and unpublish own them); create does
+            if (!create && current != null) page = page with { Status = current.Status, PublishedRevision = current.PublishedRevision, PublishedAt = current.PublishedAt };
             _pages[page.Id] = Copy(page);
             if (revision != null)
             {

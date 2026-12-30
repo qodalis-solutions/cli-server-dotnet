@@ -172,10 +172,16 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     }
 
     /// <summary>Inserts the row, or updates it (a row that is gone is not an error, as in the Node store; <paramref name="expected"/> is checked before by <see cref="LockRevisionAsync"/>).</summary>
-    private static async Task SaveRowAsync<T>(TContext db, T row, bool create, CancellationToken ct) where T : class
+    private static async Task SaveRowAsync<T>(TContext db, T row, bool create, CancellationToken ct, params string[] untouched) where T : class
     {
         if (create) db.Set<T>().Add(row);
-        else db.Set<T>().Update(row);
+        else
+        {
+            // every column is written but the ones named in `untouched`: the UPDATE leaves them out (the publish state belongs to publish, unpublish and activate)
+            var entry = db.Set<T>().Attach(row);
+            entry.State = EntityState.Modified;
+            foreach (var name in untouched) entry.Property(name).IsModified = false;
+        }
         try
         {
             await db.SaveChangesAsync(ct);
@@ -342,7 +348,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     public Task SaveSiteAsync(SiteRecord site, bool create, int? expectedRevision = null, CancellationToken ct = default) => TxAsync(async db =>
     {
         if (!create && expectedRevision != null) await LockRevisionAsync<SiteEntity>(db, s => s.Id == site.Id, s => s.Revision, expectedRevision.Value, ct);
-        await SaveRowAsync(db, Row(site), create, ct);
+        await SaveRowAsync(db, Row(site), create, ct, nameof(SiteEntity.ActiveVersionId));
     }, ct);
 
     public Task DeleteSiteAsync(string id, CancellationToken ct = default) => TxAsync(async db =>
@@ -387,7 +393,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
             await TxAsync(async db =>
             {
                 if (!create && expectedRevision != null) await LockRevisionAsync<SitePageEntity>(db, p => p.Id == page.Id, p => p.Revision, expectedRevision.Value, ct);
-                await SaveRowAsync(db, Row(page), create, ct);
+                await SaveRowAsync(db, Row(page), create, ct, nameof(SitePageEntity.Status), nameof(SitePageEntity.PublishedRevision), nameof(SitePageEntity.PublishedAt));
                 if (revision == null) return;
                 await db.Set<SiteRevisionEntity>().Where(r => r.PageId == revision.PageId && r.Revision == revision.Revision).ExecuteDeleteAsync(ct);
                 db.Set<SiteRevisionEntity>().Add(new SiteRevisionEntity
@@ -397,7 +403,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
                 await db.SaveChangesAsync(ct);
                 // the last keepRevisions stay, and the published one
                 var newest = revision.Revision - keepRevisions;
-                var published = page.PublishedRevision ?? -1;
+                // the published revision as stored (a save never writes it), not the one of the saved record
+                var published = (create ? page.PublishedRevision : await db.Set<SitePageEntity>().Where(p => p.Id == page.Id).Select(p => p.PublishedRevision).FirstOrDefaultAsync(ct)) ?? -1;
                 await db.Set<SiteRevisionEntity>().Where(r => r.PageId == revision.PageId && r.Revision <= newest && r.Revision != published).ExecuteDeleteAsync(ct);
             }, ct);
         }
