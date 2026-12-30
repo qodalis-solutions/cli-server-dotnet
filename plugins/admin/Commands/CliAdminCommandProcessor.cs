@@ -18,7 +18,7 @@ namespace Qodalis.Server.Plugin.Admin.Commands;
 /// <summary>
 /// <c>admin</c>: <c>status [--history]</c>, <c>plugins [list|show|enable|disable &lt;id&gt;|deps|search|info|installed|install|update|remove]</c>,
 /// <c>clients</c>, <c>logs [...]</c>, <c>restart [--yes] [--reason] | restart status</c>, <c>updates [check]</c>,
-/// <c>console [list|search|info|config|install|update|remove]</c>.
+/// <c>console [list|search|info|config|install|update|remove]</c>, <c>maintenance [status|on|off]</c>, <c>error-pages [show|set|reset]</c>.
 /// Needs <c>admin:access</c> on a protected server; <c>logs</c> also <c>logs:read</c>, <c>restart</c> (not <c>restart
 /// status</c>) also <c>server:restart</c>, <c>plugins install|update|remove</c> also <c>plugins:install</c>, <c>updates</c>
 /// <c>updates:read</c> or <c>plugins:install</c>, <c>console install|update|remove</c> also <c>console:install</c>.
@@ -50,6 +50,9 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         // Console plugins from the marketplace, unless it is turned off
         if (services.GetService<ConsoleMarketplace>() is { Enabled: true } marketplace)
             Processors = [.. Processors, new ConsoleProcessor(marketplace, services)];
+        // The server's own pages and maintenance (the settings console / errorPages), when the server has the pages and the config service
+        if (services.GetService<Qodalis.Server.ErrorPages.QdErrorPages>() != null && services.GetService<Qodalis.Server.Abstractions.Config.IQdConfigService>() != null)
+            Processors = [.. Processors, new MaintenanceProcessor(services), new ErrorPagesProcessor(services)];
     }
 
     public override string Command { get; set; } = "admin";

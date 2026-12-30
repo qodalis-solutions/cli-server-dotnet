@@ -106,6 +106,8 @@ public static class QdBuilderAdminExtensions
             return provider;
         });
         builder.AddConfigProvider(sp => sp.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>());
+        // The server's own pages (server.errorPages) take their settings, the branding name and the start address from this plugin once the server starts
+        builder.Services.AddHostedService(sp => new AdminErrorPagesStartup(sp));
         builder.AddRoutePermission("/api/v1/qd/config", QdConfigPermissions.Read, QdConfigPermissions.Write);
 
         // Console plugins from the marketplace: pages added and removed at runtime, loaded from installed.json at
@@ -252,21 +254,6 @@ public static class QdBuilderAdminExtensions
         // The plugin service server.root: this plugin says whether `/` goes to the Console, and a plugin that serves `/` (a live site at the root) says it owns the request
         var root = app.ApplicationServices.GetService<Qodalis.Server.Plugins.QdPluginServices>()?.Get<Qodalis.Server.Plugins.QdServerRoot>(Qodalis.Server.Plugins.QdServerRoot.Name);
         if (root != null) root.ConsoleRedirect = console.RedirectRoot;
-        // The server's own pages (server.errorPages): this plugin's settings, the branding name and the start address a page links to
-        if (app.ApplicationServices.GetService<Qodalis.Server.ErrorPages.QdErrorPages>() is { } pages)
-        {
-            pages.Custom = console.ErrorPage;
-            pages.Maintenance = console.Maintenance;
-            pages.ServerName = () => config.Branding?.Name;
-            // `/` while a site or the Console redirect answers it, else the Console
-            pages.HomeUrl = async context =>
-            {
-                var baseUrl = context.Request.PathBase.Value ?? "";
-                if (root?.ConsoleRedirect?.Invoke() == true) return $"{baseUrl}/";
-                if (root != null && await root.OwnedAsync(context)) return $"{baseUrl}/";
-                return $"{baseUrl}/qd/admin/";
-            };
-        }
         app.Use(async (context, next) =>
         {
             var request = context.Request;

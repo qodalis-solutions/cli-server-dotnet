@@ -102,7 +102,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var h = await StartAsync();
         var root = h.Service<ICliCommandRegistry>().FindProcessor("admin")!;
         Assert.Equal(["admin:access"], root.RequiredPermissions!);
-        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "updates -", "console -"],
+        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "updates -", "console -", "maintenance -", "error-pages -"],
             root.Processors!.Select(p => $"{p.Command} {(p.RequiredPermissions == null ? "-" : string.Join(",", p.RequiredPermissions))}"));
         Assert.Contains(h.Service<ModuleRegistry>().List(), m => m.Id == "admin" && m.Processors.SequenceEqual(["admin"]));
         var plugins = root.Processors!.Single(p => p.Command == "plugins");
