@@ -154,6 +154,17 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton(qdBuilder.PluginServices);
         // What plugins ask of the server: which Host it answers, and who answers GET /
         qdBuilder.PluginServices.Set(QdServerRoot.Name, new QdServerRoot());
+        // The server's own pages (404, 403, 500, 503): the admin plugin plugs its settings in, a plugin that owns an address answers an unmatched request first (server.errorPages)
+        IServiceProvider? errorPageServices = null;
+        var errorPages = new Qodalis.Server.ErrorPages.QdErrorPages(() => errorPageServices?.GetService<Qodalis.Server.Health.QdAppInfo>()?.Name);
+        qdBuilder.PluginServices.Set(Qodalis.Server.ErrorPages.QdErrorPages.Name, errorPages);
+        builder.Services.AddSingleton(sp =>
+        {
+            errorPageServices = sp;
+            return errorPages;
+        });
+        // Registered before the host guard, so it wraps the guard and every route
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, Qodalis.Server.ErrorPages.QdErrorPagesStartupFilter>());
         builder.Services.AddSingleton(sp => new QdServerHosts(sp.GetRequiredService<QdServerOptions>(), sp));
         builder.Services.AddHostedService(sp => new QdServerHostsStartup(sp.GetRequiredService<QdServerHosts>(), qdBuilder.PluginServices));
         // The runtime registry: the builder's extensions when first resolved, then pages added and removed at runtime

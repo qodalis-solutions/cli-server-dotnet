@@ -93,6 +93,14 @@ internal sealed class QdHostGuardStartupFilter : Microsoft.AspNetCore.Hosting.IS
         {
             if (QdHostPolicy.IsRefused(context))
             {
+                // A browser gets the server's own 403 page; /api, /ws and every other request keep the JSON answer
+                if (context.RequestServices.GetService<Qodalis.Server.ErrorPages.QdErrorPages>() is { } pages
+                    && Qodalis.Server.ErrorPages.QdErrorPageText.WantsHtmlPage(context.Request.Method, context.Request.Headers.Accept.ToString())
+                    && !Qodalis.Server.ErrorPages.QdErrorPageText.IsApiPath(context.Request.Path.Value))
+                {
+                    await pages.RenderAsync(context, Qodalis.Server.ErrorPages.QdErrorPageStatus.Forbidden);
+                    return;
+                }
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 context.Response.ContentType = "application/json; charset=utf-8";
                 await context.Response.WriteAsync("""{"error":"forbidden: this host name is not allowed on a server without sign-in (set AllowedHosts or QD_ALLOWED_HOSTS)","code":"host_not_allowed"}""");
