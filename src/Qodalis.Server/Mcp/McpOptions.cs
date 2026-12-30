@@ -36,4 +36,10 @@ public sealed class McpOptions
     /// and <see cref="Instructions"/>.
     /// </summary>
     public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// Lists and runs the <c>shell_*</c> tools (a command without a terminal) on the endpoint. Default false: the shell stays out of MCP
+    /// clients unless the host opts in, in read-only mode too. The tool service (the AI assistant) has the tools either way.
+    /// </summary>
+    public bool Shell { get; set; }
 }

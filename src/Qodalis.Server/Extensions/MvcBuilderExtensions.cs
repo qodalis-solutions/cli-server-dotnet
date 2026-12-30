@@ -270,6 +270,9 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<IQdShellSessions>(sp => sp.GetRequiredService<QdShellSessionRegistry>());
         builder.Services.AddSingleton<IShellSessionManager, ShellSessionManager>();
         builder.Services.TryAddSingleton(sp => new QdShellTickets(sp.GetService<TimeProvider>()));
+        // One command without a terminal, as tools (the AI assistant; the MCP endpoint only with McpOptions.Shell)
+        builder.Services.AddSingleton<QdShellRunner>();
+        builder.Services.AddMcpToolProvider<ShellMcpToolProvider>();
 
         // Register IFileStorageProvider as singleton, publishing fs:changed after every change (API, MCP tools, ...)
         var fileStorage = qdBuilder.FileStorageProvider ?? new InMemoryFileStorageProvider();

@@ -16,8 +16,6 @@ public class ToolClassesTests
     [
         "plugins_info", "plugins_install", "plugins_installed", "plugins_plan", "plugins_remove", "plugins_search",
         "plugins_settings_get", "plugins_settings_set", "plugins_update",
-        // until the shell tools land (the next commit)
-        "shell_read", "shell_run", "shell_start", "shell_stop",
     ];
 
     /// <summary>Tools of this server that are not in the vectors. None: a parent command is a tool here only when it has parameters or takes a value, and each of those 14 is in the vectors.</summary>
