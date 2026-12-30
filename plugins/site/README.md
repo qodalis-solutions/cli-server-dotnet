@@ -1,3 +1,163 @@
 # Qodalis.Server.Plugin.Site
 
-Site builder plugin for Qodalis Server (in development): pages made of blocks, validated against the block catalogue of `@qodalis/site-engine`.
+A site builder for the Qodalis server: several sites, each a tree of pages made of blocks, with drafts and publishing, revisions, site versions with rollback, automatic redirects, menus, forms, uploads, a sitemap and a `robots.txt`, a zip export, and the published sites themselves, served by the server at its root by host name or path. Managed from the Console (a Site page, the module `@qodalis/console-module-site`), the terminal (`site`), MCP and the admin API. The contract shared with the Node and Python servers is `web-cli/docs/superpowers/specs/2026-12-30-site-builder-design.md`.
+
+**The .NET server does not render sites.** The block engine (`@qodalis/site-engine`) is a JavaScript library, so pages are built by the client: the Console builds in the browser, or `site-engine publish` builds in CI, and either uploads the files to `POST /sites/{id}/versions`. Everything else (editing, validation, versions, redirects, serving, forms, uploads) runs here. `GET /info` answers `render: "client"`.
+
+```csharp
+qd.AddSite(o => { o.MediaDir = "/data/site-media"; o.CacheSeconds = 60; });
+```
+
+For a database add `Qodalis.Server.Plugin.Site.EfCore` (`qd.AddSiteEfCore(o => o.UseSqlite("Data Source=site.db"))`, its own context or `ApplyQdSite()` in yours; migration source `qd-site`); without it the sites stay in memory. With the jobs plugin the job `site-purge-submissions` (hourly) removes old submissions, else a timer does (`o.Background = false` leaves it to another process on the same store).
+
+| Setting | Option | Default | Meaning |
+|---|---|---|---|
+| `mediaDir` | `MediaDir` | empty | Where uploaded files are kept, one file per media id; empty: `<dataDir>/site/media` (in memory with the in-memory store) |
+| `maxUploadMb` | `MaxUploadMb` | 10 | The largest upload |
+| `cacheSeconds` | `CacheSeconds` | 60 | `Cache-Control: public, max-age` of the served pages |
+| `submissionsPerHour` | `SubmissionsPerHour` | 10 | Form posts from one address to one form per hour |
+| `keepVersions` | `KeepVersions` | 20 | Versions kept per site, newest first (the live one is never deleted) |
+
+A server **without sign-in** refuses host names it does not know before any plugin sees the request, so the hosts of your sites must be in the server's allowed hosts (`AllowedHosts` or `QD_ALLOWED_HOSTS`). The admin plugin's `redirectRoot` should be off when a site is served at `/`.
+
+**Body limits.** An ordinary admin body is JSON of at most 2 MB (413 `too_large`). `POST /sites/{id}/versions` takes a build of up to 26 MB (the permission `site:publish` is checked before the body is read); an upload is multipart with one file field `file`, at most `MaxUploadMb` (413 on `file`); a public form post is at most 64 KB.
+
+## What a site is
+
+- **Address.** `pathPrefix` is empty or one to three segments like `/blog` (`[a-z0-9-]`, up to 63 characters each; never
+  `api`, `ws` or `qd` first), `hosts` are up to 20 lowercase host names. Two sites conflict (409 `address_taken`) when their
+  prefixes are equal and either has no hosts or they share a host. `baseUrl` is empty or the full public address
+  (`https://example.com/blog`, no trailing slash); it only feeds absolute links (canonical, sitemap).
+- **Pages.** A site has a home page (empty slug, made with the site; it cannot be deleted, moved or be a parent) and
+  pages in a tree up to four levels deep, 2000 at most. A slug is `[a-z0-9-]{1,100}`, made from the title when not given
+  (`-2`, `-3` on a collision); `api`, `ws`, `qd`, `assets` and `404` are refused at the root. A page's `path` is its
+  parent's path + `/` + slug.
+- **Saving.** Every save writes a revision (the last 50 and the published one are kept); the body carries the `revision` it
+  read and a stale one is 409 `conflict`. The document is normalized and validated by the engine with the references of
+  the site (media, forms and pages); errors are 400 `invalid_document` with `errors: [{ path, blockId?, code, message }]`.
+- **State.** `draft` (never published), `published`, or `changed` (saved after its last publish).
+- **Menus, forms, uploads, redirects.** Menus hold up to 50 items with one level of children; forms 1 to 30 typed fields;
+  uploads are PNG, JPEG, GIF, WebP, AVIF or PDF recognised by their first bytes (the declared type and extension are
+  ignored; SVG is refused), images need an alt text; a file, form or menu in use cannot be deleted (409 `in_use` with
+  `usage: { pages: [{ id, title, path }], siteFields: [...] }`).
+
+## Publishing
+
+Publishing always builds the whole site and makes the result the active version. A request names the page ids to
+`publish` and to `unpublish` (both may be empty to publish the site again after a menu or theme change); the pages named in
+`publish` are taken at their current revision, the others at their published revision.
+
+- **On the server**: not available here. The .NET server does not render (the engine is a JavaScript library), so `POST /sites/{id}/publish` is 409 `render_on_client` after its permission check.
+- **On the client** (always): `POST /sites/{id}/bundle` answers `{ bundle, stamp }`
+  (the stamp is the SHA-256 of the canonical JSON of the bundle), the client builds with `buildSite`, and
+  `POST /sites/{id}/versions { stamp, publish, unpublish, note?, files, routes }` makes the bundle again; a different stamp is
+  409 `stale`. The server path and the client path run the same code after the bundle: one transaction writes the pages'
+  status and published revision, the version and its files, the site's active version and the redirects, then prunes old versions.
+- An uploaded build is checked (400 `invalid_build`): at most 2500 files and 20 MB, paths `^/[A-Za-z0-9._~/-]*$` without
+  `//` or `..`, content types `text/html`, `text/css`, `application/xml`, `text/plain`, `status` only 404 and only on `/404`,
+  every route's page in the bundle with a file.
+- **Redirects.** A page whose path changed between the previous and the new active version gets an automatic redirect
+  old -> new (older redirects to it are retargeted); a redirect whose path is a live page again is removed; manual
+  redirects (a path or an absolute http(s) URL) are never overwritten.
+- **Rollback.** `POST /versions/{id}/activate` switches the live version; it does not change the pages in the editor.
+- `POST /sites/{id}/bundle { draft: true }` (permission `site:read`) returns every page at its current revision, without a
+  stamp: the Console's preview.
+- **Export.** `GET /versions/{id}/export` is a zip of the version (`/` -> `index.html`, `/about` -> `about/index.html`,
+  `/404` -> `404.html`, assets, and the uploads the pages use at `api/qd/site/public/media/<id>/<name>`), written by a
+  small store-only zip writer.
+
+## Serving
+
+One middleware at the server's root (installed by the plugin through an `IStartupFilter`, no call in `Program.cs`), for `GET` and `HEAD`, never for `/api/`, `/ws/` or `/qd/`.
+Among the sites with a live version whose prefix matches, a site listing the request's host wins over one with no hosts,
+then the longest prefix; no site: the request goes on to the host application. Inside the site: a trailing slash is a 301 to
+the path without it; a file of the live version is 200 (`ETag`, 304 on `If-None-Match`); else a redirect is a 301 (to the
+site's prefix + target, or the external URL); else the version's `/404` file with status 404 (except for a site with no prefix
+and no hosts, where the request goes on). Every response has the site's `Content-Security-Policy`
+(`default-src 'none'; img-src 'self' data: https:; style-src 'self'; frame-src https://www.youtube-nocookie.com
+https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`), `X-Content-Type-Options: nosniff`
+and `Referrer-Policy: strict-origin-when-cross-origin`; `Cache-Control` is `public, max-age=<cacheSeconds>` for pages and
+`public, max-age=31536000, immutable` under `/assets/`. The routing table (sites, prefixes, hosts, live version) is kept for
+5 seconds and dropped on every write and on the internal event `site:changed`, so other copies of the server follow.
+
+## Public routes (`/api/qd/site/public`, no sign-in)
+
+- `GET /media/{id}/{fileName}`: the uploaded file (`immutable`, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`).
+- `POST /forms/{formId}` (`application/x-www-form-urlencoded`, at most 64 KB): a filled `website` field is stored as `spam` and
+  answered as a success; more than `submissionsPerHour` from one hashed address is 429; values are validated against the form;
+  unknown fields are dropped. The answer is `303` to the site's prefix + `_page` (when it is a path of the live version, else the
+  site's root) + `#<_block>-sent` or `-error`; with `Accept: application/json` it is `201 { ok: true }` or
+  `{ error, code, field? }` with 400 / 429. A stored submission publishes `site:form-submitted` and, when the form has `notify`,
+  a notification `site.form.submission` for the holders of `site:forms`.
+
+## Security, in plain words
+
+- Pages are **generated by the engine**: text is escaped, links are limited to http(s), mailto, tel, `/` and `#`, videos to
+  YouTube (no-cookie) and Vimeo, and the site's CSP forbids every script and inline style, so a page cannot run code even if a
+  value slipped through.
+- **Uploads** are typed by their first bytes, never by name or declared type; SVG (which can carry script) is refused; they are
+  served with `nosniff` and a `sandbox` CSP, under a file name reduced to `[A-Za-z0-9._-]`; the bytes are on disk under
+  `mediaDir`, one file per id, and never executed.
+- **Form posts** are anonymous by design, so they are small (64 KB), validated field by field, rate limited per hashed address
+  (a salted SHA-256: the address itself is not kept), caught by a honeypot, and never echoed. CSV exports neutralise cells that
+  start with `=`, `+`, `-`, `@`, tab or carriage return.
+- The admin API is behind the server's sign-in: every route needs `site:read`, and each action its own permission (below).
+  Changing a site's address needs `site:admin`: whoever sets it decides what the server serves at that address.
+- Public pages are served without sign-in; they only carry what was published, never drafts.
+
+## Permissions
+
+| Permission | Allows |
+|---|---|
+| `site:read` | read everything except submissions; the Console page. Every admin route needs it |
+| `site:edit` | pages (create, save, move, delete, restore), menus, forms' definitions, uploads |
+| `site:publish` | publish and unpublish, activate versions, redirects, a bundle for publishing |
+| `site:design` | a site's name, texts, logo, theme, and menus in use |
+| `site:forms` | submissions (read, mark, delete, export), with `site:read` |
+| `site:admin` | create and delete sites, addresses (`pathPrefix`, `hosts`, `baseUrl`, `indexable`), delete versions, export |
+
+`PUT /sites/{id}` checks the permission per changed field (a field sent with its current value is not a change).
+
+## Admin API (`/api/v1/qd/site`)
+
+Every list takes `page` (>= 1) and `size` (1..100, default 20; anything else is 400) and answers `{ items, total }`; errors are
+`{ error, code, field? }`. Creates answer 201 (so do publish and `/versions`), deletes 204.
+
+```
+GET    /info   /catalog   /stats
+GET|POST /sites                      GET|PUT|DELETE /sites/{id}
+GET|POST /sites/{id}/pages           GET|PUT|DELETE /pages/{id}          POST /pages/{id}/move|duplicate
+GET    /pages/{id}/revisions[/{rev}] POST /pages/{id}/revisions/{rev}/restore
+POST   /sites/{id}/bundle|publish|versions   GET /sites/{id}/versions   GET|DELETE /versions/{id}
+POST   /versions/{id}/activate       GET /versions/{id}/export
+GET|POST /sites/{id}/menus           GET|PUT|DELETE /menus/{id}
+GET|POST /sites/{id}/forms           GET|PUT|DELETE /forms/{id}
+GET    /forms/{id}/submissions[/export]    PATCH|DELETE /submissions/{id}
+GET|POST /sites/{id}/media (multipart: file, alt, width?, height?)     GET|PUT|DELETE /media/{id}     GET /media/{id}/usage
+GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
+```
+
+Events: `site:changed` (internal), `site:published` (`{ siteId, versionId, number }`), `site:form-submitted` (`{ siteId, formId,
+submissionId }`), the last two usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
+`site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.delete`, `site.media.*`, `site.redirect.*`.
+
+## Terminal commands
+
+`site sites list`, `site pages list <site> [--state]`, `site pages publish|unpublish <page>...`, `site pages rm <page>...`,
+`site publish <site>` (an error here: the server does not render), `site versions list <site>`, `site versions activate <version>`, `site redirects list <site>` /
+`add <site> <from> <to>` / `rm <id>`, `site forms list <site>`, `site forms submissions <form> [--status]`,
+`site media list <site> [--q]`, `site media rm <id>...`, `site export <site>` (prints the export address). Lists take
+`--json` and the paging parameters. The publishing commands (`site publish`, `site pages publish|unpublish`) end with 1 and say to publish from the Console or with `site-engine publish`: this server does not render.
+
+## MCP tools
+
+`site_sites_list`, `site_pages_list`, `site_page_get`, `site_blocks_catalog`, `site_form_submissions_list` (read-only) and
+`site_page_create`, `site_page_update`, `site_publish` (not on a read-only server; `site_publish` is an error here: the server does not render).
+
+## Data
+
+Tables `QdSiteSites`, `QdSitePages`, `QdSiteRevisions`, `QdSiteMenus`, `QdSiteForms`, `QdSiteSubmissions`, `QdSiteMedia`, `QdSiteVersions`, `QdSiteVersionFiles`, `QdSiteRedirects` (the table prefix applies), migration source `qd-site`, created when the plugin starts. Ids are uppercase ULIDs, times UTC ISO text. A page's parent is `''` at the root in the table and `null` in the API.
+
+## Console
+
+The Site page (`@qodalis/console-module-site`) is copied into the package at build time (`build/Qd.ConsoleModules.targets`, from the sibling `qodalis-console` or the npm package) and served with the other Console pages; without it the plugin works the same, only without the page.

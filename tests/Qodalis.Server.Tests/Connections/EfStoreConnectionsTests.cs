@@ -417,15 +417,15 @@ public sealed class EfStoreConnectionsTests
         Assert.False(File.Exists(PluginFile(dir.Path, probe.Id, probe.File)));
     }
 
-    public static IEnumerable<object[]> AllTwelve() =>
+    public static IEnumerable<object[]> AllStores() =>
     [
         ["audit-efcore", "audit.db"], ["content-efcore", "content.db"], ["data-explorer-efcore", "data-explorer.db"], ["events-efcore", "events.db"],
         ["filesystem-efcore", "files.db"], ["flows-efcore", "flows.db"], ["jobs-efcore", "jobs.db"], ["messaging-efcore", "messaging.db"],
-        ["public-api-efcore", "public-api.db"], ["reports-efcore", "reports.db"], ["tasks-efcore", "tasks.db"], ["users-efcore", "users.db"],
+        ["public-api-efcore", "public-api.db"], ["reports-efcore", "reports.db"], ["site-efcore", "site.db"], ["tasks-efcore", "tasks.db"], ["users-efcore", "users.db"],
     ];
 
     [Theory]
-    [MemberData(nameof(AllTwelve))]
+    [MemberData(nameof(AllStores))]
     public void TheSettingOfEachStore_IsAConnectionOfKindSql_WithTheOldDialectAndConnectionStringAsItsLegacy(string id, string file)
     {
         var sections = new[]
@@ -464,6 +464,7 @@ public sealed class EfStoreConnectionsTests
             qd.AddPlugin(new MessagingEfCorePluginEntry(), null, "messaging-efcore");
             qd.AddPlugin(new PublicApiEfCorePluginEntry(), null, "public-api-efcore");
             qd.AddPlugin(new ReportsEfCorePluginEntry(), null, "reports-efcore");
+            qd.AddPlugin(new Qodalis.Server.Plugin.Site.EfCore.SiteEfCorePluginEntry(), null, "site-efcore");
             qd.AddPlugin(new TasksEfCorePluginEntry(), null, "tasks-efcore");
             qd.AddPlugin(new UsersEfCorePluginEntry(), null, "users-efcore");
             qd.AddPlugin(new ConfigEfCorePluginEntry(), null, "config-efcore");
@@ -471,7 +472,7 @@ public sealed class EfStoreConnectionsTests
         try
         {
             var providers = host.Host.Services.GetServices<IQdConfigProvider>().OfType<QdStoredConfigProvider>().ToDictionary(p => p.Id);
-            foreach (var row in AllTwelve())
+            foreach (var row in AllStores())
             {
                 var provider = providers[(string)row[0]];
                 var keys = provider.Definitions.SelectMany(s => s.Settings).Select(s => s.Key).ToList();

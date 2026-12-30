@@ -28,6 +28,8 @@ using Qodalis.Server.Plugin.PublicApi;
 using Qodalis.Server.Plugin.Docs;
 using Qodalis.Server.Plugin.Portal;
 using Qodalis.Server.Plugin.Content;
+using Qodalis.Server.Plugin.Site;
+using Qodalis.Server.Plugin.Site.EfCore;
 using Qodalis.Server.Plugin.Flows;
 using Qodalis.Server.Plugin.Tasks;
 using Qodalis.Server.Plugin.Tasks.EfCore;
@@ -424,6 +426,14 @@ builder.Services
         qd.AddContent(c => c.PublicBaseUrl("http://localhost:8046/blog"));
 
         // ---------------------------------------------------------------
+        // Site: a website builder, its sites kept in the demo's SQLite database (see Qodalis.Server.Plugin.Site.EfCore)
+        // ---------------------------------------------------------------
+        // "Demo site" is served at /site (made by DemoSiteSeed); manage sites from the Console's Site page, `site` in the terminal, or
+        // /api/v1/qd/site. The server does not render: the Console or `site-engine publish` builds the files and uploads them.
+        qd.AddSite();
+        qd.AddSiteEfCore(o => o.UseSqlite($"Data Source={Environment.GetEnvironmentVariable("QD_DEMO_DB") ?? "demo.db"}"));
+
+        // ---------------------------------------------------------------
         // Reports: runs, exports, signed links and schedules (in memory here; see Qodalis.Server.Plugin.Reports.EfCore)
         // ---------------------------------------------------------------
         // Two code reports on the seeded SQLite tables (demo.sales, demo.orders: stats with previous-period compare, weekly bars, a
@@ -518,6 +528,7 @@ builder.Services
 builder.Services.AddHostedService<DemoUsersSeed>();
 builder.Services.AddHostedService<DemoTasksSeed>();
 builder.Services.AddHostedService<DemoFlowTasksSeed>();
+builder.Services.AddHostedService<DemoSiteSeed>();
 builder.Services.AddHostedService<DemoEventsHost>();
 
 builder.Services.AddEndpointsApiExplorer();
@@ -570,5 +581,7 @@ lifetime.ApplicationStopping.Register(() =>
     eventSocketManager.BroadcastDisconnectAsync().GetAwaiter().GetResult();
     logSocketManager.BroadcastDisconnectAsync().GetAwaiter().GetResult();
 });
+
+lifetime.ApplicationStarted.Register(() => Console.WriteLine($"Site:      {demoBaseUrl}/site (admin API: /api/v1/qd/site)"));
 
 app.Run();
