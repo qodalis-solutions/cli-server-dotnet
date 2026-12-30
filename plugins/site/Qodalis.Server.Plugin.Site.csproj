@@ -31,6 +31,15 @@
     <ProjectReference Include="..\..\src\Qodalis.Server\Qodalis.Server.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The package's icon on the Console's plugins page (QdInstalledPlugin.Icon) -->
+    <AssemblyMetadata Include="QodalisCliIcon" Value="🌐" />
+  </ItemGroup>
+  <!-- The Console page this package serves (build/Qd.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QdConsoleModule Include="site" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qd.ConsoleModules.targets" />
+  <ItemGroup>
     <!-- The block catalogue and the version of the site engine it was copied from (scripts/sync-site-engine.sh) -->
     <EmbeddedResource Include="catalog.json" LogicalName="site.catalog.json" />
     <EmbeddedResource Include="engine-version.txt" LogicalName="site.engine-version.txt" />

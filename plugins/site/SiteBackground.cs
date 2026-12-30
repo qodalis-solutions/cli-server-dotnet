@@ -1,0 +1,96 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Jobs;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>The job <c>site-purge-submissions</c>: removes the form submissions older than the retention of their form.</summary>
+internal sealed class SitePurgeJob(SiteService service) : IQdJob
+{
+    public async Task ExecuteAsync(IQdJobExecutionContext context, CancellationToken cancellationToken)
+    {
+        var removed = await service.PurgeSubmissionsAsync(cancellationToken);
+        context.Properties["removed"] = removed;
+        if (removed == 0) context.Discard();
+    }
+}
+
+/// <summary>
+/// Starts the plugin's work: the other copies' <c>site:changed</c> events drop this copy's routing table, and the purge of old submissions runs as a job of the jobs plugin
+/// when it is mounted, else on a timer every hour (a process that must not purge sets <see cref="SiteOptions.Background"/> to false).
+/// </summary>
+internal sealed class SiteBackground(SiteService service, SiteOptions options, IServiceProvider services, ILogger<SiteBackground> logger) : IHostedService
+{
+    private readonly CancellationTokenSource _stop = new();
+    private IDisposable? _subscription;
+    private Task? _loop;
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Another copy of the server changed something: the routing table is read again
+        _subscription = services.GetService<IQdEventBus>()?.Subscribe(SiteConstants.ChangedEvent, (_, _) =>
+        {
+            service.InvalidateRouting();
+            return Task.CompletedTask;
+        });
+        if (!options.Background) return Task.CompletedTask;
+        if (services.GetService<IQdJobRegistry>() is { } registry)
+        {
+            try
+            {
+                if (!registry.IsRegistered(SiteConstants.PurgeJobId))
+                    registry.Register(new SitePurgeJob(service), new QdJobOptions
+                    {
+                        Id = SiteConstants.PurgeJobId, Name = "Site: purge old submissions", Description = "Removes the form submissions older than the retention of their form",
+                        Group = "site", Tags = ["site"], Interval = TimeSpan.FromHours(1), MaxRetries = 0,
+                    });
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                logger.LogWarning("site: job {Id} was not registered: {Message}", SiteConstants.PurgeJobId, ex.Message);
+            }
+        }
+        else
+        {
+            _loop = Task.Run(() => LoopAsync(_stop.Token));
+        }
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _subscription?.Dispose();
+        try
+        {
+            await _stop.CancelAsync();
+            if (_loop != null) await _loop.WaitAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task LoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                try
+                {
+                    await service.PurgeSubmissionsAsync(ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning("site: purging submissions failed: {Message}", ex.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+}

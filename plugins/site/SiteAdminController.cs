@@ -1,0 +1,312 @@
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>
+/// The site admin API at <c>/api/v1/qd/site</c>: sites, pages and revisions, publishing and versions, menus, forms and submissions, uploads and redirects.
+/// A protected server's route gate needs <c>site:read</c> for every route (reads and writes alike); <see cref="SiteService"/> then checks the finer permission of each
+/// action (<c>site:edit</c>, <c>site:publish</c>, <c>site:design</c>, <c>site:forms</c>, <c>site:admin</c>). Errors answer <c>{ "error", "code", "field"?, ... }</c>.
+/// Bodies are JSON of at most 2 MB, except a build upload (<c>POST /sites/{id}/versions</c>, up to 26 MB, read only after <c>site:publish</c> was checked) and an
+/// upload (multipart, up to <c>maxUploadMb</c>).
+/// </summary>
+[ApiController]
+[Route(Prefix)]
+[SiteErrors]
+public sealed class SiteAdminController(SiteService site) : ControllerBase
+{
+    public const string Prefix = SiteConstants.AdminPrefix;
+
+    private const long BodyLimit = 2 * 1024 * 1024;
+    private const long BuildLimit = 26L * 1024 * 1024;
+
+    private SiteCaller Caller => SiteHttp.CallerOf(HttpContext);
+    private Dictionary<string, string?> Q => SiteHttp.Query(Request.Query);
+    private Task<JsonNode?> Body(CancellationToken ct) => SiteHttp.ReadJsonAsync(Request, BodyLimit, ct);
+
+    private static IActionResult Json(JsonNode node, int status = 200) => SiteHttp.Json(node, status);
+
+    private static int RevisionNumber(string value) =>
+        value.Length > 0 && value.All(c => c is >= '0' and <= '9') ? (int.TryParse(value, out var n) ? n : int.MaxValue) : throw new SiteException("revision must be a whole number", 400, "revision");
+
+    [HttpGet("info")]
+    public IActionResult Info() => Json(site.Info());
+
+    [HttpGet("catalog")]
+    public IActionResult Catalog() => Json(site.Catalog());
+
+    [HttpGet("stats")]
+    public async Task<IActionResult> Stats(CancellationToken ct) => Json(await site.StatsAsync(ct));
+
+    // ---------------------------------------------------------------- sites
+
+    [HttpGet("sites")]
+    public async Task<IActionResult> ListSites() => Json(await site.ListSitesAsync(Q));
+
+    [HttpPost("sites")]
+    public async Task<IActionResult> CreateSite(CancellationToken ct) => Json(await site.CreateSiteAsync(await Body(ct), Caller), 201);
+
+    [HttpGet("sites/{id}")]
+    public async Task<IActionResult> GetSite(string id) => Json(await site.GetSiteAsync(id));
+
+    [HttpPut("sites/{id}")]
+    public async Task<IActionResult> UpdateSite(string id, CancellationToken ct) => Json(await site.UpdateSiteAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("sites/{id}")]
+    public async Task<IActionResult> DeleteSite(string id)
+    {
+        await site.DeleteSiteAsync(id, Caller);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- pages and revisions
+
+    [HttpGet("sites/{id}/pages")]
+    public async Task<IActionResult> ListPages(string id) => Json(await site.ListPagesAsync(id, Q));
+
+    [HttpPost("sites/{id}/pages")]
+    public async Task<IActionResult> CreatePage(string id, CancellationToken ct) => Json(await site.CreatePageAsync(id, await Body(ct), Caller), 201);
+
+    [HttpGet("pages/{id}")]
+    public async Task<IActionResult> GetPage(string id) => Json(await site.GetPageAsync(id));
+
+    [HttpPut("pages/{id}")]
+    public async Task<IActionResult> UpdatePage(string id, CancellationToken ct) => Json(await site.UpdatePageAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("pages/{id}")]
+    public async Task<IActionResult> DeletePage(string id)
+    {
+        await site.DeletePageAsync(id, Caller);
+        return NoContent();
+    }
+
+    [HttpPost("pages/{id}/move")]
+    public async Task<IActionResult> MovePage(string id, CancellationToken ct) => Json(await site.MovePageAsync(id, await Body(ct), Caller));
+
+    [HttpPost("pages/{id}/duplicate")]
+    public async Task<IActionResult> DuplicatePage(string id) => Json(await site.DuplicatePageAsync(id, Caller), 201);
+
+    [HttpGet("pages/{id}/revisions")]
+    public async Task<IActionResult> ListRevisions(string id) => Json(await site.ListRevisionsAsync(id, Q));
+
+    [HttpGet("pages/{id}/revisions/{rev}")]
+    public async Task<IActionResult> GetRevision(string id, string rev) => Json(await site.GetRevisionAsync(id, RevisionNumber(rev)));
+
+    [HttpPost("pages/{id}/revisions/{rev}/restore")]
+    public async Task<IActionResult> RestoreRevision(string id, string rev) => Json(await site.RestoreRevisionAsync(id, RevisionNumber(rev), Caller));
+
+    // ---------------------------------------------------------------- publishing and versions
+
+    [HttpPost("sites/{id}/bundle")]
+    public async Task<IActionResult> Bundle(string id, CancellationToken ct) => Json(await site.BundleAsync(id, await Body(ct), Caller));
+
+    [HttpPost("sites/{id}/publish")]
+    public async Task<IActionResult> Publish(string id, CancellationToken ct) => Json(await site.PublishAsync(id, await Body(ct), Caller), 201);
+
+    /// <summary>
+    /// A build upload: the largest body of the API. <c>site:publish</c> is checked before the body is read (a reader gets 403 for a 28 MB body, never 413 or a parse),
+    /// and only this route may carry up to 26 MB.
+    /// </summary>
+    [HttpPost("sites/{id}/versions")]
+    public async Task<IActionResult> CreateVersion(string id, CancellationToken ct)
+    {
+        var caller = Caller;
+        site.RequirePublish(caller);
+        // a host that lowered the server's own limit still accepts a build here
+        if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature && feature.MaxRequestBodySize < BuildLimit) feature.MaxRequestBodySize = BuildLimit;
+        var body = await SiteHttp.ReadJsonAsync(Request, BuildLimit, ct);
+        return Json(await site.CreateVersionAsync(id, body, caller), 201);
+    }
+
+    [HttpGet("sites/{id}/versions")]
+    public async Task<IActionResult> ListVersions(string id) => Json(await site.ListVersionsAsync(id, Q));
+
+    [HttpGet("versions/{id}")]
+    public async Task<IActionResult> GetVersion(string id) => Json(await site.GetVersionAsync(id));
+
+    [HttpDelete("versions/{id}")]
+    public async Task<IActionResult> DeleteVersion(string id)
+    {
+        await site.DeleteVersionAsync(id, Caller);
+        return NoContent();
+    }
+
+    [HttpPost("versions/{id}/activate")]
+    public async Task<IActionResult> ActivateVersion(string id) => Json(await site.ActivateVersionAsync(id, Caller));
+
+    [HttpGet("versions/{id}/export")]
+    public async Task<IActionResult> ExportVersion(string id)
+    {
+        var export = await site.ExportVersionAsync(id, Caller);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"{export.FileName}\"";
+        return File(export.Bytes, "application/zip");
+    }
+
+    // ---------------------------------------------------------------- menus
+
+    [HttpGet("sites/{id}/menus")]
+    public async Task<IActionResult> ListMenus(string id) => Json(await site.ListMenusAsync(id, Q));
+
+    [HttpPost("sites/{id}/menus")]
+    public async Task<IActionResult> CreateMenu(string id, CancellationToken ct) => Json(await site.CreateMenuAsync(id, await Body(ct), Caller), 201);
+
+    [HttpGet("menus/{id}")]
+    public async Task<IActionResult> GetMenu(string id) => Json(await site.GetMenuAsync(id));
+
+    [HttpPut("menus/{id}")]
+    public async Task<IActionResult> UpdateMenu(string id, CancellationToken ct) => Json(await site.UpdateMenuAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("menus/{id}")]
+    public async Task<IActionResult> DeleteMenu(string id)
+    {
+        await site.DeleteMenuAsync(id, Caller);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- forms and submissions
+
+    [HttpGet("sites/{id}/forms")]
+    public async Task<IActionResult> ListForms(string id) => Json(await site.ListFormsAsync(id, Q));
+
+    [HttpPost("sites/{id}/forms")]
+    public async Task<IActionResult> CreateForm(string id, CancellationToken ct) => Json(await site.CreateFormAsync(id, await Body(ct), Caller), 201);
+
+    [HttpGet("forms/{id}")]
+    public async Task<IActionResult> GetForm(string id) => Json(await site.GetFormAsync(id));
+
+    [HttpPut("forms/{id}")]
+    public async Task<IActionResult> UpdateForm(string id, CancellationToken ct) => Json(await site.UpdateFormAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("forms/{id}")]
+    public async Task<IActionResult> DeleteForm(string id)
+    {
+        await site.DeleteFormAsync(id, Caller);
+        return NoContent();
+    }
+
+    [HttpGet("forms/{id}/submissions/export")]
+    public async Task<IActionResult> ExportSubmissions(string id)
+    {
+        var csv = await site.ExportSubmissionsAsync(id, Caller);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"submissions-{new string(id.Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-').ToArray())}.csv\"";
+        return Content(csv, "text/csv; charset=utf-8");
+    }
+
+    [HttpGet("forms/{id}/submissions")]
+    public async Task<IActionResult> ListSubmissions(string id) => Json(await site.ListSubmissionsAsync(id, Q, Caller));
+
+    [HttpPatch("submissions/{id}")]
+    public async Task<IActionResult> UpdateSubmission(string id, CancellationToken ct) => Json(await site.UpdateSubmissionAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("submissions/{id}")]
+    public async Task<IActionResult> DeleteSubmission(string id)
+    {
+        await site.DeleteSubmissionAsync(id, Caller);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- media
+
+    [HttpGet("sites/{id}/media")]
+    public async Task<IActionResult> ListMedia(string id) => Json(await site.ListMediaAsync(id, Q));
+
+    /// <summary>One file in the multipart field <c>file</c> and the text fields <c>alt</c>, <c>width</c>, <c>height</c>; 413 over <c>maxUploadMb</c>.</summary>
+    [HttpPost("sites/{id}/media")]
+    public async Task<IActionResult> UploadMedia(string id, CancellationToken ct)
+    {
+        var caller = Caller;
+        // no file is read for a caller who may not upload
+        site.Require(caller, SitePermissions.Edit);
+        var (file, fields) = await ReadUploadAsync(ct);
+        return Json(await site.UploadMediaAsync(id, file, fields, caller), 201);
+    }
+
+    private async Task<(SiteUpload? File, JsonObject Fields)> ReadUploadAsync(CancellationToken ct)
+    {
+        var fields = new JsonObject();
+        if (!Request.HasFormContentType && !(Request.ContentType?.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) ?? false)) return (null, fields);
+        if (!MediaTypeHeaderValue.TryParse(Request.ContentType, out var type) || HeaderUtilities.RemoveQuotes(type.Boundary).Value is not { Length: > 0 } boundary)
+            throw new SiteException("the upload is not valid: missing boundary", 400);
+        var reader = new MultipartReader(boundary, Request.Body) { HeadersLengthLimit = 16 * 1024, BodyLengthLimit = long.MaxValue };
+        SiteUpload? file = null;
+        var parts = 0;
+        try
+        {
+            while (await reader.ReadNextSectionAsync(ct) is { } section)
+            {
+                if (++parts > 12) throw new SiteException("the upload is not valid: Too many parts", 400);
+                var disposition = section.GetContentDispositionHeader();
+                if (disposition == null || !disposition.IsFileDisposition() && !disposition.IsFormDisposition()) continue;
+                var name = HeaderUtilities.RemoveQuotes(disposition.Name).Value ?? "";
+                if (disposition.IsFileDisposition() || disposition.FileName.HasValue || disposition.FileNameStar.HasValue)
+                {
+                    if (name != "file") throw new SiteException($"the upload is not valid: Unexpected field", 400, name);
+                    if (file != null) throw new SiteException("the upload is not valid: Too many files", 400);
+                    var limit = site.MaxUploadBytes;
+                    using var buffer = new MemoryStream();
+                    var chunk = new byte[64 * 1024];
+                    int read;
+                    while ((read = await section.Body.ReadAsync(chunk, ct)) > 0)
+                    {
+                        if (buffer.Length + read > limit) throw new SiteException("the file is too large", 413, "file", "too_large");
+                        buffer.Write(chunk, 0, read);
+                    }
+                    var fileName = HeaderUtilities.RemoveQuotes(disposition.FileName).Value ?? HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value ?? "";
+                    file = new SiteUpload(buffer.ToArray(), fileName);
+                }
+                else
+                {
+                    if (fields.Count >= 10 && !fields.ContainsKey(name)) throw new SiteException("the upload is not valid: Too many fields", 400);
+                    using var text = new StreamReader(section.Body, System.Text.Encoding.UTF8, false, 1024, true);
+                    var value = await text.ReadToEndAsync(ct);
+                    if (value.Length > 1024 * 1024) throw new SiteException("the upload is not valid: Field value too long", 400, name);
+                    fields[name] = value;
+                }
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new SiteException($"the upload is not valid: {ex.Message}", 400);
+        }
+        return (file, fields);
+    }
+
+    [HttpGet("media/{id}/usage")]
+    public async Task<IActionResult> MediaUsage(string id) => Json(await site.MediaUsageAsync(id));
+
+    [HttpGet("media/{id}")]
+    public async Task<IActionResult> GetMedia(string id) => Json(await site.GetMediaAsync(id));
+
+    [HttpPut("media/{id}")]
+    public async Task<IActionResult> UpdateMedia(string id, CancellationToken ct) => Json(await site.UpdateMediaAsync(id, await Body(ct), Caller));
+
+    [HttpDelete("media/{id}")]
+    public async Task<IActionResult> DeleteMedia(string id)
+    {
+        await site.DeleteMediaAsync(id, Caller);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- redirects
+
+    [HttpGet("sites/{id}/redirects")]
+    public async Task<IActionResult> ListRedirects(string id) => Json(await site.ListRedirectsAsync(id, Q));
+
+    [HttpPost("sites/{id}/redirects")]
+    public async Task<IActionResult> CreateRedirect(string id, CancellationToken ct) => Json(await site.CreateRedirectAsync(id, await Body(ct), Caller), 201);
+
+    [HttpDelete("redirects/{id}")]
+    public async Task<IActionResult> DeleteRedirect(string id)
+    {
+        await site.DeleteRedirectAsync(id, Caller);
+        return NoContent();
+    }
+
+    /// <summary>Anything else under the prefix.</summary>
+    [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", Route = "{**rest}")]
+    public IActionResult NotFoundRoute() => Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
+}

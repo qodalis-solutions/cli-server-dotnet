@@ -1,0 +1,86 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>
+/// The public routes at <c>/api/qd/site/public</c> (anonymous: <c>AddPublicRoute</c>): the uploads of a site and the form posts of its pages.
+/// <c>GET|HEAD /media/{id}/{fileName}</c>: the file, <c>Cache-Control: public, max-age=31536000, immutable</c>, <c>nosniff</c>, <c>Content-Security-Policy: default-src 'none'; sandbox</c>, its ETag.
+/// <c>POST /forms/{formId}</c>: <c>application/x-www-form-urlencoded</c>, at most 64 KB. A browser form gets <c>303</c> back to the page (<c>#&lt;block&gt;-sent</c> or <c>#&lt;block&gt;-error</c>);
+/// a request with <c>Accept: application/json</c> gets <c>201 { "ok": true }</c> or <c>{ error, code, field? }</c> with 400 / 429.
+/// </summary>
+[ApiController]
+[Route(Prefix)]
+[SiteErrors]
+public sealed class SitePublicController(SiteService site) : ControllerBase
+{
+    public const string Prefix = SiteConstants.PublicPrefix;
+
+    private static readonly System.Text.RegularExpressions.Regex BlockId = new(@"^[A-Za-z0-9_-]{1,32}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    [AcceptVerbs("GET", "HEAD", Route = "media/{id}/{fileName}")]
+    public async Task<IActionResult> Media(string id, string fileName, CancellationToken ct)
+    {
+        var found = await site.MediaFileAsync(id);
+        if (found == null) return SiteHttp.Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
+        var etag = $"\"{found.Media.Id}\"";
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+        Response.Headers.ETag = etag;
+        if (Request.Headers.IfNoneMatch.ToString() == etag) return StatusCode(StatusCodes.Status304NotModified);
+        return File(found.Bytes, found.Media.ContentType);
+    }
+
+    [HttpPost("forms/{formId}")]
+    public async Task<IActionResult> SubmitForm(string formId, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var wantsJson = Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var body = await ReadFormAsync(ct);
+        SiteFormResult outcome;
+        try
+        {
+            outcome = await site.SubmitFormAsync(formId, body, ip, ct);
+        }
+        catch (SiteException ex) when (ex.Status != 404 && !wantsJson)
+        {
+            // a browser form goes back to the page with the error message shown
+            var form = await site.Store.GetFormAsync(formId, ct);
+            var found = form != null ? await site.Store.GetSiteAsync(form.SiteId, ct) : null;
+            if (found == null) throw;
+            var block = SiteValidation.AsString(body["_block"]) ?? "";
+            var page = SiteValidation.AsString(body["_page"]) ?? "";
+            return See(await site.RedirectAfterFormAsync(found, page, BlockId.IsMatch(block) ? block : null, false, ct));
+        }
+        if (wantsJson) return SiteHttp.Json(new JsonObject { ["ok"] = true }, 201);
+        return See(await site.RedirectAfterFormAsync(outcome.Site, outcome.PagePath, outcome.BlockId, true, ct));
+    }
+
+    /// <summary>303 to an address of this server: a path that could mean another host is sent as <c>/</c>.</summary>
+    private IActionResult See(string location)
+    {
+        var hash = location.IndexOf('#');
+        var path = hash < 0 ? location : location[..hash];
+        if (!SiteServing.IsSafeInternalLocation(path)) location = "/" + (hash < 0 ? "" : location[hash..]);
+        Response.Headers.Location = location;
+        return StatusCode(StatusCodes.Status303SeeOther);
+    }
+
+    /// <summary>The posted fields (<c>application/x-www-form-urlencoded</c>, at most 64 KB and 200 fields; another type is an empty body, as Node's body parser).</summary>
+    private async Task<JsonObject> ReadFormAsync(CancellationToken ct)
+    {
+        var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
+        if (bytes.Length == 0 || !(Request.ContentType ?? "").StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return new JsonObject();
+        var parsed = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(bytes));
+        if (parsed.Count > 200) throw new SiteException("the body is too large", 413, null, "too_large");
+        return SiteService.FormBody(parsed.Select(p => new KeyValuePair<string, string[]>(p.Key, p.Value.Select(v => v ?? "").ToArray())));
+    }
+
+    [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", Route = "{**rest}")]
+    public IActionResult NotFoundRoute() => SiteHttp.Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
+}

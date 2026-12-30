@@ -1,0 +1,199 @@
+using System.Text.Json.Nodes;
+using Qodalis.Server.Mcp;
+
+namespace Qodalis.Server.Plugin.Site;
+
+/// <summary>
+/// The site MCP tools, results are the API's shapes as JSON. <c>site_sites_list</c>, <c>site_pages_list</c>, <c>site_page_get</c>, <c>site_blocks_catalog</c> (<c>site:read</c>) and
+/// <c>site_form_submissions_list</c> (<c>site:forms</c>) are read-only; <c>site_page_create</c> and <c>site_page_update</c> (<c>site:edit</c>) and <c>site_publish</c> (<c>site:publish</c>,
+/// an error on a server that cannot render) change data and are left out of a read-only server. Every call goes through <see cref="SiteService"/>: its permissions and audit apply.
+/// </summary>
+public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
+{
+    public string? Feature => "site";
+
+    private static JsonObject Paging() => new()
+    {
+        ["page"] = new JsonObject { ["type"] = "integer", ["description"] = "Page, from 1", ["default"] = 1 },
+        ["size"] = new JsonObject { ["type"] = "integer", ["description"] = "Items per page (1-100)", ["default"] = 20 },
+    };
+
+    private static JsonObject Props(JsonObject? first, JsonObject? more = null)
+    {
+        var all = new JsonObject();
+        foreach (var part in new[] { first, more })
+            if (part != null) foreach (var (k, v) in part) all[k] = v?.DeepClone();
+        return all;
+    }
+
+    private static JsonObject Str(string description) => new() { ["type"] = "string", ["description"] = description };
+
+    private static McpToolResult Json(JsonObject value, string? text = null) => McpToolResult.Ok(text ?? value.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), value);
+
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, SiteCaller, Task<McpToolResult>> fn) =>
+        async (args, context, ct) =>
+        {
+            try
+            {
+                return await fn(args, SiteHttp.CallerOf(context.Principal));
+            }
+            catch (Exception ex) when (ex is SiteException or ArgumentException or InvalidOperationException)
+            {
+                return McpToolResult.Error(ex.Message);
+            }
+        };
+
+    private static Dictionary<string, string?> Paged(JsonObject args)
+    {
+        var query = new Dictionary<string, string?>();
+        foreach (var name in new[] { "page", "size" })
+            if (args[name] is { } value) query[name] = value.ToString();
+        return query;
+    }
+
+    private static string S(JsonNode? node) => node is JsonValue ? node.ToString() : node?.ToJsonString() ?? "";
+    private static IEnumerable<JsonObject> Items(JsonObject result) => result["items"] is JsonArray a ? a.OfType<JsonObject>() : [];
+
+    private static JsonArray Ids(JsonNode? value) => new(value is JsonArray a ? a.OfType<JsonValue>().Where(v => v.TryGetValue<string>(out _)).Select(v => (JsonNode?)v.ToString()).ToArray() : []);
+
+    public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<McpToolDefinition> tools =
+        [
+            new()
+            {
+                Name = "site_sites_list",
+                Description = "Lists the sites: id, name, address, hosts, page count and whether a version is live",
+                InputSchema = McpSchema.Object(Paging()),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var result = await site.ListSitesAsync(Paged(args));
+                    var text = string.Join("\n", Items(result).Select(x => $"{S(x["id"])} {S(x["name"])} {S(x["url"])}"));
+                    return Json(result, text.Length == 0 ? "No sites" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_pages_list",
+                Description = "Lists the pages of a site in tree order: id, path, title, state (draft, published, changed) and layout. Filter by state or a text in the title or path",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["siteId"] = Str("The site id"), ["state"] = Str("draft, published or changed"), ["q"] = Str("Text to search") }, Paging()), "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "state") is { Length: > 0 } state) query["state"] = state;
+                    if (McpSchema.GetString(args, "q") is { Length: > 0 } q) query["q"] = q;
+                    var result = await site.ListPagesAsync(McpSchema.GetString(args, "siteId") ?? "", query);
+                    var text = string.Join("\n", Items(result).Select(p => $"{S(p["id"])} {S(p["state"]).PadRight(9)} {S(p["path"])}: {S(p["title"])}"));
+                    return Json(result, text.Length == 0 ? "No pages" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_page_get",
+                Description = "One page with its block document, SEO fields, state and revision (send the revision back to update it)",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = Str("The page id") }, "id"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) => Json(await site.GetPageAsync(McpSchema.GetString(args, "id") ?? ""))),
+            },
+            new()
+            {
+                Name = "site_blocks_catalog",
+                Description = "The block catalogue: every block type with its category, whether it holds other blocks, and its settings (name, type, required, limits, options). A page document is `{ version: 1, blocks: [{ id, type, settings, children? }] }`",
+                InputSchema = McpSchema.Object(),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller) => Task.FromResult(Json(site.Catalog() as JsonObject ?? new JsonObject { ["catalog"] = site.Catalog() }))),
+            },
+            new()
+            {
+                Name = "site_page_create",
+                Description = "Creates a draft page: a title, optionally a parent page id, a slug, a layout (default, narrow, landing), a template (blank, landing, about, pricing, contact, faq) or a document",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["siteId"] = Str("The site id"), ["title"] = new JsonObject { ["type"] = "string" }, ["parentId"] = Str("The parent page id; empty for the root"), ["slug"] = new JsonObject { ["type"] = "string" },
+                    ["layout"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("default", "narrow", "landing") }, ["template"] = Str("blank, landing, about, pricing, contact or faq"),
+                    ["document"] = new JsonObject { ["type"] = "object", ["description"] = "A page document (see site_blocks_catalog); overrides the template" },
+                }, "siteId", "title"),
+                RequiredPermissions = [SitePermissions.Edit],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var body = (JsonObject)args.DeepClone();
+                    var siteId = McpSchema.GetString(args, "siteId") ?? "";
+                    body.Remove("siteId");
+                    var page = await site.CreatePageAsync(siteId, body, caller);
+                    return Json(page, $"Created page {S(page["id"])} ({S(page["path"])})");
+                }),
+            },
+            new()
+            {
+                Name = "site_page_update",
+                Description = "Saves a page: the revision you read is required (a newer one is a conflict); send the fields to change: title, slug, layout, document, seo, inSitemap",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["id"] = Str("The page id"), ["revision"] = Str("The revision you read").With("type", "integer"), ["title"] = new JsonObject { ["type"] = "string" }, ["slug"] = new JsonObject { ["type"] = "string" },
+                    ["layout"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("default", "narrow", "landing") },
+                    ["document"] = new JsonObject { ["type"] = "object", ["description"] = "The whole page document" },
+                    ["seo"] = new JsonObject { ["type"] = "object", ["description"] = "{ title, description, ogImageMediaId, canonicalUrl, noindex }" }, ["inSitemap"] = new JsonObject { ["type"] = "boolean" },
+                }, "id", "revision"),
+                RequiredPermissions = [SitePermissions.Edit],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var body = (JsonObject)args.DeepClone();
+                    var id = McpSchema.GetString(args, "id") ?? "";
+                    body.Remove("id");
+                    var page = await site.UpdatePageAsync(id, body, caller);
+                    return Json(page, $"Saved page {S(page["id"])}: revision {S(page["revision"])}");
+                }),
+            },
+            new()
+            {
+                Name = "site_publish",
+                Description = "Publishes a site: builds the whole site and makes it the live version. Name the pages to publish and to unpublish (both may be empty to publish the site again). Not available where the server cannot render",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["siteId"] = Str("The site id"), ["publish"] = Str("Page ids to publish at their current revision").With("type", "array"),
+                    ["unpublish"] = Str("Page ids to take off the site").With("type", "array"), ["note"] = Str("A note kept with the version"),
+                }, "siteId"),
+                RequiredPermissions = [SitePermissions.Publish],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var body = new JsonObject { ["publish"] = Ids(args["publish"]), ["unpublish"] = Ids(args["unpublish"]) };
+                    if (McpSchema.GetString(args, "note") is { } note) body["note"] = note;
+                    var version = await site.PublishAsync(McpSchema.GetString(args, "siteId") ?? "", body, caller);
+                    return Json(version, $"Version {S(version["number"])} is live ({S(version["fileCount"])} files)");
+                }),
+            },
+            new()
+            {
+                Name = "site_form_submissions_list",
+                Description = "The submissions of a form, newest first: time, status (new, read, spam), page and the data. Filter by status",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["formId"] = Str("The form id"), ["status"] = Str("new, read or spam") }, Paging()), "formId"),
+                RequiredPermissions = [SitePermissions.Forms],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "status") is { Length: > 0 } status) query["status"] = status;
+                    var result = await site.ListSubmissionsAsync(McpSchema.GetString(args, "formId") ?? "", query, caller);
+                    var text = string.Join("\n", Items(result).Select(x => $"{S(x["id"])} {S(x["status"])} {S(x["createdAt"])} {x["data"]?.ToJsonString()}"));
+                    return Json(result, text.Length == 0 ? "No submissions" : text);
+                }),
+            },
+        ];
+        return Task.FromResult(tools);
+    }
+}
+
+internal static class SiteMcpExtensions
+{
+    public static JsonObject With(this JsonObject node, string key, JsonNode? value)
+    {
+        node[key] = value?.DeepClone();
+        return node;
+    }
+}
