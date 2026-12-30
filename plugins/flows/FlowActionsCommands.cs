@@ -101,6 +101,8 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
 
     private sealed class ActionsShow : FlowActionsProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public ActionsShow(IServiceProvider services) : base(services, "show", "Shows a custom action and its definition")
         {
             TakesValue();
@@ -160,6 +162,8 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
 
     private sealed class ActionsDelete : FlowActionsProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public ActionsDelete(IServiceProvider services) : base(services, "delete", "Deletes a custom action (needs --yes; --force also when flows use it)")
         {
             TakesValue();

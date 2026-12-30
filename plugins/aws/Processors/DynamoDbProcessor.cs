@@ -294,6 +294,8 @@ internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliOutputCommandPr
 public class DynamoDbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "dynamodb";
 
     /// <inheritdoc />

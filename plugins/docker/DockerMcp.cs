@@ -46,12 +46,13 @@ public sealed class DockerMcpToolProvider(DockerService docker) : IMcpToolProvid
             }
         };
 
-    private McpToolDefinition Lifecycle(string name, string description) => new()
+    private McpToolDefinition Lifecycle(string name, string description, McpToolAnnotations? annotations = null) => new()
     {
         Name = $"docker_{name}",
         Description = description,
         InputSchema = McpSchema.Object(new JsonObject { ["container"] = ContainerProp(), ["host"] = HostProp() }, "container"),
         RequiredPermissions = [DockerPermissions.Manage],
+        Annotations = annotations,
         CallAsync = Guarded(async (args, caller, ct) =>
         {
             var result = await docker.ContainerActionAsync(Optional(args, "host"), McpSchema.GetString(args, "container"), name, caller, ct).ConfigureAwait(false);
@@ -155,8 +156,8 @@ public sealed class DockerMcpToolProvider(DockerService docker) : IMcpToolProvid
                 CallAsync = Guarded(async (args, _, ct) => Json(await docker.InfoAsync(Optional(args, "host"), ct).ConfigureAwait(false))),
             },
             Lifecycle("start", "Start a container (nothing happens when it is running)"),
-            Lifecycle("stop", "Stop a container (nothing happens when it is stopped)"),
-            Lifecycle("restart", "Restart a container"),
+            Lifecycle("stop", "Stop a container (nothing happens when it is stopped)", McpToolAnnotations.Destructive),
+            Lifecycle("restart", "Restart a container", McpToolAnnotations.Destructive),
             new()
             {
                 Name = "docker_exec",

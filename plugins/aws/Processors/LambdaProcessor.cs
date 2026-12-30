@@ -17,6 +17,8 @@ namespace Qodalis.Server.Plugin.Aws.Processors;
 internal class LambdaListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "list";
 
     /// <inheritdoc />
@@ -188,6 +190,8 @@ internal class LambdaInvokeProcessor : CliCommandProcessor, ICliOutputCommandPro
 /// </summary>
 internal class LambdaLogsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "logs";
 

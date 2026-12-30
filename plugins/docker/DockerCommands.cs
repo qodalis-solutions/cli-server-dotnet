@@ -167,6 +167,8 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
 
 internal sealed class HostsProcessor(DockerService service) : DockerProcessor(service, "hosts", "Lists the Docker hosts and whether they answer", [JsonParam()])
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     internal static void WriteHosts(ICliOutput output, List<DockerHostInfo> hosts)
     {
         output.Table(hosts.Select(h => new object?[] { h.Name, h.Endpoint, h.Reachable ? "reachable" : "unreachable", h.Version ?? "", h.Containers }).ToList(),
@@ -186,6 +188,8 @@ internal sealed class HostsProcessor(DockerService service) : DockerProcessor(se
 
 internal sealed class SystemProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public SystemProcessor(DockerService service) : base(service, "system", "The Docker engine: info, disk usage, events")
     {
         Processors = [new SystemInfoProcessor(service), new SystemDfProcessor(service), new SystemEventsProcessor(service)];

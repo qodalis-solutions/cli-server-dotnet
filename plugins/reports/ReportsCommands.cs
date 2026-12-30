@@ -178,6 +178,8 @@ internal sealed class ListReports : ReportsProcessor
 
 internal sealed class ShowReport : ReportsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ShowReport(ReportsService service, IServiceProvider services) : base(service, services, "show", "Shows a report: parameters, datasets and blocks")
     {
         TakesValue();
@@ -334,6 +336,8 @@ internal sealed class ExportReport : ReportsProcessor
 
 internal sealed class RunStatus : ReportsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public RunStatus(ReportsService service, IServiceProvider services) : base(service, services, "run-status", "How a run handed to a worker is going (queued, running, done with its link, failed)")
     {
         TakesValue();
@@ -356,6 +360,8 @@ internal sealed class RunStatus : ReportsProcessor
 
 internal sealed class ListRuns : ReportsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public ListRuns(ReportsService service, IServiceProvider services) : base(service, services, "runs", "The stored runs of a report, newest first")
     {
         TakesValue();
@@ -420,6 +426,8 @@ internal sealed class ScheduleGroup : ReportsProcessor
 
 internal sealed class ScheduleRun : ReportsProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ScheduleRun(ReportsService service, IServiceProvider services) : base(service, services, "run", "Runs a schedule now: the report, its files and the delivery")
     {
         TakesValue();

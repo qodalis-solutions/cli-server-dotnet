@@ -152,6 +152,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ServerPluginsSearchProcessor(ServerPluginMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "search";
         public override string Description { get; set; } =
             "Searches the plugin store's server plugins: this server's package, version, platforms, whether it can be installed";
@@ -222,6 +224,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ServerPluginsInfoProcessor(ServerPluginMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "info";
         public override string Description { get; set; } =
             "Shows a server plugin of the plugin store: this server's package, the versions, what each needs, whether it is installed";
@@ -302,6 +306,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ServerPluginsInstalledProcessor(ServerPluginMarketplace marketplace, IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "installed";
         public override string Description { get; set; } =
             "Lists the server plugins installed from the plugin store: package, version, status (loaded, pending restart, failed)";
@@ -504,6 +510,8 @@ public sealed partial class CliAdminCommandProcessor
 
     private sealed class ServerPluginsRemoveProcessor(ServerPluginMarketplace marketplace, IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override string Command { get; set; } = "remove";
         public override IEnumerable<string>? Aliases { get; set; } = ["uninstall"];
         public override string Description { get; set; } =

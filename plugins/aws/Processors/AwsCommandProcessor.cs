@@ -120,6 +120,8 @@ internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliOutputCommand
 internal class AwsConfigureGetProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "get";
 
     /// <inheritdoc />
@@ -151,6 +153,8 @@ internal class AwsConfigureGetProcessor : CliCommandProcessor, ICliOutputCommand
 /// </summary>
 internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "profiles";
 
@@ -243,6 +247,8 @@ internal class AwsConfigureProcessor : CliCommandProcessor, ICliOutputCommandPro
 /// </summary>
 internal class AwsStatusProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "status";
 

@@ -120,6 +120,8 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputComm
 
     private sealed class UsageProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
         {
             WriteIndented = true,

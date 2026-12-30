@@ -72,6 +72,8 @@ internal class SnsTopicsProcessor : CliCommandProcessor, ICliOutputCommandProces
 internal class SnsPublishProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "publish";
 
     /// <inheritdoc />
@@ -208,6 +210,8 @@ internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliOutputComman
 /// </summary>
 public class SnsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "sns";
 

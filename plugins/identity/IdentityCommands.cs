@@ -12,6 +12,8 @@ namespace Qodalis.Server.Plugin.Identity;
 /// <summary>The <c>identity</c> terminal command: <c>providers</c>, <c>links [--user &lt;name&gt;]</c>, <c>unlink &lt;provider&gt; [--user &lt;name&gt;]</c>.</summary>
 public sealed class IdentityCommands : IdentityProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public IdentityCommands(IdentityService service, IServiceProvider services) : base(service, services, "identity", "Sign-in providers and the accounts linked to a user")
     {
         Module = "identity";
@@ -153,6 +155,8 @@ internal sealed class IdentityLinks : IdentityProcessor
 
 internal sealed class IdentityUnlink : IdentityProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public IdentityUnlink(IdentityService service, IServiceProvider services) : base(service, services, "unlink", "Unlinks a provider from you (or from --user)")
     {
         AcceptsRawInput = true;

@@ -22,6 +22,8 @@ internal sealed record ReportsImportLimits(TimeSpan Timeout, int MaxBytes)
 
 internal sealed class ImportReport : ReportsAuthoringProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ImportReport(ReportsService service, IServiceProvider services) : base(service, services, "import", "Imports a report definition from JSON, a file of the file storage or an https URL")
     {
         Parameters = [Flag("json", "The definition as JSON"), Flag("url", "An https URL of a definition (public hosts only, up to 1 MB, 15 seconds)"), Flag("file", "A file with the definition, read through the server's file storage"), Switch("overwrite", "Replace a report of the same id")];
@@ -72,6 +74,8 @@ internal sealed class ImportReport : ReportsAuthoringProcessor
 
 internal sealed class DefinitionReport : ReportsProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public DefinitionReport(ReportsService service, IServiceProvider services) : base(service, services, "definition", "Prints the definition of a report as JSON, to copy or save (reports import takes it)")
     {
         TakesValue();
@@ -104,6 +108,8 @@ internal sealed class DuplicateReport : ReportsAuthoringProcessor
 
 internal sealed class RemoveReport : ReportsAuthoringProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RemoveReport(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Deletes a report with its runs, files and schedules")
     {
         TakesValue();
@@ -280,6 +286,8 @@ internal sealed class ScheduleAdd : ScheduleProcessor
 
 internal sealed class ScheduleRemove : ScheduleProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ScheduleRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Deletes a schedule")
     {
         Parameters = [YesFlag];
@@ -320,6 +328,8 @@ internal sealed class ScheduleEnable : ScheduleProcessor
 
 internal sealed class ScheduleRunNow : ScheduleProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ScheduleRunNow(ReportsService service, IServiceProvider services) : base(service, services, "run", "Runs a schedule now: the report, its files and the delivery")
     {
     }

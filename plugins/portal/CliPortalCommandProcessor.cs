@@ -14,6 +14,8 @@ namespace Qodalis.Server.Plugin.Portal;
 /// </summary>
 public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     /// <summary>The module the command belongs to.</summary>
     public const string ModuleName = "portal";
 

@@ -163,6 +163,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class ListSub(Func<QdSecretsApi> api) : Sub(api, "list", "Lists the secrets: names, types, owners and state, never values", QdRoutePolicy.SecretsRead)
     {
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             EnvParameter,
@@ -212,6 +213,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class StatusSub(Func<QdSecretsApi> api) : Sub(api, "status", "The vault: where the master key comes from, unreadable secrets, plain-text settings", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -364,6 +367,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class RmSub(Func<QdSecretsApi> api) : Sub(api, "rm", "Deletes a secret (refused while a setting or connection uses it, unless --force)", QdRoutePolicy.SecretsWrite)
     {
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
             [EnvParameter, NameParameter, P("force", "Delete although it is used", type: CommandParameterType.Boolean)];
 
@@ -418,6 +422,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class VersionsSub(Func<QdSecretsApi> api) : Sub(api, "versions", "Lists the versions of a secret: who changed it, when and which fields, never values", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             EnvParameter, NameParameter, P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1), P("size", "Rows per page (1 to 100)", type: CommandParameterType.Number, defaultValue: 20), JsonParameter,
@@ -455,6 +461,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class RestoreSub(Func<QdSecretsApi> api) : Sub(api, "restore", "Makes an old version of a secret the current one again, as a new version", QdRoutePolicy.SecretsWrite)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [EnvParameter, NameParameter, P("version", "The version to restore", true, CommandParameterType.Number), JsonParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -583,6 +591,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class ActivitySub(Func<QdSecretsApi> api) : Sub(api, "activity", "Shows who changed or revealed a secret (the audit) and which consumers used it, never values", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             EnvParameter,
@@ -718,6 +728,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class FoldersSub(Func<QdSecretsApi> api) : Sub(api, "folders", "Lists the folders: how many secrets each holds (only what you may read)", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -766,6 +778,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         : Sub(api, writes ? "folder-set" : "folder", writes ? "Makes or changes a folder: a description and the rules of everything below it (rules need secrets:admin or the admin right)" : "Shows a folder: its description, rules and how many secrets it holds",
             writes ? QdRoutePolicy.SecretsWrite : QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = !writes ? true : null;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
             [P("path", "The folder (a path such as prod/db)", true), P("description", "What the folder is for (none removes it)"), .. RuleParameters, JsonParameter];
 
@@ -809,6 +823,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class FolderRmSub(Func<QdSecretsApi> api) : Sub(api, "folder-rm", "Deletes an empty folder (no secret and no folder below it)", QdRoutePolicy.SecretsWrite)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("path", "The folder", true)];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -868,6 +884,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         : Sub(api, writes ? "rules-set" : "rules", writes ? "Sets who may use, read, reveal, change and administer a secret (needs secrets:admin or the admin right on it)" : "Shows who may use, read, reveal, change and administer a secret",
             writes ? QdRoutePolicy.SecretsWrite : QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = !writes ? true : null;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [NameParameter, .. RuleParameters, JsonParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -898,6 +916,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class AccessSub(Func<QdSecretsApi> api) : Sub(api, "access", "Who can do what with a secret: the rules that apply, or --check <kind:id> --action <action> for one subject", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             EnvParameter,
@@ -940,6 +960,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class EnvsSub(Func<QdSecretsApi> api) : Sub(api, "envs", "The environment this server runs in and the environments a secret can have a value for", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -1000,6 +1022,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class ImportSub(Func<QdSecretsApi> api) : Sub(api, "import", "Imports a .env or JSON file of the secrets-input folder: a preview of what would be created or changed, and with --apply the writing", QdRoutePolicy.SecretsWrite)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             P("file", "The file, a name inside the secrets-input folder of the data folder", true),
@@ -1100,6 +1124,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class RestoreFileSub(Func<QdSecretsApi> api) : Sub(api, "restore-file", "Restores secrets from an export file of the secrets-input folder: a preview (what would be created or overwritten), and with --apply the writing, all or nothing", QdRoutePolicy.SecretsAdmin)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
             P("file", "The export file, a name inside the secrets-input folder of the data folder", true),
@@ -1165,6 +1191,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class MountsSub(Func<QdSecretsApi> api) : Sub(api, "mounts", "Lists the mounts: folders of the vault that hold the secrets of an external backend, with their state", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -1189,6 +1217,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class MountBackendsSub(Func<QdSecretsApi> api) : Sub(api, "mount-backends", "Lists the kinds of external vault this server can mount, with what each takes", QdRoutePolicy.SecretsRead)
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -1379,6 +1409,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class MountRmSub(Func<QdSecretsApi> api) : Sub(api, "mount-rm", "Removes a mount: its secrets leave the vault (the backend is not touched); its credentials are deleted", QdRoutePolicy.SecretsAdmin)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("mount", "The id of the mount", true)];
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
@@ -1396,6 +1428,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class MigrateSub(Func<QdSecretsApi> api) : Sub(api, "migrate", "Moves the secret settings that hold plain text into the vault (safe to repeat)", QdRoutePolicy.SecretsAdmin)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
         {
             var (moved, failed) = await api.Migrate();
@@ -1408,6 +1442,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
     private sealed class RekeySub(Func<QdSecretsApi> api) : Sub(api, "rekey", "Wraps the data keys of the secrets under the current master key (values are not re-encrypted)", QdRoutePolicy.SecretsAdmin)
     {
+        /// <inheritdoc />
+        public override bool? Destructive { get; set; } = true;
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, QdSecretsApi api, QdSecrets vault)
         {
             var result = await vault.RekeyAsync();

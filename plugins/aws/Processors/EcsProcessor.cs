@@ -252,6 +252,8 @@ internal class EcsTasksProcessor : CliCommandProcessor, ICliOutputCommandProcess
 public class EcsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "ecs";
 
     /// <inheritdoc />

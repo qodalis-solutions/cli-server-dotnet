@@ -70,6 +70,8 @@ public sealed partial class CliAdminCommandProcessor
     /// </summary>
     private sealed class UpdatesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         private readonly UpdateChecker _checker;
         private readonly IServiceProvider _services;
 

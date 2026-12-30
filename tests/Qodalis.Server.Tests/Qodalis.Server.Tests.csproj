@@ -48,6 +48,8 @@
     <None Include="messaging-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The identity plugin's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-23-identity-vectors.json, run by every server), in identity-fixtures/ -->
     <None Include="identity-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The AI assistant's shared vectors (a byte copy of web-cli docs/superpowers/specs/2026-12-30-ai-assistant-vectors.json, run by every server, never edited), in ai-fixtures/ -->
+    <None Include="ai-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The data explorer's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-26-data-explorer-vectors.json, run by every server), in data-explorer-fixtures/ -->
     <None Include="data-explorer-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The connections and secrets shared vectors (a byte copy of server-node src/__tests__/fixtures/2026-12-28-connections-and-secrets-vectors.json, never edited), in connections-and-secrets-fixtures/ -->

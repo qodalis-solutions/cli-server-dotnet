@@ -104,6 +104,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
 
     private sealed class StatusProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "status";
         public override string Description { get; set; } =
             "Shows the server status: version, uptime, platform, memory, CPU, connections; --history summarizes the recent samples";
@@ -263,6 +265,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
 
     private sealed class PluginsListProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
         public override string Description { get; set; } = "Lists the command modules: id, name, version, enabled or disabled, commands";
@@ -359,6 +363,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
 
     private sealed class ClientsProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         public override string Command { get; set; } = "clients";
         public override string Description { get; set; } = "Lists the connected WebSocket clients: id, type, connected since, address";
         public override string? Module { get; set; } = ModuleName;
@@ -382,6 +388,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
 
     private sealed class LogsProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <inheritdoc />
+        public override bool? ReadOnly { get; set; } = true;
         /// <summary>Tones of the log levels.</summary>
         private static readonly Dictionary<string, string> LevelTones = new()
         {

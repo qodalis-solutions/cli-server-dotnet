@@ -158,6 +158,7 @@ public sealed class FileSystemMcpToolProvider : IMcpToolProvider
                     ["createOnly"] = McpSchema.Property("boolean", "Refuse (exists) when the file already exists", false),
                 }, "path", "content"),
                 RequiredPermissions = [QdRoutePolicy.FilesWrite],
+                Annotations = McpToolAnnotations.Destructive,
                 CallAsync = (args, _, ct) => RunAsync(() => WriteAsync(args, ct)),
             },
             new()

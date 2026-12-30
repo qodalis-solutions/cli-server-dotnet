@@ -12,6 +12,8 @@ namespace Qodalis.Server.Plugin.Docs;
 /// </summary>
 public sealed class CliDocsCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,

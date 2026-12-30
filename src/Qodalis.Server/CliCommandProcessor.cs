@@ -30,6 +30,12 @@ public abstract class CliCommandProcessor : ICliCommandProcessor
     public virtual bool? ExposeToMcp { get; set; }
 
     /// <inheritdoc />
+    public virtual bool? ReadOnly { get; set; }
+
+    /// <inheritdoc />
+    public virtual bool? Destructive { get; set; }
+
+    /// <inheritdoc />
     public virtual string Version { get; set; } = "1.0.0";
 
     /// <inheritdoc />

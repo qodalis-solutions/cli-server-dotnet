@@ -13,6 +13,8 @@ namespace Qodalis.Server.Plugin.Aws.Processors;
 internal class SqsListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
+    /// <inheritdoc />
     public override string Command { get; set; } = "list";
 
     /// <inheritdoc />
@@ -67,6 +69,8 @@ internal class SqsListProcessor : CliCommandProcessor, ICliOutputCommandProcesso
 /// </summary>
 internal class SqsSendProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "send";
 
@@ -205,6 +209,8 @@ internal class SqsReceiveProcessor : CliCommandProcessor, ICliOutputCommandProce
 /// </summary>
 internal class SqsPurgeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     /// <inheritdoc />
     public override string Command { get; set; } = "purge";
 

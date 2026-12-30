@@ -11,6 +11,8 @@ namespace Qodalis.Server.Processors;
 /// </summary>
 public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     private readonly Func<QdCacheApi?> _api;
     private readonly Func<QdPrincipal?> _caller;
 
@@ -156,6 +158,8 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         public override string Description { get; set; } = description;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = permissions;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = parameters;
+        // The cache command reads; deleting entries is its one sub-command that cannot be undone
+        public override bool? Destructive { get; set; } = name == "clear" ? true : null;
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => run(command, output, cancellationToken);
     }
 }

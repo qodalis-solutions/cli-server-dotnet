@@ -49,6 +49,8 @@ internal static class DockerOperations
 
 internal sealed class ImagesPruneProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public ImagesPruneProcessor(DockerService service) : base(service, "prune", "Removes dangling images (--all: every unused image)",
         [HostParam(), Param("all", "Every unused image, not only dangling ones", CommandParameterType.Boolean, ["a"]), YesParam()])
     {
@@ -115,6 +117,8 @@ internal sealed class PullProcessor : DockerProcessor
 
 internal sealed class RmiProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public RmiProcessor(DockerService service) : base(service, "rmi", "Removes one or more images", [HostParam(), ForceParam("Remove an image that containers use"), YesParam()])
     {
         TakesValue();
@@ -145,6 +149,8 @@ internal sealed class RmiProcessor : DockerProcessor
 
 internal sealed class StacksShowProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public StacksShowProcessor(DockerService service) : base(service, "show", "Shows the containers of a stack and its compose file", [HostParam(), JsonParam()]) => TakesValue();
 
     /// <summary>Output v2: a heading <c>Stack &lt;name&gt; (&lt;state&gt;)</c>, the container table (as <c>docker ps</c>, without Stack), then the compose file as a code block (yaml, title its path) when it can be read.</summary>
@@ -170,6 +176,7 @@ internal sealed class StackActionProcessor : DockerProcessor
         : base(service, action, $"{char.ToUpperInvariant(action[0])}{action[1..]}s the containers of a stack")
     {
         _action = action;
+        Destructive = action is "stop" or "restart" ? true : null;
         TakesValue();
         RequiredPermissions = [DockerPermissions.Manage];
         Aliases = aliases is { Length: > 0 } ? aliases : null;
@@ -208,6 +215,8 @@ internal sealed class StackPullProcessor : DockerProcessor
 
 internal sealed class StackDownProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public StackDownProcessor(DockerService service) : base(service, "down", "Stops and removes the containers and networks of a stack (volumes stay unless --volumes)",
         [HostParam(), Param("volumes", "Remove the stack's volumes too (a stack with a compose file)", CommandParameterType.Boolean, ["v"]), YesParam()])
     {
@@ -263,6 +272,8 @@ internal sealed class StackUpProcessor : DockerProcessor
 
 internal sealed class StackRmProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public StackRmProcessor(DockerService service) : base(service, "rm", "Deletes the compose file of a stack that is down", [HostParam(), YesParam()])
     {
         TakesValue();
@@ -324,6 +335,8 @@ internal sealed class StacksProcessor : DockerProcessor
 
 internal sealed class VolumesInspectProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public VolumesInspectProcessor(DockerService service) : base(service, "inspect", "Shows a volume", [HostParam(), JsonParam()]) => TakesValue();
 
     /// <summary>Output v2: a key-value Name, Driver, Mountpoint, Created (datetime), Stack, In use (bool), Labels (tags); then a table Container, ID (12) when containers use it.</summary>
@@ -370,6 +383,8 @@ internal sealed class VolumesCreateProcessor : DockerProcessor
 
 internal sealed class VolumesRmProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public VolumesRmProcessor(DockerService service) : base(service, "rm", "Removes one or more volumes", [HostParam(), ForceParam("Force the removal"), YesParam()])
     {
         TakesValue();
@@ -398,6 +413,8 @@ internal sealed class VolumesRmProcessor : DockerProcessor
 
 internal sealed class VolumesPruneProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public VolumesPruneProcessor(DockerService service) : base(service, "prune", "Removes the unused volumes", [HostParam(), YesParam()]) => RequiredPermissions = [DockerPermissions.Admin];
 
     /// <summary>Output v2: a confirm <c>Remove every unused volume?</c>; declined: info <c>Nothing removed.</c>; a success <c>Removed &lt;n&gt; volume(s), reclaimed &lt;size&gt;</c>.</summary>
@@ -444,6 +461,8 @@ internal sealed class VolumesProcessor : DockerProcessor
 
 internal sealed class NetworksInspectProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? ReadOnly { get; set; } = true;
     public NetworksInspectProcessor(DockerService service) : base(service, "inspect", "Shows a network and the containers attached to it", [HostParam(), JsonParam()]) => TakesValue();
 
     /// <summary>Output v2: a key-value Name, ID, Driver, Scope, Internal (bool), Created (datetime), Subnets (tags), Stack, Built-in (bool); then a table Container, IP when containers are attached.</summary>
@@ -545,6 +564,8 @@ internal sealed class NetworksDisconnectProcessor : DockerProcessor
 
 internal sealed class NetworksRmProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public NetworksRmProcessor(DockerService service) : base(service, "rm", "Removes one or more networks", [HostParam(), YesParam()])
     {
         TakesValue();
@@ -573,6 +594,8 @@ internal sealed class NetworksRmProcessor : DockerProcessor
 
 internal sealed class NetworksPruneProcessor : DockerProcessor
 {
+    /// <inheritdoc />
+    public override bool? Destructive { get; set; } = true;
     public NetworksPruneProcessor(DockerService service) : base(service, "prune", "Removes the unused networks", [HostParam(), YesParam()]) => RequiredPermissions = [DockerPermissions.Admin];
 
     /// <summary>Output v2: a confirm <c>Remove every unused network?</c>; declined: info <c>Nothing removed.</c>; a success <c>Removed &lt;n&gt; network(s)</c>.</summary>
