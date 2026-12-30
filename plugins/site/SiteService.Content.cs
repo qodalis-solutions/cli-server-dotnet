@@ -257,6 +257,7 @@ public sealed partial class SiteService
             ConsentLabel = flat.ConsentLabel, Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields), UpdatedAt = Iso(),
         };
         await Store.SaveFormAsync(form, true);
+        OnUndo(() => Store.DeleteFormAsync(form.Id));
         if (form.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.form.create", caller, $"form:{form.Id}", $"Form \"{form.Name}\" created", new() { ["siteId"] = siteId });
         return await FormJsonAsync(form);

@@ -250,7 +250,7 @@ public sealed partial class SiteService
     /// and linked. The type is the one the first bytes say (the declared type and the extension are ignored). Needs <c>site:edit</c> (not <c>files:write</c>: the folder is the site's own, set by a site admin).
     /// An upload onto a path the site already links refreshes that link (<c>Created</c> false, the same id).
     /// </summary>
-    public async Task<(JsonObject Item, bool Created)> UploadMediaAsync(string siteId, SiteUpload? file, JsonObject? fields, SiteCaller caller)
+    public async Task<(JsonObject Item, bool Created)> UploadMediaAsync(string siteId, SiteUpload? file, JsonObject? fields, SiteCaller caller, string? subfolder = null, bool decorative = false)
     {
         fields ??= new JsonObject();
         Require(caller, SitePermissions.Edit);
@@ -260,7 +260,8 @@ public sealed partial class SiteService
         var type = SiteMediaType.Sniff(file.Bytes) ?? throw new SiteException($"the file is not one of: {string.Join(", ", SiteMediaType.All)}", 415, "file", "unsupported_type");
         if (type == SiteMediaType.Woff2 && file.Bytes.Length > SiteMediaType.MaxFontBytes) throw new SiteException("a font is at most 2 MB", 413, "file", "too_large");
         var alt = ReadAlt(fields);
-        if (type.Image && alt == "") throw new SiteException("alt is required for images", 400, "alt");
+        // `decorative` is only set by the import of a theme's picture whose package marks it so (an empty alt on purpose); the request fields of a person do not carry it here
+        if (type.Image && alt == "" && !decorative) throw new SiteException("alt is required for images", 400, "alt");
         var width = ReadDimension(fields, "width", type);
         var height = ReadDimension(fields, "height", type);
         var name = SiteMediaType.SafeFileName(string.IsNullOrEmpty(file.FileName) ? "file" : file.FileName, type);
@@ -268,6 +269,7 @@ public sealed partial class SiteService
         {
             var files = FileApi();
             var folder = await MediaFolderOfAsync(await RequireSiteAsync(siteId));
+            if (!string.IsNullOrEmpty(subfolder)) folder = $"{folder}/{subfolder}";
             if (folder.Length + name.Length + 8 > SiteLimits.MaxMediaPathLength) throw new SiteException("the media folder path is too long", 400, "mediaFolder", "path_too_long");
             Qodalis.Server.FileSystem.FsBatchItem? stored;
             var status = 400;
@@ -305,9 +307,14 @@ public sealed partial class SiteService
             var media = new MediaRecord
             {
                 Id = NewId(), SiteId = siteId, Path = path, FileName = BaseName(path), ContentType = type.ContentType, Etag = etag, Size = file.Bytes.Length, Width = width, Height = height,
-                Alt = alt, CreatedAt = Iso(), CreatedBy = ActorName(caller),
+                Alt = alt, Decorative = decorative, CreatedAt = Iso(), CreatedBy = ActorName(caller),
             };
             await Store.SaveMediaAsync(media, true);
+            OnUndo(async () =>
+            {
+                await Store.DeleteMediaAsync(media.Id);
+                await FileApi().Provider.RemoveAsync(media.Path);
+            });
             await AuditAsync("site.media.upload", caller, $"media:{media.Id}", $"File \"{media.FileName}\" uploaded", new() { ["siteId"] = siteId });
             return (MediaJson(media, "ok"), true);
         });

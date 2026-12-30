@@ -178,15 +178,17 @@ public sealed partial class SiteService
     private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };
 
     /// <summary>Normalizes a document and checks it against the catalogue and the site's own references (400 <c>invalid_document</c> with <c>errors</c>).</summary>
-    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value, SitePageContext? page = null, string? part = null)
+    private async Task<JsonObject> CheckDocumentAsync(string siteId, JsonNode? value, SitePageContext? page = null, string? part = null, SiteCatalog? catalogOfTheme = null, IEnumerable<string>? extraPageIds = null)
     {
         if (value is not JsonObject)
             throw new SiteException("document must be an object", 400, "document", "invalid_document",
                 ErrorsExtra([new SiteValidationError("", null, "invalid_document", "document must be an object")]));
-        var catalog = SiteCatalog.Load();
-        var doc = SiteDocuments.Normalize(value, catalog)!;
         var site = await Store.GetSiteAsync(siteId);
+        // The catalogue of the site's theme (its own blocks); the engine's own for the built-in look
+        var catalog = catalogOfTheme ?? (site?.ThemeId != null ? await CatalogOfThemeAsync(site.ThemeId) : SiteCatalog.Load());
+        var doc = SiteDocuments.Normalize(value, catalog)!;
         var refs = site == null ? new SiteRefs([], [], []) : await DataRefsOfAsync(site);
+        if (extraPageIds != null) refs = refs with { PageIds = refs.PageIds.Concat(extraPageIds).ToList() };
         var errors = SiteDocuments.Validate(doc, catalog, refs, part != null ? SitePageContext.OfPart(part) : page);
         if (errors.Count > 0) throw new SiteException("the document is not valid", 400, "document", "invalid_document", ErrorsExtra(errors));
         return (JsonObject)doc;

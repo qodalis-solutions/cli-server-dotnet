@@ -207,8 +207,8 @@ public sealed partial class SiteService
     public async Task<JsonObject> GetPartAsync(string id) => PartJson((await RequirePartAsync(id)).Part);
 
     /// <summary>A part's document, validated as the document of a part of its kind (a snippet and a template as page documents).</summary>
-    private Task<JsonObject> CheckPartDocumentAsync(string siteId, string kind, JsonNode? value) =>
-        CheckDocumentAsync(siteId, value, null, SiteConstants.BundlePartKinds.Contains(kind) ? kind : null);
+    private Task<JsonObject> CheckPartDocumentAsync(string siteId, string kind, JsonNode? value, SiteCatalog? catalogOfTheme = null) =>
+        CheckDocumentAsync(siteId, value, null, SiteConstants.BundlePartKinds.Contains(kind) ? kind : null, catalogOfTheme);
 
     /// <summary>A part's name: trimmed, NFC, at most 100 code points (required on create; on update absent means unchanged, null and '' are 400).</summary>
     private static string? ReadPartName(JsonObject body, bool create)
@@ -232,6 +232,7 @@ public sealed partial class SiteService
         try
         {
             await Store.SavePartAsync(part, create, expectedRevision);
+            if (create) OnUndo(() => Store.DeletePartAsync(part.Id));
         }
         catch (SiteRevisionConflictException)
         {

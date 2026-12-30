@@ -134,7 +134,57 @@ public sealed partial class SiteService
         return table;
     }
 
-    private async Task AuditAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
+    private sealed class Stage
+    {
+        public readonly List<Func<Task>> Audits = [];
+        public readonly List<Func<Task>> Undo = [];
+    }
+
+    private readonly AsyncLocal<Stage?> _stage = new();
+
+    /// <summary>
+    /// Runs a change that writes several things as one: what it audits waits until it succeeds (then goes out in order), and when it throws, what it made (parts, forms, media rows and their files, pages)
+    /// is taken back in reverse order. Nested calls join the outer one. Nothing is audited for a change that did not happen.
+    /// </summary>
+    private async Task<T> StagedAsync<T>(Func<Task<T>> fn)
+    {
+        if (_stage.Value != null) return await fn();
+        var stage = new Stage();
+        T result;
+        _stage.Value = stage;
+        try
+        {
+            result = await fn();
+        }
+        catch
+        {
+            _stage.Value = null;
+            for (var i = stage.Undo.Count - 1; i >= 0; i--)
+            {
+                try { await stage.Undo[i](); }
+                catch (Exception ex) { _logger?.LogWarning("site: taking back a change failed: {Message}", ex.Message); }
+            }
+            throw;
+        }
+        _stage.Value = null;
+        foreach (var audit in stage.Audits) await audit();
+        return result;
+    }
+
+    /// <summary>What to do to take back a write when the staged change fails (nothing outside one).</summary>
+    private void OnUndo(Func<Task> undo) => _stage.Value?.Undo.Add(undo);
+
+    private Task AuditAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
+    {
+        if (_stage.Value is { } stage)
+        {
+            stage.Audits.Add(() => AuditNowAsync(evt, caller, target, details, properties));
+            return Task.CompletedTask;
+        }
+        return AuditNowAsync(evt, caller, target, details, properties);
+    }
+
+    private async Task AuditNowAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
     {
         InvalidateRouting();
         properties ??= new();
@@ -235,7 +285,8 @@ public sealed partial class SiteService
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
         ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
-        ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt, ["pageCount"] = await Store.CountPagesAsync(s.Id),
+        ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt,
+        ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
 
@@ -402,10 +453,15 @@ public sealed partial class SiteService
         var title = string.IsNullOrEmpty(titleText) ? name : titleText;
         var description = SiteValidation.Text(body, "description", 500) ?? "";
         var indexable = SiteValidation.Boolean(body, "indexable") ?? true;
-        var theme = await ReadThemeAsync(body) is { } t ? (JsonObject)t.DeepClone() : SiteTheme.DefaultTheme();
+        var fromTheme = await ReadNewSiteThemeAsync(body);
+        var theme = await ReadThemeAsync(body) is { } t ? (JsonObject)t.DeepClone()
+            : fromTheme != null ? SiteThemeApply.KeepSiteOwn(SiteThemeApply.TokensOf(fromTheme.Manifest, fromTheme.Scheme), SiteTheme.DefaultTheme(), new HashSet<string>()).Tokens
+            : SiteTheme.DefaultTheme();
         var now = Iso();
-        var site = await LockedAsync("addresses", async () =>
+        var ofTheme = fromTheme != null && fromTheme.ThemeId != BaseThemeId;
+        var site = await WithThemeLockAsync(fromTheme?.ThemeId, () => LockedAsync("addresses", async () =>
         {
+            if (ofTheme && await ManifestOfAsync(fromTheme!.ThemeId) == null) throw new SiteException($"the theme \"{fromTheme.ThemeId}\" is not installed", 400, "themeId", "unknown_theme");
             await CheckAddressAsync(null, pathPrefix, hosts);
             var homeId = NewId();
             var siteId = NewId();
@@ -419,13 +475,34 @@ public sealed partial class SiteService
             {
                 Id = siteId, Name = name, PathPrefix = pathPrefix, Hosts = hosts, BaseUrl = baseUrl, Language = language, Title = title, Description = description,
                 Indexable = indexable, Theme = theme, HomePageId = homeId, Revision = 1, CreatedAt = now, UpdatedAt = now,
+                ThemeId = ofTheme ? fromTheme!.ThemeId : null, ThemeVersion = ofTheme ? ThemeString(fromTheme!.Manifest, "version") : null, ThemeScheme = fromTheme?.Scheme,
             };
             await Store.SaveSiteAsync(record, true);
             await Store.SavePageAsync(home, true, new RevisionRecord(homeId, 1, home.Snapshot(), now, ActorName(caller)), SiteLimits.MaxRevisions);
             return record;
-        });
-        await AuditAsync("site.site.create", caller, $"site:{site.Id}", $"Site \"{name}\" created", new() { ["siteId"] = site.Id });
-        return await SiteJsonAsync(site);
+        }));
+        var warnings = new List<ThemeWarning>();
+        var withTheme = site;
+        if (fromTheme != null)
+        {
+            try
+            {
+                (withTheme, warnings) = await StagedAsync(() => StartFromThemeAsync(site, fromTheme, caller));
+            }
+            catch
+            {
+                // A site that could not be made from its theme is not left half made
+                try { await Store.DeleteSiteAsync(site.Id); } catch (Exception) { /* the first error is the one to report */ }
+                throw;
+            }
+        }
+        await AuditAsync("site.site.create", caller, $"site:{site.Id}", $"Site \"{name}\" created{(fromTheme != null ? $" from theme {fromTheme.ThemeId}" : "")}",
+            fromTheme != null ? new() { ["siteId"] = site.Id, ["themeId"] = fromTheme.ThemeId, ["pages"] = fromTheme.Pages.Count } : new() { ["siteId"] = site.Id });
+        if (fromTheme == null) return await SiteJsonAsync(site);
+        await ThemeAppliedAsync(withTheme, "create", caller);
+        var created = await SiteJsonAsync(withTheme);
+        created["warnings"] = ThemeWarning.ToJson(warnings);
+        return created;
     }
 
     /// <summary>The stored value of a design or admin field as JSON, to tell whether a request value changes it.</summary>

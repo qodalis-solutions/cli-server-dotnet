@@ -450,6 +450,33 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return NoContent();
     }
 
+    // ---------------------------------------------------------------- a theme on a site
+
+    /// <summary>Puts a theme on a site, or takes it back (<c>{ restore }</c>); <c>site:design</c> is checked before the body is read.</summary>
+    [HttpPost("sites/{id}/theme")]
+    public async Task<IActionResult> ApplyTheme(string id, CancellationToken ct)
+    {
+        site.Require(Caller, SitePermissions.Design);
+        return Json(await site.ApplyThemeAsync(id, await Body(ct), Caller));
+    }
+
+    [HttpGet("sites/{id}/theme/suggest")]
+    public async Task<IActionResult> SuggestThemeMenus(string id) => Json(await site.SuggestThemeMenusAsync(id));
+
+    [HttpPost("sites/{id}/theme/add")]
+    public async Task<IActionResult> AddFromTheme(string id, CancellationToken ct)
+    {
+        site.Require(Caller, SitePermissions.Edit);
+        return Json(await site.AddFromThemeAsync(id, await Body(ct), Caller), 201);
+    }
+
+    /// <summary>This server does not render: 409 <c>render_on_client</c> (the site and the body are checked first).</summary>
+    [HttpPost("sites/{id}/preview")]
+    public async Task<IActionResult> PreviewSite(string id, CancellationToken ct) => Json(await site.PreviewSiteAsync(id, await Body(ct)));
+
+    [HttpPost("themes/{id}/preview")]
+    public async Task<IActionResult> PreviewTheme(string id, CancellationToken ct) => Json(await site.PreviewThemeAsync(id, await Body(ct)));
+
     // ---------------------------------------------------------------- redirects
 
     [HttpGet("sites/{id}/redirects")]
