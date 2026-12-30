@@ -174,6 +174,11 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         catch (DbUpdateConcurrencyException) when (!create)
         {
         }
+        catch (Exception ex) when (create && IsUniqueViolation(ex))
+        {
+            // an id that exists: the store's conflict, never the database's error (a caller that maps a slug or an address looks at the callers above)
+            throw new SiteStoreConflictException(typeof(T).Name);
+        }
     }
 
     /// <summary>

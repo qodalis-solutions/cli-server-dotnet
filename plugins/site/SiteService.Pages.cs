@@ -24,6 +24,14 @@ public sealed partial class SiteService
         return paths;
     }
 
+    /// <summary>After a move or a rename no page of the site (the moved one and its descendants) may have a path over the limit (400 <c>path_too_long</c>).</summary>
+    private static void CheckPathLengths(IReadOnlyList<PageRecord> pages, string field)
+    {
+        foreach (var path in PathsOf(pages).Values)
+            if (path.Length > SiteLimits.MaxPathLength)
+                throw new SiteException($"the page path {path[..40]}... would be longer than {SiteLimits.MaxPathLength} characters", 400, field, "path_too_long");
+    }
+
     /// <summary>The pages in tree order (a parent, then its children by position).</summary>
     private static List<PageRecord> TreeOrder(IReadOnlyList<PageRecord> pages)
     {
@@ -281,6 +289,7 @@ public sealed partial class SiteService
                 var parentPath = page.ParentId != "" ? paths.GetValueOrDefault(page.ParentId, "/") : "/";
                 CheckSlug(slug, page.ParentId, parentPath);
                 if (pages.Any(p => p.Id != page.Id && p.ParentId == page.ParentId && p.Slug == slug)) throw new SiteException("another page in this place has this slug", 409, "slug", "slug_taken");
+                CheckPathLengths(pages.Select(p => p.Id == page.Id ? p with { Slug = slug } : p).ToList(), "slug");
                 next = next with { Slug = slug };
             }
         }
@@ -335,6 +344,7 @@ public sealed partial class SiteService
         var parentPath = parent != null ? paths[parent.Id] : "/";
         CheckSlug(page.Slug, parentId, parentPath);
         if (pages.Any(p => p.Id != page.Id && p.ParentId == parentId && p.Slug == page.Slug)) throw new SiteException("another page in the new place has this slug", 409, "slug", "slug_taken");
+        CheckPathLengths(pages.Select(p => p.Id == page.Id ? p with { ParentId = parentId } : p).ToList(), "parentId");
         static List<PageRecord> Order(IEnumerable<PageRecord> list) => list.OrderBy(p => p.Position).ThenBy(p => p.Slug, StringComparer.Ordinal).ToList();
         var target = Order(pages.Where(p => p.ParentId == parentId && p.Id != page.Id));
         target.Insert(Math.Min(position, target.Count), page);

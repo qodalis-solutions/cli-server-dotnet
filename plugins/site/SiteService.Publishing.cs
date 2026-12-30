@@ -149,10 +149,11 @@ public sealed partial class SiteService
     }
 
     /// <summary><c>POST /sites/{id}/publish</c>: the .NET server does not render, so after the permission check this is always 409 <c>render_on_client</c>.</summary>
-    public Task<JsonObject> PublishAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    public async Task<JsonObject> PublishAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {
         Body(bodyNode);
         Require(caller, SitePermissions.Publish);
+        await RequireSiteAsync(siteId);
         throw new SiteException("this server does not render sites; build in the Console or with site-engine publish and upload with /versions", 409, null, "render_on_client");
     }
 
@@ -221,8 +222,11 @@ public sealed partial class SiteService
             bytes += SiteValidation.Utf8Length(f.Content);
         }
         if (bytes > SiteLimits.MaxBuildBytes) throw Bad("a build is at most 20 MB");
+        var routePages = new HashSet<string>(StringComparer.Ordinal);
+        var routePaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in routes)
         {
+            if (!routePages.Add(r.PageId) || !routePaths.Add(r.Path)) throw Bad($"the routes name the page {r.PageId} or the path {r.Path} twice", "routes");
             if (!bundle.PagePaths.TryGetValue(r.PageId, out var pagePath)) throw Bad($"the route of {r.PageId} names a page that is not in the bundle", "routes");
             if (pagePath != r.Path || !paths.Contains(r.Path)) throw Bad($"the route {r.Path} has no file or is not the page's path", "routes");
         }
