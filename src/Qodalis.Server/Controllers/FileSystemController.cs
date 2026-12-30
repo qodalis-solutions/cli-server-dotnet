@@ -370,6 +370,30 @@ public class FileSystemController : ControllerBase, IActionFilter
         }
     }
 
+    /// <summary>A read-only view of a stream that fails with <c>limit</c> (an <see cref="InvalidOperationException"/>) once more than <c>limit</c> bytes were read.</summary>
+    private sealed class LimitedReadStream(Stream inner, long limit) : Stream
+    {
+        private long _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        private int Count(int n)
+        {
+            _read += n;
+            if (_read > limit) throw new InvalidOperationException("limit");
+            return n;
+        }
+        public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => Count(await inner.ReadAsync(buffer, cancellationToken));
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     /// <summary>Copies a body to a temporary file, counting the bytes while they arrive; more than <paramref name="limit"/> is 413.</summary>
     private static async Task<(string Path, long Size)> SpoolAsync(Stream source, long limit, CancellationToken ct, Func<long, bool>? onBytes = null)
     {
@@ -503,26 +527,38 @@ public class FileSystemController : ControllerBase, IActionFilter
                 throw FsApiException.BadRequest("The multipart body is not valid");
             var fields = new Dictionary<string, List<string>>();
             long sum = 0;
+            var fieldCount = 0;
+            var maxFields = 2 * Files.MaxUploadFiles + 10;
             try
             {
-                var reader = new MultipartReader(HeaderUtilities.RemoveQuotes(media.Boundary).Value!, Request.Body) { BodyLengthLimit = null, HeadersLengthLimit = 16 * 1024 };
+                // Every byte of the body counts (the file bytes below count again against the total of the files): a chunked body has no Content-Length to check
+                var counted = new LimitedReadStream(Request.Body, total + 1024 * 1024);
+                var reader = new MultipartReader(HeaderUtilities.RemoveQuotes(media.Boundary).Value!, counted) { BodyLengthLimit = null, HeadersLengthLimit = 16 * 1024 };
                 MultipartSection? section;
                 while ((section = await reader.ReadNextSectionAsync(ct)) != null)
                 {
-                    if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)) continue;
+                    if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition))
+                        throw FsApiException.BadRequest("The multipart body is not valid");
                     var name = HeaderUtilities.RemoveQuotes(disposition.Name).Value ?? "";
                     var fileName = disposition.FileName.HasValue ? HeaderUtilities.RemoveQuotes(disposition.FileName).Value : disposition.FileNameStar.HasValue ? HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value : null;
                     if (fileName == null)
                     {
-                        using var textReader = new StreamReader(section.Body, Encoding.UTF8, false, 1024, leaveOpen: true);
-                        var buffer = new char[MaxFieldBytes + 1];
-                        var read = await textReader.ReadBlockAsync(buffer, ct);
-                        if (read > MaxFieldBytes) throw FsApiException.BadRequest("A form field is too long");
-                        if (!fields.TryGetValue(name, out var list)) fields[name] = list = [];
-                        list.Add(new string(buffer, 0, read));
+                        if (++fieldCount > maxFields) throw new FsApiException(400, "invalid_request", "Invalid upload: too many fields");
+                        // the field is measured in bytes: at most MaxFieldBytes, read into a buffer that holds one more
+                        var buffer = new byte[MaxFieldBytes + 1];
+                        var read = 0;
+                        int n;
+                        while (read < buffer.Length && (n = await section.Body.ReadAsync(buffer.AsMemory(read), ct)) > 0) read += n;
+                        if (read > MaxFieldBytes) throw new FsApiException(400, "invalid_request", "Invalid upload: a form field is too long");
+                        // only the fields the upload takes are kept; any other is read (and counted) and dropped
+                        if (name is "path" or "conflict" or "relativePath")
+                        {
+                            if (!fields.TryGetValue(name, out var list)) fields[name] = list = [];
+                            list.Add(Encoding.UTF8.GetString(buffer, 0, read));
+                        }
                         continue;
                     }
-                    if (name != "file") continue;
+                    if (name != "file") throw new FsApiException(400, "invalid_request", "Invalid upload: a file part is named file");
                     if (fileName.Any(c => c <= '\u001f' || (c >= '\u007f' && c <= '\u009f')))
                         throw new FsApiException(400, "invalid_name", "Invalid name: a file name has a control character");
                     if (spooled.Count >= Files.MaxUploadFiles) throw new FsApiException(400, "too_many_files", "Too many files in one upload");
@@ -548,7 +584,8 @@ public class FileSystemController : ControllerBase, IActionFilter
             if (target == null) throw FsApiException.BadRequest("Missing required field: path", "path");
             if (spooled.Count == 0) throw FsApiException.BadRequest("Missing required file upload");
             var conflictValue = Field("conflict") ?? Query("conflict");
-            var relative = fields.TryGetValue("relativePath", out var rel) ? rel : [];
+            // relativePath is also accepted in the query (contract); the body's wins
+            var relative = fields.TryGetValue("relativePath", out var rel) ? rel : Request.Query["relativePath"].Where(v => v != null).Select(v => v!).ToList();
             if (conflictValue == null && relative.Count == 0 && spooled.Count == 1)
             {
                 // the form of before: `path` is the file's own path
