@@ -162,12 +162,13 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
     [Fact]
     public async Task Revisions_AreKeptToTheLimit_ButNeverThePublishedOne()
     {
-        var page = NewPage("P1", slug: "a");
+        // a create writes the publish state: revision 1 is the published one (a later save never writes it, and the pruning reads it as stored)
+        var page = NewPage("P1", slug: "a") with { Status = "published", PublishedRevision = 1, PublishedAt = At(0) };
         await _store.SavePageAsync(page, true, NewRevision(page), 3);
         for (var rev = 2; rev <= 6; rev++)
         {
-            // revision 1 is the published one
-            page = page with { Revision = rev, PublishedRevision = 1, Title = "r" + rev };
+            // the saved record does not say what is published: the stored published revision is kept
+            page = page with { Revision = rev, PublishedRevision = null, Title = "r" + rev };
             await _store.SavePageAsync(page, false, NewRevision(page), 3);
         }
         var kept = (await _store.ListRevisionsAsync("P1", 0, 100)).Items.Select(r => r.Revision).ToList();

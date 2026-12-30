@@ -188,6 +188,20 @@ public abstract class SiteReviewRulesTests(SiteStoreKind kind) : SiteTestBase(ki
     [InlineData("/ok/path?a=1", "/ok/path?a=1")]
     public void SiteLocation_encodes_as_encodeurl_does_with_a_punycode_host(string location, string expected) => Assert.Equal(expected, SiteLocation.Encode(location));
 
+    [Fact]
+    public async Task An_unsafe_request_path_answers_the_sites_own_404_design_as_node_does()
+    {
+        await Start();
+        var (siteId, home) = await Basic(A);
+        await A.Publish(siteId, [home]);
+        foreach (var path in new[] { "/demo//evil.com", "/demo/a%5Cb", "/demo/%2F%2Fevil.com" })
+        {
+            var res = await A.Fetch(path);
+            Assert.Equal((path, 404, true), (path, res.Status, res.Text.Contains("Page not found")));
+            Assert.Null(res.Location);
+        }
+    }
+
     // ------------------------------------------------------------------ uploads are limited by maxUploadMb, not by Kestrel's 30 MB
 
     [Fact]
