@@ -57,7 +57,37 @@ public sealed partial class AiTurnRunner
         var restTasks = rest.Select(r => r.Task).OfType<Task>().ToArray();
         // A tool that ignores its signal cannot hold the shutdown for ever
         if (restTasks.Length > 0) await Task.WhenAny(Task.WhenAll(restTasks), Task.Delay(Deps.ForceMs ?? HaltForceMs));
+        // A turn that is still there is stuck in a tool that ignores its signal: this copy writes what the turn cannot (restarting, the owner let go, the lease over), so the next copy takes it at once
+        foreach (var run in rest)
+        {
+            if (RunOf(run.ConversationId) != run) continue;
+            try
+            {
+                await SuspendForcedAsync(run);
+            }
+            catch (Exception e)
+            {
+                Error($"ai: the turn of conversation {run.ConversationId} could not be left restarting: {AiResults.RedactText(e.Message)}");
+            }
+        }
     }
+
+    /// <summary>The same write as <see cref="SuspendAsync"/> for a run that cannot write itself; a result that comes in later writes nothing.</summary>
+    private Task SuspendForcedAsync(AiRun run) => LockedAsync(run.ConversationId, async () =>
+    {
+        if (run.Lost) return;
+        // Whatever the stuck task does from here on is not written
+        run.Lost = true;
+        var patch = new AiConversationPatch { Status = "restarting", UpdatedAt = Stamp() };
+        if (Deps.Lease is { } lease)
+        {
+            patch.OwnerId = (string?)null;
+            patch.LeaseUntil = lease.Expired();
+        }
+        if (!await Deps.Store.Conversations.UpdateAsync(run.ConversationId, patch, Owner())) { Release(run); return; }
+        await EmitAsync(run.ConversationId, "restarting", new JsonObject());
+        Release(run);
+    });
 
     private static string? Text(QdEvent e, string key) => e.Data.TryGetValue(key, out var v) ? v switch
     {

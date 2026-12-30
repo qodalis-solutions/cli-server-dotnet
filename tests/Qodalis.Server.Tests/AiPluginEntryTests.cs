@@ -145,4 +145,28 @@ public sealed class AiPluginEntryTests : IAsyncLifetime
         var alwaysAsk = AiPluginEntry.Settings.Single(s => s.Key == "alwaysAsk").Default!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.Equal(["plugins_install", "plugins_update"], alwaysAsk);
     }
+
+    [Fact]
+    public async Task The_Models_Choice_Provider_Is_Registered_Even_While_The_Plugin_Needs_Configuration()
+    {
+        var host = await StartAsync(qd => qd.AddPlugin<AiPluginEntry>());
+        var page = await host.Services.GetRequiredService<QdConfigService>().ChoicesAsync("ai.models", new QdConfigChoiceRequest(), QdConfigContext.For(null));
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task The_Models_Choices_List_The_Provider_Models_And_Show_A_Model_Without_Tools_Disabled_With_A_Badge()
+    {
+        var providers = new AiProviders();
+        providers.Register(new Qodalis.Server.Plugin.Ai.Testing.AiScriptedProvider());
+        var noTools = new AiModelInfo { Id = "plain", Title = "Plain", Capabilities = AiTestHelpers.Caps(c => c.Tools = false), Listed = "manual" };
+        var settings = new AiSettings { Connection = "main", Models = [noTools] };
+        var choices = await AiModelChoices.ListAsync(settings, providers, AiTestHelpers.Connection());
+        Assert.Equal(["plain", "test-model"], choices.Select(c => c.Value).Order());
+        var plain = choices.Single(c => c.Value == "plain");
+        Assert.Equal(("no tools", true), (plain.Badge, plain.Disabled));
+        Assert.Null(choices.Single(c => c.Value == "test-model").Disabled);
+        // without a connection only the manual models are offered
+        Assert.Equal(["plain"], (await AiModelChoices.ListAsync(settings, providers, null)).Select(c => c.Value));
+    }
 }
