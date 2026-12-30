@@ -139,8 +139,21 @@ public static class QdBuilderAdminExtensions
                 () => sp.GetService<IAuditStore>(),
                 () => sp.GetService<IQdEventBus>().ForSource(AdminEvents.Source),
                 sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Admin"),
-                sp.GetService<TimeProvider>()));
+                sp.GetService<TimeProvider>(),
+                () => sp.GetService<Qodalis.Server.Abstractions.Secrets.IQdSecrets>()));
         });
+        // The setup wizard of an installed plugin: its settings, vault, connections and the users plugin's groups, read when asked (they start after this plugin)
+        builder.Services.AddSingleton(sp => sp.GetService<ServerPluginMarketplace>() is { } market
+            ? new PluginSetupService(new PluginSetupDeps
+            {
+                Marketplace = market,
+                Config = () => sp.GetService<Qodalis.Server.Abstractions.Config.IQdConfigService>(),
+                Secrets = () => sp.GetService<Qodalis.Server.Abstractions.Secrets.IQdSecrets>(),
+                Connections = () => builder.ConnectionHook,
+                Directory = () => sp.GetService<Qodalis.Server.Abstractions.Security.IQdGroupDirectory>(),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Admin"),
+            })
+            : null!);
         builder.AddRoutePermission(ServerPluginMarketplace.ApiPath, Qodalis.Server.Security.QdRoutePolicy.AdminAccess,
             Qodalis.Server.Security.QdRoutePolicy.PluginsInstall);
         // The official plugins a 3.0.0 server installed at run time are installed again under their new package names (the first start after the upgrade)

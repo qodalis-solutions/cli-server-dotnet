@@ -445,6 +445,12 @@ public sealed partial class QdServerPlugins
     /// </summary>
     public static bool IsEarlyOrder(int order) => order <= QdPluginOrder.ConfigStore;
 
+    /// <summary>The settings providers an installed plugin registered at this start, in the order it registered them (empty when it did not load).</summary>
+    public IReadOnlyList<QdStoredConfigProvider> SettingsProvidersOf(string name)
+    {
+        lock (_lock) return [.. _setupTargets.Where(t => t.Name == name).SelectMany(t => t.Providers)];
+    }
+
     /// <summary>The marketplace plugins that registered, with the settings providers they added and whether they are early (setup answers).</summary>
     private readonly List<(QdServerPluginState State, string Name, IReadOnlyList<QdStoredConfigProvider> Providers, bool Early)> _setupTargets = [];
 
