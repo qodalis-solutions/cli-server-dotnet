@@ -42,6 +42,8 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
 
     private sealed record World(JsonNode Site, JsonNode Page, JsonNode Menu, JsonNode Form, JsonNode Media, JsonNode Submission, JsonNode Redirect, JsonNode Version);
 
+    private static string Block(string id, string type, string settings) => $$"""{ "id": "{{id}}", "type": "{{type}}", "settings": {{settings}} }""";
+
     private string T(string role) => $"Bearer {_tokens[role]}";
 
     private Task<Res> Call(HttpMethod method, string path, string? user, object? body = null) => A.SendAsync(method, SiteTestHost.Admin + path, body, user);
@@ -251,6 +253,58 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
         await Call(HttpMethod.Put, $"/sites/{Id(w.Site)}", T("designer"), new { headerMenuId = menu });
         Assert.Equal(403, (await Call(HttpMethod.Put, $"/menus/{menu}", T("editor"), """{ "name": "In use" }""")).Status);
         Assert.Equal(200, (await Call(HttpMethod.Put, $"/menus/{menu}", _everything, """{ "name": "In use" }""")).Status);
+    }
+
+    [Fact]
+    public async Task P4_parts_reading_needs_site_read_writing_site_edit_and_403_comes_before_the_part_is_looked_up_header_and_footer_parts_the_sites_header_and_footer_and_their_menus_need_site_design()
+    {
+        await StartProtected();
+        var w = await Populate();
+        var siteId = Id(w.Site);
+        var menu = Id(w.Menu);
+        var header = (await Call(HttpMethod.Post, $"/sites/{siteId}/parts", _everything, $$"""{ "kind": "header", "name": "H", "document": {{DocOf(Block("m1", "menu", $$"""{ "menu": "{{menu}}" }"""))}} }""")).Body!;
+        var shared = (await Call(HttpMethod.Post, $"/sites/{siteId}/parts", T("editor"), """{ "kind": "shared", "name": "S" }""")).Body!;
+        Assert.NotNull(header["id"]);
+        Assert.NotNull(shared["id"]);
+        const string missing = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        foreach (var id in new[] { Id(header), Id(shared), missing })
+        {
+            foreach (var (method, path, body) in new (HttpMethod, string, object?)[]
+            {
+                (HttpMethod.Put, $"/parts/{id}", new { revision = 1, name = "x" }),
+                (HttpMethod.Post, $"/parts/{id}/duplicate", null),
+                (HttpMethod.Delete, $"/parts/{id}", null),
+            })
+            {
+                foreach (var role in new[] { "reader", "publisher", "designer", "forms", "admin" })
+                    Assert.Equal((method.Method, path, 403), (method.Method, path, (await Call(method, path, T(role), body)).Status));
+            }
+        }
+        Assert.Equal(403, (await Call(HttpMethod.Post, $"/sites/{siteId}/parts", T("reader"), """{ "kind": "shared", "name": "R" }""")).Status);
+        foreach (var path in new[] { $"/sites/{siteId}/parts", $"/parts/{Id(header)}", $"/parts/{Id(header)}/usage" })
+            Assert.Equal((path, 200), (path, (await Call(HttpMethod.Get, path, T("reader"))).Status));
+        Assert.Equal(404, (await Call(HttpMethod.Put, $"/parts/{missing}", T("editor"), new { revision = 1 })).Status);
+        // header and footer parts are design
+        Assert.Equal(403, (await Call(HttpMethod.Post, $"/sites/{siteId}/parts", T("editor"), """{ "kind": "footer", "name": "F" }""")).Status);
+        Assert.Equal(403, (await Call(HttpMethod.Put, $"/parts/{Id(header)}", T("editor"), new { revision = 1, name = "Z" })).Status);
+        Assert.Equal(403, (await Call(HttpMethod.Post, $"/parts/{Id(header)}/duplicate", T("editor"))).Status);
+        Assert.Equal(403, (await Call(HttpMethod.Delete, $"/parts/{Id(header)}", T("editor"))).Status);
+        // the other kinds are content
+        Assert.Equal(200, (await Call(HttpMethod.Put, $"/parts/{Id(shared)}", T("editor"), new { revision = 1, name = "S2" })).Status);
+        var copy = await Call(HttpMethod.Post, $"/parts/{Id(shared)}/duplicate", T("editor"));
+        Assert.Equal(201, copy.Status);
+        Assert.Equal(204, (await Call(HttpMethod.Delete, $"/parts/{copy.Id}", T("editor"))).Status);
+        // the site's own choice
+        Assert.Equal(403, (await Call(HttpMethod.Put, $"/sites/{siteId}", T("editor"), new { header = Id(header) })).Status);
+        Assert.Equal(200, (await Call(HttpMethod.Put, $"/sites/{siteId}", T("designer"), new { header = Id(header) })).Status);
+        // a menu shown by a header part
+        Assert.Equal(403, (await Call(HttpMethod.Put, $"/menus/{menu}", T("editor"), new { name = "Renamed" })).Status);
+        Assert.Equal(403, (await Call(HttpMethod.Delete, $"/menus/{menu}", T("editor"))).Status);
+        Assert.Equal(200, (await Call(HttpMethod.Put, $"/menus/{menu}", _everything, new { name = "Renamed" })).Status);
+        // order of checks of the site update: permission before validation, then the validation
+        Assert.Equal(403, (await Call(HttpMethod.Put, $"/sites/{siteId}", T("editor"), new { theme = "no" })).Status);
+        Assert.Equal(403, (await Call(HttpMethod.Put, $"/sites/{siteId}", T("editor"), new { header = 5 })).Status);
+        Assert.Equal(400, (await Call(HttpMethod.Put, $"/sites/{siteId}", T("designer"), new { theme = "no" })).Status);
     }
 
     [Fact]
