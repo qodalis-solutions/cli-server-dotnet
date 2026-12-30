@@ -3,6 +3,14 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 3.3.0
+
+### Fixed
+
+- Docker plugin: a folder under `composeRoots` whose compose file already runs as a project of another name (`name:` in the file, or `-p`) is no longer listed a second time as a `down` stack, and `GET /stacks/<folder>` and its logs answer 404.
+
+The Node and Python servers now have the `logs-seq` plugin (`@qodalis/server-plugin-logs-seq`, `qodalis-server-plugin-logs-seq`) that this server already had as `Qodalis.Server.Plugin.Logs.Seq`: the same settings and behaviour, and the same log store contract (`logs.store`) behind the Console's Logs page. This server has no other change in this release; it is released so every Qodalis package keeps one version.
+
 ## 3.2.0
 
 ### Added

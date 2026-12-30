@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Logs.Seq</RootNamespace>
-    <Version>3.2.0</Version>
+    <Version>3.3.0</Version>
     <Description>Seq logs plugin for Qodalis Server: sends the server's logs to Seq, tagged with the service name, and serves them as the Console's log history</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
