@@ -70,7 +70,7 @@ public sealed partial class SiteService
     {
         var o = Summary(p, path, childCount);
         o["document"] = Clone(p.Document);
-        o["seo"] = p.SeoJson();
+        o["seo"] = p.Snapshot().SeoJson();
         o["inSitemap"] = p.InSitemap;
         o["revision"] = p.Revision;
         o["publishedRevision"] = p.PublishedRevision;
