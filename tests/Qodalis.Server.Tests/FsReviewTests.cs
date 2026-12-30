@@ -615,4 +615,14 @@ public sealed class SkippableOnWindowsFactAttribute : FactAttribute
     {
         if (OperatingSystem.IsWindows()) Skip = "symbolic links need a privilege on Windows";
     }
+
+    [Theory]
+    [InlineData("bytes=\u0660-\u0663")]   // Arabic-Indic digits: \d matches them, JavaScript's \d does not
+    [InlineData("bytes=0-1\n")]            // $ matches before a trailing newline
+    [InlineData("bytes=-3\n")]
+    public void L10_TheRangeGrammarIsAsciiAndAnchoredAtTheEnd(string header)
+    {
+        Assert.Equal("unsatisfiable", Qodalis.Server.FileSystem.FsHttp.ParseRange(header, 10).Kind);
+        Assert.Equal("range", Qodalis.Server.FileSystem.FsHttp.ParseRange("bytes=0-3", 10).Kind);
+    }
 }

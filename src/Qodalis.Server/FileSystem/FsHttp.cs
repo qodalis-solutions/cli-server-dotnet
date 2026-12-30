@@ -77,9 +77,9 @@ public static partial class FsHttp
             : "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     };
 
-    [GeneratedRegex(@"^(\d{1,15})-(\d{0,15})$")]
+    [GeneratedRegex(@"\A([0-9]{1,15})-([0-9]{0,15})\z")]
     private static partial Regex BoundedRange();
 
-    [GeneratedRegex(@"^-(\d{1,15})$")]
+    [GeneratedRegex(@"\A-([0-9]{1,15})\z")]
     private static partial Regex SuffixRange();
 }

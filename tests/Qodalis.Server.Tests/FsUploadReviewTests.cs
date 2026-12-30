@@ -116,4 +116,14 @@ public class FsUploadReviewTests
         Assert.Equal("invalid_request", res.ErrorCode);
         Assert.False(await h.Provider.ExistsAsync("/f.txt"));
     }
+
+    [Fact]
+    public async Task TheAuditActorOfAnUnprotectedServerIsAnonymous()
+    {
+        await using var h = await FsHarness.StartAsync("in-memory");
+        Assert.Equal(200, (await h.PostAsync("/api/qd/fs/mkdir", new { path = "/audited" })).Code);
+        var entry = h.Audit.Entries.Single(e => e.Event == "fs.mkdir");
+        Assert.Equal("anonymous", entry.Username);
+        Assert.Equal("anonymous", entry.Actor);
+    }
 }

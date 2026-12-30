@@ -178,7 +178,7 @@ public class FileSystemController : ControllerBase, IActionFilter
             await store.LogAsync(new AuditEntry
             {
                 Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Event = eventName, Username = principal?.UserName ?? "anonymous", UserId = principal?.UserId,
-                Actor = principal?.UserName, ActorId = principal?.UserId, Details = details.Length > 500 ? details[..497] + "..." : details,
+                Actor = principal?.UserName ?? "anonymous", ActorId = principal?.UserId, Details = details.Length > 500 ? details[..497] + "..." : details,
             });
         }
         catch (Exception ex)
