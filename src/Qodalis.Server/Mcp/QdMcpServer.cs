@@ -88,12 +88,15 @@ public sealed partial class QdMcpServer
     /// also allowed by <see cref="McpOptions.Tools"/> / <see cref="McpOptions.Exclude"/> / <see cref="McpOptions.ReadOnly"/>.
     /// </summary>
     public async Task<List<McpToolDefinition>> VisibleToolsAsync(McpToolContext context, CancellationToken cancellationToken) =>
-        (await _tools.VisibleEntriesAsync(context, cancellationToken)).Where(e => AllowedByEndpoint(e.Tool)).Select(e => e.Tool).ToList();
+        (await _tools.VisibleEntriesAsync(context, cancellationToken)).Where(AllowedByEndpoint).Select(e => e.Tool).ToList();
 
     // The endpoint's own filters; who may use a tool is the tool service's
-    private bool AllowedByEndpoint(McpToolDefinition tool)
+    private bool AllowedByEndpoint(QdTools.Entry entry)
     {
+        var tool = entry.Tool;
         var options = Options;
+        // The shell is out of the endpoint unless the host opts in (the assistant's tool service has it either way)
+        if (!options.Shell && entry.Provider == ShellMcpToolProvider.ProviderName) return false;
         if (options.Tools is { Count: > 0 } allow && !allow.Any(p => MatchesPattern(tool.Name, p))) return false;
         if (options.Exclude is { Count: > 0 } deny && deny.Any(p => MatchesPattern(tool.Name, p))) return false;
         if (options.ReadOnly && tool.Annotations?.ReadOnlyHint != true) return false;
@@ -239,7 +242,7 @@ public sealed partial class QdMcpServer
         if (tool == null)
         {
             if (Options.ReadOnly && (await _tools.VisibleEntriesAsync(context, cancellationToken))
-                    .Any(e => e.Tool.Name == name && e.Tool.Annotations?.ReadOnlyHint != true))
+                    .Any(e => e.Tool.Name == name && e.Tool.Annotations?.ReadOnlyHint != true && (Options.Shell || e.Provider != ShellMcpToolProvider.ProviderName)))
                 throw new JsonRpcException(InvalidParams, $"Tool {name} is not available: the MCP endpoint is read-only");
             throw new JsonRpcException(InvalidParams, $"Unknown tool: {name}");
         }

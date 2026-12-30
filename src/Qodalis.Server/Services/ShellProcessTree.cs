@@ -104,6 +104,47 @@ internal static class ShellProcessTree
     }
 
     /// <summary>
+    /// Kills at once (no grace period) whatever is left of a shell: its tree while <paramref name="process"/> still runs, and every
+    /// process carrying <paramref name="marker"/> (what the shell left behind after it exited). Used when nothing waits for a
+    /// delayed <c>SIGKILL</c>: the shell ended, or the server is stopping.
+    /// </summary>
+    internal static void KillNow(Process? process, string? marker, ILogger? logger = null)
+    {
+        var rootPid = -1;
+        try
+        {
+            if (process is { HasExited: false }) rootPid = process.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            // never started
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            if (process != null) KillTreeFallback(process, logger);
+            return;
+        }
+
+        var targets = Collect(rootPid, marker);
+        if (targets == null)
+        {
+            if (process != null) KillTreeFallback(process, logger);
+            return;
+        }
+        Signal(SIGKILL, targets, logger);
+    }
+
+    /// <summary>True when a process carrying <paramref name="marker"/> is still running (what a shell left behind).</summary>
+    internal static bool AnyMarked(string marker)
+    {
+        if (OperatingSystem.IsWindows()) return false;
+        var marked = FindMarked(marker);
+        marked.Remove(Environment.ProcessId);
+        return marked.Count > 0;
+    }
+
+    /// <summary>
     /// Collects the tree of <paramref name="rootPid"/> and the processes carrying
     /// <paramref name="marker"/> (see the class summary). Null when the process list cannot be read.
     /// </summary>

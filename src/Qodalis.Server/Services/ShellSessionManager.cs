@@ -509,7 +509,7 @@ public class ShellSessionManager : IShellSessionManager
     /// then the shell's process marker (<see cref="ShellProcessTree.MarkerVariable"/>, set last so the
     /// configuration cannot override it). Server secrets are not inherited.
     /// </summary>
-    private void BuildEnvironment(IDictionary<string, string?> env, string shell, int cols, int rows, string marker)
+    internal void BuildEnvironment(IDictionary<string, string?> env, string shell, int cols, int rows, string marker)
     {
         env.Clear();
 
@@ -710,7 +710,7 @@ public class ShellSessionManager : IShellSessionManager
         }
     }
 
-    private (string shell, string[] args) GetShellInfo(string? command)
+    internal (string shell, string[] args) GetShellInfo(string? command)
     {
         if (!string.IsNullOrWhiteSpace(_options.Shell))
         {
@@ -751,7 +751,7 @@ public class ShellSessionManager : IShellSessionManager
         return "/bin/sh";
     }
 
-    private string GetWorkingDirectory()
+    internal string GetWorkingDirectory()
     {
         if (!string.IsNullOrWhiteSpace(_options.WorkingDirectory))
             return _options.WorkingDirectory;
