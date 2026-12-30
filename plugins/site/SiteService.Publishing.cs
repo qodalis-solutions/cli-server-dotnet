@@ -252,6 +252,11 @@ public sealed partial class SiteService
     {
         var problem = SiteHtmlChecks.UnsafeHtml(f.Content);
         if (problem != null) throw new SiteException($"the page {f.Path} contains {problem}, which a site never has", 400, "files", "invalid_build");
+        if (f.Content.Contains("<!--qs:", StringComparison.Ordinal))
+        {
+            SiteServing.RegionJsons(f.Content, out var error);
+            if (error != null) throw new SiteException($"the page {f.Path}: {error}", 400, "files", "invalid_build");
+        }
     }
 
     private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes)> produce)

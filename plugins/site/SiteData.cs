@@ -67,7 +67,10 @@ public sealed class SiteData
     private readonly Dictionary<string, AllowedEntry> _allowedCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _generations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _warned = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<IReadOnlyList<SiteCollection>>> _sourceInflight = new(StringComparer.Ordinal);
     private int _epoch;
+    // bumped by every Invalidate (scoped ones too): a computation that started before a drop does not store its result (allowed maps, source lists)
+    private long _drops;
 
     public SiteData(SiteDataOptions options)
     {
@@ -88,10 +91,12 @@ public sealed class SiteData
     {
         lock (_lock)
         {
+            _drops++;
             _allowedCache.Clear();
             if (string.IsNullOrEmpty(source))
             {
                 _epoch++;
+                _sourceInflight.Clear();
                 _rowCache.Clear();
                 _sourceCache.Clear();
                 _inflight.Clear();
@@ -107,6 +112,7 @@ public sealed class SiteData
             var gen = !string.IsNullOrEmpty(collection) ? $"{source}/{collection}" : $"{source}/";
             _generations[gen] = _generations.GetValueOrDefault(gen) + 1;
             _sourceCache.Remove(source);
+            _sourceInflight.Remove(source);
         }
     }
 
@@ -161,10 +167,23 @@ public sealed class SiteData
     }
 
     /// <summary>The collections of an external source, each valid one; a source that fails or answers nonsense offers none.</summary>
-    private async Task<IReadOnlyList<SiteCollection>> ExternalCollectionsAsync(ISiteDataSource source)
+    private Task<IReadOnlyList<SiteCollection>> ExternalCollectionsAsync(ISiteDataSource source)
     {
         lock (_lock)
-            if (_sourceCache.TryGetValue(source.Id, out var cached) && Fresh(cached.At)) return cached.Value;
+        {
+            if (_sourceCache.TryGetValue(source.Id, out var cached) && Fresh(cached.At)) return Task.FromResult(cached.Value);
+            // one listing per source at a time; a drop removes it, so later requests start a new one and this one stores nothing
+            if (_sourceInflight.TryGetValue(source.Id, out var running)) return running;
+            var drops = _drops;
+            var done = new TaskCompletionSource<IReadOnlyList<SiteCollection>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _sourceInflight[source.Id] = done.Task;
+            _ = Task.Run(() => ListCollectionsAsync(source, drops, done));
+            return done.Task;
+        }
+    }
+
+    private async Task ListCollectionsAsync(ISiteDataSource source, long drops, TaskCompletionSource<IReadOnlyList<SiteCollection>> done)
+    {
         var list = new List<SiteCollection>();
         try
         {
@@ -176,8 +195,12 @@ public sealed class SiteData
         {
             WarnOnce($"{source.Id}/", $"site: the data source {source.Id} failed to list its collections: {ex.Message}");
         }
-        lock (_lock) _sourceCache[source.Id] = new Entry<IReadOnlyList<SiteCollection>>(NowMs, list);
-        return list;
+        lock (_lock)
+        {
+            if (drops == _drops) _sourceCache[source.Id] = new Entry<IReadOnlyList<SiteCollection>>(NowMs, list);
+            if (_sourceInflight.TryGetValue(source.Id, out var current) && ReferenceEquals(current, done.Task)) _sourceInflight.Remove(source.Id);
+        }
+        done.TrySetResult(list);
     }
 
     private static SiteCollection CleanCollection(SiteCollection c)
@@ -240,18 +263,18 @@ public sealed class SiteData
     public async Task<IReadOnlyDictionary<string, OfferedCollection>> AllowedAsync(SiteRecord site, CancellationToken ct = default)
     {
         var signature = $"{(_options.Explorer() != null ? 1 : 0)}|{string.Join(",", site.DataCollections)}";
-        int epoch;
+        long drops;
         lock (_lock)
         {
             if (_allowedCache.TryGetValue(site.Id, out var cached) && cached.Signature == signature && Fresh(cached.At)) return cached.Value;
-            epoch = _epoch;
+            drops = _drops;
         }
         var list = new HashSet<string>(site.DataCollections, StringComparer.Ordinal);
         var map = new Dictionary<string, OfferedCollection>(StringComparer.Ordinal);
         foreach (var c in await OfferedAsync(site.Id, ct))
             if (c.Source == FormsSource || list.Contains(c.Id)) map[c.Id] = c;
         lock (_lock)
-            if (epoch == _epoch && _options.CacheSeconds() > 0) _allowedCache[site.Id] = new AllowedEntry(NowMs, map, signature);
+            if (drops == _drops && _options.CacheSeconds() > 0) _allowedCache[site.Id] = new AllowedEntry(NowMs, map, signature);
         return map;
     }
 

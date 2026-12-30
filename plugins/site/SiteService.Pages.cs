@@ -226,7 +226,25 @@ public sealed partial class SiteService
 
     private static string? ReadLayout(JsonObject body) => SiteValidation.OneOf(body, "layout", SiteConstants.PageLayouts);
 
-    public async Task<JsonObject> CreatePageAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    /// <summary>
+    /// Page writes that look at the item pages of a parent run one at a time per site in this process (read the pages, check, write), so two concurrent creates, moves, copies or
+    /// kind changes cannot both pass <see cref="CheckOneItemPage"/>. The entry is dropped when nobody uses it (see <see cref="LockedAsync{T}"/>).
+    /// </summary>
+    private async Task<JsonObject> PageWriteAsync(string pageId, SiteCaller caller, Func<Task<JsonObject>> fn)
+    {
+        // the permission comes first: before any lookup, and outside the lock
+        Require(caller, SitePermissions.Edit);
+        var page = ValidId(pageId) ? await Store.GetPageAsync(pageId) : null;
+        return page == null ? await fn() : await LockedAsync($"pages:{page.SiteId}", fn);
+    }
+
+    public Task<JsonObject> CreatePageAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Edit);
+        return LockedAsync($"pages:{siteId}", () => CreatePageUnlockedAsync(siteId, bodyNode, caller));
+    }
+
+    private async Task<JsonObject> CreatePageUnlockedAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
@@ -308,7 +326,9 @@ public sealed partial class SiteService
 
     public async Task<JsonObject> UpdatePageAsync(string id, JsonNode? bodyNode, SiteCaller caller) => await UpdatePageCoreAsync(id, bodyNode, caller, "update");
 
-    private async Task<JsonObject> UpdatePageCoreAsync(string id, JsonNode? bodyNode, SiteCaller caller, string action)
+    private Task<JsonObject> UpdatePageCoreAsync(string id, JsonNode? bodyNode, SiteCaller caller, string action) => PageWriteAsync(id, caller, () => UpdatePageUnlockedAsync(id, bodyNode, caller, action));
+
+    private async Task<JsonObject> UpdatePageUnlockedAsync(string id, JsonNode? bodyNode, SiteCaller caller, string action)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
@@ -375,7 +395,9 @@ public sealed partial class SiteService
         await AuditAsync("site.page.delete", caller, $"page:{id}", $"Page \"{page.Title}\" deleted", new() { ["siteId"] = site.Id, ["pageId"] = id });
     }
 
-    public async Task<JsonObject> MovePageAsync(string id, JsonNode? bodyNode, SiteCaller caller)
+    public Task<JsonObject> MovePageAsync(string id, JsonNode? bodyNode, SiteCaller caller) => PageWriteAsync(id, caller, () => MovePageUnlockedAsync(id, bodyNode, caller));
+
+    private async Task<JsonObject> MovePageUnlockedAsync(string id, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
@@ -424,7 +446,9 @@ public sealed partial class SiteService
         return await PageViewAsync(page);
     }
 
-    public async Task<JsonObject> DuplicatePageAsync(string id, SiteCaller caller)
+    public Task<JsonObject> DuplicatePageAsync(string id, SiteCaller caller) => PageWriteAsync(id, caller, () => DuplicatePageUnlockedAsync(id, caller));
+
+    private async Task<JsonObject> DuplicatePageUnlockedAsync(string id, SiteCaller caller)
     {
         Require(caller, SitePermissions.Edit);
         var (page, site) = await RequirePageAsync(id);

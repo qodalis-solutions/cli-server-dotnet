@@ -269,7 +269,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(["qd-site:1 applied", "qd-site:2 applied", "qd-site:3 applied"], (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'DataCollections'"));
         Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'PublicFields'"));
@@ -278,6 +278,18 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         var store = _h!.Host.Services.GetRequiredService<Qodalis.Server.Plugin.Site.ISiteStore>();
         Assert.Equal("Kept", (await store.GetSiteAsync("S1"))!.Name);
         Assert.Empty((await store.GetSiteAsync("S1"))!.DataCollections);
+
+        // L3: rolling back to step 1 drops the data sets table and the four added columns, and keeps the rest
+        var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "1" });
+        Assert.Equal(["3", "2"], down.Applied.Select(a => a.Id));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name = 'DataCollections'"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSitePages') WHERE name IN ('Kind', 'ItemCollection')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'PublicFields'"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'QdSiteDatasets'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Name = 'Kept'"));
+        // and up again restores them (step 3 is a no-op on SQLite)
+        Assert.Equal(["2", "3"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'QdSiteDatasets'"));
     }
 
     [Fact]

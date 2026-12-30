@@ -15,43 +15,102 @@ namespace Qodalis.Server.Plugin.Site;
 /// </summary>
 public static partial class SiteServing
 {
-    /// <summary>The regions of a built file; the JSON escapes <c>-</c>, <c>&lt;</c> and <c>&gt;</c>, so a region never holds <c>--&gt;</c> itself.</summary>
-    [GeneratedRegex(@"<!--qs:(list|item) (\{[\s\S]*?\})-->")]
-    private static partial Regex RegionPattern();
+    private const string Marker = "<!--qs:";
 
-    [GeneratedRegex(@"^<!--qs:item (\{[\s\S]*?\})-->")]
-    private static partial Regex ItemMarker();
+    /// <summary>
+    /// The data regions of a built file as the JSON texts of their markers (port of the Node <c>scanRegions</c>, rule 16a): one forward scan with <c>IndexOf</c>, never a lazy regular
+    /// expression. A <c>&lt;!--qs:list</c> or <c>&lt;!--qs:item</c> marker is followed by <c> {</c> and a JSON object up to the first <c>--&gt;</c> (the JSON escapes <c>-</c>, <c>&lt;</c> and
+    /// <c>&gt;</c>); any other word (<c>if</c>, <c>each</c>, <c>empty</c>, <c>pager</c> and their closers) is another directive of the engine and is skipped.
+    /// <paramref name="error"/> says what is wrong with the first malformed marker (null: none).
+    /// </summary>
+    internal static List<string> RegionJsons(string content, out string? error)
+    {
+        error = null;
+        var found = new List<string>();
+        var from = content.IndexOf(Marker, StringComparison.Ordinal);
+        while (from >= 0)
+        {
+            var kindEnd = from + Marker.Length;
+            var word = string.CompareOrdinal(content, kindEnd, "list", 0, 4) == 0 || string.CompareOrdinal(content, kindEnd, "item", 0, 4) == 0;
+            if (!word)
+            {
+                from = content.IndexOf(Marker, kindEnd, StringComparison.Ordinal);
+                continue;
+            }
+            if (string.CompareOrdinal(content, kindEnd + 4, " {", 0, 2) != 0)
+            {
+                error = $"a data region marker at offset {from} is not <!--qs:list {{...}}--> or <!--qs:item {{...}}-->";
+                return found;
+            }
+            var start = kindEnd + 5;
+            var end = content.IndexOf("-->", start, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                error = $"the data region at offset {from} has no closing -->";
+                return found;
+            }
+            var json = content.Substring(start, end - start);
+            if (!IsJsonObject(json))
+            {
+                error = $"the data region at offset {from} does not hold a JSON object";
+                return found;
+            }
+            found.Add(json);
+            from = content.IndexOf(Marker, end + 3, StringComparison.Ordinal);
+        }
+        return found;
+    }
+
+    private static bool IsJsonObject(string json)
+    {
+        try
+        {
+            return JsonNode.Parse(json) is JsonObject;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The JSON of the marker an item file starts with (null: it does not start with one, or it is not closed).</summary>
+    private static string? ItemMarkerJson(string content)
+    {
+        if (!content.StartsWith("<!--qs:item {", StringComparison.Ordinal)) return null;
+        var end = content.IndexOf("-->", 13, StringComparison.Ordinal);
+        return end < 0 ? null : content.Substring(12, end - 12);
+    }
 
     [GeneratedRegex(@"^[1-9][0-9]{0,8}\z")]
     private static partial Regex PageNumber();
 
     private const int MaxRegionCache = 2000;
-    private static readonly ConcurrentDictionary<string, string[]?> RegionCache = new(StringComparer.Ordinal);
+    // one parse per file etag, however many first visits arrive together (single flight)
+    private static readonly ConcurrentDictionary<string, Lazy<string[]?>> RegionCache = new(StringComparer.Ordinal);
 
     /// <summary>The collections the regions of a file name (null: the file has no regions), found once per file and kept by its etag.</summary>
     internal static string[]? RegionCollections(VersionFileRecord file)
     {
-        if (RegionCache.TryGetValue(file.Etag, out var cached)) return cached;
-        string[]? result = null;
-        if (file.Content.Contains("<!--qs:", StringComparison.Ordinal))
-        {
-            var names = new List<string>();
-            foreach (Match m in RegionPattern().Matches(file.Content))
-            {
-                try
-                {
-                    if (JsonNode.Parse(m.Groups[2].Value) is JsonObject o && o["collection"] is JsonValue v && v.TryGetValue<string>(out var c) && !names.Contains(c)) names.Add(c);
-                }
-                catch (JsonException)
-                {
-                    // an invalid region fills to nothing
-                }
-            }
-            result = names.ToArray();
-        }
         if (RegionCache.Count > MaxRegionCache) RegionCache.Clear();
-        RegionCache[file.Etag] = result;
-        return result;
+        return RegionCache.GetOrAdd(file.Etag, _ => new Lazy<string[]?>(() => FindCollections(file.Content), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+    }
+
+    private static string[]? FindCollections(string content)
+    {
+        if (!content.Contains("<!--qs:", StringComparison.Ordinal)) return null;
+        var names = new List<string>();
+        foreach (var json in RegionJsons(content, out _))
+        {
+            try
+            {
+                if (JsonNode.Parse(json) is JsonObject o && o["collection"] is JsonValue v && v.TryGetValue<string>(out var c) && !names.Contains(c)) names.Add(c);
+            }
+            catch (JsonException)
+            {
+                // an invalid region fills to nothing
+            }
+        }
+        return names.ToArray();
     }
 
     /// <summary>
@@ -90,11 +149,11 @@ public static partial class SiteServing
         JsonObject? row = null;
         if (key != null)
         {
-            var marker = ItemMarker().Match(file.Content);
+            var markerJson = ItemMarkerJson(file.Content);
             var id = "";
             try
             {
-                if (marker.Success && JsonNode.Parse(marker.Groups[1].Value) is JsonObject o && o["collection"] is JsonValue v && v.TryGetValue<string>(out var c)) id = c;
+                if (markerJson != null && JsonNode.Parse(markerJson) is JsonObject o && o["collection"] is JsonValue v && v.TryGetValue<string>(out var c)) id = c;
             }
             catch (JsonException)
             {

@@ -118,6 +118,9 @@ public sealed partial class SiteService
 
     private static readonly Regex UnsafeInternalPath = new(@"[\\" + SiteValidation.JsWhitespaceClass + @"\u0000-\u001f\u007f]", RegexOptions.Compiled);
 
+    /// <summary>An external redirect target starts with <c>http://</c> or <c>https://</c> as written (rule 16f): <c>http:evil.com</c>, <c>//evil.com</c>, <c>ftp://</c> and <c>javascript:</c> are refused at save.</summary>
+    private static readonly Regex ExternalTarget = new(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     public async Task<JsonObject> CreateRedirectAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
@@ -129,7 +132,7 @@ public sealed partial class SiteService
             throw new SiteException("fromPath must be a path like /old-page", 400, "fromPath");
         // An internal target follows the rule of a build path: no backslash, no //, no control character
         var internalPath = toPath.StartsWith('/') && !toPath.Contains("//") && !UnsafeInternalPath.IsMatch(toPath);
-        if (!internalPath && !SiteValidation.IsAbsoluteHttpUrl(toPath)) throw new SiteException("toPath must be a path starting with / or an absolute http(s) URL", 400, "toPath");
+        if (!internalPath && !(ExternalTarget.IsMatch(toPath) && SiteValidation.IsAbsoluteHttpUrl(toPath))) throw new SiteException("toPath must be a path starting with / or an absolute http(s) URL", 400, "toPath");
         if (toPath == fromPath) throw new SiteException("a redirect cannot point at itself", 400, "toPath");
         var redirect = new RedirectRecord(NewId(), siteId, fromPath, toPath, false, Iso());
         try

@@ -57,18 +57,12 @@ public sealed class ContentSiteSource : ISiteDataSourceLookup
     public async Task<SiteRow?> GetAsync(string collection, string key, CancellationToken ct = default)
     {
         if (collection != Articles) return null;
-        try
-        {
-            var content = Service;
-            var (article, redirectTo) = await content.GetPublicArticleAsync(key, ct);
-            // An old slug is not the article: it answers no row (404). The site serves a redirect from its own list first; nothing creates one automatically
-            if (article == null || redirectTo != null) return null;
-            return Row(article, await CategoryNamesAsync(content, ct));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return null;
-        }
+        // a missing article is (null, null), not an exception: any other failure propagates, so serving answers 503 and keeps nothing
+        var content = Service;
+        var (article, redirectTo) = await content.GetPublicArticleAsync(key, ct);
+        // An old slug is not the article: it answers no row (404). The site serves a redirect from its own list first; nothing creates one automatically
+        if (article == null || redirectTo != null) return null;
+        return Row(article, await CategoryNamesAsync(content, ct));
     }
 
     private static async Task<Dictionary<string, string>> CategoryNamesAsync(ContentService content, CancellationToken ct) =>

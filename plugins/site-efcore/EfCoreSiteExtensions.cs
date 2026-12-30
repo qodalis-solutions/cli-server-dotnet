@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects and data sets tables", configure, DynamicDataUpgrade());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects and data sets tables", configure, DynamicDataUpgrade(), WidenCodePointColumns());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -82,5 +82,58 @@ public static class EfCoreSiteExtensions
                     await QdEfStoreSchema.EnsureColumnsAsync(db, table, columns, session.CancellationToken);
             await QdEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), session.CancellationToken);
         }),
+        // rule 12k: drops the data sets table and the four added columns that are there (the sites, pages and forms keep every other column and all their rows)
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var model = lease.Context.Model;
+            foreach (var (entity, column) in new (Type, string)[]
+            {
+                (typeof(SiteEntity), nameof(SiteEntity.DataCollections)), (typeof(SitePageEntity), nameof(SitePageEntity.Kind)),
+                (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)), (typeof(SiteFormEntity), nameof(SiteFormEntity.PublicFields)),
+            })
+                if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table
+                    && await QdSqlSchema.ColumnExistsAsync(session, table, column, type.GetSchema()))
+                    await session.ExecuteAsync($"ALTER TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, type.GetSchema())} DROP COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, column)}");
+            if (model.FindEntityType(typeof(SiteDatasetEntity)) is { } datasets && datasets.GetTableName() is { } datasetTable
+                && await QdSqlSchema.TableExistsAsync(session, datasetTable, datasets.GetSchema()))
+                await session.ExecuteAsync($"DROP TABLE {QdSqlSchema.QuoteTable(session.Dialect, datasetTable, datasets.GetSchema())}");
+        }),
+    };
+
+    /// <summary>
+    /// Migration <c>3</c>, SQL Server only (nothing on the other providers): the <see cref="SiteModelBuilderExtensions.CodePointColumns"/> of a database made before they were widened
+    /// become the width of the model (twice the validated limit, <c>nvarchar(max)</c> above 4000), because <c>nvarchar(n)</c> counts UTF-16 units and the limits count code points.
+    /// A column is altered only when it is narrower than that, so a run again changes nothing. <c>Down</c> does nothing: narrowing a column could cut text that is there, and a
+    /// wider column holds everything a narrow one did.
+    /// </summary>
+    private static QdMigration WidenCodePointColumns() => new()
+    {
+        Id = "3",
+        Name = "Site SQL Server text columns hold the validated length in UTF-16 units",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            if (session.Dialect != QdSqlDialects.SqlServer) return;
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            foreach (var (entity, name) in SiteModelBuilderExtensions.CodePointColumns)
+            {
+                var type = lease.Context.Model.FindEntityType(entity);
+                var property = type?.FindProperty(name);
+                if (type?.GetTableName() is not { } table || property?.GetMaxLength() is not { } width) continue;
+                var schema = type.GetSchema();
+                if (!await QdSqlSchema.ColumnExistsAsync(session, table, property.GetColumnName(), schema)) continue;
+                var rows = await session.QueryAsync(
+                    "SELECT CHARACTER_MAXIMUM_LENGTH AS w FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ? AND TABLE_SCHEMA = COALESCE(?, SCHEMA_NAME())",
+                    table, property.GetColumnName(), schema);
+                // -1 is nvarchar(max)
+                var current = Convert.ToInt32(rows[0]["w"], System.Globalization.CultureInfo.InvariantCulture);
+                if (current == -1 || current >= width) continue;
+                var size = width > 4000 ? "max" : width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                await session.ExecuteAsync(
+                    $"ALTER TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, schema)} ALTER COLUMN {QdSqlSchema.QuoteIdent(session.Dialect, property.GetColumnName())} nvarchar({size}) {(property.IsNullable ? "NULL" : "NOT NULL")}");
+            }
+        }),
+        Down = QdMigrationStep.FromCode(_ => Task.CompletedTask),
     };
 }

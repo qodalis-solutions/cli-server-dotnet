@@ -17,11 +17,15 @@ public sealed partial class SiteService
     public static string SingleStatement(string query)
     {
         var text = SiteValidation.JsTrim(query);
-        text = Regex.Replace(text, @";\s*\z", "");
+        text = TrailingSemicolon().Replace(text, "");
         if (text.Contains(';')) throw new SiteException("a data set query is one statement: no semicolons (not even inside a text)", 400, "query");
         if (text == "") throw new SiteException("query is required", 400, "query");
         return text;
     }
+
+    /// <summary>One <c>;</c> and what follows it when that is only whitespace as JavaScript's <c>\s</c> knows it (not .NET's: it has U+0085 and JavaScript does not), so the three servers agree.</summary>
+    [GeneratedRegex(";[" + SiteValidation.JsWhitespaceClass + "]*\\z")]
+    private static partial Regex TrailingSemicolon();
 
     private static JsonObject FieldJson(SiteCollectionField f) => new() { ["name"] = f.Name, ["label"] = f.Label, ["type"] = SiteFieldTypes.Name(f.Type) };
 

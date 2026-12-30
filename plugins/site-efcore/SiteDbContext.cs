@@ -40,6 +40,29 @@ public static class SiteModelBuilderExtensions
         _ => null,
     };
 
+    /// <summary>
+    /// The free-text columns (rule 16b). The validated limits count code points (an emoji is one, and two UTF-16 units), SQL Server's <c>nvarchar(n)</c> counts units, so on SQL Server
+    /// these are twice as wide (<c>nvarchar(max)</c> above 4000); the other providers count characters and keep the width. Columns validated as ASCII (ids, hashes, slugs, content
+    /// types, language tags, paths, item collections, data set sources and key fields) keep their width, and the file <c>Path</c> above all: the key <c>(VersionId, Path)</c> must
+    /// stay under SQL Server's 900 bytes.
+    /// </summary>
+    public static readonly IReadOnlyList<(Type Entity, string Property)> CodePointColumns =
+    [
+        (typeof(SiteEntity), nameof(SiteEntity.Name)), (typeof(SiteEntity), nameof(SiteEntity.Title)), (typeof(SiteEntity), nameof(SiteEntity.Description)), (typeof(SiteEntity), nameof(SiteEntity.BaseUrl)),
+        (typeof(SitePageEntity), nameof(SitePageEntity.Title)), (typeof(SitePageEntity), nameof(SitePageEntity.SeoTitle)), (typeof(SitePageEntity), nameof(SitePageEntity.SeoDescription)),
+        (typeof(SitePageEntity), nameof(SitePageEntity.SeoCanonicalUrl)), (typeof(SitePageEntity), nameof(SitePageEntity.CreatedBy)), (typeof(SitePageEntity), nameof(SitePageEntity.UpdatedBy)),
+        (typeof(SiteRevisionEntity), nameof(SiteRevisionEntity.CreatedBy)), (typeof(SiteMenuEntity), nameof(SiteMenuEntity.Name)),
+        (typeof(SiteFormEntity), nameof(SiteFormEntity.Name)), (typeof(SiteFormEntity), nameof(SiteFormEntity.SubmitLabel)), (typeof(SiteFormEntity), nameof(SiteFormEntity.SuccessMessage)),
+        (typeof(SiteFormEntity), nameof(SiteFormEntity.ErrorMessage)), (typeof(SiteFormEntity), nameof(SiteFormEntity.ConsentLabel)),
+        (typeof(SiteMediaEntity), nameof(SiteMediaEntity.FileName)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Alt)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.CreatedBy)),
+        (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Note)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.CreatedBy)), (typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath)),
+        (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name)),
+    ];
+
+    /// <summary>True when the model is built for SQL Server (found from the annotations its conventions set).</summary>
+    public static bool IsSqlServer(ModelBuilder modelBuilder) =>
+        modelBuilder.Model.GetAnnotations().Any(a => a.Name.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The collation for the provider the model is built for, found from the annotations its conventions set (SQL Server, MySQL); <c>null</c> elsewhere.</summary>
     public static string? DetectCollation(ModelBuilder modelBuilder)
     {
@@ -229,6 +252,12 @@ public static class SiteModelBuilderExtensions
             e.Property(d => d.CreatedAt).HasMaxLength(Time);
             e.Property(d => d.UpdatedAt).HasMaxLength(Time);
         });
+        if (IsSqlServer(modelBuilder))
+            foreach (var (entity, name) in CodePointColumns)
+            {
+                var property = modelBuilder.Entity(entity).Metadata.FindProperty(name)!;
+                if (property.GetMaxLength() is { } width) modelBuilder.Entity(entity).Property(name).HasMaxLength(width * 2);
+            }
         return modelBuilder;
     }
 }

@@ -82,4 +82,55 @@ public class SiteColumnWidthsTests
         Assert.Equal(34, etag.Length);
         Assert.True(Model().FindEntityType(typeof(SiteVersionFileEntity))!.FindProperty(nameof(SiteVersionFileEntity.ETag))!.GetMaxLength() >= etag.Length);
     }
+
+    private static IModel SqlServerModel()
+    {
+        // nothing connects: the model and the script are built from the provider's conventions only
+        using var db = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlServer("Server=localhost;Database=none;User Id=x;Password=x;TrustServerCertificate=true").Options);
+        return db.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
+    }
+
+    // 16b: nvarchar(n) counts UTF-16 units, the validated limits count code points, so a text column is 2 x the limit wide on SQL Server
+    public static TheoryData<Type, string, int> CodePointLimits => new()
+    {
+        { typeof(SiteEntity), nameof(SiteEntity.Name), 200 }, { typeof(SiteEntity), nameof(SiteEntity.Title), 200 }, { typeof(SiteEntity), nameof(SiteEntity.Description), 500 },
+        { typeof(SiteEntity), nameof(SiteEntity.BaseUrl), 500 }, { typeof(SitePageEntity), nameof(SitePageEntity.Title), 200 }, { typeof(SitePageEntity), nameof(SitePageEntity.SeoTitle), 200 },
+        { typeof(SitePageEntity), nameof(SitePageEntity.SeoDescription), 500 }, { typeof(SitePageEntity), nameof(SitePageEntity.SeoCanonicalUrl), 700 },
+        { typeof(SiteFormEntity), nameof(SiteFormEntity.SuccessMessage), 500 }, { typeof(SiteFormEntity), nameof(SiteFormEntity.ErrorMessage), 500 }, { typeof(SiteFormEntity), nameof(SiteFormEntity.ConsentLabel), 300 },
+        { typeof(SiteFormEntity), nameof(SiteFormEntity.SubmitLabel), 60 }, { typeof(SiteFormEntity), nameof(SiteFormEntity.Name), 100 }, { typeof(SiteMenuEntity), nameof(SiteMenuEntity.Name), 100 },
+        { typeof(SiteMediaEntity), nameof(SiteMediaEntity.Alt), 500 }, { typeof(SiteMediaEntity), nameof(SiteMediaEntity.FileName), 100 }, { typeof(SiteVersionEntity), nameof(SiteVersionEntity.Note), 500 },
+        { typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath), 700 }, { typeof(SitePageEntity), nameof(SitePageEntity.Slug), 100 }, { typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection), 100 },
+        { typeof(SiteEntity), nameof(SiteEntity.PathPrefix), 200 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name), 100 }, { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Source), 100 },
+        { typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.KeyField), 64 },
+    };
+
+    [Theory]
+    [MemberData(nameof(CodePointLimits))]
+    public void On_SQL_Server_a_column_is_twice_as_wide_as_its_code_point_limit(Type entity, string property, int limit)
+    {
+        var width = SqlServerModel().FindEntityType(entity)!.FindProperty(property)!.GetMaxLength();
+        Assert.True(width >= 2 * limit, $"{entity.Name}.{property} is {width} wide on SQL Server, {limit} code points need {2 * limit}");
+    }
+
+    [Fact]
+    public void The_other_providers_keep_their_widths_and_SQL_Server_widens_only_the_code_point_columns()
+    {
+        var sqlite = Model();
+        var mssql = SqlServerModel();
+        var widened = new List<string>();
+        foreach (var type in sqlite.GetEntityTypes())
+            foreach (var property in type.GetProperties().Where(p => p.ClrType == typeof(string)))
+                if (mssql.FindEntityType(type.ClrType)!.FindProperty(property.Name)!.GetMaxLength() != property.GetMaxLength()) widened.Add($"{type.ClrType.Name}.{property.Name}");
+        Assert.Equal(SiteModelBuilderExtensions.CodePointColumns.Select(c => $"{c.Entity.Name}.{c.Property}").Order(StringComparer.Ordinal), widened.Order(StringComparer.Ordinal));
+        Assert.Equal(200, sqlite.FindEntityType(typeof(SiteEntity))!.FindProperty(nameof(SiteEntity.Name))!.GetMaxLength());
+    }
+
+    [Fact]
+    public void The_SQL_Server_create_script_holds_the_wide_columns()
+    {
+        using var db = new SiteDbContext(new DbContextOptionsBuilder<SiteDbContext>().UseSqlServer("Server=localhost;Database=none;User Id=x;Password=x").Options);
+        var script = db.Database.GenerateCreateScript();
+        Assert.Contains("[Name] nvarchar(400)", script);
+        Assert.Contains("[ToPath] nvarchar(1400)", script);
+    }
 }

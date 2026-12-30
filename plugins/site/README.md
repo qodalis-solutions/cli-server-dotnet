@@ -165,6 +165,12 @@ submissionId }`), the last two usable as flow triggers. Audit events: `site.site
 
 Tables `QdSiteSites`, `QdSitePages`, `QdSiteRevisions`, `QdSiteMenus`, `QdSiteForms`, `QdSiteSubmissions`, `QdSiteMedia`, `QdSiteVersions`, `QdSiteVersionFiles`, `QdSiteRedirects` (the table prefix applies), migration source `qd-site`, created when the plugin starts. Ids are uppercase ULIDs, times UTC ISO text. A page's parent is `''` at the root in the table and `null` in the API.
 
+SQL Server: free-text columns (names, titles, descriptions, alt texts, notes, messages, redirect targets, actor names) are twice as wide as their validated limit, because `nvarchar(n)` counts UTF-16 units and the limits count code points; migration step `3` widens tables made earlier (nothing on other providers; its `Down` does nothing, since narrowing could cut text). File paths and ASCII columns keep their width.
+
+## Behind a proxy
+
+Serving reads the host from `X-Forwarded-Host` only when the host application registers `ForwardedHeadersOptions` in DI (the counterpart of Express `trust proxy`); without it only the `Host` header counts.
+
 ## Console
 
 The Site page (`@qodalis/console-module-site`) is copied into the package at build time (`build/Qd.ConsoleModules.targets`, from the sibling `qodalis-console` or the npm package) and served with the other Console pages; without it the plugin works the same, only without the page.
