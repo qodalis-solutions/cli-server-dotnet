@@ -362,6 +362,21 @@ public sealed class FileService
         foreach (var name in missing) FsPaths.AssertValidName(name);
     }
 
+    /// <summary>A write to a path whose parent folders are missing creates them (the names were checked by <see cref="AssertNewParentNamesAsync"/>), on every storage.</summary>
+    private async Task EnsureParentsAsync(string path, CancellationToken ct)
+    {
+        var parent = FsPaths.ParentOf(path);
+        if (parent == "/" || await Provider.ExistsAsync(parent, ct)) return;
+        try
+        {
+            await Provider.MkdirAsync(parent, true, ct);
+        }
+        catch (FileStorageExistsError)
+        {
+            // created meanwhile
+        }
+    }
+
     private static FsApiException PreconditionRequired() =>
         new(428, "precondition_required", "Send If-Match with the etag you read, or If-None-Match: * to create a file");
 
@@ -381,6 +396,7 @@ public sealed class FileService
         if (precondition.Unconditional && precondition.IfMatch == null && precondition.IfNoneMatch == null)
         {
             existed = await Provider.ExistsAsync(path, ct);
+            await EnsureParentsAsync(path, ct);
             await Provider.WriteFileAsync(path, content, ct);
             etag = await Provider.EtagAsync(path, ct);
         }
@@ -403,6 +419,7 @@ public sealed class FileService
                 }
             }
             existed = ifMatch != null;
+            if (!existed) await EnsureParentsAsync(path, ct);
             etag = await Provider.WriteFileIfAsync(path, content, new WriteCondition { IfMatch = ifMatch, IfNoneMatch = precondition.IfNoneMatch }, ct);
         }
         if (existed) await NotifyAsync([FsPaths.Normalize(path)], ct);
@@ -437,6 +454,7 @@ public sealed class FileService
             if (precondition.IfNoneMatch == "*" && current != null) throw new FsApiException(409, "exists", $"Path already exists: {path}");
             if (precondition.IfMatch != null && (current == null || (precondition.IfMatch != "*" && precondition.IfMatch != current)))
                 throw new FsApiException(412, "conflict", "The file changed since it was read", new Dictionary<string, object?> { ["etag"] = current });
+            if (current == null) await EnsureParentsAsync(path, ct);
             await using var stream = open();
             await Provider.WriteStreamAsync(path, stream, size, ct);
             return current != null;
@@ -599,8 +617,12 @@ public sealed class FileService
     public async Task<FsBatchOutcome> UploadAsync(string folder, IReadOnlyList<FsUploadFile> files, FsConflictPolicy conflict, CancellationToken ct = default)
     {
         var baseFolder = FsPaths.Canonical(folder);
-        var stat = await Provider.StatAsync(baseFolder, ct);
-        if (stat.Type != "directory") throw new FileStorageNotADirectoryError(baseFolder);
+        // the root of the SQL and JSON storages has no row of its own: it always exists
+        if (baseFolder != "/" || await Provider.ExistsAsync(baseFolder, ct))
+        {
+            var stat = await Provider.StatAsync(baseFolder, ct);
+            if (stat.Type != "directory") throw new FileStorageNotADirectoryError(baseFolder);
+        }
         var outcome = new FsBatchOutcome();
         int? firstError = null;
         foreach (var file in files)
@@ -669,6 +691,7 @@ public sealed class FileService
         var max = MaxUploadBytes;
         if (size > max) throw FsApiException.TooLarge($"File too large: the upload limit is {max} bytes", max);
         var existed = _usage.Count > 0 && await Provider.ExistsAsync(path, ct);
+        await EnsureParentsAsync(path, ct);
         try
         {
             await using var stream = open();

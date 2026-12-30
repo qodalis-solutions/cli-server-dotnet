@@ -514,8 +514,8 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
     }
 
     /// <summary>The etag of a file: <c>&lt;row id hex&gt;-&lt;revision hex&gt;</c> (ids are never reused, so a deleted and re-created file does not get its old etag back).</summary>
-    private static string EtagOf(long id, long revision) =>
-        $"{id.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}-{revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
+    private string EtagOf(long id, long revision) =>
+        $"{_generation}-{id.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}-{revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <inheritdoc />
     public Task<string> EtagAsync(string path, CancellationToken ct = default)
@@ -598,6 +598,29 @@ public class SqliteFileStorageProvider : IFileStorageProvider, IDisposable
         }.WithSource(MigrationSource), new NoServices());
         var run = runner.UpAsync(new QdMigrationRunOptions { Trigger = "startup", Wait = true }).GetAwaiter().GetResult();
         if (run.Status == "failed") throw new InvalidOperationException($"filesystem-sqlite schema: {run.Error}");
+        _generation = ReadGeneration();
+    }
+
+    /// <summary>The database's generation: when its first filesystem migration ran (hex), so a database made again never repeats an etag.</summary>
+    private string _generation = "0";
+
+    private string ReadGeneration()
+    {
+        try
+        {
+            var history = QdSqlSchema.QuoteIdent(QdSqlDialects.Sqlite, QdTableNames.Resolve("Migrations", _options));
+            using var conn = CreateConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT \"AppliedAt\" FROM {history} WHERE \"Source\" = 'qd-filesystem' AND \"Id\" = '1'";
+            var applied = cmd.ExecuteScalar()?.ToString();
+            return DateTime.TryParse(applied, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                ? at.Ticks.ToString("x", System.Globalization.CultureInfo.InvariantCulture)
+                : "0";
+        }
+        catch (SqliteException)
+        {
+            return "0";
+        }
     }
 
     private void InsertDirectory(string fullPath, string name, string parentPath)

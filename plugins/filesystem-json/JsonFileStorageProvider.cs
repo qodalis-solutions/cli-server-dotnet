@@ -33,7 +33,15 @@ public class JsonFileStorageProvider : IFileStorageProvider
     {
         _options = options;
         _root = Load();
+        // a storage made again (its file deleted or corrupt) restarts the counter: the generation keeps its etags apart from the old ones
+        if (_generation.Length == 0)
+        {
+            _generation = DateTime.UtcNow.Ticks.ToString("x", System.Globalization.CultureInfo.InvariantCulture) + Random.Shared.Next(0x1000, 0xffff).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+            Save();
+        }
     }
+
+    private string _generation = "";
 
     /// <inheritdoc />
     public Task<List<FileEntry>> ListAsync(string path, CancellationToken ct = default)
@@ -374,6 +382,7 @@ public class JsonFileStorageProvider : IFileStorageProvider
                 var file = JsonSerializer.Deserialize<JsonStoreFile>(json, JsonOptions);
                 root = file?.Root ?? Empty();
                 _counter = file?.Counter ?? 0;
+                if (file?.Generation is { Length: >= 4 and <= 24 } g && g.All(Uri.IsHexDigit)) _generation = g;
             }
             else
             {
@@ -398,18 +407,19 @@ public class JsonFileStorageProvider : IFileStorageProvider
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        var json = JsonSerializer.Serialize(new JsonStoreFile { Counter = _counter, Root = _root }, JsonOptions);
+        var json = JsonSerializer.Serialize(new JsonStoreFile { Generation = _generation, Counter = _counter, Root = _root }, JsonOptions);
         File.WriteAllText(_options.FilePath, json);
     }
 
     /// <summary>The file as saved: the one counter of the tree and the tree.</summary>
     internal sealed class JsonStoreFile
     {
+        public string Generation { get; set; } = "";
         public long Counter { get; set; }
         public JsonFileNode Root { get; set; } = new();
     }
 
-    private static string EtagOf(JsonFileNode node) => node.Revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+    private string EtagOf(JsonFileNode node) => $"{_generation}-{node.Revision.ToString("x", System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <inheritdoc />
     public Task<string> EtagAsync(string path, CancellationToken ct = default)

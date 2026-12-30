@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -159,6 +160,90 @@ public class FsContractTests
         // a name that breaks the rules
         var bad = await h.WriteJsonAsync("bad name .", "x", ("If-None-Match", "*"));
         Assert.Equal("invalid_name", bad.ErrorCode);
+    }
+
+    [Theory, MemberData(nameof(Kinds))]
+    public async Task Write_ParentsAreCreated(string kind)
+    {
+        await using var h = await FsHarness.StartAsync(kind);
+        var res = await h.WriteRawAsync("np/q/new.txt", Encoding.UTF8.GetBytes("hello"), ("If-None-Match", "*"));
+        Assert.Equal(200, res.Code);
+        Assert.Equal("hello", await h.Provider.ReadFileAsync(h.P("np/q/new.txt")));
+        Assert.Equal("directory", (await h.Provider.StatAsync(h.P("np/q"))).Type);
+        var json = await h.WriteJsonAsync("nj/k/new.txt", "j", ("If-None-Match", "*"));
+        Assert.Equal(200, json.Code);
+        // a conditional write that fails its condition creates nothing
+        var stale = await h.WriteJsonAsync("ns/z/none.txt", "x", ("If-Match", "\"nope\""));
+        Assert.Equal(412, stale.Code);
+        Assert.False(await h.Provider.ExistsAsync(h.P("ns")));
+        // the legacy upload form: the path is the file's
+        var legacy = await h.UploadAsync([("path", h.P("up/r/legacy.txt"))], [("legacy.txt", "L"u8.ToArray())]);
+        Assert.Equal(200, legacy.Code);
+        Assert.Equal("L", await h.Provider.ReadFileAsync(h.P("up/r/legacy.txt")));
+        // the new form: the relativePath folders are created, the target folder must exist
+        var rel = await h.UploadAsync([("path", h.P()), ("relativePath", "nu/v/rel.txt")], [("rel.txt", "R"u8.ToArray())]);
+        Assert.Equal(200, rel.Code);
+        Assert.Equal("R", await h.Provider.ReadFileAsync(h.P("nu/v/rel.txt")));
+        var missing = await h.UploadAsync([("path", h.P("no-such-folder")), ("relativePath", "a.txt")], [("a.txt", "x"u8.ToArray())]);
+        Assert.Equal(404, missing.Code);
+        // a streamed (big) write
+        var big = await h.WriteRawAsync("bg/h/big.bin", new byte[9 * 1024 * 1024], ("If-None-Match", "*"));
+        Assert.Equal(200, big.Code);
+        Assert.Equal(9 * 1024 * 1024, (await h.Provider.StatAsync(h.P("bg/h/big.bin"))).Size);
+        // a new parent folder still follows the name rules
+        Assert.Equal("invalid_name", (await h.WriteJsonAsync("bad./x.txt", "x", ("If-None-Match", "*"))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Write_Etags_AreNotRepeated_AfterDeleteAndRecreate_OrWhenTheStoreIsMadeAgain()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"qd-etag-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // json and sqlite: a file deleted and written again, and a storage whose file was deleted
+            var json = Path.Combine(tmp, "fs.json");
+            var sqlite = Path.Combine(tmp, "fs.db");
+            var factories = new Dictionary<string, Func<IFileStorageProvider>>
+            {
+                ["json"] = () => new Qodalis.Server.Plugin.FileSystem.Json.JsonFileStorageProvider(new Qodalis.Server.Plugin.FileSystem.Json.JsonFileStorageProviderOptions { FilePath = json }),
+                ["sqlite"] = () => new Qodalis.Server.Plugin.FileSystem.Sqlite.SqliteFileStorageProvider(new Qodalis.Server.Plugin.FileSystem.Sqlite.SqliteProviderOptions { DbPath = sqlite }),
+            };
+            foreach (var (kind, open) in factories)
+            {
+                var first = open();
+                await first.WriteFileAsync("/a.png", [1]);
+                var before = await first.EtagAsync("/a.png");
+                await first.RemoveAsync("/a.png");
+                await first.WriteFileAsync("/a.png", [2, 2]);
+                Assert.NotEqual(before, await first.EtagAsync("/a.png"));
+                var again = await first.EtagAsync("/a.png");
+                (first as IDisposable)?.Dispose();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                foreach (var f in new[] { json, sqlite, sqlite + "-wal", sqlite + "-shm" }.Where(f => f.EndsWith(kind == "json" ? ".json" : ".db") || f.Contains(".db-"))) File.Delete(f);
+                await Task.Delay(5);
+                var second = open();
+                await second.WriteFileAsync("/a.png", [3, 3, 3]);
+                Assert.NotEqual(before, await second.EtagAsync("/a.png"));
+                Assert.NotEqual(again, await second.EtagAsync("/a.png"));
+                (second as IDisposable)?.Dispose();
+            }
+            // efcore: delete and write again
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+            connection.Open();
+            var db = new Qodalis.Server.Plugin.FileSystem.EfCore.FileStorageDbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Qodalis.Server.Plugin.FileSystem.EfCore.FileStorageDbContext>().UseSqlite(connection).Options);
+            db.Database.EnsureCreated();
+            var ef = new Qodalis.Server.Plugin.FileSystem.EfCore.EfCoreFileStorageProvider(db);
+            await ef.WriteFileAsync("/a.png", [1]);
+            var efBefore = await ef.EtagAsync("/a.png");
+            await ef.RemoveAsync("/a.png");
+            await ef.WriteFileAsync("/a.png", [2, 2]);
+            Assert.NotEqual(efBefore, await ef.EtagAsync("/a.png"));
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch (IOException) { }
+        }
     }
 
     [Fact]
