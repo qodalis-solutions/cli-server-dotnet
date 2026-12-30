@@ -57,7 +57,7 @@ public class FileSystemController : ControllerBase, IActionFilter
     private readonly bool _enabled;
 
     /// <summary>Initializes a new instance.</summary>
-    public FileSystemController(FileService? files, ILogger<FileSystemController> logger, FileSystemOptions? options = null, FsDownloadTickets? tickets = null)
+    public FileSystemController(ILogger<FileSystemController> logger, FileService? files = null, FileSystemOptions? options = null, FsDownloadTickets? tickets = null)
     {
         _files = files;
         _logger = logger;

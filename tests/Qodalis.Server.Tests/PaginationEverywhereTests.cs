@@ -73,7 +73,7 @@ public class PaginationFileSystemAndWsTests
 
         async Task<(int, JsonElement)> Get(string url)
         {
-            var c = WithQuery(new FileSystemController(new FileService(provider), NullLogger<FileSystemController>.Instance, new FileSystemOptions()), url + (url.Contains('?') ? "&" : "?") + "path=root");
+            var c = WithQuery(new FileSystemController(NullLogger<FileSystemController>.Instance, new FileService(provider), new FileSystemOptions()), url + (url.Contains('?') ? "&" : "?") + "path=root");
             return PagingChecks.Of(await c.ListDirectory(CancellationToken.None));
         }
         await PagingChecks.CheckAsync(Get, "ls?x=1", 7);

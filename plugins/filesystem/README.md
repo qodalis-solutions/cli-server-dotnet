@@ -94,3 +94,31 @@ With the flows plugin mounted and a file storage set (`AddFileSystem`), the serv
 ## License
 
 MIT
+
+## HTTP API (`/api/qd/fs`)
+
+Enabled by `AddFileSystem()`. Errors are `{ "error", "code", ...extra }`; the codes and statuses are the Node server's contract (`invalid_request`, `invalid_name`, `invalid_target`, `not_a_directory`, `is_a_directory`, `too_many_files` 400; `forbidden` 403; `not_found` 404; `exists`, `in_use` 409; `conflict` 412 with `etag`; `too_large` 413 with `limit`; `not_text` 415; `range_not_satisfiable` 416; `invalid_ticket` 401; `precondition_required` 428).
+
+| Route | Permission | Notes |
+|---|---|---|
+| `GET /roots` | `files:read` | `{ items: [{ path, name, writable }] }` |
+| `GET /ls?path[&page&size&q&sort&dir&kind&hidden]` | `files:read` | without `page`: `{ entries }` as before; with `page`: `{ items, total }`, folders first (`size` 1 to 100) |
+| `GET /stat`, `GET /cat` | `files:read` | files carry `etag` and `mime`; `cat` sends `ETag`, 413 over `maxTextBytes`, 415 for non UTF-8 |
+| `PUT /write?path` | `files:write` | JSON `{ content }` or raw bytes; needs `If-Match: "<etag>"` (412 `conflict` with the current `etag`) or `If-None-Match: *` (409 `exists`), else 428 |
+| `POST /mkdir`, `/rename` | `files:write` | names follow the name rules (1 to 255 characters, no `/ \`, control characters, leading/trailing space, trailing dot) |
+| `POST /move`, `/copy` | `files:write` | `{ from: [...], to, overwrite? }`, answer `{ results }` per item (200 when one worked, else the first error's status); a copy clash gets `a (2).txt` |
+| `DELETE /rm?path[&recursive&force]`, `POST /rm` | `files:write` | `in_use` (409) when another plugin uses the file, unless `force`; the root `/` is `invalid_target` |
+| `POST /upload` | `files:write` | the single-file form (`path` is the file's own path) or several `file` parts with `path` = folder, `conflict=fail\|replace\|rename`, `relativePath` per file; limits are counted on the streamed bytes |
+| `GET/HEAD /download?path` | `files:read` | `ETag`, `Last-Modified`, `Accept-Ranges`, one `Range` (206/416), `If-None-Match` (304), `If-Range`; `inline=1` sends the sandbox headers, `attachment=1` forces a download |
+| `POST /zip` | `files:read` | `{ paths, name? }`: stored entries named relative to the common folder, planned (limits, 413) before the first byte |
+| `GET /search?path&q[&page&size]` | `files:read` | paged `{ items, total, truncated }` |
+| `POST /usage` | `files:read` | `{ paths }` to `{ items: [{ path, usages }], warning? }` |
+| `POST /ticket` | `files:read` | `{ ticket, expiresIn: 300 }`: a ticket opens `GET /download?path&ticket=&inline=1` (or `attachment=1`) in place of the sign-in, for `<img>`, `<video>` and PDF viewers |
+
+Every route that changes something writes one audit entry (`fs.write`, `fs.upload`, `fs.mkdir`, `fs.rename`, `fs.move`, `fs.copy`, `fs.delete`), never with content.
+
+The limits (`maxUploadBytes` 100 MiB, `maxTextBytes` 2 MiB, `maxUploadFiles` 50, `maxUploadTotalBytes` 1 GiB, `maxZipEntries` 10 000, `maxZipBytes` 1 GiB, `maxVisited` 20 000, `searchTimeoutMs` 5000) are settings of the `filesystem` config provider and are read on every request.
+
+### For plugin authors
+
+`IFileStorageProvider` has optional members with defaults (`RootsAsync`, `EtagAsync`, `ReadRangeAsync`, `ReadBytesAsync`, `WriteFileIfAsync`, `WriteStreamAsync`, `SearchAsync`); a storage with native conditions or ranges overrides them. The plugin services `filesystem.files` (`FileService`) and `filesystem.usage` (`FileUsageRegistry`) are shared through `QdPluginServices`: register an `IFileUsageProvider` to make deletes of the files your plugin links to ask first (`in_use`) and to follow moves and renames.
