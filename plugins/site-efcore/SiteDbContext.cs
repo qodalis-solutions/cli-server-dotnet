@@ -43,7 +43,7 @@ public static class SiteModelBuilderExtensions
     /// <summary>
     /// The free-text columns (rule 16b). The validated limits count code points (an emoji is one, and two UTF-16 units), SQL Server's <c>nvarchar(n)</c> counts units, so on SQL Server
     /// these are twice as wide (<c>nvarchar(max)</c> above 4000); the other providers count characters and keep the width. Columns validated as ASCII (ids, hashes, slugs, content
-    /// types, language tags, paths, item collections, data set sources and key fields) keep their width, and the file <c>Path</c> above all: the key <c>(VersionId, Path)</c> must
+    /// types, language tags, paths) keep their width; the slug above all stays single width (it is indexed and case sensitive). Item collections, data set sources and key fields are free text in the reference and are doubled. A path column is never doubled, the file <c>Path</c> above all: the key <c>(VersionId, Path)</c> must
     /// stay under SQL Server's 900 bytes.
     /// </summary>
     public static readonly IReadOnlyList<(Type Entity, string Property)> CodePointColumns =
@@ -56,7 +56,8 @@ public static class SiteModelBuilderExtensions
         (typeof(SiteFormEntity), nameof(SiteFormEntity.ErrorMessage)), (typeof(SiteFormEntity), nameof(SiteFormEntity.ConsentLabel)),
         (typeof(SiteMediaEntity), nameof(SiteMediaEntity.FileName)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Alt)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.CreatedBy)),
         (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Note)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.CreatedBy)), (typeof(SiteRedirectEntity), nameof(SiteRedirectEntity.ToPath)),
-        (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name)),
+        (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Name)), (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.Source)), (typeof(SiteDatasetEntity), nameof(SiteDatasetEntity.KeyField)),
+        (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)),
     ];
 
     /// <summary>Tests only: builds the model with the SQL Server widths without the SQL Server provider (its package is not referenced by the tests, so a test of a missing provider stays true).</summary>
