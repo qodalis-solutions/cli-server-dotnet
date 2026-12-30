@@ -140,14 +140,16 @@ public sealed class SiteTestHost : IAsyncDisposable
         SiteStoreKind store = SiteStoreKind.Memory,
         bool spyOnStore = false,
         Action<IApplicationBuilder>? beforeRouting = null,
-        Action<IApplicationBuilder>? afterRouting = null)
+        Action<IApplicationBuilder>? afterRouting = null,
+        string? persistDir = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
         var cleanup = new List<string>();
         var spyHolder = new SiteStoreSpy?[1];
-        var dbFile = Path.Combine(Path.GetTempPath(), $"qd-site-test-{Guid.NewGuid():N}.db");
-        var mediaDir = Path.Combine(Path.GetTempPath(), $"qd-site-media-{Guid.NewGuid():N}");
+        // persistDir: the database and the uploads live in a folder of the test, which keeps them (a restart finds them)
+        var dbFile = persistDir != null ? Path.Combine(persistDir, "site.db") : Path.Combine(Path.GetTempPath(), $"qd-site-test-{Guid.NewGuid():N}.db");
+        var mediaDir = persistDir != null ? Path.Combine(persistDir, "media") : Path.Combine(Path.GetTempPath(), $"qd-site-media-{Guid.NewGuid():N}");
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
             web.UseTestServer();
@@ -162,8 +164,11 @@ public sealed class SiteTestHost : IAsyncDisposable
                     qd?.Invoke(c);
                     if (store == SiteStoreKind.Sqlite)
                     {
-                        cleanup.Add(dbFile);
-                        cleanup.Add(mediaDir);
+                        if (persistDir == null)
+                        {
+                            cleanup.Add(dbFile);
+                            cleanup.Add(mediaDir);
+                        }
                         c.AddSiteEfCore(o => o.UseSqlite($"Data Source={dbFile}"));
                     }
                     else if (spyOnStore) c.Services.AddSingleton<ISiteMediaFiles>(new MemorySiteMediaFiles());
@@ -614,9 +619,9 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null)
     {
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir);
         return A = new SiteApi(H);
     }
 
