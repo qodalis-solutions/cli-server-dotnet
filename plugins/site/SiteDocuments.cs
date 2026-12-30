@@ -287,7 +287,7 @@ public static class SiteDocuments
         public HashSet<string> Ids = new(StringComparer.Ordinal);
         public HashSet<string> Anchors = new(StringComparer.Ordinal);
         public HashSet<string>? Media, Forms, Pages;
-        public IReadOnlyDictionary<string, SiteCollectionInfo>? Collections;
+        public IReadOnlyDictionary<string, SiteRefCollection>? Collections;
         public IReadOnlyDictionary<string, string>? ItemPages;
         public SitePageContext Page = new();
         public SiteBlockDefinition? Def;
@@ -307,7 +307,7 @@ public static class SiteDocuments
         var ctx = new Ctx { Catalog = catalog, Page = page ?? new SitePageContext() };
         if (refs != null)
         {
-            ctx.Collections = refs.Collections ?? new Dictionary<string, SiteCollectionInfo>();
+            ctx.Collections = refs.Collections ?? new Dictionary<string, SiteRefCollection>();
             ctx.ItemPages = refs.ItemPages;
             ctx.Media = new HashSet<string>(refs.MediaIds, StringComparer.Ordinal);
             ctx.Forms = new HashSet<string>(refs.FormIds, StringComparer.Ordinal);

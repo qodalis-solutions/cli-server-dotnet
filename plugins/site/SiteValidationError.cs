@@ -14,14 +14,14 @@ public sealed record SiteRefs(
     IEnumerable<string> MediaIds,
     IEnumerable<string> FormIds,
     IEnumerable<string> PageIds,
-    IReadOnlyDictionary<string, SiteCollectionInfo>? Collections = null,
+    IReadOnlyDictionary<string, SiteRefCollection>? Collections = null,
     IReadOnlyDictionary<string, string>? ItemPages = null);
 
 /// <summary>One public field of a collection (name matches <c>[A-Za-z][A-Za-z0-9_]{0,63}</c>; type text, longtext, markdown, number, boolean, date, url, image or list).</summary>
-public sealed record SiteCollectionField(string Name, string Type);
+public sealed record SiteRefField(string Name, string Type);
 
 /// <summary>A collection the site may use: its key field (null: no item pages) and its public fields.</summary>
-public sealed record SiteCollectionInfo(string? KeyField, IReadOnlyList<SiteCollectionField> Fields);
+public sealed record SiteRefCollection(string? KeyField, IReadOnlyList<SiteRefField> Fields);
 
 /// <summary>
 /// The page that holds a document, for the page's own checks. <c>Kind</c> is <c>page</c> (the default) or <c>item</c>; the values are raw JSON

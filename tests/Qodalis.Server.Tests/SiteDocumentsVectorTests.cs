@@ -42,12 +42,12 @@ public class SiteDocumentsVectorTests
         Assert.Equal(Expected(c["errors"]!), actual);
     }
 
-    private static IReadOnlyDictionary<string, SiteCollectionInfo>? Collections(JsonNode? n) => n is JsonObject o
+    private static IReadOnlyDictionary<string, SiteRefCollection>? Collections(JsonNode? n) => n is JsonObject o
         ? o.ToDictionary(
             kv => kv.Key,
-            kv => new SiteCollectionInfo(
+            kv => new SiteRefCollection(
                 kv.Value!["keyField"]?.GetValue<string>(),
-                ((JsonArray)kv.Value["fields"]!).Select(f => new SiteCollectionField(f!["name"]!.GetValue<string>(), f["type"]!.GetValue<string>())).ToList()))
+                ((JsonArray)kv.Value["fields"]!).Select(f => new SiteRefField(f!["name"]!.GetValue<string>(), f["type"]!.GetValue<string>())).ToList()))
         : null;
 
     private static IReadOnlyDictionary<string, string>? ItemPages(JsonNode? n) => n is JsonObject o
