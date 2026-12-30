@@ -47,18 +47,40 @@ public sealed class AiCaller
     }
 }
 
-/// <summary>Who a turn runs as (spec section 4.3): what the conversation stores of the person's last request, and the person as they are now.</summary>
-public class AiIdentity(Func<AiCaller> anonymous, Func<DateTimeOffset> now)
+/// <summary>
+/// Who a turn runs as (spec section 4.3): what the conversation stores of the person's last request, and the person as they are now. A turn outlives the request that started it, so every model call and tool call asks
+/// <see cref="CurrentAsync"/>: the permissions of today, or nothing when the identity ended (the session, the token or the access is gone).
+/// </summary>
+public class AiIdentity(Func<AiCaller> anonymous, Func<DateTimeOffset> now, Func<IQdAuthBridge?>? bridge = null, Func<bool>? protectServer = null)
 {
-    protected readonly Func<DateTimeOffset> Now = now;
-    protected readonly Func<AiCaller> Anonymous = anonymous;
+    /// <summary>How long the stored context of an identity that cannot be revalidated without a request is used after the person's last request.</summary>
+    public static readonly TimeSpan Unrevalidated = TimeSpan.FromMinutes(15);
+
+    protected Func<DateTimeOffset> Now { get; } = now;
 
     /// <summary>The identity to store for a request: its context, or the anonymous administrator's on a server without an auth provider.</summary>
-    public virtual JsonObject Capture(AiCaller? caller) => new() { ["context"] = (caller ?? Anonymous()).ToContext(), ["at"] = AiBudget.Iso(Now()) };
+    public virtual JsonObject Capture(AiCaller? caller) => new() { ["context"] = (caller ?? anonymous()).ToContext(), ["at"] = AiBudget.Iso(Now()) };
 
     /// <summary>True when <paramref name="value"/> (a conversation's <c>auth</c>) is a stored identity.</summary>
     public static bool IsStored(JsonNode? value) => value is JsonObject o && o["at"] is JsonValue at && at.TryGetValue<string>(out _) && o["context"] is JsonObject;
 
     /// <summary>The person as they are now, or null when the identity ended (the turn then stops with <c>identity_ended</c>). Nothing here is a request.</summary>
-    public virtual Task<AiCaller?> CurrentAsync(JsonObject stored) => Task.FromResult<AiCaller?>(AiCaller.FromContext((JsonObject)stored["context"]!));
+    public virtual async Task<AiCaller?> CurrentAsync(JsonObject stored)
+    {
+        var context = AiCaller.FromContext((JsonObject)stored["context"]!);
+        var auth = bridge?.Invoke();
+        var protect = protectServer?.Invoke() ?? auth is not null;
+        var real = context.SessionId is not null || context.TokenId is not null;
+        // No auth provider, or one that protects nothing: open to whoever reaches the server, nothing is checked and no person is behind the turn, so it does not end.
+        // A context with a session or a token is a real person even there: asked again
+        if (!protect && !real) return context.AsOpen();
+        if (auth is null) return context;
+        // A host adapter's identity (no session, no token) cannot be asked again without its request
+        if (!real) return Now() - ParseAt(stored) <= Unrevalidated ? context : null;
+        var fresh = await auth.RevalidateAsync(new QdPrincipal(context.UserId, context.UserName, context.Permissions, context.SessionId, context.TokenId), false);
+        return fresh is null ? null : AiCaller.From(fresh);
+    }
+
+    private static DateTimeOffset ParseAt(JsonObject stored) =>
+        DateTimeOffset.TryParse(stored["at"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : DateTimeOffset.MinValue;
 }

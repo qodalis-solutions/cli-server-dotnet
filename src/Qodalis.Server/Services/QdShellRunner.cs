@@ -158,6 +158,22 @@ public sealed class QdShellRunner : IDisposable
         await job.Done.ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Ends the running commands that a tool call with this origin started (the assistant's conversation whose identity ended), whoever the caller was, and waits until they have ended.
+    /// Returns how many it ended; the commands of other origins are left alone.
+    /// </summary>
+    public async Task<int> StopStartedByAsync(QdToolOrigin origin)
+    {
+        var jobs = _jobs.Values.Where(j => j.Running && j.Origin is { } o && o.Kind == origin.Kind && o.Id == origin.Id).ToList();
+        foreach (var job in jobs)
+        {
+            await WriteAuditAsync("shell.stop", job, new() { ["id"] = job.Id, ["cwd"] = job.Cwd }).ConfigureAwait(false);
+            job.Kill(killed: true);
+        }
+        foreach (var job in jobs) await job.Done.ConfigureAwait(false);
+        return jobs.Count;
+    }
+
     /// <summary>Ends every running command at once, without a grace period (the server is going away).</summary>
     public void Dispose()
     {

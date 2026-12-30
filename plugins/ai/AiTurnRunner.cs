@@ -747,4 +747,11 @@ public static class AiEvents
 
     /// <summary>An approval was decided on one copy: the copy that owns the turn goes on with it.</summary>
     public const string Decided = "ai:decided";
+
+    /// <summary>Declares both for the event catalog: internal (no client sees them), no history and no triggers.</summary>
+    public static void Declare(Qodalis.Server.Events.QdEventCatalogBuilder e) => e
+        .Add(Stop, "A person stopped a conversation of the assistant on a copy of the server that does not run its turn: the copy that runs it stops the turn", "AI assistant",
+            schema: Qodalis.Server.Abstractions.Events.QdEventPolicy.Fields("conversationId"), sample: new JsonObject { ["conversationId"] = "c1" }, audience: Qodalis.Server.Abstractions.Events.QdEventAudienceSpec.Internal, triggers: false, history: false)
+        .Add(Decided, "An approval of the assistant was decided: the copies of the server see whether the conversation that waited for it can go on", "AI assistant",
+            schema: Qodalis.Server.Abstractions.Events.QdEventPolicy.Fields("conversationId", "userId"), sample: new JsonObject { ["conversationId"] = "c1", ["userId"] = "u1" }, audience: Qodalis.Server.Abstractions.Events.QdEventAudienceSpec.Internal, triggers: false, history: false);
 }

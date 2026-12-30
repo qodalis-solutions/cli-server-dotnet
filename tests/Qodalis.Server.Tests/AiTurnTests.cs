@@ -210,7 +210,7 @@ public class AiTurnTests
         Assert.Null(result.Structured!["x"]);
     }
 
-    private sealed class HangingProvider(TaskCompletionSource started) : IQdAiProvider
+    internal sealed class HangingProviderForTests(TaskCompletionSource started) : IQdAiProvider
     {
         public string Type => "test";
         public string Title => "Hang";
@@ -233,7 +233,7 @@ public class AiTurnTests
     public async Task Stop_ends_a_turn_whose_provider_ignores_its_signal()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var h = await AiHarness.StartAsync(provider: new HangingProvider(started));
+        await using var h = await AiHarness.StartAsync(provider: new HangingProviderForTests(started));
         var c = await h.ConversationAsync();
         await h.SendAsync(c.Id, "go", wait: false);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -249,7 +249,7 @@ public class AiTurnTests
     public async Task A_provider_that_says_nothing_for_the_idle_timeout_ends_the_turn_with_the_timeout_sentence()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var h = await AiHarness.StartAsync(provider: new HangingProvider(started), idleMs: 200);
+        await using var h = await AiHarness.StartAsync(provider: new HangingProviderForTests(started), idleMs: 200);
         var c = await h.ConversationAsync();
         await h.SendAsync(c.Id, "go").WaitAsync(TimeSpan.FromSeconds(10));
         var done = await h.LastDoneAsync(c.Id);
@@ -304,7 +304,7 @@ public class AiTurnTests
     public async Task A_send_is_refused_for_an_empty_message_a_big_context_another_persons_conversation_and_a_running_turn()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var h = await AiHarness.StartAsync(provider: new HangingProvider(started));
+        await using var h = await AiHarness.StartAsync(provider: new HangingProviderForTests(started));
         var c = await h.ConversationAsync();
         var empty = await Assert.ThrowsAsync<AiError>(() => h.Runner.SendAsync(c.Id, AiHarness.Ann, new AiSendMessage { Text = "  " }));
         Assert.Equal(("bad_request", 400), (empty.Code, empty.Status));
@@ -323,7 +323,7 @@ public class AiTurnTests
     public async Task One_person_may_run_two_turns_at_once_and_the_third_is_refused()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var h = await AiHarness.StartAsync(provider: new HangingProvider(started));
+        await using var h = await AiHarness.StartAsync(provider: new HangingProviderForTests(started));
         var a = await h.ConversationAsync();
         var b = await h.ConversationAsync();
         var c = await h.ConversationAsync();

@@ -140,6 +140,7 @@ public sealed class AiPluginEntry : IQdPluginEntry
         });
         context.Provide(AiConstants.Service, service);
 
+        context.Builder.AddEventsOnce("ai", AiEvents.Declare);
         context.Builder.AddPermissionsOnce("ai", p =>
         {
             var group = p.Group("AI assistant");
@@ -222,15 +223,30 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
             logger.LogWarning("ai: the tool service is not available: the assistant cannot run turns");
             return;
         }
-        service.SetRunner(new AiTurnRunner(new AiTurnDeps
+        var bus = services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>();
+        var shellRunner = services.GetService<Qodalis.Server.Services.QdShellRunner>();
+        var lease = new AiLease(store, () => DateTimeOffset.UtcNow, null, () => service.Settings.RetentionDays, logger);
+        var turns = new AiTurnRunner(new AiTurnDeps
         {
             Store = store, Tools = tools, Providers = service.Providers, Settings = () => service.Settings, Connection = () => connections.ForSetting("connection"), Logger = logger,
-            Bus = services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>(),
-        }));
+            Bus = bus, Lease = lease, Shell = shellRunner is null ? null : new AiShellAdapter(shellRunner), Identity = new AiIdentity(
+                () => new AiCaller { UserId = "anonymous", UserName = "Anonymous", Permissions = ["*"] }, () => DateTimeOffset.UtcNow, () => services.GetService<Qodalis.Server.Security.IQdAuthBridge>(),
+                () => services.GetService<Qodalis.Server.Security.IQdAuthBridge>() is not null || (services.GetService<Qodalis.Server.Security.QdServerOptions>()?.RequireAuthentication ?? false)),
+        });
+        service.SetRunner(turns);
+        _lease = lease;
+        if (bus is not null) _cleanup = AiUserCleanup.Subscribe(bus, store, logger);
+        lease.Start();
     }
+
+    private AiLease? _lease;
+    private IDisposable? _cleanup;
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _cleanup?.Dispose();
+        // The lease halts the runner (the turns become restarting for the next copy), then nothing of it runs
+        if (_lease is not null) await _lease.ShutdownAsync();
         if (service.Runner is { } runner) await runner.DisposeAsync();
     }
 }

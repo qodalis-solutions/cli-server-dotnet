@@ -34,6 +34,8 @@ internal sealed class AiHarness : IAsyncDisposable
     public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool SlowSawCancel { get; private set; }
     public bool PreviewFails { get; set; }
+    public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource GateReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private static long? Num(JsonNode? n) => n is null ? null : System.Text.Json.JsonSerializer.SerializeToElement(n).GetInt64();
 
@@ -93,6 +95,12 @@ internal sealed class AiHarness : IAsyncDisposable
                 }
                 return McpToolResult.Ok("never");
             }, read),
+            Def("t_gate", Props(), [], async (_, _, _) =>
+            {
+                GateReached.TrySetResult();
+                await Gate.Task;
+                return McpToolResult.Ok("gated");
+            }, read),
             Def("t_deaf", Props(), [], async (_, _, _) =>
             {
                 SlowStarted.TrySetResult();
@@ -107,8 +115,8 @@ internal sealed class AiHarness : IAsyncDisposable
         return list;
     }
 
-    public static async Task<AiHarness> StartAsync(JsonObject? settings = null, IEnumerable<AiScriptStep>? script = null, string store = "memory", Action<AiTurnDeps>? configure = null,
-        IQdAiProvider? provider = null, AiIdentity? identity = null, IAiLease? lease = null, int? idleMs = null, int? graceMs = null, int? forceMs = null)
+    public static async Task<AiHarness> StartAsync(JsonObject? settings = null, IEnumerable<AiScriptStep>? script = null, string store = "memory", IQdAiProvider? provider = null, AiIdentity? identity = null, Func<AiHarness, IAiLease>? lease = null, int? idleMs = null, int? graceMs = null, int? forceMs = null,
+        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null)
     {
         var rig = await AiTestHelpers.Rig.MakeAsync(store);
         var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings) };
@@ -120,10 +128,9 @@ internal sealed class AiHarness : IAsyncDisposable
         var deps = new AiTurnDeps
         {
             Store = rig.Store, Tools = host.Host.Services.GetRequiredService<IQdTools>(), Providers = providers, Settings = () => h.Settings, Connection = () => AiTestHelpers.Connection(),
-            Now = () => h.Clock, RetryDelayMs = (_, _) => 0, Audit = h.Audit.Add, IdleTimeoutMs = idleMs, Identity = identity, Lease = lease, ShutdownGraceMs = graceMs, ForceMs = forceMs,
+            Now = () => h.Clock, RetryDelayMs = (_, _) => 0, Audit = h.Audit.Add, IdleTimeoutMs = idleMs, Identity = identity, Lease = lease?.Invoke(h), ShutdownGraceMs = graceMs, ForceMs = forceMs, Bus = bus, Shell = shell,
         };
         h.Runner = new AiTurnRunner(deps);
-        configure?.Invoke(deps);
         return h;
     }
 
