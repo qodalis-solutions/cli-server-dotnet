@@ -1,0 +1,157 @@
+namespace Qodalis.Server.Plugin.Site.EfCore;
+
+// The rows of the site tables. Dates are ISO 8601 UTC text (varchar(30)), as everywhere in this plugin; JSON values (hosts, theme, documents, ...) are text.
+
+/// <summary>A row of <c>QdSiteSites</c>.</summary>
+public class SiteEntity
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string PathPrefix { get; set; } = "";
+    /// <summary>A JSON array of strings.</summary>
+    public string Hosts { get; set; } = "[]";
+    public string BaseUrl { get; set; } = "";
+    public string Language { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string? LogoMediaId { get; set; }
+    public string? FaviconMediaId { get; set; }
+    public string? HeaderMenuId { get; set; }
+    public string? FooterMenuId { get; set; }
+    public string FooterText { get; set; } = "";
+    public bool Indexable { get; set; }
+    public string Theme { get; set; } = "{}";
+    public string HomePageId { get; set; } = "";
+    public string? ActiveVersionId { get; set; }
+    public int Revision { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSitePages</c>.</summary>
+public class SitePageEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string ParentId { get; set; } = "";
+    public string Slug { get; set; } = "";
+    public string Title { get; set; } = "";
+    public int Position { get; set; }
+    public string Layout { get; set; } = "";
+    public string Document { get; set; } = "{}";
+    public string SeoTitle { get; set; } = "";
+    public string SeoDescription { get; set; } = "";
+    public string? SeoOgImageMediaId { get; set; }
+    public string SeoCanonicalUrl { get; set; } = "";
+    public bool SeoNoindex { get; set; }
+    public bool InSitemap { get; set; }
+    public string Status { get; set; } = "";
+    public int? PublishedRevision { get; set; }
+    public string? PublishedAt { get; set; }
+    public int Revision { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteRevisions</c>: a snapshot of a page (key: page, revision).</summary>
+public class SiteRevisionEntity
+{
+    public string PageId { get; set; } = "";
+    public int Revision { get; set; }
+    public string Snapshot { get; set; } = "{}";
+    public string CreatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteMenus</c>.</summary>
+public class SiteMenuEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Items { get; set; } = "[]";
+    public string UpdatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteForms</c>.</summary>
+public class SiteFormEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Fields { get; set; } = "[]";
+    public string SubmitLabel { get; set; } = "";
+    public string SuccessMessage { get; set; } = "";
+    public string ErrorMessage { get; set; } = "";
+    public string? ConsentLabel { get; set; }
+    public bool Notify { get; set; }
+    public int RetentionDays { get; set; }
+    public string UpdatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteSubmissions</c>.</summary>
+public class SiteSubmissionEntity
+{
+    public string Id { get; set; } = "";
+    public string FormId { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string CreatedAt { get; set; } = "";
+    public string Data { get; set; } = "{}";
+    public string PagePath { get; set; } = "";
+    public string IpHash { get; set; } = "";
+    public string Status { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteMedia</c> (the bytes are kept elsewhere).</summary>
+public class SiteMediaEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public long Size { get; set; }
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+    public string Alt { get; set; } = "";
+    public string CreatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteVersions</c>: a published build of a site.</summary>
+public class SiteVersionEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public int Number { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string EngineVersion { get; set; } = "";
+    /// <summary>A JSON array of <c>{ pageId, path }</c>.</summary>
+    public string Routes { get; set; } = "[]";
+    public int FileCount { get; set; }
+    public string Note { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteVersionFiles</c> (key: version, path).</summary>
+public class SiteVersionFileEntity
+{
+    public string VersionId { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public int Status { get; set; }
+    public string Content { get; set; } = "";
+    public string ETag { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteRedirects</c>.</summary>
+public class SiteRedirectEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string FromPath { get; set; } = "";
+    public string ToPath { get; set; } = "";
+    public bool Auto { get; set; }
+    public string CreatedAt { get; set; } = "";
+}
