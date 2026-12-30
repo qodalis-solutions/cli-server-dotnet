@@ -227,7 +227,7 @@ public static partial class SiteServing
             await next();
             return;
         }
-        var notFound = unsafePath ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", ct);
+        var notFound = await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", ct);
         BaseHeaders(response, maxAge);
         await Write(response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(request.Method), ct);
     }
@@ -235,7 +235,7 @@ public static partial class SiteServing
     private static void Redirect(HttpResponse response, string location)
     {
         response.StatusCode = StatusCodes.Status301MovedPermanently;
-        response.Headers.Location = location;
+        response.Headers.Location = SiteLocation.Encode(location);
     }
 
     private static async Task Write(HttpResponse response, int status, string contentType, string content, bool head, CancellationToken ct)

@@ -70,7 +70,7 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
         var hash = location.IndexOf('#');
         var path = hash < 0 ? location : location[..hash];
         if (!SiteServing.IsSafeInternalLocation(path)) location = "/" + (hash < 0 ? "" : location[hash..]);
-        Response.Headers.Location = location;
+        Response.Headers.Location = SiteLocation.Encode(location);
         return StatusCode(StatusCodes.Status303SeeOther);
     }
 
