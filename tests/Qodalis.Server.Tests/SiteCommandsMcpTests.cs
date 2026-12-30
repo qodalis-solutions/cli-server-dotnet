@@ -1,0 +1,288 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Server.Abstractions;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Users.Extensions;
+using Qodalis.Server.Plugin.Site;
+using Qodalis.Server.Services;
+using Qodalis.Server.Tests.Config;
+using static Qodalis.Server.Tests.SiteApi;
+
+namespace Qodalis.Server.Tests;
+
+/// <summary>
+/// The site plugin's terminal commands and MCP tools: output, paging, errors, read-only, the client-render server, permissions (port of the Node
+/// <c>site-commands-mcp.test.ts</c>). This server never renders, so the commands that publish always answer where to publish; the tools of the Node server
+/// for data collections and datasets do not exist here (eight tools, not ten).
+/// </summary>
+public abstract class SiteCommandsTests(SiteStoreKind kind) : SiteTestBase(kind)
+{
+    private string _siteId = "";
+    private string _home = "";
+    private string _about = "";
+
+    private async Task StartSite(Action<QdBuilder>? qd = null, Action<SiteOptions>? options = null, bool users = false)
+    {
+        await Start(options, qd == null && !users ? null : c =>
+        {
+            qd?.Invoke(c);
+        });
+        var site = await A.Site("""{ "name": "Demo" }""");
+        _siteId = Id(site);
+        _home = Id(site, "homePageId");
+        _about = Id(await A.Page(_siteId, $$"""{ "title": "About", "document": {{Doc(("b1", "About us"))}} }"""));
+    }
+
+    private ICliCommandRegistry Registry => H.Host.Services.GetRequiredService<ICliCommandRegistry>();
+
+    private async Task<(int ExitCode, string Plain)> Run(string line)
+    {
+        var (exit, text) = await ConfigCommands.PlainAsync(H.Client, Registry, line);
+        return (exit, text);
+    }
+
+    private static JsonNode JsonOf(string text) => JsonNode.Parse(text[text.IndexOfAny(['{', '['])..])!;
+
+    [Fact]
+    public async Task Sites_list_a_table_with_the_address_and_state_paging_json_empty_state()
+    {
+        await Start();
+        Assert.Contains("No sites", (await Run("site sites list")).Plain);
+        var s1 = await A.Site("""{ "name": "One", "pathPrefix": "/one" }""");
+        await A.Site("""{ "name": "Two", "pathPrefix": "/two" }""");
+        await A.Publish(Id(s1), [Id(s1, "homePageId")]);
+        var list = await ConfigCommands.RunAsync(H.Client, Registry, "site sites list");
+        var table = list.Body.GetProperty("outputs").EnumerateArray().First(o => o.GetProperty("type").GetString() == "table");
+        Assert.Equal(2, table.GetProperty("rows").GetArrayLength());
+        var plain = (await Run("site sites list")).Plain;
+        Assert.Matches("One", plain);
+        Assert.Matches("live", plain);
+        var paged = JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, "site sites list --json --take 1 --skip 1")).Text);
+        Assert.Equal((1, 2), (paged["items"]!.AsArray().Count, paged["total"]!.GetValue<int>()));
+        // the bare command is the list
+        Assert.Matches("One", (await Run("site sites")).Plain);
+    }
+
+    [Fact]
+    public async Task Pages_list_with_state_json_errors_for_a_missing_argument_or_site()
+    {
+        await StartSite();
+        Assert.Matches("/about", (await Run($"site pages list {_siteId}")).Plain);
+        Assert.Contains("No pages", (await Run($"site pages list {_siteId} --state published")).Plain);
+        Assert.Single(JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site pages list {_siteId} --json --take 1")).Text)["items"]!.AsArray());
+        Assert.Matches("name the site", (await Run("site pages list")).Plain);
+        Assert.Matches("Error: site not found", (await Run("site pages list nope")).Plain);
+        Assert.Equal(1, (await Run($"site pages list {_siteId} --state bogus")).ExitCode);
+    }
+
+    [Fact]
+    public async Task Pages_publish_and_unpublish_end_with_1_here_and_say_where_to_publish_rm_deletes_drafts()
+    {
+        await StartSite();
+        foreach (var line in new[] { $"site pages publish {_about}", $"site pages unpublish {_about}", $"site publish {_siteId}" })
+        {
+            var res = await Run(line);
+            Assert.Equal((line, 1), (line, res.ExitCode));
+            Assert.Matches("publish from the Console or with `site-engine publish`", res.Plain);
+        }
+        Assert.Matches("name the pages", (await Run("site pages publish")).Plain);
+        Assert.Matches("Deleted 1 page", (await Run($"site pages rm {_about}")).Plain);
+        Assert.Matches("Error: page not found", (await Run("site pages rm nope")).Plain);
+    }
+
+    [Fact]
+    public async Task Versions_list_and_activate()
+    {
+        await StartSite();
+        await A.Publish(_siteId, [_home, _about]);
+        await A.Publish(_siteId);
+        Assert.Matches("live", (await Run($"site versions list {_siteId}")).Plain);
+        var first = (await A.Get($"/sites/{_siteId}/versions")).Items.First(v => v!["number"]!.GetValue<int>() == 1)!;
+        Assert.Matches("Version 1 is live", (await Run($"site versions activate {Id(first)}")).Plain);
+        Assert.Equal(Id(first), (await A.Get($"/sites/{_siteId}")).Body!["activeVersionId"]!.GetValue<string>());
+        Assert.Matches("Error: version not found", (await Run("site versions activate nope")).Plain);
+        Assert.Equal(2, JsonOf((await ConfigCommands.RunAsync(H.Client, Registry, $"site versions list {_siteId} --json")).Text)["total"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Redirects_list_add_and_rm_forms_list_and_submissions_media_list_and_rm_export()
+    {
+        await StartSite();
+        Assert.Contains("No redirects", (await Run($"site redirects list {_siteId}")).Plain);
+        Assert.Matches("Redirect /old -> /about added", (await Run($"site redirects add {_siteId} /old /about")).Plain);
+        var red = (await A.Get($"/sites/{_siteId}/redirects")).Items[0]!;
+        Assert.Matches("/old", (await Run($"site redirects list {_siteId}")).Plain);
+        Assert.Matches("usage: site redirects add", (await Run($"site redirects add {_siteId} /x")).Plain);
+        Assert.Equal(1, (await Run($"site redirects add {_siteId} /old /again")).ExitCode);
+        Assert.Matches("Redirect deleted", (await Run($"site redirects rm {Id(red)}")).Plain);
+
+        var form = await A.Form(_siteId, null, "Contact");
+        Assert.Matches("Contact", (await Run($"site forms list {_siteId}")).Plain);
+        Assert.Contains("No submissions", (await Run($"site forms submissions {Id(form)}")).Plain);
+        await A.PostForm(Id(form), new() { ["a"] = "hello there" });
+        Assert.Matches("hello there", (await Run($"site forms submissions {Id(form)}")).Plain);
+        Assert.Contains("No submissions", (await Run($"site forms submissions {Id(form)} --status spam")).Plain);
+
+        var media = (await A.Upload(_siteId, SiteTestHost.Png, "pic.png")).Body!;
+        Assert.Matches(@"pic\.png", (await Run($"site media list {_siteId}")).Plain);
+        Assert.Contains("No uploads", (await Run($"site media list {_siteId} --q nothing")).Plain);
+        Assert.Matches("Deleted 1 upload", (await Run($"site media rm {Id(media)}")).Plain);
+
+        Assert.Matches("has no live version", (await Run($"site export {_siteId}")).Plain);
+        await A.Publish(_siteId, [_home, _about]);
+        var active = (await A.Get($"/sites/{_siteId}")).Body!["activeVersionId"]!.GetValue<string>();
+        Assert.Equal($"{SiteTestHost.Admin}/versions/{active}/export", (await Run($"site export {_siteId}")).Plain.Trim());
+    }
+}
+
+public sealed class SiteCommandsMemoryTests() : SiteCommandsTests(SiteStoreKind.Memory);
+
+public sealed class SiteCommandsSqliteTests() : SiteCommandsTests(SiteStoreKind.Sqlite);
+
+public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
+{
+    private static readonly string[] Own =
+        ["site_blocks_catalog", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_publish", "site_sites_list"];
+
+    private string _siteId = "";
+    private string _home = "";
+    private string _about = "";
+
+    private async Task StartMcp(Action<QdBuilder>? qd = null, bool mcp = true, Action<Microsoft.AspNetCore.Builder.IApplicationBuilder>? afterRouting = null, bool data = true)
+    {
+        await Start(qd: c =>
+        {
+            qd?.Invoke(c);
+            if (mcp) c.AddMcp();
+        }, afterRouting: afterRouting);
+        if (!data) return;
+        var site = await A.Site("""{ "name": "Demo" }""");
+        _siteId = Id(site);
+        _home = Id(site, "homePageId");
+        _about = Id(await A.Page(_siteId, $$"""{ "title": "About", "document": {{Doc(("b1", "About us"))}} }"""));
+    }
+
+    private async Task<List<JsonElement>> Tools(string? token = null) =>
+        (await Mcp.ToolsAsync(H.Client, token)).Where(t => Own.Contains(t.GetProperty("name").GetString()!)).ToList();
+
+    private async Task<string[]> ToolNames(string? token = null) => (await Tools(token)).Select(t => t.GetProperty("name").GetString()!).Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>The result of a call; a protocol error (an unknown or hidden tool, arguments that do not match the schema) is an error result too.</summary>
+    private async Task<(bool IsError, string Text, JsonNode? Structured)> Call(string name, object? args = null, string? token = null)
+    {
+        var json = await Mcp.RpcAsync(H.Client, "tools/call", new { name, arguments = args ?? new { } }, token);
+        if (!json.TryGetProperty("result", out var result)) return (true, json.GetProperty("error").GetProperty("message").GetString() ?? "", null);
+        var text = result.TryGetProperty("content", out var content) && content.GetArrayLength() > 0 ? content[0].GetProperty("text").GetString() ?? "" : "";
+        var structured = result.TryGetProperty("structuredContent", out var s) ? JsonNode.Parse(s.GetRawText()) : null;
+        return (result.TryGetProperty("isError", out var e) && e.GetBoolean(), text, structured);
+    }
+
+    [Fact]
+    public async Task Lists_the_eight_tools_the_reading_ones_are_read_only_the_writing_ones_are_not()
+    {
+        await StartMcp();
+        var list = await Tools();
+        Assert.Equal(Own, list.Select(t => t.GetProperty("name").GetString()!).Order(StringComparer.Ordinal));
+        bool? ReadOnly(string name) => list.First(t => t.GetProperty("name").GetString() == name).TryGetProperty("annotations", out var a) && a.TryGetProperty("readOnlyHint", out var r) ? r.GetBoolean() : null;
+        foreach (var name in new[] { "site_sites_list", "site_pages_list", "site_page_get", "site_blocks_catalog", "site_form_submissions_list" }) Assert.True(ReadOnly(name), name);
+        foreach (var name in new[] { "site_page_create", "site_page_update", "site_publish" }) Assert.NotEqual(true, ReadOnly(name));
+    }
+
+    [Fact]
+    public async Task Lists_sites_and_pages_reads_a_page_and_the_catalogue()
+    {
+        await StartMcp();
+        var sites = await Call("site_sites_list", new { size = 5 });
+        sites.Structured.AssertHolds($$"""{ "total": 1, "items": [{ "id": "{{_siteId}}" }] }""");
+        var pages = await Call("site_pages_list", new { siteId = _siteId, q = "about" });
+        Assert.Equal([_about], pages.Structured!["items"]!.AsArray().Select(p => Id(p!)));
+        Assert.Matches("/about", pages.Text);
+        (await Call("site_page_get", new { id = _about })).Structured.AssertHolds($$"""{ "id": "{{_about}}", "revision": 1, "document": { "version": 1 } }""");
+        var catalog = await Call("site_blocks_catalog");
+        Assert.Contains("hero", catalog.Structured!["blocks"]!.AsArray().Select(b => b!["type"]!.GetValue<string>()));
+        Assert.True((await Call("site_page_get", new { id = "nope" })).IsError);
+        Assert.True((await Call("site_pages_list", new { })).IsError);
+    }
+
+    [Fact]
+    public async Task Creates_and_updates_a_page_site_publish_says_this_server_does_not_render()
+    {
+        await StartMcp();
+        var created = await Call("site_page_create", new { siteId = _siteId, title = "From MCP", template = "landing" });
+        Assert.False(created.IsError);
+        var page = created.Structured!;
+        page.AssertHolds("""{ "title": "From MCP", "state": "draft", "revision": 1 }""");
+        var updated = await Call("site_page_update", new { id = Id(page), revision = 1, title = "Renamed", inSitemap = false });
+        updated.Structured.AssertHolds("""{ "title": "Renamed", "revision": 2, "inSitemap": false }""");
+        var stale = await Call("site_page_update", new { id = Id(page), revision = 1, title = "Late" });
+        Assert.True(stale.IsError);
+        Assert.Matches("changed by someone else", stale.Text);
+        Assert.Contains("site.page.create", await H.AuditEventsAsync());
+        var publish = await Call("site_publish", new { siteId = _siteId, publish = new[] { _home, Id(page) }, note = "by mcp" });
+        Assert.True(publish.IsError);
+        Assert.Matches("does not render sites", publish.Text);
+    }
+
+    [Fact]
+    public async Task Lists_form_submissions_with_a_status_filter()
+    {
+        await StartMcp();
+        var form = await A.Form(_siteId);
+        await A.PostForm(Id(form), new() { ["a"] = "via form" });
+        var res = await Call("site_form_submissions_list", new { formId = Id(form), status = "new" });
+        res.Structured.AssertHolds("""{ "total": 1, "items": [{ "data": { "a": "via form" } }] }""");
+        Assert.Equal(0, (await Call("site_form_submissions_list", new { formId = Id(form), status = "spam" })).Structured!["total"]!.GetValue<int>());
+        Assert.True((await Call("site_form_submissions_list", new { formId = Id(form), status = "bogus" })).IsError);
+    }
+
+    [Fact]
+    public async Task Need_the_permissions_on_a_protected_server_hidden_from_the_list_and_refused()
+    {
+        await StartMcp(qd: c => c.AddUsers(o => o.DefaultAdminPassword = "root"), afterRouting: app => app.UseQodalisUsers(), data: false);
+        var login = await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = "root", password = "root" });
+        var root = $"Bearer {login["token"].GetValue<string>()}";
+        var roles = new Dictionary<string, string[]>
+        {
+            ["reader"] = ["commands:execute", "site:read"],
+            ["editor"] = ["commands:execute", "site:read", "site:edit"],
+            ["publisher"] = ["commands:execute", "site:read", "site:publish"],
+            ["forms"] = ["commands:execute", "site:forms"],
+        };
+        var site = (await A.SendAsync(HttpMethod.Post, $"{SiteTestHost.Admin}/sites", new { name = "Demo", pathPrefix = "/demo" }, root)).Body!;
+        _siteId = Id(site);
+        _home = Id(site, "homePageId");
+        _about = Id((await A.SendAsync(HttpMethod.Post, $"{SiteTestHost.Admin}/sites/{_siteId}/pages", new { title = "About" }, root)).Body!);
+        var tokens = new Dictionary<string, string>();
+        foreach (var (role, permissions) in roles)
+        {
+            await A.SendAsync(HttpMethod.Post, "/api/v1/qd/groups", new { name = $"{role}-group", permissions }, root);
+            await A.SendAsync(HttpMethod.Post, "/api/v1/qd/users", new { name = role, email = $"{role}@test.com", password = "pass1234", groups = new[] { $"{role}-group" } }, root);
+            tokens[role] = (await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = role, password = "pass1234" }))["token"].GetValue<string>();
+        }
+        Assert.Equal(["site_blocks_catalog", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames(tokens["reader"]));
+        Assert.Equal(["site_blocks_catalog", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_sites_list"], await ToolNames(tokens["editor"]));
+        Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
+        Assert.Equal(["site_form_submissions_list"], await ToolNames(tokens["forms"]));
+        var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
+        Assert.True(refused.IsError);
+        Assert.Matches("(?i)site:edit|unknown tool|not found|permission", refused.Text);
+        Assert.False((await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["editor"])).IsError);
+        // site_publish: the editor lacks site:publish, the publisher has it (and then hears that this server does not render)
+        var editorPublish = await Call("site_publish", new { siteId = _siteId, publish = new[] { _home } }, tokens["editor"]);
+        Assert.True(editorPublish.IsError);
+        var publisherPublish = await Call("site_publish", new { siteId = _siteId, publish = new[] { _home } }, tokens["publisher"]);
+        Assert.Matches("does not render sites", publisherPublish.Text);
+    }
+
+    [Fact]
+    public async Task A_read_only_server_leaves_out_the_three_writing_tools()
+    {
+        await StartMcp(mcp: false, qd: c => c.AddMcp(o => o.ReadOnly = true));
+        Assert.Equal(["site_blocks_catalog", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_sites_list"], await ToolNames());
+    }
+}
+
+public sealed class SiteMcpMemoryTests() : SiteMcpTests(SiteStoreKind.Memory);
+
+public sealed class SiteMcpSqliteTests() : SiteMcpTests(SiteStoreKind.Sqlite);
