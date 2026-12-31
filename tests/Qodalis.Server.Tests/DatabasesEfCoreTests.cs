@@ -483,6 +483,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Id = 'S1' AND Maintenance IS NULL AND Texts IS NULL AND Scripts IS NULL AND Consent IS NULL AND Actions IS NULL"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1' AND ScriptHosts IS NULL AND Meta IS NULL"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteThemes') WHERE name = 'Archive'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteThemes') WHERE name = 'Trust' AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersionFiles WHERE VersionId = 'V1' AND Encoding IS NULL"));
 
         // the old rows read as before: base look, no theme on the version, not decorative, moderation on, text file

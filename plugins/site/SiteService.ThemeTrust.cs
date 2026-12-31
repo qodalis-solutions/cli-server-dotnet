@@ -103,7 +103,7 @@ public sealed partial class SiteService : IDisposable
         var done = await LockedAsync($"theme:{id}", async () =>
         {
             var theme = await Store.GetThemeAsync(id);
-            if (theme == null || theme.Source != ThemeSources.Store || theme.Trust?.GivenBy != "store" || theme.Version != version || theme.Integrity != integrity) return (Name: (string?)null, Trust: (ThemeTrust?)null, Note: (string?)null, Version: "");
+            if (theme == null || theme.Source != ThemeSources.Store || theme.Trust == null || theme.Trust.GivenBy == "admin" || theme.Version != version || theme.Integrity != integrity) return (Name: (string?)null, Trust: (ThemeTrust?)null, Note: (string?)null, Version: "");
             if (change(theme.Trust) is not { } next) return (null, null, null, "");
             await Store.SetThemeTrustAsync(id, next.Trust);
             ForgetBuiltTheme(id);

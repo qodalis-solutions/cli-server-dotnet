@@ -125,7 +125,7 @@ public sealed partial class SiteService
     private readonly AsyncLocal<ImmutableHashSet<string>?> _held = new();
 
     /// <summary>One at a time per key (publishing and address changes of a site, a form's rate limit), in this process. Re-entrant for the flow that holds the key.</summary>
-    private async Task<T> LockedAsync<T>(string key, Func<Task<T>> fn)
+    internal async Task<T> LockedAsync<T>(string key, Func<Task<T>> fn)
     {
         var held = _held.Value ?? ImmutableHashSet<string>.Empty;
         if (held.Contains(key)) return await fn();

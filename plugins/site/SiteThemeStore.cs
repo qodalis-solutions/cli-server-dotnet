@@ -70,7 +70,12 @@ public sealed class SiteThemeStore : IDisposable
 
     private static double? Number(JsonNode? n) => n is JsonValue v && v.TryGetValue<double>(out var d) ? d : n is JsonValue w && w.TryGetValue<long>(out var l) ? l : n is JsonValue x && x.TryGetValue<int>(out var i) ? i : null;
 
-    private static JsonNode? Num(JsonNode? n) => Number(n) is { } d ? JsonValue.Create(d % 1 == 0 && Math.Abs(d) < 1e15 ? (long)d : d) : null;
+    private static JsonNode? Num(JsonNode? n)
+    {
+        if (Number(n) is not { } d) return null;
+        if (d % 1 != 0 || Math.Abs(d) >= 1e15) return JsonValue.Create(d);
+        return d is >= int.MinValue and <= int.MaxValue ? JsonValue.Create((int)d) : JsonValue.Create((long)d);
+    }
 
     private static JsonArray? Strings(JsonNode? n, int max = 30) =>
         n is JsonArray a ? new JsonArray(a.Select(x => Text(x, int.MaxValue)).OfType<string>().Take(max).Select(x => (JsonNode?)(x.Length > 200 ? x[..200] : x)).ToArray()) : null;
@@ -378,7 +383,9 @@ public sealed class SiteThemeStore : IDisposable
                 note = $"Trust of theme \"{previous!.Name}\" dropped: scripts changed";
             }
             var trusted = StoreWordCounts(httpsStore, resolved.Reviewed, resolved.Scripts) && scripts.Count > 0 && SiteService.SameScripts(resolved.Scripts, scripts);
-            return (new ThemeTrust { Verified = resolved.Verified, StoreReviewed = resolved.Reviewed, Publisher = resolved.Publisher, Trusted = trusted, GivenBy = "store", Scripts = scripts.ToList(), By = caller.Name, At = at }, note);
+            // `GivenBy` names who made the current decision: the store when its review made the scripts trusted; an install that ends untrusted has no decision (and no by/at: the theme's own InstalledBy and InstalledAt say who and when)
+            var made = new ThemeTrust { Verified = resolved.Verified, StoreReviewed = resolved.Reviewed, Publisher = resolved.Publisher, Trusted = trusted, Scripts = scripts.ToList() };
+            return (trusted ? made with { GivenBy = "store", At = at } : made, note);
         }
         var flags = new ThemeInstallFlags
         {
@@ -572,7 +579,12 @@ public sealed class SiteThemeStore : IDisposable
     /// <summary>Asks the store about every installed theme whose trust is the store's word (given, or withdrawn by it) and moves it between the states of <see cref="RecheckAsync"/>. One check runs at a time.</summary>
     public Task CheckTrustAsync()
     {
-        lock (_gate) return _checking ??= RunCheckAsync();
+        lock (_gate)
+        {
+            // one check at a time: a caller that comes while one runs gets that one (it never completes inside the lock, so it is never kept after it ended)
+            if (_checking is { IsCompleted: false } running) return running;
+            return _checking = Task.Run(RunCheckAsync);
+        }
     }
 
     private async Task RunCheckAsync()
@@ -582,7 +594,7 @@ public sealed class SiteThemeStore : IDisposable
             if (_api() == null) return;
             foreach (var theme in await _service.AllThemeRecordsAsync())
             {
-                if (theme.Source != ThemeSources.Store || theme.Trust?.GivenBy != "store" || theme.Package == null) continue;
+                if (theme.Source != ThemeSources.Store || theme.Trust == null || theme.Trust.GivenBy == "admin" || theme.Package == null) continue;
                 try
                 {
                     await RecheckAsync(theme);
@@ -596,10 +608,6 @@ public sealed class SiteThemeStore : IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _warn($"site: checking the trust of the store themes failed: {ex.Message}");
-        }
-        finally
-        {
-            lock (_gate) _checking = null;
         }
     }
 
@@ -656,7 +664,7 @@ public sealed class SiteThemeStore : IDisposable
             }
             else if (verdict == Is.Negative)
             {
-                await Change(t => t.Trusted ? (t with { UnconfirmedSince = null, Trusted = false, StoreReviewed = false, WithdrawnAt = now, At = now }, $"withdrawn: {why}") : null);
+                await Change(t => t.Trusted ? (t with { UnconfirmedSince = null, Trusted = false, GivenBy = "store", StoreReviewed = false, WithdrawnAt = now, At = now }, $"withdrawn: {why}") : null);
             }
             else if (trust.UnconfirmedSince == null)
             {
@@ -664,12 +672,12 @@ public sealed class SiteThemeStore : IDisposable
             }
             else if (DateTimeOffset.TryParse(now, out var n) && DateTimeOffset.TryParse(trust.UnconfirmedSince, out var since) && n - since >= TimeSpan.FromDays(UnconfirmedDays))
             {
-                await Change(t => t.Trusted && t.UnconfirmedSince != null ? (t with { UnconfirmedSince = null, Trusted = false, StoreReviewed = false, WithdrawnAt = now, At = now }, $"withdrawn: the Plugin store could not confirm it for {UnconfirmedDays} days ({why})") : null);
+                await Change(t => t.Trusted && t.UnconfirmedSince != null ? (t with { UnconfirmedSince = null, Trusted = false, GivenBy = "store", StoreReviewed = false, WithdrawnAt = now, At = now }, $"withdrawn: the Plugin store could not confirm it for {UnconfirmedDays} days ({why})") : null);
             }
         }
         else if (verdict == Is.Positive && httpsStore)
         {
-            await Change(t => !t.Trusted && t.Scripts is { Count: > 0 } ? (t with { UnconfirmedSince = null, WithdrawnAt = null, Trusted = true, StoreReviewed = true, At = now }, t.WithdrawnAt != null ? "given back: the Plugin store lists and reviews exactly the installed scripts" : "granted: the Plugin store lists and reviews exactly the installed scripts") : null);
+            await Change(t => !t.Trusted && t.Scripts is { Count: > 0 } ? (t with { UnconfirmedSince = null, WithdrawnAt = null, Trusted = true, GivenBy = "store", StoreReviewed = true, At = now }, t.WithdrawnAt != null ? "given back: the Plugin store lists and reviews exactly the installed scripts" : "granted: the Plugin store lists and reviews exactly the installed scripts") : null);
         }
     }
 }

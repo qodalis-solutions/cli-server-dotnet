@@ -628,11 +628,15 @@ public sealed partial class SiteService
             ["cover"] = cover != null ? ThemeFileUrl(theme.Id, cover.Path) : null, ["usedBy"] = usedBy, ["update"] = UpdateOf(theme), ["trusted"] = IsTrustedTheme(theme), ["size"] = theme.Size, ["installedAt"] = theme.InstalledAt,
         };
         if (theme.Package != null) item["package"] = theme.Package;
+        // only the fields that are set (nothing is sent as null)
         if (theme.Trust is { } t)
-            item["trust"] = new JsonObject
-            {
-                ["givenBy"] = t.GivenBy, ["unconfirmedSince"] = t.UnconfirmedSince, ["publisher"] = t.Publisher, ["verified"] = t.Verified, ["storeReviewed"] = t.StoreReviewed, ["withdrawnAt"] = t.WithdrawnAt, ["by"] = t.By, ["at"] = t.At,
-            };
+        {
+            var trust = new JsonObject();
+            void Set(string key, JsonNode? value) { if (value != null) trust[key] = value; }
+            Set("givenBy", t.GivenBy); Set("unconfirmedSince", t.UnconfirmedSince); Set("withdrawnAt", t.WithdrawnAt); Set("publisher", t.Publisher);
+            Set("verified", t.Verified); Set("storeReviewed", t.StoreReviewed); Set("by", t.By); Set("at", t.At);
+            item["trust"] = trust;
+        }
         return item;
     }
 

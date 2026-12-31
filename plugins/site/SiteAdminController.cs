@@ -452,7 +452,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     public async Task<IActionResult> StoreThemePicture()
     {
         var (bytes, type) = await site.ThemeStore.PictureAsync(Q, Caller);
-        Response.Headers.CacheControl = "private, max-age=3600";
+        Response.Headers["Cache-Control"] = "private, max-age=3600";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
         return File(bytes, type);

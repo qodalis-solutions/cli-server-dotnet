@@ -40,4 +40,7 @@ public sealed class SiteOptions
 
     /// <summary>Whether this process purges old form submissions (a job of the jobs plugin, else a timer). Default true.</summary>
     public bool Background { get; set; } = true;
+
+    /// <summary>A clock that only goes forward (milliseconds) for how long the Plugin store's update answers are kept; tests move it (default: the system's monotonic timer).</summary>
+    public Func<long>? Monotonic { get; set; }
 }

@@ -72,7 +72,7 @@ public sealed class SitePluginEntry : IQdPluginEntry
         },
         new()
         {
-            Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow", RequiresRestart = true,
+            Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled themes and themes whose scripts are trusted: by the Plugin store over https, or by an administrator) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow", RequiresRestart = true,
             Validation = new QdConfigValidation { Options = ["allow", "official", "deny"] },
         },
     ];
@@ -211,6 +211,7 @@ public static class QdBuilderSiteExtensions
             SaveDisabledBlockPacks = options.SaveDisabledBlockPacks,
             BundledThemes = options.BundledThemes,
             BundledRetryMs = options.BundledRetryMs,
+            Monotonic = options.Monotonic,
             // the Plugin store client the admin plugin shares; read when needed, so the order the plugins load in does not matter
             PluginStore = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.Plugins.IQdPluginStore>(Qodalis.Server.Plugins.IQdPluginStore.Name),
             ServerSegments = () => (sp.GetService<QdPluginServices>()?.Get<QdServerMounts>(QdServerMounts.Name)?.Segments() ?? []).Concat(options.ServerSegments?.Invoke() ?? []).ToList(),

@@ -69,6 +69,30 @@ public abstract class SiteThemeStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheTrustOfATheme_RoundTrips_IsSetAndCleared_AndAMissingThemeIsRefused()
+    {
+        var trust = new ThemeTrust
+        {
+            Trusted = true, GivenBy = "store", Scripts = [new ThemeScriptHash("js/a.js", new string('b', 64))], Publisher = "acme", Verified = true, StoreReviewed = true, By = "root", At = At,
+            UnconfirmedSince = At, WithdrawnAt = At,
+        };
+        await Store.SaveThemeAsync(Theme("harbor") with { Trust = trust }, [File("css/a.css")], false);
+        var read = (await Store.GetThemeAsync("harbor"))!.Trust!;
+        Assert.Equal(trust.ToText(), read.ToText());
+        Assert.Equal(new ThemeScriptHash("js/a.js", new string('b', 64)), read.Scripts!.Single());
+        Assert.True(await Store.SetThemeTrustAsync("harbor", new ThemeTrust { Trusted = false, GivenBy = "admin" }));
+        var changed = (await Store.GetThemeAsync("harbor"))!;
+        Assert.Equal(("admin", false), (changed.Trust!.GivenBy, changed.Trust.Trusted));
+        Assert.Equal(["css/a.css"], (await Store.ListThemeFilesAsync("harbor")).Select(f => f.Path));
+        Assert.True(await Store.SetThemeTrustAsync("harbor", null));
+        Assert.Null((await Store.GetThemeAsync("harbor"))!.Trust);
+        Assert.False(await Store.SetThemeTrustAsync("nope", trust));
+        // a theme saved without trust has none
+        await Store.SaveThemeAsync(Theme("atlas"), [], false);
+        Assert.Null((await Store.GetThemeAsync("atlas"))!.Trust);
+    }
+
+    [Fact]
     public async Task APathOfATheme_IsCaseSensitive()
     {
         await Store.SaveThemeAsync(Theme("harbor"), [File("css/a.css"), File("css/A.css", "Qg==")], false);

@@ -77,7 +77,7 @@
       {
         "key": "themeScripts",
         "label": "Theme scripts",
-        "description": "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny",
+        "description": "Whether the scripts of installed themes run on the sites: allow, official (bundled themes and themes whose scripts are trusted: by the Plugin store over https, or by an administrator) or deny",
         "type": "enum",
         "default": "allow",
         "validation": {
