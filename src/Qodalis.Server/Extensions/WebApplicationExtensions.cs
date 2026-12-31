@@ -31,6 +31,14 @@ public static class WebApplicationExtensions
         {
             var path = context.Request.Path.Value;
             var options = context.RequestServices.GetService<QdServerOptions>() ?? new QdServerOptions();
+
+            // Token-mode shell tickets: only here, so the users plugin's controller on the same path is never shadowed
+            if (HttpMethods.IsPost(context.Request.Method) && string.Equals(path?.TrimEnd('/'), ShellTicketPath, StringComparison.OrdinalIgnoreCase)
+                && options.EnableShell && QdShellAccess.ResolveMode(options.Shell, context.RequestServices.GetService<IQdAuthBridge>() != null) == QdShellAuthModes.Token)
+            {
+                await IssueShellTicketAsync(context, options);
+                return;
+            }
             var kind = path switch
             {
                 "/ws/v1/qd/events" or "/ws/qd/events" or "/ws/v2/qd/events" => "events",
@@ -150,6 +158,36 @@ public static class WebApplicationExtensions
         return app;
     }
 
+    private const string ShellTicketPath = "/api/v1/qd/sessions/ws-ticket";
+
+    /// <summary><c>POST /api/v1/qd/sessions/ws-ticket</c> in shell token mode: the shell token as bearer buys a single-use 30-second ticket.</summary>
+    private static async Task IssueShellTicketAsync(HttpContext context, QdServerOptions options)
+    {
+        var presented = QdShellAccess.PresentedBearerToken(context.Request, readQuery: false);
+        if (presented == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { error = "unauthorized" });
+            return;
+        }
+        if (!QdShellAccess.TokenMatches(presented, options.Shell.Token))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "forbidden" });
+            return;
+        }
+        var ticket = context.RequestServices.GetRequiredService<QdShellTickets>().Issue();
+        context.Response.Headers.CacheControl = "no-store";
+        if (ticket == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new { error = "too many outstanding tickets" });
+            return;
+        }
+        context.Response.StatusCode = StatusCodes.Status201Created;
+        await context.Response.WriteAsJsonAsync(new { ticket, expiresIn = QdShellTickets.LifetimeSeconds });
+    }
+
     /// <summary>Whether <paramref name="path"/> is under a socket prefix (<c>/ws/v&lt;n&gt;/qd/</c>, <c>/ws/qd/</c>) but no socket of this server.</summary>
     private static bool IsUnknownSocketPath(string path) =>
         System.Text.RegularExpressions.Regex.IsMatch(path, @"^/ws/(v\d+/)?qd/.+", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -172,7 +210,8 @@ public static class WebApplicationExtensions
         }
 
         var bridge = context.RequestServices.GetService<IQdAuthBridge>();
-        var access = await QdShellAccess.AuthorizeAsync(context, options.Shell, bridge != null, logger);
+        var access = await QdShellAccess.AuthorizeAsync(context, options.Shell, bridge != null, logger,
+            context.RequestServices.GetService<QdShellTickets>());
         var webSocket = await context.WebSockets.AcceptWebSocketAsync();
 
         if (!access.Allowed)

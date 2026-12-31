@@ -63,6 +63,9 @@ public static class QdShellAccess
     /// <summary>Query parameter used by browser clients to forward an Authorization header.</summary>
     public const string HeaderQueryParameter = "_header_Authorization";
 
+    /// <summary>Query parameter carrying a single-use ticket from <c>POST /api/v1/qd/sessions/ws-ticket</c>.</summary>
+    public const string TicketQueryParameter = "ticket";
+
     public const string LoginRequired = "login required";
     public const string Forbidden = "forbidden";
     public const string NotConfigured = "shell access is not configured";
@@ -96,7 +99,7 @@ public static class QdShellAccess
     /// A configured token and/or authorize callback must pass in every mode.
     /// </summary>
     public static async Task<QdShellAccessResult> AuthorizeAsync(HttpContext context, QdShellOptions options,
-        bool usersMode, ILogger? logger = null)
+        bool usersMode, ILogger? logger = null, QdShellTickets? tickets = null)
     {
         var mode = ResolveMode(options, usersMode);
         QdPrincipal? principal = null;
@@ -120,7 +123,14 @@ public static class QdShellAccess
                 return QdShellAccessResult.Deny(mode, QdShellCloseCodes.Forbidden, Forbidden);
         }
 
-        if (!string.IsNullOrEmpty(options.Token))
+        if (!string.IsNullOrEmpty(options.Token) && mode == QdShellAuthModes.Token && tickets != null
+            && context.Request.Query.TryGetValue(TicketQueryParameter, out var ticket))
+        {
+            // A ticket decides alone (bearer headers are not read), as a correct token would; unknown, used or expired: login again
+            if (!tickets.Consume(ticket.FirstOrDefault()))
+                return QdShellAccessResult.Deny(mode, QdShellCloseCodes.Unauthorized, LoginRequired);
+        }
+        else if (!string.IsNullOrEmpty(options.Token))
         {
             var presented = PresentedBearerToken(context.Request);
             if (presented == null)
@@ -152,10 +162,10 @@ public static class QdShellAccess
     /// The bearer token from the <c>Authorization</c> header or, for browser clients, the
     /// <c>_header_Authorization</c> query parameter. Null when absent or not a bearer token.
     /// </summary>
-    public static string? PresentedBearerToken(HttpRequest request)
+    public static string? PresentedBearerToken(HttpRequest request, bool readQuery = true)
     {
         var value = request.Headers.Authorization.FirstOrDefault();
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(value) && readQuery)
             value = request.Query[HeaderQueryParameter].FirstOrDefault();
         if (string.IsNullOrEmpty(value) || !value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             return null;
