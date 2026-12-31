@@ -331,7 +331,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static SiteRecord ToSite(SiteEntity e) => new()
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
-        LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
+        LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable, IsolateHost = e.IsolateHost == true,
         Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), Actions = Parse(e.Actions) as JsonArray ?? [], ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, SourceRevision = e.SourceRevision ?? 0, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
@@ -346,7 +346,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
-        LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
+        LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable, IsolateHost = s.IsolateHost,
         Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ThemeId = Blank(s.ThemeId), ThemeVersion = Blank(s.ThemeId) == null ? null : s.ThemeVersion, ThemeScheme = Blank(s.ThemeScheme), Maintenance = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }.ToJsonString(),
         Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), Actions = s.Actions.Count == 0 ? null : s.Actions.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, SourceRevision = s.SourceRevision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
@@ -518,8 +518,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default) => ReadAsync<IReadOnlyList<RoutingEntry>>(async db =>
     {
-        var rows = await db.Set<SiteEntity>().Where(s => s.ActiveVersionId != null).Select(s => new { s.Id, s.PathPrefix, s.Hosts, s.ActiveVersionId, s.Maintenance, s.BaseUrl }).ToListAsync(ct);
-        return rows.Select(r => new RoutingEntry(r.Id, r.PathPrefix, Strings(r.Hosts), r.ActiveVersionId!, MaintenanceOf(r.Maintenance)?.Message, r.BaseUrl)).ToList();
+        var rows = await db.Set<SiteEntity>().Where(s => s.ActiveVersionId != null || s.IsolateHost == true).Select(s => new { s.Id, s.PathPrefix, s.Hosts, s.ActiveVersionId, s.Maintenance, s.BaseUrl, s.IsolateHost }).ToListAsync(ct);
+        return rows.Select(r => new RoutingEntry(r.Id, r.PathPrefix, Strings(r.Hosts), r.ActiveVersionId ?? "", MaintenanceOf(r.Maintenance)?.Message, r.BaseUrl, r.IsolateHost == true)).ToList();
     }, ct);
 
     public Task<int> CountSitesAsync(CancellationToken ct = default) => ReadAsync(db => db.Set<SiteEntity>().CountAsync(ct), ct);

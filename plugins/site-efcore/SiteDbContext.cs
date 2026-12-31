@@ -157,6 +157,8 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             // migration step 7: what feeds the live pages changed this many times
             e.Property(s => s.SourceRevision);
+            // migration step 7: a site-only host
+            e.Property(s => s.IsolateHost);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
         });

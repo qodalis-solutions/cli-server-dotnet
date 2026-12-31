@@ -26,6 +26,9 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     private const long BuildLimit = 26L * 1024 * 1024;
 
     private SiteCaller Caller => SiteHttp.CallerOf(HttpContext);
+
+    /// <summary>The host this request was made to as the serving resolves it (a plain lower-case name, no port): a change that would put the Console out of reach of this very request is refused.</summary>
+    private async Task<string> RequestHostAsync() => SiteServing.HostnameOf(await SiteServing.ResolveHostAsync(HttpContext));
     private Dictionary<string, string?> Q => SiteHttp.Query(Request.Query);
     private Task<JsonNode?> Body(CancellationToken ct) => SiteHttp.ReadJsonAsync(Request, BodyLimit, ct);
 
@@ -50,7 +53,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     public async Task<IActionResult> ListSites() => Json(await site.ListSitesAsync(Q));
 
     [HttpPost("sites")]
-    public async Task<IActionResult> CreateSite(CancellationToken ct) => Json(await site.CreateSiteAsync(await Body(ct), Caller), 201);
+    public async Task<IActionResult> CreateSite(CancellationToken ct) => Json(await site.CreateSiteAsync(await Body(ct), Caller, await RequestHostAsync()), 201);
 
     /// <summary>Checks an address without saving it (registered before <c>sites/{id}</c>).</summary>
     [HttpPost("sites/address-check")]
@@ -60,7 +63,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     public async Task<IActionResult> GetSite(string id) => Json(await site.GetSiteAsync(id));
 
     [HttpPut("sites/{id}")]
-    public async Task<IActionResult> UpdateSite(string id, CancellationToken ct) => Json(await site.UpdateSiteAsync(id, await Body(ct), Caller));
+    public async Task<IActionResult> UpdateSite(string id, CancellationToken ct) => Json(await site.UpdateSiteAsync(id, await Body(ct), Caller, await RequestHostAsync()));
 
     [HttpDelete("sites/{id}")]
     public async Task<IActionResult> DeleteSite(string id)

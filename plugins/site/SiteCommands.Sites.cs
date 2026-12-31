@@ -11,7 +11,7 @@ internal sealed partial class SiteCommandBuilder
     internal static readonly KeySpec[] SiteKeys =
     [
         new("name", "name", KeyType.Text), new("title", "title", KeyType.Text), new("description", "description", KeyType.Text), new("language", "language", KeyType.Text), new("path", "pathPrefix", KeyType.Text),
-        new("hosts", "hosts", KeyType.List), new("base-url", "baseUrl", KeyType.Text), new("indexable", "indexable", KeyType.Bool), new("logo", "logoMediaId", KeyType.Nullable), new("favicon", "faviconMediaId", KeyType.Nullable),
+        new("hosts", "hosts", KeyType.List), new("base-url", "baseUrl", KeyType.Text), new("indexable", "indexable", KeyType.Bool), new("isolate-host", "isolateHost", KeyType.Bool), new("logo", "logoMediaId", KeyType.Nullable), new("favicon", "faviconMediaId", KeyType.Nullable),
         new("header", "header", KeyType.Nullable), new("footer", "footer", KeyType.Nullable), new("header-menu", "headerMenuId", KeyType.Nullable), new("footer-menu", "footerMenuId", KeyType.Nullable),
         new("footer-text", "footerText", KeyType.Text), new("media-folder", "mediaFolder", KeyType.Text), new("data-collections", "dataCollections", KeyType.List),
     ];
@@ -53,6 +53,7 @@ internal sealed partial class SiteCommandBuilder
         string Or(string key, string other = "-") => Str(s[key]) is { Length: > 0 } v ? v : other;
         c.Out.KeyValue(Kv(
             ("Id", Str(s["id"])), ("Name", Str(s["name"])), ("Title", Str(s["title"])), ("Language", Str(s["language"])), ("Address", AddressOf(s)), ("Base URL", Or("baseUrl")), ("Indexable", Str(s["indexable"])),
+            ("Console off the hosts", IsTrue(s["isolateHost"]) ? "yes (isolate-host=on)" : "no"), ("Shares the Console's address", Str(s["sharesConsoleAddress"])), ("Scripts share it", Str(s["scriptsShareConsole"])),
             ("Pages", Str(s["pageCount"])), ("Revision", Str(s["revision"])), ("State", active != "" ? $"live (version {active}){(IsTrue(s["rebuildNeeded"]) ? ", out of date: publish or rebuild" : "")}" : "not published"), ("Header part", Or("header")), ("Footer part", Or("footer")),
             ("Header menu", Or("headerMenuId")), ("Footer menu", Or("footerMenuId")), ("Media folder", Or("mediaFolder", "(default)")), ("Data collections", string.Join(", ", (s["dataCollections"] as JsonArray)?.Select(Str) ?? []) is { Length: > 0 } d ? d : "-")));
     }
@@ -114,6 +115,10 @@ internal sealed partial class SiteCommandBuilder
                 return 0;
             }
             c.Out.Success($"Site \"{Str(result["name"])}\" changed (revision {Str(result["revision"])}).");
+            if (body.ContainsKey("isolateHost") && IsTrue(result["isolateHost"]) != IsTrue(site["isolateHost"]))
+                c.Out.Info(IsTrue(result["isolateHost"])
+                    ? $"The Console, the API and the sockets are no longer answered on {string.Join(", ", (result["hosts"] as JsonArray)?.Select(Str) ?? [])}; turn it off with `site sites set {Str(result["id"])} isolate-host=off` from another address."
+                    : "The Console and the API are answered on the hosts of the site again.");
             if (IsTrue(result["rebuilt"])) c.Out.Info($"The live site was built again at the new address: version {Str(At(result, "version")["number"])} is live.");
             else if (IsTrue(result["rebuildNeeded"])) c.Out.Warning("The live site is built by the Console or `site-engine publish`: build and upload it again for the new address.");
             return 0;

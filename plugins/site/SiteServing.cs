@@ -80,7 +80,7 @@ public static partial class SiteServing
     private static partial Regex Absolute();
 
     /// <summary>The host name of a <c>Host</c> header value: lower case, no port, no brackets of an IPv6 literal.</summary>
-    public static string HostnameOf(string? value) => QdHostPolicy.Hostname(value);
+    public static string HostnameOf(string? value) => QdHostPolicy.Hostname(value).TrimEnd('.');
 
     /// <summary>
     /// An internal redirect target must stay on this server: <c>/</c> or one <c>/</c> followed by a character that is not <c>/</c>, <c>\</c> or a control character.
@@ -195,6 +195,94 @@ public static partial class SiteServing
         var loggers = context.RequestServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance;
         await new Microsoft.AspNetCore.HttpOverrides.ForwardedHeadersMiddleware(_ => Task.CompletedTask, loggers, options).Invoke(copy);
         return (copy.Request.Scheme, copy.Request.Host.Value);
+    }
+
+    [GeneratedRegex(@"^/api/qd/site/public/media/([A-Za-z0-9_-]{1,64})/[^/]+\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PublicMedia();
+
+    [GeneratedRegex(@"^/api/qd/site/public/forms/([A-Za-z0-9_-]{1,64})\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PublicForm();
+
+    [GeneratedRegex(@"^/api/qd/site/public/sites/([A-Za-z0-9_-]{1,64})/actions/[A-Za-z0-9_-]{1,32}\z", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PublicAction();
+
+    /// <summary>
+    /// The gate of a site-only host (<c>isolateHost</c>), first in the pipeline. A request whose host (as <see cref="ResolveHostAsync"/> resolves it, lower case, no port, no dot at the end) is a host of a site on a site-only host is
+    /// answered only with that host's sites: the pages and built assets (GET and HEAD, handed on to <see cref="HandleAsync"/>), the anonymous public routes of the sites that list the host (an upload, a form, an action) and the public
+    /// routes the enabled block packs declare (handed on to the routes), and the 404 of the site for everything else: the Console, the private API, the sockets (an upgrade is never reached), Swagger, other plugins' routes,
+    /// the public routes of other sites, every method but GET and HEAD. Nothing after this middleware runs for such a request unless it is one of the above.
+    /// </summary>
+    public static async Task GateAsync(HttpContext context, Func<Task> next)
+    {
+        var service = context.RequestServices.GetService<SiteService>();
+        if (service == null)
+        {
+            await next();
+            return;
+        }
+        var ct = context.RequestAborted;
+        var isolated = await service.IsolatedSitesAsync(ct);
+        if (isolated.Count == 0)
+        {
+            await next();
+            return;
+        }
+        var host = HostnameOf(await ResolveHostAsync(context));
+        if (!isolated.Any(e => e.Hosts.Contains(host)))
+        {
+            await next();
+            return;
+        }
+        // A host name the server does not answer is refused by its own guard, which runs after this one
+        if (QdHostPolicy.IsRefused(context))
+        {
+            await next();
+            return;
+        }
+        var sites = await service.SitesOfHostAsync(host, ct);
+        var path = context.Request.Path.Value ?? "";
+        if (await IsPublicRouteOfAsync(service, path, sites, ct))
+        {
+            await next();
+            return;
+        }
+        var (rawPath, _) = RawTarget(context);
+        var live = sites.Where(e => e.ActiveVersionId != "").ToList();
+        if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) && !Reserved().IsMatch(rawPath) && !Reserved().IsMatch(path) && PickSite(live, host, rawPath) != null)
+        {
+            await next();
+            return;
+        }
+        // the site's own 404: the one of the site the request would have been for, else the first site of the host
+        var owner = PickSite(live, host, rawPath) ?? sites.FirstOrDefault(e => e.IsolateHost) ?? sites[0];
+        await SendIsolatedNotFoundAsync(context, service, owner);
+    }
+
+    /// <summary>Whether the path is a public route a site of the host owns: its upload, its form, its action, or a route an enabled block pack declares.</summary>
+    private static async Task<bool> IsPublicRouteOfAsync(SiteService service, string path, IReadOnlyList<RoutingEntry> sites, CancellationToken ct)
+    {
+        if (!path.StartsWith(SiteConstants.PublicPrefix + "/", StringComparison.Ordinal))
+            return PackRoute(service, path);
+        string? siteId;
+        if (PublicMedia().Match(path) is { Success: true } media) siteId = (await service.Store.GetMediaAsync(media.Groups[1].Value, ct))?.SiteId;
+        else if (PublicForm().Match(path) is { Success: true } form) siteId = (await service.Store.GetFormAsync(form.Groups[1].Value, ct))?.SiteId;
+        else if (PublicAction().Match(path) is { Success: true } action) siteId = action.Groups[1].Value;
+        else return PackRoute(service, path);
+        return siteId != null && sites.Any(e => e.SiteId == siteId);
+    }
+
+    /// <summary>A public route an enabled block pack declares: the exact address, or any address under one that ends in <c>/</c>.</summary>
+    private static bool PackRoute(SiteService service, string path) =>
+        path.StartsWith("/api/qd/", StringComparison.Ordinal) && !path.Contains("/../", StringComparison.Ordinal)
+        && service.Blocks.EnabledRoutes().Any(r => r == path || (r.EndsWith('/') && path.StartsWith(r, StringComparison.Ordinal)));
+
+    /// <summary>The 404 page of a site (its built <c>/404</c>, or a plain word without a live version) for a request the site-only host does not serve; not counted as a broken link, never cached.</summary>
+    private static async Task SendIsolatedNotFoundAsync(HttpContext context, SiteService service, RoutingEntry site)
+    {
+        var notFound = site.ActiveVersionId == "" ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
+        BaseHeaders(context.Response, "no-store");
+        if (notFound != null) await ApplyPagePolicyAsync(context, service, site, notFound.Content);
+        await Write(context.Response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(context.Request.Method), context.RequestAborted);
     }
 
     /// <summary>The middleware: serves the request, or calls <paramref name="next"/> for what is not a site's.</summary>
@@ -425,6 +513,7 @@ public static partial class SiteServing
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
+            app.Use((context, nextMiddleware) => GateAsync(context, nextMiddleware));
             app.Use((context, nextMiddleware) => HandleAsync(context, nextMiddleware));
             next(app);
         };

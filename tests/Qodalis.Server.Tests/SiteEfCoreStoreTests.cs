@@ -71,7 +71,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
                 "DROP INDEX IF EXISTS IX_QdSiteSites_ThemeId", "DROP TABLE QdSiteActionCounters", "DROP TABLE QdSiteActionPresses", "ALTER TABLE QdSiteSites DROP COLUMN Actions", "DROP TABLE QdSiteThemeFiles", "DROP TABLE QdSiteThemes",
                 "ALTER TABLE QdSiteSites DROP COLUMN ThemeId", "ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme", "ALTER TABLE QdSiteSites DROP COLUMN Maintenance", "ALTER TABLE QdSiteSites DROP COLUMN Texts",
                 "ALTER TABLE QdSiteVersions DROP COLUMN ThemeId", "ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision",
-                "ALTER TABLE QdSiteSites DROP COLUMN SourceRevision", "ALTER TABLE QdSiteVersions DROP COLUMN SourceRevision",
+                "ALTER TABLE QdSiteSites DROP COLUMN SourceRevision", "ALTER TABLE QdSiteVersions DROP COLUMN SourceRevision", "ALTER TABLE QdSiteSites DROP COLUMN IsolateHost",
                 "ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding", "ALTER TABLE QdSiteForms DROP COLUMN Moderation", "ALTER TABLE QdSiteMedia DROP COLUMN Decorative",
             })
             {
@@ -93,6 +93,10 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
         Assert.Equal(1, (await fresh.GetSiteAsync("S1"))!.SourceRevision);
         await fresh.SaveFormAsync(new FormRecord { Id = "F1", SiteId = "S1", Name = "Contact", Moderation = false, UpdatedAt = At(0) }, true);
         Assert.False((await fresh.GetFormAsync("F1"))!.Moderation);
+        // the site-only host column is back, false on a row of before and kept when set
+        Assert.False((await fresh.GetSiteAsync("S1"))!.IsolateHost);
+        await fresh.SaveSiteAsync((await fresh.GetSiteAsync("S1"))! with { Hosts = ["a.example"], IsolateHost = true }, false);
+        Assert.True((await fresh.GetSiteAsync("S1"))!.IsolateHost);
     }
 
     // ---- units of work
@@ -677,7 +681,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             Names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "Maintenance", "Texts", "Scripts", "Consent", "Actions", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
-             "HomePageId", "DataCollections", "Header", "Footer", "ThemeId", "ThemeVersion", "ThemeScheme", "ActiveVersionId", "Revision", "SourceRevision", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
+             "HomePageId", "DataCollections", "Header", "Footer", "ThemeId", "ThemeVersion", "ThemeScheme", "ActiveVersionId", "Revision", "SourceRevision", "IsolateHost", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
             Names("SELECT name FROM pragma_table_info('QdSiteSites')").Order().ToArray());
         Assert.Contains("IX_QdSitePages_SiteId_ParentId_Slug", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));
         Assert.Contains("IX_QdSiteVersions_SiteId_Number", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));

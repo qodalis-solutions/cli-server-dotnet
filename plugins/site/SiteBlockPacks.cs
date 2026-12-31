@@ -295,6 +295,9 @@ internal sealed class SiteBlockPacks : ISiteBlocks
         return json;
     }
 
+    /// <summary>The public routes of every pack that is registered and not switched off (the gate of a site-only host lets exactly these through).</summary>
+    public IReadOnlyList<string> EnabledRoutes() => All().Where(h => !IsDisabled(h.Id)).SelectMany(h => h.Routes).ToList();
+
     /// <summary>The public routes a pack's scripts may call (what the page policy puts in <c>connect-src</c>); empty for a pack that is not registered or is off.</summary>
     public IReadOnlyList<string> RoutesOf(string id)
     {

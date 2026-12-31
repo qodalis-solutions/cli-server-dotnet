@@ -173,11 +173,28 @@ public sealed partial class SiteService
     /// </summary>
     internal async Task<string?> PagePolicyAsync(RoutingEntry site, string versionId, string html, string origin)
     {
-        if (!html.Contains("<script", StringComparison.Ordinal)) return null;
+        var page = await PageScriptsAsync(site, versionId, html);
+        if (page.Linked == 0) return null;
+        // an address that cannot be read is skipped (the page then cannot load that script): serving a page never throws
+        var exact = page.Scripts.Select(a => $"{origin}{a}").ToList();
+        if (exact.Count == 0 && page.Own.Count == 0) return null;
+        if (!page.Trusted) return SiteServing.ScriptPageCsp(origin, site.PathPrefix, page.Scripts, page.Routes);
+        var ownHosts = page.Own.Where(a => a.StartsWith("https:", StringComparison.Ordinal)).Select(SiteScripts.HostOf).OfType<string>();
+        var outside = page.BuiltHosts.Concat(ownHosts).Distinct(StringComparer.Ordinal).ToList();
+        return SiteServing.TrustedPageCsp(exact, outside, page.Wide ? null : (origin, page.Routes));
+    }
+
+    /// <summary>The sorted scripts of one page (see <see cref="PagePolicyAsync"/>): what runs, whether the page is sandboxed, and the routes the packs of its scripts reach.</summary>
+    private sealed record PageScripts(int Linked, List<string> Scripts, List<string> Own, List<string> Routes, bool Trusted, bool Wide, IReadOnlyList<string> BuiltHosts, bool RunsUnsandboxed);
+
+    private async Task<PageScripts> PageScriptsAsync(RoutingEntry site, string versionId, string html)
+    {
+        var none = new PageScripts(0, [], [], [], true, false, [], false);
+        if (!html.Contains("<script", StringComparison.Ordinal)) return none;
         var linked = new List<string>();
         foreach (Match tag in ScriptTag.Matches(html))
             if (ScriptSrc.Match(tag.Groups[1].Value) is { Success: true } m) linked.Add(SiteCharRefs.DecodeWritten(m.Groups[1].Value));
-        if (linked.Count == 0) return null;
+        if (linked.Count == 0) return none;
         var engineAddresses = EngineScripts().Select(s => s.Address).ToHashSet(StringComparer.Ordinal);
         var assets = $"{site.PathPrefix}/assets/";
         var own = new List<string>();
@@ -227,14 +244,9 @@ public sealed partial class SiteService
             }
         var routes = packIds.SelectMany(Blocks.RoutesOf).Distinct(StringComparer.Ordinal).ToList();
         var scripts = engine.Concat(runPacks).Concat(runThemed).Concat(own.Where(a => !a.StartsWith("https:", StringComparison.Ordinal))).ToList();
-        var exact = scripts.Select(a => $"{origin}{a}").ToList();
-        if (exact.Count == 0 && own.Count == 0) return null;
-        if (!trusted) return SiteServing.ScriptPageCsp(origin, site.PathPrefix, scripts, routes);
-        // an address that cannot be read is skipped (the page then cannot load that script): serving a page never throws
-        var ownHosts = own.Where(a => a.StartsWith("https:", StringComparison.Ordinal)).Select(SiteScripts.HostOf).OfType<string>();
-        var outside = built.Hosts.Concat(ownHosts).Distinct(StringComparer.Ordinal).ToList();
+        // the page runs a script of its own, a pack's or a trusted theme's without the sandbox when none of its scripts is sandboxed: those are the ones that can act as the origin they are served from
         var wide = own.Count > 0 || trustedThemed.Count > 0;
-        return SiteServing.TrustedPageCsp(exact, outside, wide ? null : (origin, routes));
+        return new PageScripts(linked.Count, scripts, own, routes, trusted, wide, built.Hosts, trusted && (own.Count > 0 || runPacks.Count > 0 || trustedThemed.Count > 0));
     }
 
     private static readonly Regex ThemeScriptAddress = new(@"/assets/theme\.([0-9a-f]{20})\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);

@@ -22,6 +22,8 @@ public class SiteEntity
     /// <summary>The folder of Files uploads go to; null or empty: the default (migration step 6 adds the column, nullable, no default).</summary>
     public string? MediaFolder { get; set; }
     public bool Indexable { get; set; }
+    /// <summary>A site-only host (the Console, the private API and the sockets are not answered on the site's hosts); null reads as false (migration step 7 adds the column, nullable).</summary>
+    public bool? IsolateHost { get; set; }
     public string Theme { get; set; } = "{}";
     public string HomePageId { get; set; } = "";
     /// <summary>A JSON array of strings; null on a row written before dynamic data (step 2 adds the column without a default).</summary>

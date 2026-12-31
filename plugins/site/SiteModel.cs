@@ -180,6 +180,11 @@ public sealed record SiteRecord
     /// <summary>The folder of Files uploads from the site go to ('' : the default <c>&lt;first writable root&gt;/site-media/&lt;slug&gt;</c>).</summary>
     public string MediaFolder { get; init; } = "";
     public bool Indexable { get; init; } = true;
+    /// <summary>
+    /// A site-only host: a request to one of the site's <see cref="Hosts"/> is answered only with the site (its pages, built assets, the anonymous public routes and its 404), never with the Console, the private API or a socket.
+    /// Needs at least one host; routing only, no file names it, so it feeds no page (migration step 7, nullable column: a row of before reads false).
+    /// </summary>
+    public bool IsolateHost { get; init; }
     /// <summary>The theme tokens (the engine's <c>ThemeTokens</c>) as JSON.</summary>
     public JsonObject Theme { get; init; } = new();
     public string HomePageId { get; init; } = "";
@@ -221,7 +226,7 @@ public sealed record SiteRecord
 public static class SiteFeeds
 {
     /// <summary>
-    /// Whether a save from <paramref name="prev"/> to <paramref name="next"/> changes anything that reaches the live pages. Not feeds: <c>Hosts</c> (routing), <c>MediaFolder</c>, <c>Maintenance</c>, <c>ActiveVersionId</c>, <c>Revision</c>,
+    /// Whether a save from <paramref name="prev"/> to <paramref name="next"/> changes anything that reaches the live pages. Not feeds: <c>Hosts</c> and <c>IsolateHost</c> (routing), <c>MediaFolder</c>, <c>Maintenance</c>, <c>ActiveVersionId</c>, <c>Revision</c>,
     /// <c>SourceRevision</c> and the timestamps. An absent list or object is the same as an empty one, an absent text the same as an empty one.
     /// </summary>
     public static bool Differ(SiteRecord prev, SiteRecord next) =>
@@ -579,7 +584,7 @@ public sealed record RedirectRecord(string Id, string SiteId, string FromPath, s
 
 /// <summary>The routing table's row: what the serving handler needs of a site that has an active version.</summary>
 /// <param name="Maintenance">The message of the site's maintenance page while it is in maintenance (may be empty); null: it is not.</param>
-public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId, string? Maintenance = null, string BaseUrl = "");
+public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId, string? Maintenance = null, string BaseUrl = "", bool IsolateHost = false);
 
 /// <summary>A site in maintenance: the message of its 503 page (up to 300 characters, may be empty).</summary>
 public sealed record SiteMaintenance(string Message);

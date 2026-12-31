@@ -16,7 +16,7 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed partial class SiteService
 {
     private static readonly TimeSpan RoutingTtl = TimeSpan.FromSeconds(5);
-    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections", "mediaFolder"];
+    private static readonly string[] AdminFields = ["pathPrefix", "hosts", "baseUrl", "indexable", "dataCollections", "mediaFolder", "isolateHost"];
     private static readonly string[] DesignFields = ["name", "language", "title", "description", "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "theme", "header", "footer"];
     /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
     private const string IpHashPrefix = "qd-site:";
@@ -31,7 +31,7 @@ public sealed partial class SiteService
     private readonly TimeProvider _time;
     private readonly ILogger? _logger;
     private readonly object _routingLock = new();
-    private (DateTimeOffset At, IReadOnlyList<RoutingEntry> Table)? _routing;
+    private (DateTimeOffset At, IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)? _routing;
     private readonly Dictionary<string, KeyLock> _locks = new();
 
     /// <summary>How many per-key locks are alive (held or waited for): an entry is dropped when its last holder is done.</summary>
@@ -157,13 +157,23 @@ public sealed partial class SiteService
     }
 
     /// <summary>The sites that have an active version, at most 5 seconds old.</summary>
-    public async Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Live;
+
+    /// <summary>The sites on a site-only host (<c>isolateHost</c>, with at least one host), published or not, at most 5 seconds old: what the gate in front of the pipeline reads on every request.</summary>
+    internal async Task<IReadOnlyList<RoutingEntry>> IsolatedSitesAsync(CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table.Where(e => e.IsolateHost && e.Hosts.Count > 0).ToList();
+
+    /// <summary>Every site that lists the host (the live ones and the isolated ones without a live version), for the gate of a site-only host.</summary>
+    internal async Task<IReadOnlyList<RoutingEntry>> SitesOfHostAsync(string host, CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table.Where(e => e.Hosts.Contains(host)).ToList();
+
+    private async Task<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)> RoutingTablesAsync(CancellationToken ct)
     {
         lock (_routingLock)
-            if (_routing is { } cached && Now - cached.At < RoutingTtl) return cached.Table;
+            if (_routing is { } cached && Now - cached.At < RoutingTtl) return (cached.Table, cached.Live);
         var table = await Store.RoutingTableAsync(ct);
-        lock (_routingLock) _routing = (Now, table);
-        return table;
+        // a site that is isolated but has no live version is in the table for its hosts only; it serves nothing
+        var live = table.Where(e => e.ActiveVersionId != "").ToList();
+        lock (_routingLock) _routing = (Now, table, live);
+        return (table, live);
     }
 
     private sealed class Stage
@@ -353,6 +363,7 @@ public sealed partial class SiteService
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
         ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
+        ["isolateHost"] = s.IsolateHost, ["sharesConsoleAddress"] = SharesConsoleAddress(s), ["scriptsShareConsole"] = await ScriptsShareConsoleAsync(s),
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt,
         ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme, ["scripts"] = s.Scripts.DeepClone(), ["consent"] = s.Consent.DeepClone(),
         ["maintenance"] = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }, ["pageCount"] = await Store.CountPagesAsync(s.Id),
@@ -511,7 +522,7 @@ public sealed partial class SiteService
         return result;
     }
 
-    public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller)
+    public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller, string? requestHost = null)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Admin);
@@ -524,6 +535,8 @@ public sealed partial class SiteService
         var title = string.IsNullOrEmpty(titleText) ? name : titleText;
         var description = SiteValidation.Text(body, "description", 500) ?? "";
         var indexable = SiteValidation.Boolean(body, "indexable") ?? true;
+        var isolateHost = SiteValidation.Boolean(body, "isolateHost") ?? false;
+        CheckIsolation(isolateHost, hosts, requestHost, true);
         var fromTheme = await ReadNewSiteThemeAsync(body);
         var theme = await ReadThemeAsync(body) is { } t ? (JsonObject)t.DeepClone()
             : fromTheme != null ? SiteThemeApply.KeepSiteOwn(SiteThemeApply.TokensOf(fromTheme.Manifest, fromTheme.Scheme), SiteTheme.DefaultTheme(), new HashSet<string>()).Tokens
@@ -546,7 +559,7 @@ public sealed partial class SiteService
             var record = new SiteRecord
             {
                 Id = siteId, Name = name, PathPrefix = pathPrefix, Hosts = hosts, BaseUrl = baseUrl, Language = language, Title = title, Description = description,
-                Indexable = indexable, Theme = theme, HomePageId = homeId, Revision = 1, CreatedAt = now, UpdatedAt = now,
+                Indexable = indexable, IsolateHost = isolateHost, Theme = theme, HomePageId = homeId, Revision = 1, CreatedAt = now, UpdatedAt = now,
                 ThemeId = ofTheme ? fromTheme!.ThemeId : null, ThemeVersion = ofTheme ? ThemeString(fromTheme!.Manifest, "version") : null, ThemeScheme = fromTheme?.Scheme,
             };
             await Store.SaveSiteAsync(record, true);
@@ -566,17 +579,46 @@ public sealed partial class SiteService
         return created;
     }
 
+    /// <summary>
+    /// A site on a site-only host needs a host (400, field <c>isolateHost</c>), and the request that makes it so, or adds its own host to one that is, is refused (409 <c>would_lock_out</c>): nobody takes the Console away from under
+    /// themselves. <paramref name="requestHost"/> is the host the request was made to as the serving resolves it (a plain lower-case name, no port); null (a terminal command, a flow): no request, nothing to lock out of.
+    /// </summary>
+    private static void CheckIsolation(bool isolate, IReadOnlyList<string> hosts, string? requestHost, bool changes)
+    {
+        if (!isolate) return;
+        if (hosts.Count == 0) throw new SiteException("isolateHost needs at least one host: the Console is kept off the hosts of the site", 400, "isolateHost", "needs_host");
+        if (changes && requestHost != null && hosts.Contains(requestHost))
+            throw new SiteException($"this request is made to {requestHost}, a host of the site: the Console would be gone from under you; use another address, or turn it on with the server command", 409, "isolateHost", "would_lock_out");
+    }
+
+    /// <summary>Whether the site can be reached on an address that also serves the Console: it has no hosts, or <c>isolateHost</c> is off.</summary>
+    internal static bool SharesConsoleAddress(SiteRecord site) => site.Hosts.Count == 0 || !site.IsolateHost;
+
+    /// <summary>
+    /// Whether a script runs without the sandbox on the pages the site serves now, on an address it shares with the Console (an owner script, a trusted or bundled theme's script, a pack's script), from the policies
+    /// the pages get when they are served. False without a live version.
+    /// </summary>
+    internal async Task<bool> ScriptsShareConsoleAsync(SiteRecord site)
+    {
+        if (!SharesConsoleAddress(site) || site.ActiveVersionId == null) return false;
+        var entry = new RoutingEntry(site.Id, site.PathPrefix, site.Hosts, site.ActiveVersionId, null, site.BaseUrl, site.IsolateHost);
+        foreach (var file in await Store.ListVersionFilesAsync(site.ActiveVersionId))
+            if (file.ContentType.StartsWith("text/html", StringComparison.Ordinal) && file.Encoding != "base64" && file.Content.Contains("<script", StringComparison.Ordinal)
+                && (await PageScriptsAsync(entry, site.ActiveVersionId, file.Content)).RunsUnsandboxed) return true;
+        return false;
+    }
+
     /// <summary>The stored value of a design or admin field as JSON, to tell whether a request value changes it.</summary>
     private static JsonNode? SiteFieldJson(SiteRecord s, string key) => key switch
     {
-        "pathPrefix" => s.PathPrefix, "hosts" => Arr(s.Hosts), "baseUrl" => s.BaseUrl, "indexable" => s.Indexable, "dataCollections" => Arr(s.DataCollections),
+        "pathPrefix" => s.PathPrefix, "hosts" => Arr(s.Hosts), "baseUrl" => s.BaseUrl, "indexable" => s.Indexable, "isolateHost" => s.IsolateHost, "dataCollections" => Arr(s.DataCollections),
         "name" => s.Name, "language" => s.Language, "title" => s.Title, "description" => s.Description, "logoMediaId" => s.LogoMediaId, "faviconMediaId" => s.FaviconMediaId,
         "headerMenuId" => s.HeaderMenuId, "footerMenuId" => s.FooterMenuId, "footerText" => s.FooterText, "mediaFolder" => s.MediaFolder, "theme" => s.Theme.DeepClone(), "header" => s.Header, "footer" => s.Footer,
         _ => null,
     };
 
     /// <summary>What a change of the address bakes into a live site's files: only the server that renders rebuilds; this one answers <c>rebuildNeeded</c> and keeps serving the old version.</summary>
-    public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller)
+    public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller, string? requestHost = null)
     {
         var body = Body(bodyNode);
         var first = await RequireSiteAsync(id);
@@ -619,6 +661,9 @@ public sealed partial class SiteService
             if (footerText != null) { if (footerText != site.FooterText) Touch("footerText"); next = next with { FooterText = footerText }; }
             var indexable = SiteValidation.Boolean(body, "indexable");
             if (indexable != null) { if (indexable != site.Indexable) Touch("indexable"); next = next with { Indexable = indexable.Value }; }
+            var isolateHost = SiteValidation.Boolean(body, "isolateHost");
+            if (isolateHost != null) { if (isolateHost != site.IsolateHost) Touch("isolateHost"); next = next with { IsolateHost = isolateHost.Value }; }
+            CheckIsolation(next.IsolateHost, next.Hosts, requestHost, touched.Contains("isolateHost") || touched.Contains("hosts"));
             var theme = await ReadThemeAsync(body, site.Id);
             if (theme != null)
             {

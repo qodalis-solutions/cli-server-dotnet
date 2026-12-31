@@ -97,6 +97,33 @@ public abstract class SiteCommandsSitesTests(SiteStoreKind kind) : SiteCommandsT
     }
 
     [Fact]
+    public async Task Sites_set_isolate_host_keeps_the_Console_off_the_hosts_of_a_site_needs_a_host_and_show_says_where_the_site_stands()
+    {
+        await BeginProtected(new() { ["reader"] = ReaderRole });
+        // no host: refused with the field named
+        var bare = await Run("site sites set Demo isolate-host=on", "root");
+        Assert.Equal(1, bare.ExitCode);
+        Assert.Matches("isolateHost needs at least one host", bare.Plain);
+        Assert.Equal(1, (await Run("site sites set Demo isolate-host=maybe", "root")).ExitCode);
+        Assert.Equal(1, (await Run("site sites set Demo isolate-host=on", "reader")).ExitCode);
+        var shows = (await Run("site sites show Demo --json", "root")).Json;
+        shows.AssertHolds("""{ "isolateHost": false, "sharesConsoleAddress": true, "scriptsShareConsole": false }""");
+        // a server command has no request to lock itself out of
+        var on = await Run("site sites set Demo hosts=demo.example.com isolate-host=on", "root");
+        Assert.Equal(0, on.ExitCode);
+        Assert.Matches("no longer answered on demo.example.com", on.Plain);
+        (await Run("site sites show Demo --json", "root")).Json.AssertHolds("""{ "isolateHost": true, "sharesConsoleAddress": false, "scriptsShareConsole": false }""");
+        Assert.Matches("Console off the hosts: yes", (await Run("site sites show Demo", "root")).Plain);
+        Assert.Equal(1, (await Run("site sites set Demo hosts=", "root")).ExitCode);
+        var off = await Run("site sites set Demo isolate-host=off", "root");
+        Assert.Equal(0, off.ExitCode);
+        Assert.Matches("answered on the hosts of the site again", off.Plain);
+        (await Run("site sites show Demo --json", "root")).Json.AssertHolds("""{ "isolateHost": false, "sharesConsoleAddress": true }""");
+        var entries = await H.Audit.GetEntriesAsync(new Qodalis.Server.Abstractions.Audit.AuditQueryOptions { Limit = 1000 });
+        Assert.Equal(2, entries.Count(e => e.Event == "site.site.update" && System.Text.Json.JsonSerializer.Serialize(e).Contains("isolateHost")));
+    }
+
+    [Fact]
     public async Task Sites_set_pairs_a_no_op_the_revision_a_refusal_naming_the_permission_a_move_of_a_live_site_needs_yes()
     {
         await BeginProtected(new() { ["designer"] = [.. ReaderRole, "site:design"] });

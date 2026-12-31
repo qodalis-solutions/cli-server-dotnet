@@ -18,6 +18,8 @@ For a database add `Qodalis.Server.Plugin.Site.EfCore` (`qd.AddSiteEfCore(o => o
 | `submissionsPerHour` | `SubmissionsPerHour` | 10 | Form posts from one address to one form per hour (exact within one process; with several workers on one SQL store approximate: at most workers × the limit) |
 | `keepVersions` | `KeepVersions` | 20 | Versions kept per site, newest first (the live one is never deleted) |
 
+**A site and the Console on one address.** A script on a page of a site runs on the server's own origin when the site is served on a host that also serves the Console, so on a shared address `site:scripts`, trusting a theme and installing a block pack are administrator-level acts. `isolateHost` (a site setting, `site:admin`, command `site sites set <site> isolate-host=on|off`) makes the hosts of a site answer only the site: its pages, built assets, the anonymous public routes of the sites that list the host (an upload, a form, an action) and the routes the enabled block packs declare, and the site's own 404 for everything else (the Console, the private API, the sockets, Swagger, other plugins). It needs a host (400, field `isolateHost`); a request made to one of those hosts cannot turn it on (409 `would_lock_out`), a server command always can. `GET /sites/{id}` and the list items say `sharesConsoleAddress` (no hosts, or `isolateHost` off) and `scriptsShareConsole` (that, and a live page runs a script of the owner, of a trusted or bundled theme or of a pack without the sandbox).
+
 A server **without sign-in** refuses host names it does not know before any plugin sees the request, so the hosts of your sites must be in the server's allowed hosts (`AllowedHosts` or `QD_ALLOWED_HOSTS`). The admin plugin's `redirectRoot` should be off when a site is served at `/`.
 
 **Body limits.** An ordinary admin body is JSON of at most 2 MB (413 `too_large`). `POST /sites/{id}/versions` takes a build of up to 26 MB (the permission `site:publish` is checked before the body is read); an upload is multipart with one file field `file`, at most `MaxUploadMb` (413 on `file`); a public form post (urlencoded or JSON) is at most 64 KB (a declared length over it is 413 before the body is read). The upload and build routes set Kestrel's request size limit themselves, after the permission check: `MaxUploadMb` is the limit, not Kestrel's 30 MB default.
@@ -119,7 +121,7 @@ and the ETag of the filled body (304 on `If-None-Match`); an item without a row 
 | `site:publish` | publish and unpublish, activate versions, redirects, a bundle for publishing |
 | `site:design` | a site's name, texts, logo, theme, and menus in use |
 | `site:forms` | submissions (read, mark, delete, export, set the values of fields a flow sets), with `site:read` |
-| `site:admin` | create and delete sites, addresses (`pathPrefix`, `hosts`, `baseUrl`, `indexable`), delete versions, export |
+| `site:admin` | create and delete sites, addresses (`pathPrefix`, `hosts`, `baseUrl`, `indexable`, `isolateHost`), delete versions, export |
 | `site:scripts` | the owner's own scripts and the consent texts of a site (`scripts`, `consent` of `PUT /sites/{id}`; checked before the body is read) and activating a version that has scripts the site no longer has |
 
 `PUT /sites/{id}` checks the permission per changed field (a field sent with its current value is not a change).
