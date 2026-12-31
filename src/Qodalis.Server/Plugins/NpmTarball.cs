@@ -181,7 +181,8 @@ public static class NpmTarball
 
     /// <summary>
     /// The framework's inflater confirms the content: the exact compressed span the own decoder consumed is inflated with
-    /// <see cref="DeflateStream"/> and must give the same bytes (own decoder decides the boundary, the framework the content).
+    /// <see cref="DeflateStream"/> and must give the same bytes: a second opinion on the content only. Where the member ends is decided by the own decoder alone (a truncated span makes
+    /// <see cref="DeflateStream"/> answer 0 without an error, so it cannot confirm the end; the length check below refuses a span that gives fewer bytes than the own decoder made).
     /// Never reads more than the expected length plus one byte, so the size cap holds on both.
     /// </summary>
     private static void CrossCheck(byte[] src, int start, int count, byte[] expected, int expectedStart, int expectedLength)
