@@ -8,11 +8,12 @@ public static class AiConsolePage
     public static readonly QdConsoleModule Module = new()
     {
         Id = "ai",
-        Title = "AI assistant",
+        Title = "Assistant activity",
         Titles = new Dictionary<string, string>
         {
-            ["es"] = "Asistente de IA", ["fr"] = "Assistant IA", ["de"] = "KI-Assistent", ["pt"] = "Assistente de IA", ["it"] = "Assistente IA",
-            ["ja"] = "AIアシスタント", ["ko"] = "AI 어시스턴트", ["zh"] = "AI 助手", ["ru"] = "ИИ-ассистент", ["ro"] = "Asistent AI",
+            ["es"] = "Actividad del asistente", ["fr"] = "Activité de l\u2019assistant", ["de"] = "Assistent-Aktivität", ["pt"] = "Atividade do assistente",
+            ["it"] = "Attività dell\u2019assistente", ["ja"] = "アシスタントのアクティビティ", ["ko"] = "어시스턴트 활동", ["zh"] = "助手活动", ["ru"] = "Активность ассистента",
+            ["ro"] = "Activitatea asistentului",
         },
         Icon = "✨",
         Group = "operations",

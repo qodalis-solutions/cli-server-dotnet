@@ -272,4 +272,15 @@ public sealed class AiPluginEntryTests : IAsyncLifetime
         Assert.Equal("sql", ServiceOf(host).Store.Kind);
         Assert.NotNull(ServiceOf(host).Runner);
     }
+
+    [Fact]
+    public void The_Console_Page_Is_Titled_Assistant_Activity_With_The_Ten_Translated_Titles_Of_The_Vectors()
+    {
+        var vector = AiVectors.Root["consolePage"]!.AsObject();
+        var module = AiConsolePage.Module;
+        Assert.Equal(vector["title"]!.GetValue<string>(), module.Title);
+        var titles = vector["titles"]!.AsObject().ToDictionary(p => p.Key, p => p.Value!.GetValue<string>());
+        Assert.Equal(10, titles.Count);
+        Assert.Equal(titles.OrderBy(p => p.Key), module.Titles!.OrderBy(p => p.Key));
+    }
 }
