@@ -30,6 +30,12 @@ public static class QdBuilderWeatherExtensions
             if (options.TimeProvider == null) service.UseCache(sp.GetService<Qodalis.Server.Abstractions.Cache.IQdCache>()?.Namespace("weather"));
             return service;
         });
+        // The block `weather:forecast` for the site builder and its anonymous forecast route (the route answers 404 while the pack is not on)
+        var siteBlocks = new WeatherSiteBlocks(options.SiteBlocks ?? (() => builder.PluginServices.Get<Qodalis.Server.Abstractions.Site.ISiteBlocks>(Qodalis.Server.Abstractions.Site.SiteBlocksConstants.Service)));
+        builder.Services.AddSingleton(siteBlocks);
+        builder.Services.AddSingleton(new WeatherPublicState(options.TimeProvider));
+        builder.Services.AddHostedService<WeatherBlocksStartup>();
+        builder.AddPublicRoute(WeatherPublicController.Prefix);
         builder.AddApplicationPart(assembly);
         builder.AddConsoleModule(WeatherConsolePage.Module, assembly);
         return builder;

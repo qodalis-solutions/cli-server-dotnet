@@ -49,7 +49,7 @@ public sealed partial class SiteService
         Blocks.Now = () => _time.GetUtcNow();
         Blocks.Warn = m => _logger?.LogWarning("{Message}", m);
         Blocks.HasTheme = id => { lock (_knownThemeIds) return _knownThemeIds.Contains(id); };
-        Blocks.CapabilitiesOf = options.CapabilitiesOf;
+        if (options.CapabilitiesOf != null) Blocks.CapabilitiesOf = options.CapabilitiesOf;
         if (options.DisabledBlockPacks != null) { Blocks.Disabled = options.DisabledBlockPacks; Blocks.SaveDisabled = options.SaveDisabledBlockPacks; }
         Blocks.OriginAllowed = async origin =>
         {

@@ -159,6 +159,9 @@ public static class QdBuilderSiteExtensions
         var blocks = new SiteBlockPacks();
         foreach (var bundled in options.BundledThemes ?? SiteBundledThemes.EmbeddedNames())
             if (System.Text.RegularExpressions.Regex.Match(bundled.Name, @"^([a-z][a-z0-9-]{1,39})-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip\z") is { Success: true } m) blocks.ReservedThemeIds.Add(m.Groups[1].Value);
+        // set now, not when the service is made: a plugin registers its pack while the server's services are still being registered
+        blocks.CapabilitiesOf = plugin => builder.PluginServices.Get<QdServerPluginDirectory>(QdServerPluginDirectory.Name)?.CapabilitiesOf(plugin);
+        if (options.DisabledBlockPacks != null) { blocks.Disabled = options.DisabledBlockPacks; blocks.SaveDisabled = options.SaveDisabledBlockPacks; }
         builder.Services.AddSingleton(blocks);
         builder.Services.AddSingleton<ISiteBlocks>(blocks);
         builder.PluginServices.Set(SiteBlocksConstants.Service, blocks);

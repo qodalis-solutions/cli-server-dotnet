@@ -13,6 +13,12 @@ namespace Qodalis.Server.Plugin.Weather;
 /// </summary>
 public sealed class WeatherPluginEntry : IQdPluginEntry
 {
+    /// <summary>The site plugin is optional: with it the plugin adds the block <c>weather:forecast</c> to the site builder (it then loads after it).</summary>
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["site"] = "*" };
+
+    /// <summary>What it does beyond its server: it adds a block to the site builder, runs a script of its own for the visitors of the sites that use the block, answers anonymous requests and calls Open-Meteo.</summary>
+    public IReadOnlyList<string>? Capabilities => ["site-blocks", "visitor-scripts", "public-routes", "outbound-http"];
+
     /// <summary>Its settings (the marketplace's <c>config</c>; code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<QdConfigSettingDefinition> Settings =>
     [
@@ -29,6 +35,11 @@ public sealed class WeatherPluginEntry : IQdPluginEntry
         {
             Title = "Weather", Description = "The weather commands (Open-Meteo)", Settings = [.. Settings],
         });
-        context.Builder.AddWeather(o => o.DefaultLocation = () => settings.GetValue("settings", "defaultLocation")?.ToString());
+        context.Builder.AddWeather(o =>
+        {
+            o.DefaultLocation = () => settings.GetValue("settings", "defaultLocation")?.ToString();
+            // the site's block service as this plugin sees it: bound to its id, so it registers and removes its own pack and no other
+            o.SiteBlocks = () => context.Service<Qodalis.Server.Abstractions.Site.ISiteBlocks>(Qodalis.Server.Abstractions.Site.SiteBlocksConstants.Service);
+        });
     }
 }

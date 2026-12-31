@@ -52,8 +52,34 @@ public sealed class SiteBlockPacks : ISiteBlocks, Qodalis.Server.Abstractions.Pl
     /// <summary>The clock (the service sets it).</summary>
     public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
 
-    /// <summary>Writes a warning to the log.</summary>
-    public Action<string>? Warn { get; set; }
+    private Action<string>? _warn;
+    private readonly List<string> _pendingWarnings = [];
+
+    /// <summary>Writes a warning to the log. A plugin may register before the service (and its logger) exists: what it warned until then is written when the logger is set.</summary>
+    public Action<string>? Warn
+    {
+        get => message =>
+        {
+            Action<string>? write;
+            lock (_lock)
+            {
+                write = _warn;
+                if (write == null && _pendingWarnings.Count < 50) _pendingWarnings.Add(message);
+            }
+            write?.Invoke(message);
+        };
+        set
+        {
+            List<string> pending;
+            lock (_lock)
+            {
+                _warn = value;
+                pending = [.. _pendingWarnings];
+                if (value != null) _pendingWarnings.Clear();
+            }
+            if (value != null) foreach (var m in pending) value(m);
+        }
+    }
 
     /// <summary>Whether an installed theme has this id (a pack and a theme never share one: their block types share the prefix).</summary>
     public Func<string, bool>? HasTheme { get; set; }
