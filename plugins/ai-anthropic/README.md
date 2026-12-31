@@ -36,7 +36,7 @@ listing the table is offered.
 - A response schema becomes `output_config.format`. Images and PDF or text files are sent as image and document blocks.
 
 Errors map to the contract (`auth`, `rate_limited` with the `retry-after`, `overloaded`, `context_too_long`, `bad_request`, `unavailable`). The key, the path and the query of a
-URL are never in a message. A stop of the turn ends the call at once, also while it waits for the server. The timeouts are those of Node's `fetch`: 10 s to connect, 300 s for
+URL are never in a message. A stop of the turn ends the call at once, also while it waits for the server. The timeouts: 10 s to connect, 300 s for
 the response headers and between two chunks of the answer, and no total time for a streamed answer; a model listing is bounded at 15 s.
 
 ## What leaves the server
@@ -46,6 +46,7 @@ Every request goes from the server to the base URL of the connection (`https://a
 - `POST /v1/messages`: the conversation (the person's messages, the assistant's, the **results of the tools**, attachments), the assistant's instructions and the definitions of
   the tools the person may use.
 - `GET /v1/models`: no conversation data, only the key and the `anthropic-version` header.
-- The key goes only in the `x-api-key` header of those requests. Secret values are redacted from tool results before they are sent.
+- The key goes only in the `x-api-key` header of those requests. Secret values are redacted from tool results before they are sent. Nothing is sent to Anthropic for the
+  settings or the permissions of the assistant, and the key, the URL and the model are never in a response to a person without `ai:admin`.
 
 The person never talks to Anthropic directly: the Console and the terminal talk to the Qodalis server only. With a `baseUrl` of a gateway or proxy, that gateway sees the same data.

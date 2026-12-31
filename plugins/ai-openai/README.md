@@ -37,7 +37,7 @@ AI assistant's page. Behind a gateway without a listing the table is offered. GP
 - Prompt caching is the API's own (cached tokens are read from the usage; the cache writes of GPT-5.6 and later too); no cache marks are sent.
 
 Errors map to the contract (`auth`, `rate_limited` with `retry-after-ms` or `retry-after`, `overloaded`, `context_too_long`, `bad_request`, `unavailable`). The key, the path and the
-query of a URL are never in a message. A stop of the turn ends the call at once, also while it waits for the server. The timeouts are those of Node's `fetch`: 10 s to connect,
+query of a URL are never in a message. A stop of the turn ends the call at once, also while it waits for the server. The timeouts: 10 s to connect,
 300 s for the response headers and between two chunks of the answer, and no total time for a streamed answer; a model listing is bounded at 15 s.
 
 ## What leaves the server
@@ -46,7 +46,7 @@ Every request goes from the server to the base URL of the connection and nowhere
 
 - `POST {baseUrl}/chat/completions`: the conversation (the person's messages, the assistant's, the **results of the tools**, attachments), the assistant's instructions and the
   definitions of the tools the person may use.
-- `GET {baseUrl}/models`: no conversation data, only the key.
-- The key goes only in the `Authorization` (or, for Azure, `api-key`) header of those requests. Secret values are redacted from tool results before they are sent.
+- `GET {baseUrl}/models`: no conversation data, only the key (and `OpenAI-Organization` and `api-version` when you set them).
+- The key goes only in the `Authorization: Bearer` (or, with `apiVersion` set for Azure, `api-key`) header of those requests. Secret values are redacted from tool results before they are sent.
 
 The person never talks to OpenAI directly: the Console and the terminal talk to the Qodalis server only. With a `baseUrl` of a gateway or proxy, that gateway sees the same data.
