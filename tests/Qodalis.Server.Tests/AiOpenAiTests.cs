@@ -23,6 +23,7 @@ namespace Qodalis.Server.Tests;
 /// The OpenAI-compatible provider (port of Node's <c>ai-openai.test.ts</c>): the shared vectors <c>providers.openai</c> (no network), the HTTP side with a fake handler (Azure, organization, a model without
 /// streaming), the timeouts and the stop, what an error may say, the models, the tester and the entry point.
 /// </summary>
+[Collection(AiTimingCollection.Name)]
 public class AiOpenAiTests
 {
     private const string Key = "sk-proj-TEST-SECRET-KEY-0123456789abcdef";
