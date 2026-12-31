@@ -285,7 +285,7 @@ public static class EfCoreSiteExtensions
         }),
     };
 
-    /// <summary>The columns step 7 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>), all nullable: a row of before is on the built-in look, has no encoding, is not decorative, has moderation on, is not in maintenance and has no texts.</summary>
+    /// <summary>The columns step 7 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>), all nullable: a row of before is on the built-in look, has no encoding, is not decorative, has moderation on, is not in maintenance, has no texts, no scripts and no consent texts, and a version has no script hosts and no recorded build.</summary>
     private static readonly (Type Entity, string Column)[] Step7Columns =
     [
         (typeof(SiteEntity), nameof(SiteEntity.ThemeId)), (typeof(SiteEntity), nameof(SiteEntity.ThemeVersion)), (typeof(SiteEntity), nameof(SiteEntity.ThemeScheme)),
@@ -294,12 +294,14 @@ public static class EfCoreSiteExtensions
         (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Decorative)),
         (typeof(SiteFormEntity), nameof(SiteFormEntity.Moderation)),
         (typeof(SiteEntity), nameof(SiteEntity.Maintenance)), (typeof(SiteEntity), nameof(SiteEntity.Texts)),
+        (typeof(SiteEntity), nameof(SiteEntity.Scripts)), (typeof(SiteEntity), nameof(SiteEntity.Consent)),
+        (typeof(SiteVersionEntity), nameof(SiteVersionEntity.ScriptHosts)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Meta)),
     ];
 
     /// <summary>
     /// Migration <c>7</c>, site themes (the ids follow the Node store's step 7, in its amended form: no <c>Archive</c> column): the tables <c>QdSiteThemes</c> and <c>QdSiteThemeFiles</c> (created
     /// only when missing), the nullable columns <c>ThemeId</c>, <c>ThemeVersion</c>, <c>ThemeScheme</c> (sites), <c>ThemeId</c>, <c>ThemeVersion</c> (versions), <c>Encoding</c> (version files),
-    /// <c>Decorative</c> (media), <c>Moderation</c> (forms) and, on the sites table, <c>Maintenance</c> (JSON <c>{"message"}</c>; null: off) and <c>Texts</c> (JSON object of named texts; null: none), each added only when the table lacks it, and the index <c>IX_&lt;sites&gt;_ThemeId</c>, created when missing. Re-runnable after a
+    /// <c>Decorative</c> (media), <c>Moderation</c> (forms) and, on the sites table, <c>Maintenance</c> (JSON <c>{"message"}</c>; null: off) <c>Texts</c> (JSON object of named texts; null: none), <c>Scripts</c> and <c>Consent</c> (JSON; null: none) and, on the versions table, <c>ScriptHosts</c> and <c>Meta</c> (JSON; null: none), each added only when the table lacks it, and the index <c>IX_&lt;sites&gt;_ThemeId</c>, created when missing. Re-runnable after a
     /// failure part way. <c>Down</c> drops the index, the columns in the reverse order of adding and the two tables (files first); every other column and row stays.
     /// </summary>
     private static QdMigration ThemesUpgrade() => new()

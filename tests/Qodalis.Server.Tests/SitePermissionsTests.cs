@@ -111,11 +111,11 @@ public abstract class SitePermissionsTests(SiteStoreKind kind) : SiteTestBase(ki
     }
 
     [Fact]
-    public async Task The_seven_permissions_are_in_the_catalog_group_Site_with_their_texts()
+    public async Task The_eight_permissions_are_in_the_catalog_group_Site_with_their_texts()
     {
         await Start();
         var entries = H.Host.Services.GetRequiredService<IQdPermissionCatalog>().All.Where(p => p.Group == "Site").ToList();
-        Assert.Equal(["site:read cli", "site:edit cli", "site:publish cli", "site:design cli", "site:forms cli", "site:admin cli", "site:themes cli"], entries.Select(p => $"{p.Name} {p.Surface.ToString().ToLowerInvariant()}"));
+        Assert.Equal(["site:read cli", "site:edit cli", "site:publish cli", "site:design cli", "site:forms cli", "site:admin cli", "site:scripts cli", "site:themes cli"], entries.Select(p => $"{p.Name} {p.Surface.ToString().ToLowerInvariant()}"));
         Assert.All(entries, p => Assert.True(p.Description.Length > 10));
     }
 

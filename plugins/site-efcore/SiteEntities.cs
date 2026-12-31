@@ -37,6 +37,10 @@ public class SiteEntity
     public string? Maintenance { get; set; }
     /// <summary>The site's named texts as a JSON object; null: none (migration step 7 adds the column, nullable).</summary>
     public string? Texts { get; set; }
+    /// <summary>The owner's own scripts as a JSON array; null: none (migration step 7 adds the column, nullable).</summary>
+    public string? Scripts { get; set; }
+    /// <summary>The consent banner texts as a JSON object; null: none (migration step 7 adds the column, nullable).</summary>
+    public string? Consent { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
     public string CreatedAt { get; set; } = "";
@@ -199,6 +203,10 @@ public class SiteVersionEntity
     /// <summary>The theme the version was built with (migration step 7, nullable): kept even when the theme is removed later.</summary>
     public string? ThemeId { get; set; }
     public string? ThemeVersion { get; set; }
+    /// <summary>The outside hosts the scripts of the version use, a JSON array of strings; null: none (migration step 7 adds the column, nullable).</summary>
+    public string? ScriptHosts { get; set; }
+    /// <summary>What the build was made of, as JSON (<c>scriptIds</c>, <c>scriptLabels</c>); null: nothing recorded (migration step 7 adds the column, nullable).</summary>
+    public string? Meta { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteVersionFiles</c> (key: version, path).</summary>

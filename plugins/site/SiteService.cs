@@ -317,7 +317,7 @@ public sealed partial class SiteService
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
         ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt,
-        ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme,
+        ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme, ["scripts"] = s.Scripts.DeepClone(), ["consent"] = s.Consent.DeepClone(),
         ["maintenance"] = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
@@ -340,6 +340,7 @@ public sealed partial class SiteService
         var site = await RequireSiteAsync(id);
         var json = await SiteJsonAsync(site);
         json["mediaFolderResolved"] = await MediaFolderResolvedAsync(site);
+        json["themeScripts"] = await ThemeScriptStateAsync(site);
         return json;
     }
 
@@ -552,6 +553,9 @@ public sealed partial class SiteService
             if (SiteBundles.CanonicalJson(raw) == SiteBundles.CanonicalJson(SiteFieldJson(first, key))) continue;
             RequireField(caller, AdminFields.Contains(key) ? SitePermissions.Admin : SitePermissions.Design, key);
         }
+        // The owner's own scripts run in every visitor's browser: changing them (or the consent banner texts) needs site:scripts, whatever else the request holds (403 before the body is read further)
+        if (body.ContainsKey("scripts") && SiteBundles.CanonicalJson(body["scripts"]) != SiteBundles.CanonicalJson(first.Scripts)) RequireField(caller, SitePermissions.Scripts, "scripts");
+        if (body.ContainsKey("consent") && SiteBundles.CanonicalJson(body["consent"]) != SiteBundles.CanonicalJson(first.Consent)) RequireField(caller, SitePermissions.Scripts, "consent");
         var (site, next, touched, rebuildNeeded) = await LockSiteAsync(id, async () =>
         {
             var site = await RequireSiteAsync(id);
@@ -595,6 +599,10 @@ public sealed partial class SiteService
             }
             var mediaFolder = ReadMediaFolder(body);
             if (mediaFolder != null) { if (mediaFolder != site.MediaFolder) Touch("mediaFolder"); next = next with { MediaFolder = mediaFolder }; }
+            var scripts = await ReadScriptsAsync(body, site.Id);
+            if (scripts != null) { if (SiteBundles.CanonicalJson(scripts) != SiteBundles.CanonicalJson(site.Scripts)) Touch("scripts"); next = next with { Scripts = scripts }; }
+            var consent = ReadConsent(body);
+            if (consent != null) { if (SiteBundles.CanonicalJson(consent) != SiteBundles.CanonicalJson(site.Consent)) Touch("consent"); next = next with { Consent = consent }; }
             foreach (var key in new[] { "logoMediaId", "faviconMediaId", "headerMenuId", "footerMenuId" })
             {
                 if (!body.ContainsKey(key)) continue;
@@ -617,6 +625,7 @@ public sealed partial class SiteService
             {
                 if (AdminFields.Contains(key)) RequireField(caller, SitePermissions.Admin, key);
                 else if (DesignFields.Contains(key)) RequireField(caller, SitePermissions.Design, key);
+                else if (key is "scripts" or "consent") RequireField(caller, SitePermissions.Scripts, key);
             }
             if (touched.Contains("logoMediaId") || touched.Contains("faviconMediaId"))
             {
@@ -661,6 +670,9 @@ public sealed partial class SiteService
         });
         if (touched.Count == 0) return await SiteJsonAsync(site);
         await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
+        if (touched.Contains("scripts"))
+            // the entries' names and kinds and a hash of what they run, never the code
+            await AuditAsync("site.scripts.change", caller, $"site:{site.Id}", $"Scripts of \"{next.Name}\" changed ({next.Scripts.Count})", new() { ["siteId"] = site.Id, ["scripts"] = Arr(next.Scripts.OfType<JsonObject>().Select(s => (JsonNode?)SiteScripts.Summary(s))) });
         if (touched.Contains("theme")) await EmitThemeAppliedAsync(next, "tokens");
         // This server does not render, so a live site is never rebuilt here (rebuilt is false; rebuildNeeded tells the client)
         if (touched.Contains("pathPrefix") || touched.Contains("hosts"))

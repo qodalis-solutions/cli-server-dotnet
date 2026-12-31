@@ -138,6 +138,7 @@ public static class QdBuilderSiteExtensions
             .Add(SitePermissions.Design, "Change a site's name, texts, logo, favicon, header and footer menus and theme")
             .Add(SitePermissions.Forms, "Read, mark, delete and export form submissions")
             .Add(SitePermissions.Admin, "Create and delete sites, set their address, delete versions, export a version")
+            .Add(SitePermissions.Scripts, "Add, change and remove the scripts of a site (analytics, widgets, its own code) and the consent banner texts: they run in every visitor's browser")
             .Add(SitePermissions.Themes, "Install, upload, update, download and remove themes (a theme can run its own scripts on the pages of a site)"));
         // every route needs site:read; the service checks the finer permission of each action
         builder.AddRoutePermission(SiteAdminController.Prefix, SitePermissions.Read, SitePermissions.Read);

@@ -74,9 +74,9 @@ public class SiteColumnWidthsTests
         // JSON values, documents, file content and queries: unbounded text on purpose; anything else gets a width
         var expected = new[]
         {
-            "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Maintenance", "SiteEntity.Texts", "SiteEntity.Theme", "SiteFormEntity.Fields",
+            "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Consent", "SiteEntity.Maintenance", "SiteEntity.Scripts", "SiteEntity.Texts", "SiteEntity.Theme", "SiteFormEntity.Fields",
             "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteThemeEntity.Manifest",
-            "SiteThemeFileEntity.Content", "SiteVersionEntity.Routes", "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
+            "SiteThemeFileEntity.Content", "SiteVersionEntity.Meta", "SiteVersionEntity.Routes", "SiteVersionEntity.ScriptHosts", "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
         }.Order(StringComparer.Ordinal).ToList();
         Assert.Equal(expected, unbounded);
     }

@@ -192,6 +192,9 @@ public sealed partial class SiteService
             ["collections"] = BundleCollections(allowed),
         };
         if (bundleTheme != null) bundle["theme"] = BundleThemeJson(bundleTheme);
+        // the owner's own scripts and the consent texts (the client's engine writes them); absent when the site has none
+        if (site.Scripts.Count > 0) ((JsonObject)bundle["site"]!)["scripts"] = site.Scripts.DeepClone();
+        if (site.Consent.Count > 0) ((JsonObject)bundle["site"]!)["consent"] = site.Consent.DeepClone();
         // the named texts of the site (blocks bind to them); absent when the site has none
         if (site.Texts.Count > 0)
         {
@@ -241,8 +244,23 @@ public sealed partial class SiteService
         return await PublishWithAsync(siteId, body, caller, bundle =>
         {
             if (SiteBundles.StampOf(bundle) != stamp) throw new SiteException("the site changed since the bundle was made; make the bundle again", 409, "stamp", "stale");
-            return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]), ReadUploadedWarnings(body["warnings"]));
+            return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]), ReadUploadedWarnings(body["warnings"]), ReadUploadedHosts(body["scriptHosts"], bundle));
         });
+    }
+
+    /// <summary>
+    /// The <c>scriptHosts</c> of a client's build: absent means none. A host is accepted only when the site's own scripts name it (the host of an <c>external</c> address, a preset's hosts, or the host of an address
+    /// a preset is given), so that a person with <c>site:publish</c> cannot widen the Content-Security-Policy of the site.
+    /// </summary>
+    private static List<string> ReadUploadedHosts(JsonNode? value, JsonObject bundle)
+    {
+        if (value == null) return [];
+        if (value is not JsonArray list || list.Any(h => SiteValidation.AsString(h) == null)) throw new SiteException("scriptHosts must be a list of host names", 400, "scriptHosts", "invalid_build");
+        var known = SiteScripts.HostsOf(bundle["site"]?["scripts"]);
+        var hosts = list.Select(h => SiteValidation.AsString(h)!).ToList();
+        if (hosts.FirstOrDefault(h => !known.Contains(h)) is { } unknown)
+            throw new SiteException($"the host {(unknown.Length <= 100 ? unknown : unknown[..100])} is not used by the site's scripts", 400, "scriptHosts", "invalid_build");
+        return hosts.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
     }
 
     /// <summary>The warnings of the client's build (the engine's <c>warnings</c>): kept on the version, cleaned; absent or null: none.</summary>
@@ -308,7 +326,8 @@ public sealed partial class SiteService
         long bytes = 0;
         var paths = new HashSet<string>(StringComparer.Ordinal);
         var known = KnownSiteScripts(bundle.Bundle);
-        var builtScripts = files.Any(f => BuiltScript.IsMatch(f.Path));
+        // a site whose only scripts are external (an https address, no file) has script tags too: every page of such a build is checked against the plan
+        var builtScripts = files.Any(f => BuiltScript.IsMatch(f.Path)) || (bundle.Bundle["site"]?["scripts"] as JsonArray ?? []).OfType<JsonObject>().Any(s => SiteValidation.AsBool(s["enabled"]) == true);
         foreach (var f in files)
         {
             // an item page's file ends in the segment [key] (and only that segment may hold brackets)
@@ -354,10 +373,12 @@ public sealed partial class SiteService
         // The one script form a page may have: <script src="<built theme or pack script>" defer></script>, and the engine's own tags as the plan of the page says; anything else (an inline script,
         // an event attribute, javascript:, a form that posts elsewhere, ...) fails the build
         var allowed = files.Where(f => ThemeScriptFile.IsMatch(f.Path) && known.ContainsKey(f.Path)).Select(f => $"{SiteValidation.AsString(bundle.Bundle["site"]?["basePath"]) ?? ""}{f.Path}").ToList();
-        var plan = BuiltPlanOf(bundle.Bundle);
+        var homePageId = SiteValidation.AsString(bundle.Bundle["site"]?["homePageId"]) ?? "";
         foreach (var f in files)
         {
             if (ImpliedContentType(f.Path) != "text/html") continue;
+            // what the site plans for this page: the tags of its own scripts and the paths its forms post to
+            var plan = BuiltPlanOf(bundle.Bundle, routes.FirstOrDefault(r => r.Path == f.Path)?.PageId ?? homePageId);
             var checkedPage = SiteBuiltChecks.CheckBuiltScripts(f.Content, allowed, plan);
             if (!checkedPage.Ok)
                 throw new SiteException($"the page {f.Path} is not allowed: {checkedPage.Message ?? checkedPage.Code}", 400, "files", "invalid_build", new Dictionary<string, JsonNode?> { ["finding"] = checkedPage.Code ?? "script_not_allowed", ["path"] = f.Path });
@@ -408,7 +429,7 @@ public sealed partial class SiteService
         }
     }
 
-    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings)> produce)
+    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings, List<string> ScriptHosts)> produce)
     {
         var publish = ReadIdList(body, "publish");
         var unpublish = ReadIdList(body, "unpublish");
@@ -417,7 +438,7 @@ public sealed partial class SiteService
         {
             var site = await RequireSiteAsync(siteId);
             var made = await MakeBundleAsync(site, publish, unpublish, false);
-            var (files, routes, warnings) = produce(made.Bundle);
+            var (files, routes, warnings, scriptHosts) = produce(made.Bundle);
             CheckBuild(files, routes, made);
             var now = Iso();
             var previous = site.ActiveVersionId != null ? await Store.GetVersionAsync(site.ActiveVersionId) : null;
@@ -451,6 +472,9 @@ public sealed partial class SiteService
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
                 Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings), SiteRevision = site.Revision,
                 ThemeId = made.Theme?.Id, ThemeVersion = made.Theme?.Version,
+                ScriptHosts = scriptHosts, ScriptIds = SiteScripts.EnabledIds(made.Bundle["site"]?["scripts"]),
+                ScriptLabels = (made.Bundle["site"]?["scripts"] as JsonArray ?? []).OfType<JsonObject>().Where(s => SiteValidation.AsBool(s["enabled"]) == true)
+                    .GroupBy(SiteScripts.Identity).ToDictionary(g => g.Key, g => new ScriptLabel(SiteValidation.AsString(g.First()["id"]) ?? "", SiteValidation.AsString(g.First()["name"]) ?? "", SiteValidation.AsString(g.First()["kind"]) ?? "")),
             };
             var saved = toSave.Values.ToList();
             try
@@ -535,6 +559,11 @@ public sealed partial class SiteService
         var (version, site) = await LockedAsync($"publish:{first.Site.Id}", async () =>
         {
             var current = await RequireVersionAsync(id);
+            // A version that carries scripts the site does not have now (removed on purpose, maybe because they were compromised) comes back only with site:scripts
+            var extra = ScriptsOnlyIn(current.Version, current.Site);
+            if (extra.Count > 0 && !caller.Can(SitePermissions.Scripts))
+                throw new SiteException($"this version runs scripts the site no longer has ({string.Join(", ", extra.Select(x => $"{SiteValidation.AsString(x["name"])} ({SiteValidation.AsString(x["change"])})"))}); activating it needs {SitePermissions.Scripts}", 403, null, "scripts_differ",
+                    new Dictionary<string, JsonNode?> { ["scripts"] = Arr(extra) });
             await Store.SetActiveVersionAsync(current.Site.Id, current.Version.Id, Iso());
             return current;
         });

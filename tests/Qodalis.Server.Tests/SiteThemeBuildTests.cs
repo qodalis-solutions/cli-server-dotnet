@@ -322,9 +322,9 @@ public abstract class SiteThemeBuildTests(SiteStoreKind kind) : SiteTestBase(kin
         var cases = (JsonArray)SiteVectorFile.Load("site-scripts", "build");
         var one = cases.OfType<JsonObject>().Single(c => c["name"]!.GetValue<string>() == "no script, no file");
         var bundle = (JsonObject)one["bundle"]!;
-        var plan = SiteService.BuiltPlanOf(bundle);
         foreach (var (pageId, expected) in (JsonObject)one["plans"]!)
         {
+            var plan = SiteService.BuiltPlanOf(bundle, pageId);
             Assert.Equal(expected!["head"]!.AsArray().Select(t => t!.GetValue<string>()), plan.Head);
             Assert.Equal(expected["bodyEnd"]!.AsArray().Select(t => t!.GetValue<string>()), plan.BodyEnd);
             Assert.Equal(expected["forms"]!.AsArray().Select(t => t!.GetValue<string>()), plan.Forms);

@@ -33,7 +33,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static JsonObject Clone(JsonObject o) => (JsonObject)o.DeepClone();
     private static JsonArray Clone(JsonArray a) => (JsonArray)a.DeepClone();
 
-    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList(), Texts = new Dictionary<string, string>(s.Texts, StringComparer.Ordinal) };
+    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList(), Texts = new Dictionary<string, string>(s.Texts, StringComparer.Ordinal), Scripts = (JsonArray)s.Scripts.DeepClone(), Consent = (JsonObject)s.Consent.DeepClone() };
     private static PageRecord Copy(PageRecord p) => p with { Document = Clone(p.Document) };
     private static PageSnapshot Copy(PageSnapshot s) => s with { Document = Clone(s.Document) };
     private static RevisionRecord Copy(RevisionRecord r) => r with { Snapshot = Copy(r.Snapshot) };
@@ -43,7 +43,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static ThemeRecord Copy(ThemeRecord t) => t with { Manifest = Clone(t.Manifest) };
     private static DatasetRecord Copy(DatasetRecord d) => d with { Fields = d.Fields.ToList() };
     private static SubmissionRecord Copy(SubmissionRecord s) => s with { Data = Clone(s.Data) };
-    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList() };
+    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList(), ScriptHosts = v.ScriptHosts.ToList(), ScriptIds = v.ScriptIds.ToList(), ScriptLabels = new Dictionary<string, ScriptLabel>(v.ScriptLabels) };
 
     private static SitePage<T> Slice<T>(List<T> all, int skip, int take, Func<T, T> copy) =>
         new(all.Skip(skip).Take(take).Select(copy).ToList(), all.Count);

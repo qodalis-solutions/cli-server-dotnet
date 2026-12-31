@@ -72,6 +72,12 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
 
     // ---------------------------------------------------------------- texts and maintenance
 
+    [HttpGet("script-presets")]
+    public IActionResult ScriptPresets() => Json(site.ScriptPresets());
+
+    [HttpGet("sites/{id}/scripts")]
+    public async Task<IActionResult> ListScripts(string id) => Json(await site.ListScriptsAsync(id));
+
     [HttpGet("sites/{id}/texts")]
     public async Task<IActionResult> ListTexts(string id) => Json(await site.ListTextsAsync(id, Q, Caller));
 

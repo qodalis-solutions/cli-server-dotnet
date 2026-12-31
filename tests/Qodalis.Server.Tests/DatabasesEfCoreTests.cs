@@ -442,9 +442,9 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             });
         }
         SqliteConnection.ClearAllPools();
-        // cut it back to what step 6 left: no theme tables, index or columns, and no Maintenance or Texts column on the sites
-        Sql("DROP INDEX IX_QdSiteSites_ThemeId; DROP TABLE QdSiteThemeFiles; DROP TABLE QdSiteThemes; ALTER TABLE QdSiteSites DROP COLUMN ThemeId; ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion; ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme; ALTER TABLE QdSiteSites DROP COLUMN Maintenance; ALTER TABLE QdSiteSites DROP COLUMN Texts; ALTER TABLE QdSiteVersions DROP COLUMN ThemeId; ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion; ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding; ALTER TABLE QdSiteMedia DROP COLUMN Decorative; ALTER TABLE QdSiteForms DROP COLUMN Moderation");
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts')"));
+        // cut it back to what step 6 left: no theme tables, index or columns, and no Maintenance, Texts, Scripts or Consent column on the sites and no ScriptHosts or Meta on the versions
+        Sql("DROP INDEX IX_QdSiteSites_ThemeId; DROP TABLE QdSiteThemeFiles; DROP TABLE QdSiteThemes; ALTER TABLE QdSiteSites DROP COLUMN ThemeId; ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion; ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme; ALTER TABLE QdSiteSites DROP COLUMN Maintenance; ALTER TABLE QdSiteSites DROP COLUMN Texts; ALTER TABLE QdSiteSites DROP COLUMN Scripts; ALTER TABLE QdSiteSites DROP COLUMN Consent; ALTER TABLE QdSiteVersions DROP COLUMN ScriptHosts; ALTER TABLE QdSiteVersions DROP COLUMN Meta; ALTER TABLE QdSiteVersions DROP COLUMN ThemeId; ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion; ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding; ALTER TABLE QdSiteMedia DROP COLUMN Decorative; ALTER TABLE QdSiteForms DROP COLUMN Moderation");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent')"));
         var migrations = await StartAsync(
             m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
@@ -454,8 +454,8 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "6" });
         Assert.Equal(["7"], down.Applied.Select(a => a.Id));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QdSiteThemes', 'QdSiteThemeFiles', 'IX_QdSiteSites_ThemeId')"));
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('ThemeId', 'ThemeVersion', 'ThemeScheme', 'Maintenance', 'Texts')"));
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ThemeId', 'ThemeVersion')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('ThemeId', 'ThemeVersion', 'ThemeScheme', 'Maintenance', 'Texts', 'Scripts', 'Consent')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ThemeId', 'ThemeVersion', 'ScriptHosts', 'Meta')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersionFiles') WHERE name = 'Encoding'"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteMedia') WHERE name = 'Decorative'"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'Moderation'"));
@@ -475,8 +475,10 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersionFiles') WHERE name = 'Encoding' AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteMedia') WHERE name = 'Decorative' AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'Moderation' AND \"notnull\" = 0"));
-        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts') AND \"notnull\" = 0"));
-        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Id = 'S1' AND Maintenance IS NULL AND Texts IS NULL"));
+        Assert.Equal(4L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent') AND \"notnull\" = 0"));
+        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ScriptHosts', 'Meta') AND \"notnull\" = 0"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Id = 'S1' AND Maintenance IS NULL AND Texts IS NULL AND Scripts IS NULL AND Consent IS NULL"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1' AND ScriptHosts IS NULL AND Meta IS NULL"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteThemes') WHERE name = 'Archive'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersionFiles WHERE VersionId = 'V1' AND Encoding IS NULL"));
 
@@ -495,8 +497,14 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         site = (await store.GetSiteAsync("S1"))!;
         Assert.Null(site.Maintenance);
         Assert.Empty(site.Texts);
+        Assert.Empty(site.Scripts);
+        Assert.Empty(site.Consent);
+        Assert.Empty(version.ScriptHosts);
+        Assert.Empty(version.ScriptIds);
         await store.SaveSiteAsync(site with
         {
+            Scripts = (System.Text.Json.Nodes.JsonArray)System.Text.Json.Nodes.JsonNode.Parse("[{\"id\":\"c1\",\"kind\":\"code\",\"code\":\"x=1\"}]")!,
+            Consent = new System.Text.Json.Nodes.JsonObject { ["text"] = "Cookies \u00e9" },
             Maintenance = new Qodalis.Server.Plugin.Site.SiteMaintenance("Back at noon \u00e9"),
             Texts = new Dictionary<string, string> { ["phone"] = "0123 456", ["hours"] = "Mon-Fri\n9-17" },
         }, false);
@@ -504,6 +512,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal("Back at noon \u00e9", saved.Maintenance!.Message);
         Assert.Equal(["hours", "phone"], saved.Texts.Keys.Order(StringComparer.Ordinal));
         Assert.Equal("Mon-Fri\n9-17", saved.Texts["hours"]);
+        Assert.Equal(("c1", "Cookies \u00e9"), (saved.Scripts[0]!["id"]!.GetValue<string>(), saved.Consent["text"]!.GetValue<string>()));
         // a message that is empty is still maintenance; the routing table carries the message
         await store.SaveSiteAsync(saved with { Maintenance = new Qodalis.Server.Plugin.Site.SiteMaintenance("") }, false);
         Assert.Equal("", (await store.GetSiteAsync("S1"))!.Maintenance!.Message);

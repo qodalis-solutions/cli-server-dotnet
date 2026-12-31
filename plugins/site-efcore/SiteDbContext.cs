@@ -149,6 +149,9 @@ public static class SiteModelBuilderExtensions
             // migration step 7: the site's maintenance page and named texts (unbounded text, JSON)
             e.Property(s => s.Maintenance);
             e.Property(s => s.Texts);
+            // migration step 7: the owner's own scripts and the consent banner texts (unbounded text, JSON)
+            e.Property(s => s.Scripts);
+            e.Property(s => s.Consent);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
@@ -264,6 +267,9 @@ public static class SiteModelBuilderExtensions
             e.Property(v => v.SiteRevision);
             e.Property(v => v.ThemeId).HasMaxLength(ThemeKey);
             e.Property(v => v.ThemeVersion).HasMaxLength(100);
+            // migration step 7: the outside hosts of the version's scripts and what it was built from (unbounded text, JSON)
+            e.Property(v => v.ScriptHosts);
+            e.Property(v => v.Meta);
         });
         modelBuilder.Entity<SiteVersionFileEntity>(e =>
         {

@@ -14,6 +14,8 @@ public static class SitePermissions
     public const string Admin = "site:admin";
     /// <summary>Install, upload, update, download and remove themes (a theme can run its own scripts on the pages of a site).</summary>
     public const string Themes = "site:themes";
+    /// <summary>Add, change and remove the scripts of a site and its consent banner texts: they run in every visitor's browser.</summary>
+    public const string Scripts = "site:scripts";
 }
 
 /// <summary>Limits of the spec ("Data model", "Publishing"), shared by the service and the tests.</summary>
@@ -186,6 +188,10 @@ public sealed record SiteRecord
     public SiteMaintenance? Maintenance { get; init; }
     /// <summary>Named texts any text field can show (<c>{ "bind": { "text": "name" } }</c>), at most 100 of at most 2000 characters (migration step 7; a row of before reads none).</summary>
     public IReadOnlyDictionary<string, string> Texts { get; init; } = new Dictionary<string, string>();
+    /// <summary>The owner's own scripts (<see cref="SiteScripts"/>: presets, external scripts, own code; at most 20, checked by <c>SiteScripts.Validate</c>); an empty list for none (migration step 7). Never changed in place.</summary>
+    public JsonArray Scripts { get; init; } = [];
+    /// <summary>The consent banner texts <c>{ text?, accept?, reject? }</c> for the scripts that need consent; empty: the defaults of the site's language (migration step 7). Never changed in place.</summary>
+    public JsonObject Consent { get; init; } = new();
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
@@ -404,7 +410,16 @@ public sealed record VersionRecord
     public string? ThemeId { get; init; }
     /// <summary>The version of that theme; null exactly when <see cref="ThemeId"/> is null.</summary>
     public string? ThemeVersion { get; init; }
+    /// <summary>The outside hosts the site's scripts of this version use (the Content-Security-Policy of its pages names them); empty: none (migration step 7).</summary>
+    public IReadOnlyList<string> ScriptHosts { get; init; } = [];
+    /// <summary>The identity (<see cref="SiteScripts.Identity"/>) of each owner script that was on when the version was built, sorted; activating the version compares them with the site's scripts now (migration step 7, in <c>Meta</c>).</summary>
+    public IReadOnlyList<string> ScriptIds { get; init; } = [];
+    /// <summary>The label of each identity in <see cref="ScriptIds"/> as the owner knew it then, so a person can be told which script it is.</summary>
+    public IReadOnlyDictionary<string, ScriptLabel> ScriptLabels { get; init; } = new Dictionary<string, ScriptLabel>();
 }
+
+/// <summary>The id, name and kind of an owner script, kept with a version.</summary>
+public sealed record ScriptLabel(string Id, string Name, string Kind);
 
 /// <summary>A file of a built version. <paramref name="Encoding"/> is null (the text of the file) or <c>base64</c> (the bytes of a picture or a font of a theme, decoded when served or exported).</summary>
 public sealed record VersionFileRecord(string Path, string ContentType, int Status, string Content, string Etag, string? Encoding = null);

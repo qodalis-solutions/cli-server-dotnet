@@ -90,13 +90,7 @@ public sealed partial class SiteService
 
     private static string EscapeText(string s) => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
 
-    /// <summary>The engine's own script files (<c>engineScripts</c> of the catalogue): address (without the site's prefix) and body, by name.</summary>
-    private static IEnumerable<(string Name, string Address, string Body)> EngineScripts()
-    {
-        if (CatalogJson.Value["engineScripts"] is not JsonObject scripts) yield break;
-        foreach (var (name, node) in scripts)
-            if (node is JsonObject o && SiteValidation.AsString(o["address"]) is { } address && SiteValidation.AsString(o["body"]) is { } body) yield return (name, address, body);
-    }
+    private static IEnumerable<(string Name, string Address, string Body)> EngineScripts() => SiteScripts.EngineScripts();
 
     /// <summary>
     /// The scripts this server knows for a site, by built address (<c>/assets/theme.&lt;hash20&gt;.js</c>) with their exact body: those of the site's theme as the bundle carries them (none when the
@@ -108,7 +102,8 @@ public sealed partial class SiteService
         if (bundle["theme"]?["js"] is JsonArray js)
             foreach (var script in js.OfType<JsonObject>())
                 if (SiteValidation.AsString(script["content"]) is { } body) known[$"/assets/theme.{Hash20(body)}.js"] = body;
-        foreach (var (_, address, body) in EngineScripts()) known[address] = body;
+        // the owner's own scripts (one file per script with code, exactly its body) and the two files of the engine (consent banner, forms)
+        foreach (var (address, body) in SiteScripts.Bodies(bundle["site"]?["scripts"])) known[address] = body;
         return known;
     }
 
@@ -122,17 +117,16 @@ public sealed partial class SiteService
         return targets.ToList();
     }
 
-    /// <summary>What the site plans for one built page (the engine's <c>siteBuiltPlan</c>): the tag of the forms script and the paths its forms post to. This server has no owner scripts, so the head has no tag.</summary>
-    internal static SiteBuiltPlan BuiltPlanOf(JsonObject bundle)
+    /// <summary>What the site plans for one built page (the engine's <c>siteBuiltPlan</c>): the exact tags of its own scripts and the engine's forms file, and the paths its forms post to.</summary>
+    internal static SiteBuiltPlan BuiltPlanOf(JsonObject bundle, string pageId)
     {
-        var basePath = SiteValidation.AsString(bundle["site"]?["basePath"]) ?? "";
-        var bodyEnd = EngineScripts().Where(s => s.Name == "forms").Select(s => $"<script src=\"{EscapeText(basePath + s.Address)}\" defer></script>").ToList();
-        return new SiteBuiltPlan([], bodyEnd, SiteFormTargets(bundle));
+        var tags = SiteScripts.PlanOf(bundle["site"]).PageTags(pageId);
+        return new SiteBuiltPlan(tags.Head, tags.BodyEnd, SiteFormTargets(bundle));
     }
 
     // ---------------------------------------------------------------- the policy of a page, decided when it is served
 
-    private readonly Dictionary<string, string?> _versionThemes = [];
+    private readonly Dictionary<string, (string? ThemeId, IReadOnlyList<string> Hosts)> _versionThemes = [];
 
     /// <summary>
     /// The Content-Security-Policy of an HTML page of a version, decided when it is served (from the themes as they are then; the mode <c>themeScripts</c> itself is read when the server starts), or null for the plain site policy.
@@ -163,18 +157,21 @@ public sealed partial class SiteService
                 else if (name.StartsWith("theme.", StringComparison.Ordinal)) themed.Add(address);
             }
         }
-        string? themeId;
+        // what the version was built with, recorded at publish: its theme and the outside hosts of its scripts
+        (string? ThemeId, IReadOnlyList<string> Hosts) built;
         bool cached;
-        lock (_versionThemes) cached = _versionThemes.TryGetValue(versionId, out themeId);
+        lock (_versionThemes) cached = _versionThemes.TryGetValue(versionId, out built);
         if (!cached)
         {
-            themeId = (await Store.GetVersionAsync(versionId))?.ThemeId;
+            var stored = await Store.GetVersionAsync(versionId);
+            built = (stored?.ThemeId, stored?.ScriptHosts ?? []);
             lock (_versionThemes)
             {
                 if (_versionThemes.Count > 500) _versionThemes.Clear();
-                _versionThemes[versionId] = themeId;
+                _versionThemes[versionId] = built;
             }
         }
+        var themeId = built.ThemeId;
         var record = themeId != null ? await Store.GetThemeAsync(themeId) : null;
         var themeRuns = record != null && ThemeScriptsActive(record);
         var trusted = record is { Source: ThemeSources.Bundled or ThemeSources.Store };
@@ -184,7 +181,9 @@ public sealed partial class SiteService
         var exact = scripts.Select(a => $"{origin}{a}").ToList();
         if (exact.Count == 0 && own.Count == 0) return null;
         if (runThemed.Count > 0 && !trusted && own.Count == 0) return SiteServing.ScriptPageCsp(origin, site.PathPrefix, scripts);
-        return SiteServing.TrustedPageCsp(exact, own.Where(a => a.StartsWith("https:", StringComparison.Ordinal)).Select(a => new Uri(a).Authority).Distinct().ToList());
+        // an address that cannot be read is skipped (the page then cannot load that script): serving a page never throws
+        var ownHosts = own.Where(a => a.StartsWith("https:", StringComparison.Ordinal)).Select(SiteScripts.HostOf).OfType<string>();
+        return SiteServing.TrustedPageCsp(exact, built.Hosts.Concat(ownHosts).Distinct(StringComparer.Ordinal).ToList());
     }
 
     private static readonly Regex ScriptTag = new(@"<script\b([^>]*)>", RegexOptions.Compiled | RegexOptions.CultureInvariant);

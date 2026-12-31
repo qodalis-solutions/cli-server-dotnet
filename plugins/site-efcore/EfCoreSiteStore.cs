@@ -332,7 +332,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
@@ -340,7 +340,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
         Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ThemeId = Blank(s.ThemeId), ThemeVersion = Blank(s.ThemeId) == null ? null : s.ThemeVersion, ThemeScheme = Blank(s.ThemeScheme), Maintenance = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }.ToJsonString(),
-        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -427,13 +427,26 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Id = e.Id, SiteId = e.SiteId, Number = e.Number, CreatedAt = D(e.CreatedAt), CreatedBy = e.CreatedBy, EngineVersion = e.EngineVersion,
         Routes = Arr(e.Routes).OfType<JsonObject>().Select(r => new SiteRoute(Str(r["pageId"]) ?? "", Str(r["path"]) ?? "")).ToList(), FileCount = e.FileCount, Note = e.Note,
         Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision, ThemeId = Blank(e.ThemeId), ThemeVersion = Blank(e.ThemeId) == null ? null : e.ThemeVersion ?? "",
+        ScriptHosts = Strings(e.ScriptHosts), ScriptIds = Strings((Parse(e.Meta) as JsonObject)?["scriptIds"]?.ToJsonString()),
+        ScriptLabels = ((Parse(e.Meta) as JsonObject)?["scriptLabels"] as JsonObject)?.Where(kv => kv.Value is JsonObject).ToDictionary(kv => kv.Key, kv => new ScriptLabel(Str(kv.Value!["id"]) ?? "", Str(kv.Value["name"]) ?? "", Str(kv.Value["kind"]) ?? ""))
+            ?? new Dictionary<string, ScriptLabel>(),
     };
+
+    /// <summary>What a version carries besides its columns, as JSON (null when nothing): the identities and labels of its scripts.</summary>
+    private static string? MetaOf(VersionRecord v)
+    {
+        var meta = new JsonObject();
+        if (v.ScriptIds.Count > 0) meta["scriptIds"] = new JsonArray(v.ScriptIds.Select(i => (JsonNode?)JsonValue.Create(i)).ToArray());
+        if (v.ScriptLabels.Count > 0) meta["scriptLabels"] = new JsonObject(v.ScriptLabels.Select(l => KeyValuePair.Create(l.Key, (JsonNode?)new JsonObject { ["id"] = l.Value.Id, ["name"] = l.Value.Name, ["kind"] = l.Value.Kind })));
+        return meta.Count == 0 ? null : meta.ToJsonString();
+    }
 
     private static SiteVersionEntity Row(VersionRecord v) => new()
     {
         Id = v.Id, SiteId = v.SiteId, Number = v.Number, CreatedAt = v.CreatedAt, CreatedBy = v.CreatedBy, EngineVersion = v.EngineVersion,
         Routes = new JsonArray(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path }).ToArray()).ToJsonString(), FileCount = v.FileCount, Note = v.Note,
         Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision, ThemeId = Blank(v.ThemeId), ThemeVersion = Blank(v.ThemeId) == null ? null : v.ThemeVersion ?? "",
+        ScriptHosts = v.ScriptHosts.Count == 0 ? null : Hosts(v.ScriptHosts), Meta = MetaOf(v),
     };
 
     private static VersionFileRecord ToFile(SiteVersionFileEntity e) => new(e.Path, e.ContentType, e.Status, e.Content ?? "", e.ETag, e.Encoding == "base64" ? "base64" : null);
