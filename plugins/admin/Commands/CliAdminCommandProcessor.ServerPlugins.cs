@@ -55,7 +55,7 @@ public sealed partial class CliAdminCommandProcessor
     }
 
     /// <summary>A plugin's status in the plugin store (<c>installed</c>, <c>update available</c>, <c>installable</c>, <c>blocked</c>, <c>in code</c>) and its detail.</summary>
-    private static (string Status, string Detail) ServerStoreStatus(JsonObject p)
+    internal static (string Status, string Detail) ServerStoreStatus(JsonObject p)
     {
         var update = BoolOf(p["updateAvailable"]);
         if (p["installed"] is JsonObject code && Str(code, "source") == "code")
@@ -84,8 +84,8 @@ public sealed partial class CliAdminCommandProcessor
         ["conflict"] = CliTones.Error,
     };
 
-    /// <summary>The plan as a table Plugin, Action (status), Version, From, Detail: the plugin first, then what comes with it.</summary>
-    private static void WritePlan(ICliOutput output, ServerPluginPlan plan, string? from = null)
+    /// <summary>The rows of the plan table Plugin, Action, Version, From, Detail: the plugin first, then what comes with it.</summary>
+    internal static List<object?[]> PlanRows(ServerPluginPlan plan, string? from = null)
     {
         var rows = new List<object?[]> { new object?[] { plan.Plugin.Name, plan.Action, plan.Plugin.Version, from ?? "", "" } };
         rows.AddRange(plan.Install.Select(i => new object?[] { i.Name, "install", i.Version, "", $"required by {string.Join(", ", i.RequiredBy)} ({i.Range})" }));
@@ -96,8 +96,12 @@ public sealed partial class CliAdminCommandProcessor
         rows.AddRange(plan.Optional.Select(o => new object?[] { o.Name, "optional", o.Version, "", o.Installed ? $"used ({o.Range})" : $"not installed ({o.Range})" }));
         rows.AddRange(plan.Dependents.Select(d => new object?[] { d.Name, "requires it", d.Version, "", d.Range }));
         rows.AddRange(plan.Conflicts.Select(c => new object?[] { c.Id, "conflict", c.Found, "", c.Message }));
-        output.Table(rows, [Col.Text("Plugin"), Col.Status("Action", PlanActionTones), Col.Text("Version"), Col.Text("From"), Col.Text("Detail")]);
+        return rows;
     }
+
+    /// <summary>The plan as a table Plugin, Action (status), Version, From, Detail: the plugin first, then what comes with it.</summary>
+    private static void WritePlan(ICliOutput output, ServerPluginPlan plan, string? from = null) =>
+        output.Table(PlanRows(plan, from), [Col.Text("Plugin"), Col.Status("Action", PlanActionTones), Col.Text("Version"), Col.Text("From"), Col.Text("Detail")]);
 
     /// <summary>Whether the plan does more than the change asked for (other plugins installed, updated, kept, affected).</summary>
     private static bool PlanInvolvesOthers(ServerPluginPlan plan) =>
@@ -105,7 +109,7 @@ public sealed partial class CliAdminCommandProcessor
         + plan.Conflicts.Count > 0;
 
     /// <summary>One line per conflict, or the dependents of a removal.</summary>
-    private static string PlanProblems(ServerPluginPlan plan)
+    internal static string PlanProblems(ServerPluginPlan plan)
     {
         if (plan.Conflicts.Count > 0) return string.Join('\n', plan.Conflicts.Select(c => c.Message));
         if (plan.Dependents.Count > 0)

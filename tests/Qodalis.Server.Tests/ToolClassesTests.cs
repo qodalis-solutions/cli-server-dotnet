@@ -14,12 +14,8 @@ namespace Qodalis.Server.Tests;
 /// </summary>
 public class ToolClassesTests
 {
-    /// <summary>Names in the vectors that this server does not have yet: the plugin-management tools (<c>plugins_*</c>) are a later task.</summary>
-    private static readonly string[] VectorsNotInDotnet =
-    [
-        "plugins_info", "plugins_install", "plugins_installed", "plugins_plan", "plugins_remove", "plugins_search",
-        "plugins_settings_get", "plugins_settings_set", "plugins_update",
-    ];
+    /// <summary>Names in the vectors that this server does not have. None: the nine plugin tools (<c>plugins_*</c>) of the admin plugin are here.</summary>
+    private static readonly string[] VectorsNotInDotnet = [];
 
     /// <summary>Tools of this server that are not in the vectors. None: a parent command is a tool here only when it has parameters or takes a value, and each of those 14 is in the vectors.</summary>
     private static readonly string[] DotnetNotInVectors = [];
