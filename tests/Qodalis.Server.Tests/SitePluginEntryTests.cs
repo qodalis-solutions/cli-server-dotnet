@@ -42,7 +42,10 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         string DefaultOf(string key) => (settings.First(s => s.Key == key).Default as JsonNode)?.ToJsonString() ?? settings.First(s => s.Key == key).Default?.ToString() ?? "";
         Assert.Equal(["10", "60", "10", "20"], new[] { "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(DefaultOf));
         // every setting is read while the server starts (BootSettings): none is live, so none may say it is
-        Assert.All(settings, s => Assert.True(s.RequiresRestart, s.Key));
+        Assert.All(settings.Where(s => s.Key != "disabledBlockPacks"), s => Assert.True(s.RequiresRestart, s.Key));
+        // the packs the administrator switched off are read on every use: a change applies at once
+        Assert.False(settings.First(s => s.Key == "disabledBlockPacks").RequiresRestart);
+        Assert.Equal("string[]", settings.First(s => s.Key == "disabledBlockPacks").Type);
         Assert.Equal("\"allow\"", DefaultOf("themeScripts"));
         Assert.Equal(["allow", "official", "deny"], settings.First(s => s.Key == "themeScripts").Validation!.Options);
     }

@@ -121,6 +121,7 @@ public class OfficialPluginDependenciesTests
             "site: requires filesystem=*; optional ; capabilities ; provides ",
             "tasks: requires users=*; optional jobs=*; capabilities ; provides tasks",
             "users-efcore: requires users=before:*; optional ; capabilities ; provides ",
+            "weather: requires ; optional site=*; capabilities ; provides ",
         ], declared);
     }
 

@@ -2,12 +2,12 @@ using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Extensions;
 using Qodalis.Server.Plugins;
 
-[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Weather.WeatherPluginEntry), Id = "weather")]
+[assembly: QdPlugin(typeof(Qodalis.Server.Plugin.Weather.WeatherPluginEntry), Id = "weather", Order = 80)]
 
 namespace Qodalis.Server.Plugin.Weather;
 
 /// <summary>
-/// The weather plugin installed from the Console (or <c>qd.AddPlugin&lt;WeatherPluginEntry&gt;(new { defaultLocation = "Paris" })</c>):
+/// The weather plugin (order 80: after the site plugin, whose block builder it adds a block to) installed from the Console (or <c>qd.AddPlugin&lt;WeatherPluginEntry&gt;(new { defaultLocation = "Paris" })</c>):
 /// the <c>weather</c> commands, the weather API (<c>/api/v1/qd/weather</c>) and the Console's Weather page, with the
 /// default place as a setting (<c>config set weather.settings.defaultLocation Paris</c>), read on every command and request.
 /// </summary>
