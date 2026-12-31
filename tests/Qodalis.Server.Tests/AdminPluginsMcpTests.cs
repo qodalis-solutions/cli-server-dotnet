@@ -76,6 +76,75 @@ public class AdminPluginsMcpTests : IAsyncLifetime
         JsonArray Deps() => [new JsonObject { ["id"] = "Acme.Dep", ["version"] = "2.0.0", ["integrity"] = FakeServerMarketplaceNet.Sha512Of(dep) }];
         _net.Publish("fixture", Fixture, [FakeServerMarketplaceNet.Version("1.0.0", v1, null, Deps()), FakeServerMarketplaceNet.Version("1.1.0", v11, null, Deps())]);
         _net.Publish("jobs", "Acme.Jobs", [FakeServerMarketplaceNet.Version("2.0.0", [1], ">=99.0.0")]);
+        // A small shop: store requires contacts ^1.2 and media
+        void Shop(string name, string[] versions, string? requires = null)
+        {
+            var package = $"Acme.{char.ToUpperInvariant(name[0])}{name[1..]}";
+            var records = new List<JsonObject>();
+            foreach (var version in versions)
+            {
+                var bytes = FakeServerMarketplaceNet.Nupkg(package, version, new() { [$"{package}.dll"] = FixtureBytes });
+                _net.AddPackage(package, version, bytes);
+                var v = FakeServerMarketplaceNet.Version(version, bytes);
+                if (requires != null) v["requires"] = JsonNode.Parse(requires);
+                records.Add(v);
+            }
+            _net.Publish(name, package, records);
+        }
+        Shop("contacts", ["1.3.0", "2.0.0"]);
+        Shop("media", ["1.0.0"]);
+        Shop("store", ["1.0.0"], """{"contacts":"^1.2","media":"*"}""");
+    }
+
+    private async Task<Started> ShopAsync()
+    {
+        var h = await StartAsync();
+        var installed = await h.Tools.CallAsync(Root, "plugins_install", Args(new { name = "store" }));
+        Assert.False(installed.IsError, installed.Text);
+        return h;
+    }
+
+    private static IEnumerable<string> RowsOf(QdToolPreview? p) => Tables(p).SelectMany(t => t.Rows).Select(r => $"{r[0]}:{r[1]}");
+
+    [Fact]
+    public async Task An_install_with_withDependencies_false_lists_only_the_plugin_and_says_which_dependencies_are_left_out()
+    {
+        var h = await StartAsync();
+        var withThem = await h.Tools.PreviewAsync(Root, "plugins_install", Args(new { name = "store" }));
+        Assert.Contains("contacts:install", RowsOf(withThem));
+        Assert.Contains("media:install", RowsOf(withThem));
+        var alone = await h.Tools.PreviewAsync(Root, "plugins_install", Args(new { name = "store", withDependencies = false }));
+        Assert.Equal(["store:install"], RowsOf(alone));
+        var note = Callouts(alone).Single(c => c.Value.Contains("withDependencies is false"));
+        Assert.Matches(@"left out: .*contacts 1\.3\.0.*media 1\.0\.0", note.Value);
+        Assert.DoesNotContain(Callouts(alone), c => c.Tone == "danger");
+    }
+
+    [Fact]
+    public async Task An_update_that_breaks_a_dependent_is_refused_in_the_preview_and_with_force_it_is_previewed_as_it_will_happen()
+    {
+        var h = await ShopAsync();
+        var plain = await h.Tools.PreviewAsync(Root, "plugins_update", Args(new { name = "contacts", version = "2.0.0" }));
+        Assert.Contains(Callouts(plain), c => c.Tone == "danger");
+        var forced = await h.Tools.PreviewAsync(Root, "plugins_update", Args(new { name = "contacts", version = "2.0.0", force = true }));
+        Assert.DoesNotContain(Callouts(forced), c => c.Tone == "danger");
+        var note = Callouts(forced).Single(c => c.Value.StartsWith("force is true"));
+        Assert.Contains("updated anyway", note.Value);
+        Assert.Contains("store waits for its dependencies", note.Value);
+        Assert.Contains(Callouts(forced), c => c.Title == "Restart required");
+    }
+
+    [Fact]
+    public async Task A_removal_that_dependents_require_is_refused_in_the_preview_and_with_force_it_names_them()
+    {
+        var h = await ShopAsync();
+        var plain = await h.Tools.PreviewAsync(Root, "plugins_remove", Args(new { name = "contacts" }));
+        Assert.Contains(Callouts(plain), c => c.Tone == "danger");
+        var forced = await h.Tools.PreviewAsync(Root, "plugins_remove", Args(new { name = "contacts", force = true }));
+        Assert.DoesNotContain(Callouts(forced), c => c.Tone == "danger");
+        var note = Callouts(forced).Single(c => c.Value.StartsWith("force is true"));
+        Assert.Contains("store requires contacts", note.Value);
+        Assert.Contains("removed anyway", note.Value);
     }
 
     private static QdStoredConfigProvider DemoSettings(string id = "demo") => new(new QdStoredConfigProviderOptions
