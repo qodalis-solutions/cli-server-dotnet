@@ -518,6 +518,57 @@ public class AiTurnTests
     }
 
     [Fact]
+    public async Task The_preload_runs_once_when_a_message_starts_the_turn_not_when_the_turn_goes_on_after_an_approval()
+    {
+        // t_change is not in the first list: the first call loads it, the second asks for the approval
+        await using var h = await AiHarness.StartAsync(fillers: 50, script: [Call("c0", "t_change", new JsonObject { ["v"] = "1" }), Call("c1", "t_change", new JsonObject { ["v"] = "1" }), Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "Run the tool 30 for me");
+        Assert.Contains("f_30", (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
+        // what the model loaded and lost since is not put back by the resumed turn
+        await h.Store.Conversations.UpdateAsync(c.Id, new AiConversationPatch { LoadedTools = new List<string>() });
+        await h.DecideAsync(c.Id, "c1", true);
+        Assert.Empty((await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
+    }
+
+    [Fact]
+    public async Task The_preload_never_pushes_a_tool_out_a_conversation_at_the_cap_keeps_its_tools_and_below_it_the_names_are_added_last()
+    {
+        string Pad(int n) => $"f_{n:00}";
+        var loaded = Enumerable.Range(1, 29).Concat(Enumerable.Range(31, 11)).Select(Pad).ToList();
+        Assert.Equal(40, loaded.Count);
+        await using var h = await AiHarness.StartAsync(fillers: 50, script: [Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.Store.Conversations.UpdateAsync(c.Id, new AiConversationPatch { LoadedTools = loaded });
+        await h.SendAsync(c.Id, "Run the tool 30 for me");
+        Assert.Equal(loaded, (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
+        await using var room = await AiHarness.StartAsync(fillers: 50, script: [Say("ok")]);
+        var c2 = await room.ConversationAsync();
+        await room.Store.Conversations.UpdateAsync(c2.Id, new AiConversationPatch { LoadedTools = loaded.Take(38).ToList() });
+        await room.SendAsync(c2.Id, "Run the tool 30 for me");
+        Assert.Equal([.. loaded.Take(38), "f_30"], (await room.Store.Conversations.GetAsync(c2.Id))!.LoadedTools);
+    }
+
+    [Fact]
+    public async Task A_hidden_tool_is_never_preloaded_by_a_message_or_a_guide_topic_and_a_call_of_it_is_an_unknown_tool()
+    {
+        var guide = new List<AiGuideTopic> { new() { Topic = "vault", Title = "Vault", Text = "Call vault_peek, secret_list and vault_names." } };
+        await using var h = await AiHarness.StartAsync(new JsonObject { ["tools"] = new JsonArray("f_*", "vault_*", "secret_*", "server_info"), ["exclude"] = new JsonArray("secret_list") }, fillers: 50, vault: true, guide: guide,
+            script: [new[] { AiChatEvent.ToolCall("c1", "secret_list", new JsonObject()), AiChatEvent.ToolCall("c2", "vault_peek", new JsonObject()), AiChatEvent.End("tool-calls") }, Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "Look in the vault for the secret");
+        var loaded = (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools;
+        Assert.Contains("vault_names", loaded);
+        Assert.DoesNotContain("secret_list", loaded);
+        Assert.DoesNotContain("vault_peek", loaded);
+        foreach (var r in h.Scripted.Requests) Assert.DoesNotContain(r.Tools, t => t.Name is "secret_list" or "vault_peek");
+        var results = (await h.Store.Messages.AllAsync(c.Id)).Where(m => m.Result is not null).Select(m => m.Result!).ToList();
+        Assert.Equal(["c1:True:Unknown tool", "c2:True:Unknown tool"], results.Select(r => $"{r.CallId}:{r.IsError}:{r.Text}"));
+        Assert.Equal(loaded, (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
+        Assert.Empty(h.Calls);
+    }
+
+    [Fact]
     public async Task The_guide_topic_of_the_request_is_the_last_part_of_the_instructions_of_every_call_and_nothing_when_none_fits()
     {
         await using var h = await AiHarness.StartAsync(script: [Call("c1", "t_read", new JsonObject()), Say("ok")]);

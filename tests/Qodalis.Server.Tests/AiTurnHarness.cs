@@ -53,9 +53,9 @@ internal sealed class AiHarness : IAsyncDisposable
     }
 
     private McpToolDefinition Def(string name, JsonObject properties, string[] required, Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> call, McpToolAnnotations? annotations = null,
-        Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolClass>>? classify = null, Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>>? preview = null, string? description = null) => new()
+        Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolClass>>? classify = null, Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>>? preview = null, string? description = null, string[]? permissions = null) => new()
     {
-        Name = name, Description = description ?? $"tool {name}", InputSchema = McpSchema.Object(properties, required), Annotations = annotations, ClassifyAsync = classify, PreviewAsync = preview,
+        RequiredPermissions = permissions ?? [], Name = name, Description = description ?? $"tool {name}", InputSchema = McpSchema.Object(properties, required), Annotations = annotations, ClassifyAsync = classify, PreviewAsync = preview,
         CallAsync = async (args, context, ct) =>
         {
             Calls.Add(new AiToolCall(name, (JsonObject)args.DeepClone(), QdToolOriginScope.Current, context.Principal is not null, ct));
@@ -69,6 +69,9 @@ internal sealed class AiHarness : IAsyncDisposable
 
     /// <summary>The filler read tools <c>f_01</c>... (none by default, as in Node; the vectors case field <c>extraTools</c> asks for more).</summary>
     public int FillerCount { get; set; }
+
+    /// <summary>The tools of the hidden-tool tests: <c>vault_peek</c> (needs <c>secrets:reveal</c>, which an unprotected server refuses anonymously, so the caller does not see it), <c>secret_list</c> (the test excludes it) and <c>vault_names</c> (visible).</summary>
+    public bool VaultTools { get; set; }
 
     private List<McpToolDefinition> Tools()
     {
@@ -117,15 +120,22 @@ internal sealed class AiHarness : IAsyncDisposable
             Def("shell_run", Props(("command", "string")), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("ran")), new McpToolAnnotations { DestructiveHint = true }),
             Def("shell_read", Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("output")), read),
         };
+        if (VaultTools)
+        {
+            McpToolDefinition Vault(string n, string[] permissions) => Def(n, Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("ran")), read, description: $"The {n} of the vault secret", permissions: permissions);
+            list.Add(Vault("vault_peek", [Qodalis.Server.Security.QdRoutePolicy.SecretsReveal]));
+            list.Add(Vault("secret_list", []));
+            list.Add(Vault("vault_names", []));
+        }
         for (var i = 1; i <= FillerCount; i++) { var n = $"f_{i:00}"; list.Add(Def(n, Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok($"{n} ran")), read, description: i == 30 ? "Reports the lunar phase" : $"Filler number {i}")); }
         return list;
     }
 
     public static async Task<AiHarness> StartAsync(JsonObject? settings = null, IEnumerable<AiScriptStep>? script = null, string store = "memory", IQdAiProvider? provider = null, AiIdentity? identity = null, Func<AiHarness, IAiLease>? lease = null, int? idleMs = null, int? graceMs = null, int? forceMs = null,
-        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null, int? fillers = null)
+        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null, int? fillers = null, bool vault = false, IReadOnlyList<AiGuideTopic>? guide = null)
     {
         var rig = await AiTestHelpers.Rig.MakeAsync(store);
-        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel), FillerCount = fillers ?? 0 };
+        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel), FillerCount = fillers ?? 0, VaultTools = vault };
         var host = await McpPlainHost.StartAsync(_ => { }, services => services.AddMcpToolProvider(new FakeToolProvider("fake", [.. h.Tools()])));
         h.Host = host;
         h.Provider = provider ?? h.Scripted;
@@ -134,7 +144,7 @@ internal sealed class AiHarness : IAsyncDisposable
         if (completion) h.Completion = new AiCompletion(() => rig.Store, providers, () => h.Settings, () => AiTestHelpers.Connection(), () => h.Clock, (_, _) => 0);
         var deps = new AiTurnDeps
         {
-            Completion = h.Completion,
+            Completion = h.Completion, Guide = guide,
             Store = rig.Store, Tools = host.Host.Services.GetRequiredService<IQdTools>(), Providers = providers, Settings = () => h.Settings, Connection = () => AiTestHelpers.Connection(),
             Now = () => h.Clock, RetryDelayMs = (_, _) => 0, Audit = h.Audit.Add, IdleTimeoutMs = idleMs, Identity = identity, Lease = lease?.Invoke(h), ShutdownGraceMs = graceMs, ForceMs = forceMs, Bus = bus, Shell = shell,
         };

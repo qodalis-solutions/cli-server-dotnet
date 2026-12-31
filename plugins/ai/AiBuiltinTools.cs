@@ -171,6 +171,14 @@ public static class AiBuiltinTools
         return next.Count > MaxLoadedTools ? next[(next.Count - MaxLoadedTools)..] : next;
     }
 
+    /// <summary>The conversation's loaded tools after the preload of a turn: the names not loaded yet are added at the end only while there is room (below 40); nothing is dropped.</summary>
+    public static List<string> MergePreloaded(IEnumerable<string> loaded, IReadOnlyList<string> found)
+    {
+        var next = loaded.ToList();
+        foreach (var name in found) if (next.Count < MaxLoadedTools && !next.Contains(name)) next.Add(name);
+        return next;
+    }
+
     private static AiBuiltinResult Error(string text) => new(text, true);
 
     private static string? Str(JsonObject args, string key) => args[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : null;
