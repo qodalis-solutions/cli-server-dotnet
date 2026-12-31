@@ -429,6 +429,27 @@ public abstract class SiteThemesFromStoreTests(SiteStoreKind kind) : SiteThemesF
         Assert.Null(t["trust"]!["reviewed"]);
     }
 
+    [Fact]
+    public async Task L3_TrustTheStoreGaveIsWithdrawnWhenTheStoreAddressIsPlainHttpNow_WhateverTheStoreSaysOfTheTheme()
+    {
+        // the theme was trusted while the store was on https; the operator then pointed the server at an http address and restarted
+        var net = new FakeThemeStoreNet { StoreBase = "http://market.test" };
+        net.PublishTheme(Name, "harbor", [V("1.0.0")], true, true);
+        await StartStore(net);
+        Assert.False((await Install(Name))["trusted"]!.GetValue<bool>());
+        var now = await Theme();
+        Assert.True(await H.Service.ChangeStoreTrustAsync("harbor", now["version"]!.GetValue<string>(), now["integrity"]!.GetValue<string>(), t => (t with { Trusted = true, GivenBy = "store" }, "given while the store was on https"), SiteCaller.System));
+        Assert.True(await Trusted());
+        // the store still says "reviewed, listed, the same scripts": a positive answer, and the address is http
+        await Store.CheckTrustAsync();
+        Assert.False(await Trusted());
+        Assert.Contains(await TrustAudit(), d => d.Contains("withdrawn", StringComparison.Ordinal) && d.Contains("https", StringComparison.Ordinal));
+        Assert.NotNull((await Theme())["trust"]!["withdrawnAt"]);
+        // and a positive answer does not give it back
+        await Store.CheckTrustAsync();
+        Assert.False(await Trusted());
+    }
+
     // ---------------------------------------------------------------- the check of the trust the store gave
 
     [Fact]

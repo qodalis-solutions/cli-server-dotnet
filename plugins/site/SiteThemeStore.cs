@@ -655,6 +655,12 @@ public sealed class SiteThemeStore : IDisposable
         var now = SiteIds.Iso(_now());
         Task Change(Func<ThemeTrust, (ThemeTrust Trust, string Note)?> f) => _service.ChangeStoreTrustAsync(theme.Id, theme.Version, theme.Integrity, f, SiteCaller.System);
         var trust = theme.Trust!;
+        // a store on plain http never gives trust: what it gave while it was on https goes, whatever it says now
+        if (trust.Trusted && trust.GivenBy == "store" && !httpsStore)
+        {
+            await Change(t => t.Trusted ? (t with { UnconfirmedSince = null, Trusted = false, GivenBy = "store", StoreReviewed = false, WithdrawnAt = now, At = now }, "withdrawn: the Plugin store is on plain http (https is needed for its word to give trust)") : null);
+            return;
+        }
         if (trust.Trusted)
         {
             if (verdict == Is.Positive)
