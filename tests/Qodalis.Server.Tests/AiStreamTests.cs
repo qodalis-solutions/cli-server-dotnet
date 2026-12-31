@@ -106,7 +106,10 @@ public sealed class AiStreamTests
         var id = await s.ConversationAsync("ann");
         Assert.Equal(404, (await s.GetAsync("dan", $"/conversations/{id}/events")).Code);
         Assert.Equal(400, (await s.GetAsync("ann", $"/conversations/{id}/events?after=-1")).Code);
-        Assert.Equal(400, (await s.GetAsync("ann", $"/conversations/{id}/events?after=x")).Code);
+        var bad = await s.GetAsync("ann", $"/conversations/{id}/events?after=x");
+        Assert.Equal(400, bad.Code);
+        Assert.Equal("bad_request", bad.Error);
+        Assert.Equal("after", bad.Body["field"]!.GetValue<string>());
         await using var audit = await s.OpenStreamAsync("bob", id);
         Assert.Equal(200, (int)audit.Status);
     }
@@ -214,6 +217,19 @@ public sealed class AiStreamTests
         var names = await ReadToTheEndAsync(stream);
         Assert.Contains("restarting", names);
         Assert.Equal("restarting", (await s.Store.Conversations.GetAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task A_host_without_a_tool_service_still_ends_an_open_stream_when_the_application_stops()
+    {
+        await using var s = await AiApiHost.StartAsync(new AiHostOptions { Mode = AiServerMode.Open, NoTools = true, Kestrel = true });
+        Assert.Null(s.Service.Runner);
+        var id = await s.ConversationAsync("anonymous");
+        await s.Store.Events.AppendAsync(id, "turn", new JsonObject { ["turnId"] = "t" });
+        await using var stream = await s.OpenStreamAsync("anonymous", id);
+        Assert.Equal("turn", (await stream.EventAsync())!.Event);
+        s.Host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        Assert.Null(await stream.NextAsync(10000));
     }
 
     [Fact]

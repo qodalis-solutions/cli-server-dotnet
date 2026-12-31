@@ -29,9 +29,9 @@ public sealed class AiPluginEntry : IQdPluginEntry
     /// <summary>The permissions of the plugin (group "AI assistant").</summary>
     public static readonly IReadOnlyList<(string Name, string Description)> Permissions =
     [
-        ("ai:use", "Talk to the assistant: it calls the server's tools as you, with your approval for changes"),
-        ("ai:admin", "See the usage of every account and the assistant's conversations of others"),
-        ("ai:audit", "Read the audit of the assistant's tool calls"),
+        ("ai:use", "Talk to the assistant and see its own conversations and usage"),
+        ("ai:admin", "See which model provider the assistant uses, list its models, and change its settings"),
+        ("ai:audit", "Read other people's conversations with the assistant and the usage of everyone"),
     ];
 
     private static readonly string[] CapabilityFlags = ["tools", "parallelTools", "streaming", "images", "files", "reasoning", "structuredOutput", "promptCaching"];
