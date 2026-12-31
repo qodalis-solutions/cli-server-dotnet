@@ -62,6 +62,7 @@ DemoSalesData.Seed("demo.db");
 var demoBaseUrl = (Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://localhost:8046")
     .Split(';', StringSplitOptions.RemoveEmptyEntries)[0].Replace("://+", "://localhost").Replace("://*", "://localhost").Replace("://0.0.0.0", "://localhost");
 builder.Services.AddHttpClient("reports-rest", c => c.BaseAddress = new Uri(demoBaseUrl));
+builder.Services.AddSingleton(new Qodalis.Server.Demo.DemoSiteAddress(demoBaseUrl.TrimEnd('/')));
 
 // CORS and WebSocket origins are restricted to the local dev front-ends
 // (configured below with qd.SetAllowedOrigins; extra origins via QD_ALLOWED_ORIGINS, comma-separated).

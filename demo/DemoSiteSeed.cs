@@ -7,6 +7,9 @@ using Qodalis.Server.Plugin.Tasks;
 
 namespace Qodalis.Server.Demo;
 
+/// <summary>The public address of the demo as it starts (<c>http://localhost:&lt;port&gt;</c>, from <c>ASPNETCORE_URLS</c>): the base address of the demo site.</summary>
+public sealed record DemoSiteAddress(string BaseUrl);
+
 /// <summary>
 /// The demo site of the site plugin, the same as the Node and Python demos: "Harbor" (a made-up shared inbox) at <c>/</c> (an empty path prefix) with the pages Home, Landing, About, Blog (a paged list of the
 /// content articles, an item page under it), Customers, Contact, Newsletter, Guestbook, Quote and Callback, four forms, two actions (a button press and a row button, made from recipes), the
@@ -19,12 +22,18 @@ namespace Qodalis.Server.Demo;
 /// does, replaces the ids of the build with the live ones in the files and uploads them. The page documents of Home, Landing and About are <c>site-build/documents.json</c> (the Node demo's, as JSON).
 /// </para>
 /// </summary>
-public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, FlowsService flows, IFlowsStore flowStore, ITasksStore tasks, ILogger<DemoSiteSeed> logger) : IHostedService
+public sealed class DemoSiteSeed(SiteService sites, DemoSiteAddress address, IServiceProvider services, FlowsService flows, IFlowsStore flowStore, ITasksStore tasks, ILogger<DemoSiteSeed> logger) : IHostedService
 {
     /// <summary>The environment variable that makes the seed write its bundle (the engine's input) to a file and stop the demo (see <c>scripts/build-demo-site.sh</c>).</summary>
     public const string DumpVariable = "QD_DEMO_SITE_DUMP_BUNDLE";
 
     private const string BuildResource = "site-build.build.json";
+
+    /// <summary>
+    /// The public address the files of <c>site-build/build.json</c> were made for (<c>scripts/build-demo-site.sh</c> builds with it): the site's base address names it in the canonical links, the sitemap and the feeds. At start the seed puts the demo's own
+    /// address (<see cref="DemoSiteAddress"/>, from <c>ASPNETCORE_URLS</c>, so it depends on the port) in its place in every text file, as the Python demo does.
+    /// </summary>
+    public const string BuildBaseUrl = "http://localhost:8046";
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -83,6 +92,8 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
         var site = await sites.CreateSiteAsync(new JsonObject
         {
             ["name"] = "Harbor", ["title"] = "Harbor · Shared inbox for small teams", ["pathPrefix"] = "",
+            // the public address: the build has a sitemap.xml and canonical links with it (the dump for the engine uses the address the pre-built files name)
+            ["baseUrl"] = Environment.GetEnvironmentVariable(DumpVariable) is { Length: > 0 } ? BuildBaseUrl : address.BaseUrl,
             ["description"] = "Harbor puts your team’s email, chat and contact forms in one calm shared inbox, so everyone sees who is answering what and nobody replies twice.",
         }, caller);
         var siteId = site["id"]!.GetValue<string>();
@@ -288,7 +299,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
             Environment.Exit(0);
             return;
         }
-        var build = LoadBuild(ids);
+        var build = LoadBuild(ids, address.BaseUrl);
         if (build == null)
         {
             logger.LogWarning("[demo] site-build/build.json is not part of this build (run scripts/build-demo-site.sh); the demo site has no files");
@@ -321,7 +332,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
     private sealed record Build(JsonArray Files, List<string> Routes);
 
     /// <summary>The files the engine built (<c>site-build/build.json</c>), the ids of the run that built them replaced by the ones of this database.</summary>
-    private static Build? LoadBuild(JsonObject mine)
+    private static Build? LoadBuild(JsonObject mine, string baseUrl)
     {
         var assembly = typeof(DemoSiteSeed).Assembly;
         var name = assembly.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith(BuildResource, StringComparison.Ordinal));
@@ -336,6 +347,8 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
             var was = old!.GetValue<string>();
             text = text.Replace(was, now, StringComparison.Ordinal).Replace(was.ToLowerInvariant(), now.ToLowerInvariant(), StringComparison.Ordinal);
         }
+        // the addresses of the build (canonical links, sitemap, feeds) name the address it was made for: this demo's own is put in their place
+        if (baseUrl != BuildBaseUrl) text = text.Replace(BuildBaseUrl, baseUrl, StringComparison.Ordinal);
         return new Build(JsonNode.Parse(text)!.AsArray(), built["routes"]!.AsArray().Select(r => r!.GetValue<string>()).ToList());
     }
 
@@ -386,19 +399,26 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
         }
     }
 
-    /// <summary>A published article for the Blog page to list (the demo's content is empty otherwise).</summary>
+    /// <summary>The three published articles of the Node and Python demos (no pictures), for the Blog page to list and its row button to show something at once.</summary>
     private async Task SeedArticleAsync()
     {
         try
         {
             if (services.GetService(typeof(ContentService)) is not ContentService content) return;
-            var input = new ContentArticleInput
+            foreach (var (title, slug, excerpt, body) in new[]
             {
-                Title = "Hello from the demo blog", Slug = "hello", Excerpt = "The first article of the demo.", Status = "published", Language = "en", Authors = ["Demo"],
-                Body = "This article is a row of the content plugin. The Blog page lists it and the item page shows it at `/blog/hello`.\n\n- the list is filled on every request\n- so is this page",
-            };
-            foreach (var key in new[] { "Title", "Slug", "Excerpt", "Status", "Language", "Authors", "Body" }) input.Present.Add(key);
-            await content.CreateArticleAsync(input, ContentActor.System("demo"));
+                ("Shared inboxes without the chaos", "shared-inboxes-without-the-chaos", "Five habits that keep a team from answering the same email twice.",
+                    "When two people answer the same customer, the customer notices. Put every conversation in one place, show who is typing, and let replies wait for a name."),
+                ("What a calm inbox looks like", "what-a-calm-inbox-looks-like", "Fewer tabs, one queue, and a clear owner for every message.",
+                    "A calm inbox is not an empty one. It is one where every message has an owner, a status and a next step, and where nothing needs to be forwarded to be seen."),
+                ("Harbor 4: shared drafts", "harbor-4-shared-drafts", "Write a reply together before it goes out.",
+                    "Shared drafts let a colleague suggest a sentence or approve a tricky answer, without copying text between chats and mail."),
+            })
+            {
+                var input = new ContentArticleInput { Title = title, Slug = slug, Excerpt = excerpt, Status = "published", Language = "en", Authors = ["Harbor team"], Body = body };
+                foreach (var key in new[] { "Title", "Slug", "Excerpt", "Status", "Language", "Authors", "Body" }) input.Present.Add(key);
+                await content.CreateArticleAsync(input, ContentActor.System("demo"));
+            }
         }
         catch (Exception e)
         {
