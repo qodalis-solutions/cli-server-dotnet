@@ -59,12 +59,12 @@ internal static class SiteEvents
             sample: Sample("""{"siteId":"01H...","siteName":"Company","pageId":"01H...","title":"About","path":"/about","revision":4,"versionId":"01H..."}"""))
         .Add(SiteConstants.ThemeAppliedEvent, "The look (theme) of a site was changed: a theme applied or taken back, the theme tokens edited, or a site made from a theme (nothing is published)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
             schema: QdEventPolicy.Fields("siteId", "siteName", "themeId", "themeVersion", "scheme", "change"),
-            sample: Sample("""{"siteId":"01H...","siteName":"Company","themeId":"harbor","themeVersion":"3.1.1","scheme":"pine","change":"apply"}"""))
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","themeId":"harbor","themeVersion":"3.4.0","scheme":"pine","change":"apply"}"""))
         .Add(SiteConstants.ThemeInstalledEvent, "A theme was installed or updated on the server (an upload, an export of a site, the Plugin store)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Themes),
             schema: QdEventPolicy.Fields("themeId", "name", "version", "source", "updated:boolean", "previousVersion"),
-            sample: Sample("""{"themeId":"harbor","name":"Harbor","version":"3.1.1","source":"upload","updated":false}"""))
+            sample: Sample("""{"themeId":"harbor","name":"Harbor","version":"3.4.0","source":"upload","updated":false}"""))
         .Add(SiteConstants.ThemeRemovedEvent, "A theme was removed from the server", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Themes),
-            schema: QdEventPolicy.Fields("themeId", "name", "version", "source"), sample: Sample("""{"themeId":"harbor","name":"Harbor","version":"3.1.1","source":"upload"}"""))
+            schema: QdEventPolicy.Fields("themeId", "name", "version", "source"), sample: Sample("""{"themeId":"harbor","name":"Harbor","version":"3.4.0","source":"upload"}"""))
         .Add(SiteConstants.AddressChangedEvent, "The address of a site (its path or hosts) was changed", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
             schema: QdEventPolicy.Fields("siteId", "siteName", "pathPrefix", "hosts:array", "previousPathPrefix", "previousHosts:array", "rebuilt:boolean"),
             sample: Sample("""{"siteId":"01H...","siteName":"Company","pathPrefix":"/shop","hosts":[],"previousPathPrefix":"","previousHosts":[],"rebuilt":false}"""));

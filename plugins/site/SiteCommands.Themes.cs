@@ -68,7 +68,7 @@ internal sealed partial class SiteCommandBuilder
             c.Out.Text($"Brings {Str(k["pages"])} page(s), {Str(k["sections"])} section(s), {Str(k["parts"])} part(s), {Str(k["blocks"])} block(s) and {schemes.Count} colour scheme(s){(schemes.Count > 0 ? $": {string.Join(", ", schemes.Select(s => Str(s["id"])))}" : "")}.");
         }, false, SiteParams.JsonOut);
         var install = Act("install", "Installs a theme package (a zip of Files, needs files:read; needs site:themes). A bad package is refused with the reasons",
-            "site themes install <file> [--replace] [--downgrade]  |  site themes install <name>[@version] --store [--replace] [--downgrade]", "site themes install /data/themes/harbor-3.1.1.zip", SitePermissions.Themes, async c =>
+            "site themes install <file> [--replace] [--downgrade]  |  site themes install <name>[@version] --store [--replace] [--downgrade]", "site themes install /data/themes/harbor-3.4.0.zip", SitePermissions.Themes, async c =>
         {
             if (c.Flag("store"))
             {

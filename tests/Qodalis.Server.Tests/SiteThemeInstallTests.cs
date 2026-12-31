@@ -300,7 +300,7 @@ public abstract class SiteThemeInstallTests(SiteStoreKind kind) : SiteTestBase(k
         await Upload("/themes/upload", Pack("harbor"));
         await Upload("/themes/upload", Pack("lumen"));
         var site = await A.Site("""{ "name": "Shop", "pathPrefix": "/shop" }""");
-        await UseThemeAsync(H, SiteApi.Id(site), "harbor", "3.1.1");
+        await UseThemeAsync(H, SiteApi.Id(site), "harbor", "3.4.0");
         var used = await A.Delete("/themes/harbor");
         Assert.Equal((409, "theme_in_use"), (used.Status, used.Code));
         Assert.Equal((SiteApi.Id(site), "Shop"), (used["sites"][0]!["id"]!.GetValue<string>(), used["sites"][0]!["name"]!.GetValue<string>()));
