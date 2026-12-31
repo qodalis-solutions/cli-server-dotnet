@@ -187,7 +187,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
 
     /// <summary>
     /// The annotations of a command: its own mark (<see cref="ICliCommandProcessor.Destructive"/>, <see cref="ICliCommandProcessor.ReadOnly"/>), else the
-    /// parent's. A sub-command that sets <c>ReadOnly = false</c> under a read-only parent ends that inheritance: it changes something, so it is
+    /// parent's. A sub-command that sets <c>ReadOnly = false</c> under a read-only parent ends that inheritance (so does <c>Destructive = false</c> under a destructive parent): it changes something, so it is
     /// never read-only (a command that says it is not read-only is never callable in read-only mode). Node's comment says the same.
     /// </summary>
     public static McpToolAnnotations? CommandAnnotations(ICliCommandProcessor processor, McpToolAnnotations? inherited)
@@ -195,6 +195,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         if (processor.Destructive == true) return McpToolAnnotations.Destructive;
         if (processor.ReadOnly == true) return McpToolAnnotations.ReadOnly;
         if (processor.ReadOnly == false && inherited?.ReadOnlyHint == true) return null;
+        if (processor.Destructive == false && inherited?.DestructiveHint == true) return null;
         return inherited;
     }
 

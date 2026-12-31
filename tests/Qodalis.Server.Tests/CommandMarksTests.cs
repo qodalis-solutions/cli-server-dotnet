@@ -62,6 +62,26 @@ public class CommandMarksTests
         Assert.Null(got["mk2_b_d"]!.DestructiveHint);
     }
 
+    public static IEnumerable<object[]> MarkCases() =>
+        AiVectors.Root["commandMarks"]!["cases"]!.AsArray().Select(c => new object[] { c!["name"]!.GetValue<string>() });
+
+    private static Leaf LeafOf(string command, JsonNode? marks, params ICliCommandProcessor[] children) =>
+        new(command, marks?["readOnly"]?.GetValue<bool>(), marks?["destructive"]?.GetValue<bool>(), children);
+
+    [Theory]
+    [MemberData(nameof(MarkCases))]
+    public async Task The_shared_vectors_decide_the_annotations_of_a_sub_command(string name)
+    {
+        var c = AiVectors.Root["commandMarks"]!["cases"]!.AsArray().Single(x => x!["name"]!.GetValue<string>() == name)!;
+        var got = await AnnotationsOf(LeafOf("mkv", c["parent"], LeafOf("sub", c["child"])));
+        var annotations = got["mkv_sub"];
+        var expected = c["expected"];
+        if (expected is null) { Assert.Null(annotations); return; }
+        Assert.NotNull(annotations);
+        Assert.Equal(expected["readOnlyHint"]?.GetValue<bool>(), annotations!.ReadOnlyHint);
+        Assert.Equal(expected["destructiveHint"]?.GetValue<bool>(), annotations.DestructiveHint);
+    }
+
     [Fact]
     public void A_processor_that_is_both_read_only_and_destructive_is_refused_with_its_path()
     {
