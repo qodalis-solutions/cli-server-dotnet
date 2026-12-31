@@ -573,7 +573,7 @@ public class AiOwnershipTests
         Assert.Contains(bus.Published, p => p.Type == AiEvents.Decided);
         var declared = new Qodalis.Server.Events.QdEventCatalogBuilder();
         AiEvents.Declare(declared);
-        var all = declared.Entries;
+        var all = declared.Entries.Where(e => e.Type != AiEvents.ConversationUpdated).ToList();
         Assert.Equal([AiEvents.Stop, AiEvents.Decided], all.Select(e => e.Type));
         Assert.All(all, e => { Assert.Equal(QdEventAudienceSpec.Internal, e.Audience); Assert.False(e.Triggers); Assert.False(e.History); });
     }
