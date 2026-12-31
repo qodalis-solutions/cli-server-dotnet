@@ -375,19 +375,24 @@ public sealed partial class SiteService
 
     private static bool ValidId(string id) => IdPattern.IsMatch(id);
 
-    /// <summary>The message of an unknown site (or form) for a caller who may read them: <c>&lt;what&gt; not found: &lt;given&gt;; &lt;label&gt;: name (id), …</c> (sorted by name, at most 10, then <c>, …</c>).</summary>
-    public static string NotFoundWithList(string what, string given, string label, IReadOnlyCollection<(string Id, string Name)> items)
+    /// <summary>
+    /// The message of an unknown site (or form): <c>&lt;what&gt; not found: &lt;given&gt;; &lt;label&gt;: name (id), …</c> for a caller who may read them (sorted by name, ordinal, ties by id; at most 10, then <c>, …</c>;
+    /// an entry without a name is its id alone), <c>…; there are no &lt;label&gt;</c> when there is none, and only <c>&lt;what&gt; not found: &lt;given&gt;</c> when <paramref name="items"/> is null
+    /// (the caller may not read them: nothing is said about what exists).
+    /// </summary>
+    public static string NotFoundWithList(string what, string given, string label, IReadOnlyCollection<(string Id, string Name)>? items)
     {
+        if (items is null) return $"{what} not found: {given}";
         if (items.Count == 0) return $"{what} not found: {given}; there are no {label}";
-        var shown = string.Join(", ", items.OrderBy(i => i.Name, StringComparer.Ordinal).Take(10).Select(i => $"{i.Name} ({i.Id})"));
+        var shown = string.Join(", ", items.OrderBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id, StringComparer.Ordinal).Take(10).Select(i => i.Name.Length > 0 ? $"{i.Name} ({i.Id})" : i.Id));
         return $"{what} not found: {given}; {label}: {shown}{(items.Count > 10 ? ", …" : "")}";
     }
 
-    /// <summary>The error text of an unknown site for an MCP tool or a command (never for a visitor): names the sites the caller may read, none without <c>site:read</c>.</summary>
+    /// <summary>The error text of an unknown site for an MCP tool or a command (never for a visitor): names the sites the caller may read, nothing about them without <c>site:read</c>.</summary>
     public async Task<string> SiteNotFoundMessageAsync(string given, SiteCaller caller)
     {
-        var sites = caller.Can("site:read") ? await Store.ListSitesAsync() : [];
-        return NotFoundWithList("site", given, "sites", [.. sites.Select(s => (s.Id, s.Name))]);
+        IReadOnlyCollection<(string Id, string Name)>? sites = caller.Can("site:read") ? [.. (await Store.ListSitesAsync()).Select(s => (s.Id, s.Name))] : null;
+        return NotFoundWithList("site", given, "sites", sites);
     }
 
     private async Task<SiteRecord> RequireSiteAsync(string id)
