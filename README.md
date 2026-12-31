@@ -399,7 +399,7 @@ The shell gives OS-level access, so it is disabled unless enabled, and enabling 
 | Mode | When | Client sends |
 |---|---|---|
 | `users` | the users plugin is installed | `?ticket=` of a session holding `shell:execute` |
-| `token` | `Token` is set (no users plugin) | `Authorization: Bearer <token>` (browsers: `?_header_Authorization=Bearer%20<token>`) |
+| `token` | `Token` is set (no users plugin) | `Authorization: Bearer <token>` (browsers: `?ticket=` from `POST /api/v1/qd/sessions/ws-ticket`, or `?_header_Authorization=Bearer%20<token>`) |
 | `custom` | `Authorize` is set (no users plugin) | whatever the callback checks |
 | `anonymous` | only with `AllowAnonymous = true` | nothing; logs a startup warning |
 | `locked` | enabled, none of the above | every connection closed with `4401` |
@@ -408,7 +408,7 @@ The shell gives OS-level access, so it is disabled unless enabled, and enabling 
 qd.EnableShell(o => o.Token = builder.Configuration["Shell:Token"]); // long random secret
 ```
 
-**Qodalis CLI 3.0 and later:** the web terminal no longer copies the `Authorization` header into a WebSocket URL, so a browser cannot open the shell in `token` mode by itself (the socket connects without credentials and is closed with `4401`). Until the servers issue WebSocket tickets without the users plugin ([web-cli#275](https://github.com/qodalis-solutions/web-cli/issues/275)), either install the users plugin, or register an `ICliServerAuthTokenProvider` in the page that hosts the terminal whose `getWebSocketParams` returns `{ _header_Authorization: 'Bearer <token>' }`. That puts the token in the URL again, so serve over TLS (`wss://`). Clients that set headers themselves (scripts, non-browser clients) are not affected.
+From server 3.5.0 a `token`-mode server answers `POST /api/v1/qd/sessions/ws-ticket` (bearer = the shell token) with a single-use ticket valid for 30 seconds (`201 { ticket, expiresIn: 30 }`; `401` without a bearer, `403` for a wrong token, `503` when too many tickets are outstanding). The web terminal 3.0 and later uses it by itself when the token is in the server entry's `headers`, so the token is never in a URL. An older server (3.0 to 3.4) needs the users plugin or a `getWebSocketParams` workaround that puts the token in the URL. Clients that set headers themselves (scripts, non-browser clients) keep sending the header.
 
 | Option | Default | Description |
 |---|---|---|

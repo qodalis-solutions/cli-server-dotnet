@@ -261,6 +261,7 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<QdShellSessionRegistry>();
         builder.Services.AddSingleton<IQdShellSessions>(sp => sp.GetRequiredService<QdShellSessionRegistry>());
         builder.Services.AddSingleton<IShellSessionManager, ShellSessionManager>();
+        builder.Services.TryAddSingleton(sp => new QdShellTickets(sp.GetService<TimeProvider>()));
 
         // Register IFileStorageProvider as singleton, publishing fs:changed after every change (API, MCP tools, ...)
         var fileStorage = qdBuilder.FileStorageProvider ?? new InMemoryFileStorageProvider();

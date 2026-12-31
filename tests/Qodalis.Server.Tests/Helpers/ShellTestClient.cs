@@ -142,7 +142,7 @@ public sealed class ShellTestHost : IAsyncDisposable
     public HttpClient Client { get; }
     public CapturingLoggerProvider Logs { get; }
 
-    public static async Task<ShellTestHost> StartAsync(Action<QdBuilder>? configureQd = null)
+    public static async Task<ShellTestHost> StartAsync(Action<QdBuilder>? configureQd = null, Action<IServiceCollection>? configureServices = null)
     {
         var logs = new CapturingLoggerProvider();
         var builder = new HostBuilder()
@@ -153,7 +153,11 @@ public sealed class ShellTestHost : IAsyncDisposable
             .ConfigureWebHost(webHost =>
             {
                 webHost.UseTestServer();
-                webHost.ConfigureServices(services => services.AddControllers().AddQd(qd => configureQd?.Invoke(qd)));
+                webHost.ConfigureServices(services =>
+                {
+                    configureServices?.Invoke(services);
+                    services.AddControllers().AddQd(qd => configureQd?.Invoke(qd));
+                });
                 webHost.Configure(app =>
                 {
                     // Lets tests simulate distinct client addresses.
