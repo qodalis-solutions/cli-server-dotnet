@@ -68,7 +68,7 @@ public class SiteDocumentsVectorTests
     private static IEnumerable<string> Ids(JsonNode? n) => n is JsonArray a ? a.Select(x => x!.GetValue<string>()) : [];
 
     [Fact]
-    public void Validation_vectors_are_all_there() => Assert.Equal(465, Load("validation").Count);
+    public void Validation_vectors_are_all_there() => Assert.Equal(468, Load("validation").Count);
 
     [Fact]
     public void Normalize_vectors_are_all_there() => Assert.Equal(44, Load("normalize").Count);

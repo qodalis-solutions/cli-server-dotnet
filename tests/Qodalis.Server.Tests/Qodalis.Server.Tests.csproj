@@ -63,6 +63,9 @@
     <EmbeddedResource Include="site-vectors\template\*.json" LogicalName="site-vectors.template.%(Filename)%(Extension)" />
     <EmbeddedResource Include="site-vectors\render\*.json" LogicalName="site-vectors.render.%(Filename)%(Extension)" />
     <EmbeddedResource Include="site-vectors\site-theme\*.json" LogicalName="site-vectors.site-theme.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="site-vectors\site-scripts\*.json" LogicalName="site-vectors.site-scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="site-vectors\site-actions\*.json" LogicalName="site-vectors.site-actions.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="site-vectors\site-texts\*.json" LogicalName="site-vectors.site-texts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="flows-vectors\examples\*.yaml" LogicalName="flows-vectors.examples.%(Filename)%(Extension)" />
     <!-- The weather plugin's fixtures (shared with server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

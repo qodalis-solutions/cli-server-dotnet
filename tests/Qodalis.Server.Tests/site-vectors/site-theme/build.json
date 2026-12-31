@@ -267,17 +267,17 @@
     {
       "path": "/",
       "contentType": "text/html",
-      "sha256": "b7dc6cbcaebef3c4a2899a77cf376f1e4a7ca037133000b103dbab93a1a3da68"
+      "sha256": "34355c278a52fb0c7f6639daf743eed6a2931bdea7a9b8df26570e17bd4c66dd"
     },
     {
       "path": "/about",
       "contentType": "text/html",
-      "sha256": "d51a520cc279b99f5e4898ade492cada842a34984dc08d258f60fe9e03596844"
+      "sha256": "6d6e9a10e86f324071278e7688c15ea58f1c71c117d7d6f6ac2ef445595efbf5"
     },
     {
       "path": "/404",
       "contentType": "text/html",
-      "sha256": "39138c88799886fa004e7db55278116e5d46d45b5cd148455cf3f1bfcbe800b8"
+      "sha256": "2ac05c524442baee0fae149aa6347ae70015f82b170efc19931ad8ac23531332"
     },
     {
       "path": "/sitemap.xml",
@@ -290,9 +290,9 @@
       "sha256": "316d29a60270c66b7555f0e80fcb9a039458be20c576cfe3c6cd73b5d68a67a2"
     },
     {
-      "path": "/assets/site.0256de4634ea.css",
+      "path": "/assets/site.4bf2cf68e2d1.css",
       "contentType": "text/css",
-      "sha256": "0256de4634ea19a2957db8d2b03c044899b67c967125435f5817056dce9687bf"
+      "sha256": "4bf2cf68e2d142ba3dc638d1617286b35d5417fdb7cf6ad072244f7dba55acf9"
     },
     {
       "path": "/assets/pack.shop.fa11034cc9c4cb016a68.css",
@@ -317,17 +317,17 @@
   ],
   "heads": {
     "/": [
-      "<link rel=\"stylesheet\" href=\"/site/assets/site.0256de4634ea.css\">",
+      "<link rel=\"stylesheet\" href=\"/site/assets/site.4bf2cf68e2d1.css\">",
       "<link rel=\"stylesheet\" href=\"/site/assets/pack.shop.fa11034cc9c4cb016a68.css\">",
       "<script src=\"/site/assets/theme.689693276c13b84039b1.js\" defer></script>",
       "<script src=\"/site/assets/pack.shop.4f56045c295617d09484.js\" defer></script>"
     ],
     "/about": [
-      "<link rel=\"stylesheet\" href=\"/site/assets/site.0256de4634ea.css\">",
+      "<link rel=\"stylesheet\" href=\"/site/assets/site.4bf2cf68e2d1.css\">",
       "<script src=\"/site/assets/theme.689693276c13b84039b1.js\" defer></script>"
     ],
     "/404": [
-      "<link rel=\"stylesheet\" href=\"/site/assets/site.0256de4634ea.css\">",
+      "<link rel=\"stylesheet\" href=\"/site/assets/site.4bf2cf68e2d1.css\">",
       "<script src=\"/site/assets/theme.689693276c13b84039b1.js\" defer></script>"
     ]
   },

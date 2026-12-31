@@ -192,10 +192,38 @@ public static partial class SiteThemePackage
         Type = b.Type, Title = b.Title, Container = b.Container, AllowedChildren = b.AllowedChildren, ItemPageOnly = b.ItemPageOnly, Styles = b.Styles, Fields = b.Fields.Select(Relax).ToList(),
     }).ToList());
 
+    private static readonly Regex SiteTextName = new(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.CultureInvariant);
+
+    /// <summary>A value that binds a text of the site: <c>{ "bind": { "text": "&lt;name&gt;" } }</c> and nothing else (the engine's <c>textBinding</c>).</summary>
+    private static bool IsTextBinding(JsonNode? v) =>
+        v is JsonObject o && o.Count == 1 && o["bind"] is JsonObject b && b.Count == 1 && Str(b["text"]) is { } name && SiteTextName.IsMatch(name);
+
+    /// <summary>Puts a placeholder text where a text of a block is bound to a text of the site, so the validator reads the field as the text it would show.</summary>
+    private static void ReplaceTextBindings(JsonArray blocks, SiteCatalog cat)
+    {
+        void Fields(IReadOnlyList<SiteField> fields, JsonObject values)
+        {
+            foreach (var f in fields)
+            {
+                if (f.Type is "string" or "text" or "markdown" && IsTextBinding(values[f.Name])) values[f.Name] = "x";
+                else if (f.Type == "list" && values[f.Name] is JsonArray rows && f.ItemFields != null)
+                    foreach (var item in rows.OfType<JsonObject>()) Fields(f.ItemFields, item);
+            }
+        }
+        foreach (var b in blocks.OfType<JsonObject>())
+        {
+            if (Str(b["type"]) is { } t && cat.Find(t) is { } def && b["settings"] is JsonObject settings) Fields(def.Fields, settings);
+            if (b["children"] is JsonArray children) ReplaceTextBindings(children, cat);
+        }
+    }
+
     /// <summary>A document file (<c>document</c> or <c>blocks</c>) checked against the catalogue the package gives; errors are written to <paramref name="r"/>.</summary>
     private static void CheckDocument(Report r, string path, string field, JsonNode? doc, SiteCatalog cat, HashSet<string> pageIds, HashSet<string> assets, string? part = null)
     {
-        foreach (var e in SiteDocuments.Validate(doc, cat, null, part == null ? null : SitePageContext.OfPart(part)))
+        // A binding to a text of a site is a value the engine's validator takes for text; this validator does not know it, and the package rule below refuses it anyway (text_in_theme), so it is read as text here
+        var checkedDoc = doc?.DeepClone();
+        if (checkedDoc is JsonObject copy && copy["blocks"] is JsonArray copyBlocks) ReplaceTextBindings(copyBlocks, cat);
+        foreach (var e in SiteDocuments.Validate(checkedDoc, cat, null, part == null ? null : SitePageContext.OfPart(part)))
             r.Err(path, e.Code, e.Message, $"{field}{(e.Path != "" ? "." + e.Path : "")}");
         var blocks = doc is JsonObject d && d["blocks"] is JsonArray a ? a : [];
         void CheckMedia(JsonNode? value, string at)
@@ -223,6 +251,8 @@ public static partial class SiteThemePackage
                     r.Err(path, "unknown_page", $"The link goes to the page \"{pid}\", which is not a page of the package.", $"{at}.{f.Name}");
                 else if (f.Type == "link" && v is JsonObject ao && Str(ao["type"]) == "action" && (ao.ContainsKey("actionId") || Str(ao["placeholder"]) == null))
                     r.Err(path, "action_in_theme", "A theme carries no action: a button that does something is { \"type\": \"action\", \"placeholder\": \"<name>\" } and stays disabled until the owner of a site binds an action to it.", $"{at}.{f.Name}");
+                else if (f.Type is "string" or "text" or "markdown" && IsTextBinding(v))
+                    r.Err(path, "text_in_theme", "A theme carries no binding to a text of a site: it cannot know which texts a site has, and could publish one the owner kept for internal use. Write the text in the document.", $"{at}.{f.Name}");
                 else if (f.Type == "list" && v is JsonArray rows && f.ItemFields != null)
                     for (var i = 0; i < rows.Count; i++)
                         if (rows[i] is JsonObject item) WalkFields(f.ItemFields, item, $"{at}.{f.Name}[{i}]");

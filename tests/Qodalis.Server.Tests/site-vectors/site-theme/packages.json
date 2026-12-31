@@ -159,6 +159,21 @@
       ]
     },
     {
+      "name": "L7: a theme page that binds a text of the site",
+      "changes": [
+        {
+          "path": "pages/home.json",
+          "text": "{\n  \"name\": \"Home\",\n  \"description\": \"A hero and a callout.\",\n  \"slug\": \"/\",\n  \"document\": {\n    \"version\": 1,\n    \"blocks\": [\n      {\n        \"id\": \"h1\",\n        \"type\": \"hero\",\n        \"variant\": \"split\",\n        \"settings\": {\n          \"title\": {\n            \"bind\": {\n              \"text\": \"phone\"\n            }\n          },\n          \"text\": \"A **small** theme.\",\n          \"image\": \"assets/logo.svg\",\n          \"imageAlt\": \"The logo of the example theme\"\n        }\n      },\n      {\n        \"id\": \"s1\",\n        \"type\": \"section\",\n        \"settings\": {\n          \"background\": \"none\",\n          \"width\": \"normal\",\n          \"padding\": \"medium\"\n        },\n        \"children\": [\n          {\n            \"id\": \"c1\",\n            \"type\": \"example:callout\",\n            \"variant\": \"wide\",\n            \"settings\": {\n              \"title\": \"A callout\",\n              \"body\": \"Everything here is **escaped** by default.\",\n              \"tone\": \"info\",\n              \"points\": [\n                {\n                  \"text\": \"One\"\n                },\n                {\n                  \"text\": \"Two\",\n                  \"more\": {\n                    \"type\": \"url\",\n                    \"url\": \"https://example.com/more\"\n                  }\n                }\n              ],\n              \"cta\": {\n                \"type\": \"page\",\n                \"pageId\": \"home\"\n              }\n            },\n            \"children\": []\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "errors": [
+        {
+          "path": "pages/home.json",
+          "code": "text_in_theme"
+        }
+      ]
+    },
+    {
       "name": "a picture without alt text",
       "changes": [
         {
