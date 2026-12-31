@@ -48,11 +48,12 @@
       {
         "key": "effort",
         "label": "Effort",
-        "description": "How much a reasoning model thinks (ignored by a model that does not reason)",
+        "description": "How much a reasoning model thinks: off (no reasoning, fastest), low, medium or high (ignored by a model that does not reason)",
         "type": "enum",
         "default": "medium",
         "validation": {
           "options": [
+            "off",
             "low",
             "medium",
             "high"

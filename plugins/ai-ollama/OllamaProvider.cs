@@ -198,6 +198,12 @@ public sealed class OllamaProvider : IQdAiProvider
     {
         if (string.IsNullOrEmpty(effort) || model is null || !model.Info.Capabilities.Reasoning) return null;
         var values = model.Thinking?.Values;
+        // `off`: thinking off where the model has a way to say it (no levels known, a boolean, or a level named off), else nothing
+        if (effort == "off")
+        {
+            if (values is null || values.Any(v => v is JsonValue fv && fv.TryGetValue<bool>(out var fb) && !fb)) return JsonValue.Create(false);
+            return values.Any(v => v is JsonValue sv && sv.TryGetValue<string>(out var ss) && ss == "off") ? JsonValue.Create("off") : null;
+        }
         if (values is null) return JsonValue.Create(true);
         if (values.Any(v => v is JsonValue jv && jv.TryGetValue<string>(out var s) && s == effort)) return JsonValue.Create(effort);
         return values.Any(v => v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b) ? JsonValue.Create(true) : null;

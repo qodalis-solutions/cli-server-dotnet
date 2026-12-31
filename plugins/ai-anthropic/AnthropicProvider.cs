@@ -179,9 +179,9 @@ public sealed class AnthropicProvider : IQdAiProvider
 
         var body = new JsonObject { ["model"] = request.Model, ["max_tokens"] = request.MaxOutputTokens, ["stream"] = true };
         if (!string.IsNullOrEmpty(request.System)) body["system"] = request.System;
-        if (!string.IsNullOrEmpty(request.Effort)) body["thinking"] = new JsonObject { ["type"] = "adaptive", ["display"] = "summarized" };
+        if (!string.IsNullOrEmpty(request.Effort) && request.Effort != "off") body["thinking"] = new JsonObject { ["type"] = "adaptive", ["display"] = "summarized" };
         var output = new JsonObject();
-        if (!string.IsNullOrEmpty(request.Effort)) output["effort"] = request.Effort;
+        if (!string.IsNullOrEmpty(request.Effort) && request.Effort != "off") output["effort"] = request.Effort;
         if (request.ResponseSchema is not null) output["format"] = new JsonObject { ["type"] = "json_schema", ["schema"] = request.ResponseSchema.DeepClone() };
         if (output.Count > 0) body["output_config"] = output;
         if (request.Tools.Count > 0)
