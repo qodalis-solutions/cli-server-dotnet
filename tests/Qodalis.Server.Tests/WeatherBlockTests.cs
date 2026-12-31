@@ -120,6 +120,25 @@ public abstract class WeatherBlockTests(SiteStoreKind kind) : SiteTestBase(kind)
         var stranger = await A.Fetch($"{Route}?city=Paris", configure: r => r.Headers.TryAddWithoutValidation("Origin", "https://evil.example"));
         Assert.Null(stranger.Header("Access-Control-Allow-Origin"));
     }
+
+    [Theory]
+    [InlineData("http://www.example.com", "http://www.example.com")]
+    [InlineData("https://www.example.com:443", null)]
+    [InlineData("https://www.example.com:8443", null)]
+    [InlineData("http://www.example.com:9999", null)]
+    [InlineData("ftp://www.example.com", null)]
+    [InlineData("HTTPS://WWW.EXAMPLE.COM", null)]
+    [InlineData("https://www.example.com/", null)]
+    [InlineData("https://www.example.com.evil.example", null)]
+    public async Task TheOriginIsComparedWholeSchemeHostAndPort_AndTheAnswerIsTheOriginOfTheSiteNotTheHeader(string origin, string? expected)
+    {
+        await StartWeather();
+        var site = await A.Site("""{ "pathPrefix": "", "hosts": ["www.example.com"] }""");
+        await A.Publish(Id(site), [Id(site, "homePageId")]);
+        H.Service.InvalidateRouting();
+        var res = await A.Fetch($"{Route}?city=Paris", configure: r => r.Headers.TryAddWithoutValidation("Origin", origin));
+        Assert.Equal(expected, res.Header("Access-Control-Allow-Origin"));
+    }
 }
 
 public sealed class WeatherBlockMemoryTests() : WeatherBlockTests(SiteStoreKind.Memory);

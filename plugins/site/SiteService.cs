@@ -55,8 +55,8 @@ public sealed partial class SiteService
         {
             try
             {
-                var host = new Uri(origin).Host.ToLowerInvariant();
-                return (await RoutingTableAsync()).Any(e => e.Hosts.Contains(host));
+                // the whole origin, as a browser writes it (scheme, lower-case host, a port only when it is not the default): a site's own host names on http or https, and its base address
+                return (await RoutingTableAsync()).Any(e => e.Hosts.Any(h => origin == $"https://{h}" || origin == $"http://{h}") || (e.BaseUrl.Length > 0 && origin == SiteService.OriginOf(e.BaseUrl)));
             }
             catch (Exception)
             {
