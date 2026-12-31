@@ -146,19 +146,36 @@ POST   /sites/{id}/maintenance       { on, message? } -> { siteId, maintenance, 
 ```
 
 Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
-`site:published` (`versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
-`site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
+`site:published` (`cause`, `versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
+`site:page-unpublished` (`pageId`, `title`, `path`, `versionId`), `site:publish-failed` (`error`, `code`; a build or a commit that did not work, nothing went live), `site:media-added` (`mediaId`, `path`, `name`, `contentType`, `how`: `upload` or `link`),
+`site:page-not-found` (`path`, `referrer`; sampled: the same address once a minute, ten a minute per site, nothing for files with an extension), `site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
 `site:submission-status-changed` (`site:forms` holders only; `formId`, `formName`, `submissionId`, `status`, `previousStatus`), `site:theme-applied` (`themeId`, `themeVersion`, `scheme`, `change`: `apply`, `restore`, `create` or `tokens`), `site:theme-installed` and `site:theme-removed` (`site:themes` holders only; `themeId`, `name`, `version`, `source`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
 render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
 `site.version.*`, `site.menu.*`, `site.text.set|delete`, `site.site.maintenance`, `site.form.*`, `site.submission.status|approve|unapprove|update|delete`, `site.media.*`, `site.redirect.*`.
 
 ## Flows
 
-With the flows plugin the site plugin shares the steps `site.publish` (`site:publish`), `site.page.unpublish` (`site:publish`), `site.rebuild` (`site:publish`) and `site.submission.mark` (`site:forms`, `status` `read` or `spam`)
-as an `IFlowStepProvider` (nothing reads them without the flows plugin; the site plugin works the same without it). A step runs as the flow, so the flow must grant its permission, and the service checks it again for
-the run's identity. A missing site, page or submission, or a bad setting, is `config_error`; a 403 and anything else `step_error`. **This server never renders**: `site.publish`, `site.page.unpublish` and
+With the flows plugin the site plugin shares its steps as an `IFlowStepProvider` (nothing reads them without the flows plugin; the site plugin works the same without it):
+
+| Step | Needs | Does |
+|---|---|---|
+| `site.publish`, `site.page.unpublish`, `site.rebuild` | `site:publish` | checks the site, the pages and the permission, then fails `render_on_client` (see below) |
+| `site.theme.apply` | `site:design` | puts a theme on a site (nothing is published) |
+| `site.submission.mark` | `site:forms` | `read`, `spam` or `approved` |
+| `site.submission.get`, `set_status`, `update`, `delete` | `site:forms` | reads one submission; sets `new`, `read`, `approved`, `rejected`, `spam` or `done`; writes the fields a form declares "set by a flow"; removes it |
+| `site.page.create`, `update`, `duplicate`, `delete` | `site:edit` | pages as drafts; `update` sets title, address, search text and the fields of blocks by block id |
+| `site.block.set` | `site:edit` | fields of one block of a page or of a shared part (`site:design` for a header or footer) |
+| `site.menu.set_item` | `site:edit` | adds, changes or removes an item of a menu by its label |
+| `site.media.add` | `site:edit`, `files:read` | links a file of Files to the site |
+| `site.setting.set` | `site:edit` | sets a named site text; **saved, and `rebuilt` is `false`**: this server does not render, so the pages that show it have it after the next build |
+| `site.maintenance.set` | `site:admin` | puts one site in maintenance (503 with the message) or takes it out |
+
+A step runs as the flow, so the flow must grant the permission it lists (checked before anything is looked up, so a missing grant is `step_error` and says nothing about what exists), and the service checks it again for
+the run's identity. A missing site, page, block or submission, or a bad setting, is `config_error`; a 403, a 409 and anything else `step_error`. **This server never renders**: `site.publish`, `site.page.unpublish` and
 `site.rebuild` check the site, the pages and the permission and then fail with the code `render_on_client` (as `POST /sites/{id}/publish` answers 409 `render_on_client`); a version is built by the Console or
-`site-engine publish` and uploaded to `POST /sites/{id}/versions`. `site.submission.mark` works as on Node.
+`site-engine publish` and uploaded to `POST /sites/{id}/versions`. A flow whose scope names a site can use every step on that site only: a step that names another site fails `out_of_scope` (the scope is the one
+the running version declares, not the draft's, and it is a guard against mistakes, not a permission: site permissions are global). What a step raises is one hop deeper than its run, with the run's correlation id,
+so the flows plugin's loop guard stops a flow that saves the page it was started by; `site:published` says `cause` (`person`, or `flow` when a step caused it).
 A flow made for a site carries `scope: { plugin: site, id: <site id> }` (see the flows README). Deleting a site disables the enabled flows with that scope (flows a definition source switches are left):
 `DELETE /sites/{id}` answers `204` as before when none were disabled and `200 { "disabledFlows": n }` when some were; the audit entry says how many. The flows stay.
 
@@ -206,6 +223,10 @@ The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 40
 | `site forms create <site> <name> --json/--file`, `set <form> key=value`, `rm --yes` | `submit-label=`, `success-message=`, `error-message=`, `consent-label=`, `notify=`, `retention-days=`, `public-fields=`, fields by `--json` | `site:edit` |
 | `site forms submissions <form> [--status]`, `submission show <form> <id>`, `submission mark <status> <id>...`, `submission approve|reject <id>...`, `submission rm <id>... --yes`, `export <form>` | submissions and their CSV | `site:forms` |
 | `site texts list <site>` / `set <site> <name> <value...>` / `rm <site> <name> [force=1] --yes` | the named texts of a site | `site:read`; `site:edit` |
+| `site maintenance <site> on\|off [--message]` | one site answers 503 with the message, or comes back | `site:admin` |
+| `site pages blocks set <page> <block> --json`, `site parts blocks set <part> <block> --json` | fields of one block (Node has no command for the `site.block.set` step) | `site:edit` |
+| `site menus item add\|set\|rm <menu> <label> [--to --new-label --position]` | one item of a menu | `site:edit` |
+| `site forms submission values <submission> --json` | the fields a form lets a flow set | `site:forms` |
 | `site data collections <site>`, `site data rows <site> <collection> [--limit]` | what a site may show; sample rows | `site:read` |
 | `site data sets list`, `show <id>`, `create <id> name= source= query= key= --json fields`, `set`, `rm --yes`, `test source= query=` | data sets (need the data explorer) | `site:admin` |
 | `site theme show <site>`, `presets` | the theme as JSON; the engine's ready-made themes | `site:read` |
@@ -262,5 +283,4 @@ that changed nothing, answer `{ rebuilt: false }` only.
 characters) puts one site in maintenance. Every address of that site then answers 503 with `Retry-After: 300`, `Cache-Control: no-store` and a small page with the escaped message (a default sentence when it is empty);
 the other sites, the Console, the API and the sockets are not affected, and the server-wide maintenance of the admin plugin stays what it is (it is checked first). A visitor's form post to such a site is 503
 `{ error, code: "maintenance" }` with `Retry-After` (whatever the client accepts: a browser form is not sent back to the page), nothing stored and no flow started. Audit: `site.site.maintenance`; the audit
-entry drops the routing table, so the change is seen at once. There is no `site maintenance` command and the flow step `site.maintenance.set` is not ported yet (neither is `site.setting.set`); the Node server
-has the step but no command.
+entry drops the routing table, so the change is seen at once. The terminal has `site maintenance <site> on|off`, the MCP tool `site_maintenance_set` and the flow step `site.maintenance.set` (the Node server has the step only).

@@ -197,7 +197,7 @@ public sealed class SiteCommandsSqliteTests() : SiteCommandsTests(SiteStoreKind.
 public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
     private static readonly string[] Own =
-        ["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_publish", "site_sites_list", "site_theme_apply", "site_themes_list"];
+        ["site_block_set", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_maintenance_set", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_publish", "site_sites_list", "site_submission_values_set", "site_theme_apply", "site_themes_list"];
 
     private string _siteId = "";
     private string _home = "";
@@ -293,6 +293,31 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
+    public async Task Sets_a_block_a_menu_item_maintenance_and_the_values_of_a_submission()
+    {
+        await StartMcp();
+        var set = await Call("site_block_set", new { pageId = _about, block = "b1", fields = new { body = "Closed" } });
+        Assert.False(set.IsError, set.Text);
+        Assert.Contains("Closed", (await A.Get($"/pages/{_about}")).Body!["document"]!.ToJsonString());
+        Assert.True((await Call("site_block_set", new { pageId = _about, block = "nope", fields = new { body = "x" } })).IsError);
+        Assert.True((await Call("site_block_set", new { block = "b1", fields = new { body = "x" } })).IsError);
+        var menu = (await A.Post($"/sites/{_siteId}/menus", """{ "name": "Main", "items": [] }""")).Body!;
+        Assert.False((await Call("site_menu_item_set", new { menuId = Id(menu), op = "add", label = "Home", to = "/" })).IsError);
+        Assert.False((await Call("site_menu_item_set", new { menuId = Id(menu), op = "set", label = "Home", newLabel = "Start" })).IsError);
+        Assert.Equal("Start", (await A.Get($"/menus/{Id(menu)}")).Body!["items"]![0]!["label"]!.GetValue<string>());
+        Assert.True((await Call("site_menu_item_set", new { menuId = Id(menu), op = "add", label = "Lost" })).IsError);
+        Assert.False((await Call("site_menu_item_set", new { menuId = Id(menu), op = "remove", label = "Start" })).IsError);
+        var on = await Call("site_maintenance_set", new { siteId = _siteId, on = true, message = "Back soon" });
+        on.Structured.AssertHolds("""{ "maintenance": true, "message": "Back soon" }""");
+        Assert.False((await Call("site_maintenance_set", new { siteId = _siteId, on = false })).IsError);
+        var form = await A.Post($"/sites/{_siteId}/forms", """{ "name": "Quote", "fields": [{ "name": "who", "label": "Name", "type": "text" }, { "name": "estimate", "label": "Estimate", "type": "number", "setByFlow": true }] }""");
+        await A.PostFormJson(Id(form.Body!), new() { ["who"] = "Ada" });
+        var submission = Id((await A.Get($"/forms/{Id(form.Body!)}/submissions")).Items[0]!);
+        Assert.False((await Call("site_submission_values_set", new { submissionId = submission, values = new { estimate = 5 } })).IsError);
+        Assert.True((await Call("site_submission_values_set", new { submissionId = submission, values = new { who = "x" } })).IsError);
+    }
+
+    [Fact]
     public async Task Lists_form_submissions_with_a_status_filter()
     {
         await StartMcp();
@@ -329,9 +354,9 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
             tokens[role] = (await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = role, password = "pass1234" }))["token"].GetValue<string>();
         }
         Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["reader"]));
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["editor"]));
+        Assert.Equal(["site_block_set", "site_blocks_catalog", "site_data_collections", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["editor"]));
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
-        Assert.Equal(["site_form_submissions_list"], await ToolNames(tokens["forms"]));
+        Assert.Equal(["site_form_submissions_list", "site_submission_values_set"], await ToolNames(tokens["forms"]));
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
         Assert.True(refused.IsError);
         Assert.Matches("(?i)site:edit|unknown tool|not found|permission", refused.Text);

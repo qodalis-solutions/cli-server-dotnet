@@ -220,6 +220,81 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_block_set",
+                Description = "Sets fields of one block of a page or of a shared part by block id (an announcement text, a banner link): the values replace the block's settings of the same name; a draft until published. Name the page or the part",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["pageId"] = Str("The page that has the block"), ["partId"] = Str("The part that has the block (a header or footer part needs site:design)"), ["block"] = Str("The block id"),
+                    ["fields"] = new JsonObject { ["type"] = "object", ["description"] = "{ \"text\": \"Closed on Monday\" }" },
+                }, "block", "fields"),
+                RequiredPermissions = [SitePermissions.Edit],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var pageId = McpSchema.GetString(args, "pageId");
+                    var partId = McpSchema.GetString(args, "partId");
+                    if ((pageId == null) == (partId == null)) throw new SiteException("name the page or the part, not both", 400, null, "usage");
+                    var block = McpSchema.GetString(args, "block") ?? "";
+                    if (args["fields"] is not JsonObject fields) throw new SiteException("fields must be an object", 400, "fields");
+                    var saved = await site.EditBlocksAsync(pageId, partId, new JsonObject { [block] = fields.DeepClone() }, caller);
+                    return Json(saved, $"Block {block} changed");
+                }),
+            },
+            new()
+            {
+                Name = "site_menu_item_set",
+                Description = "Adds, changes or removes an item of a menu, found by its label at the top level: op add (needs an address), set (newLabel and or an address) or remove. An address is a url or a path of a page such as /about",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["menuId"] = Str("The menu id"), ["op"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("add", "set", "remove") }, ["label"] = Str("The item's label"),
+                    ["newLabel"] = Str("The new label (set)"), ["to"] = Str("An address or a path of a page"), ["position"] = Str("Where to add it: 0 is first, default last").With("type", "integer"),
+                }, "menuId", "op", "label"),
+                RequiredPermissions = [SitePermissions.Edit],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var op = McpSchema.GetString(args, "op") ?? "";
+                    if (op is not ("add" or "set" or "remove")) throw new SiteException("op must be add, set or remove", 400, "op");
+                    var to = McpSchema.GetString(args, "to");
+                    JsonObject? link = to == null ? null : to.StartsWith('/') ? new JsonObject { ["type"] = "page", ["pageId"] = to } : new JsonObject { ["type"] = "url", ["url"] = to };
+                    if (op == "add" && link == null) throw new SiteException("an item to add needs an address", 400, "to");
+                    int? position = args["position"] is JsonValue pv && pv.TryGetValue<int>(out var n) ? n : null;
+                    var menu = await site.SetMenuItemAsync(McpSchema.GetString(args, "menuId") ?? "", op, McpSchema.GetString(args, "label") ?? "", McpSchema.GetString(args, "newLabel"), link, position, caller);
+                    return Json(menu, $"Menu {S(menu["name"])} changed");
+                }),
+            },
+            new()
+            {
+                Name = "site_maintenance_set",
+                Description = "Puts one site in maintenance (every address of it answers 503 with the message) or takes it out; the other sites are not touched",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["siteId"] = Str("The site id"), ["on"] = new JsonObject { ["type"] = "boolean" }, ["message"] = Str("Shown to visitors (at most 300 characters)"),
+                }, "siteId", "on"),
+                RequiredPermissions = [SitePermissions.Admin],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var body = new JsonObject { ["on"] = args["on"]?.DeepClone() };
+                    if (McpSchema.GetString(args, "message") is { } message) body["message"] = message;
+                    var done = await site.SetMaintenanceAsync(McpSchema.GetString(args, "siteId") ?? "", body, caller);
+                    return Json(done, done["maintenance"]?.GetValue<bool>() == true ? "The site is in maintenance" : "The site is out of maintenance");
+                }),
+            },
+            new()
+            {
+                Name = "site_submission_values_set",
+                Description = "Writes values into the fields a form declares as set by a flow (an estimate, a reply); other fields cannot be written",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["submissionId"] = Str("The submission id"), ["values"] = new JsonObject { ["type"] = "object", ["description"] = "Field name to value (text, number or boolean)" },
+                }, "submissionId", "values"),
+                RequiredPermissions = [SitePermissions.Forms],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var saved = await site.UpdateSubmissionValuesAsync(McpSchema.GetString(args, "submissionId") ?? "", new JsonObject { ["values"] = args["values"]?.DeepClone() }, caller);
+                    return Json(saved, "Values saved");
+                }),
+            },
+            new()
+            {
                 Name = "site_publish",
                 Description = "Publishes a site: builds the whole site and makes it the live version. Name the pages to publish and to unpublish (both may be empty to publish the site again). Not available where the server cannot render",
                 InputSchema = McpSchema.Object(new JsonObject

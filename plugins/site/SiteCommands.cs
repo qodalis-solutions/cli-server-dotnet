@@ -33,7 +33,7 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
         Examples = [new CliCommandExample("site pages list shop", "A site is named by its id, name or address")];
         Processors =
         [
-            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
+            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.MaintenanceCommand(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
         ];
     }
 

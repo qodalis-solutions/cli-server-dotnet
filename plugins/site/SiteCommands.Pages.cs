@@ -140,9 +140,9 @@ internal sealed partial class SiteCommandBuilder
         var subs = new[]
         {
             list, show, create, set, mv, cp, rm, PagePublishing("publish", "Publishes pages at their current revision (the whole site is built again)"), PagePublishing("unpublish", "Takes pages off the site (they become drafts)"), revisions, restore,
-            Group("doc", "The document of a page: get, set", [docGet, docSet]),
+            Group("doc", "The document of a page: get, set", [docGet, docSet]), BlocksGroupFor(false),
         };
-        return Group("pages", "Pages: list, show, create, set, mv, cp, rm, publish, unpublish, revisions, restore, doc", subs, list, "site pages list shop");
+        return Group("pages", "Pages: list, show, create, set, mv, cp, rm, publish, unpublish, revisions, restore, doc, blocks", subs, list, "site pages list shop");
     }
 
     /// <summary>Puts a value into a body; <c>seo.title</c> is the key <c>title</c> of the object <c>seo</c> (the given and the typed words merge).</summary>

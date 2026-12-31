@@ -206,7 +206,7 @@ internal sealed partial class SiteCommandBuilder
             var form = await FormTarget(c, c.Need(0, "site forms export <form>"));
             c.Out.Text(await S.ExportSubmissionsAsync(Str(form["id"]), c.Caller));
         });
-        var subs = new[] { list, show, create, set, rm, submissions, Group("submission", "One submission: show, mark, approve, reject, rm", [subShow, subMark, subApprove, subReject, subRm]), export };
+        var subs = new[] { list, show, create, set, rm, submissions, Group("submission", "One submission: show, mark, approve, reject, values, rm", [subShow, subMark, subApprove, subReject, SubmissionValues(), subRm]), export };
         return Group("forms", "Forms: list, show, create, set, rm, submissions, submission, export", subs, list, "site forms list shop");
     }
 }

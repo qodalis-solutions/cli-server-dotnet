@@ -110,7 +110,7 @@ internal sealed partial class SiteCommandBuilder
             var saved = await S.UpdatePartAsync(Str(part["id"]), new JsonObject { ["document"] = document.DeepClone(), ["revision"] = revision }, c.Caller);
             c.Out.Success($"Document of \"{Str(saved["name"])}\" saved (revision {Str(saved["revision"])}).");
         }, true, SiteParams.Revision);
-        var subs = new[] { list, show, create, set, cp, rm, usage, Group("doc", "The document of a part: get, set", [docGet, docSet]) };
+        var subs = new[] { list, show, create, set, cp, rm, usage, Group("doc", "The document of a part: get, set", [docGet, docSet]), BlocksGroupFor(true) };
         return Group("parts", "Parts (headers, footers, shared sections, snippets, templates): list, show, create, set, cp, rm, usage, doc", subs, list, "site parts list shop");
     }
 
@@ -192,7 +192,7 @@ internal sealed partial class SiteCommandBuilder
             var saved = await S.UpdateMenuAsync(Str(menu["id"]), new JsonObject { ["items"] = items.DeepClone() }, c.Caller);
             c.Out.Success($"Menu \"{Str(saved["name"])}\" has {CountItems(saved["items"])} item(s).");
         }, true);
-        var subs = new[] { list, show, create, set, rm, Group("items", "The items of a menu: get, set", [itemsGet, itemsSet]) };
+        var subs = new[] { list, show, create, set, rm, Group("items", "The items of a menu: get, set", [itemsGet, itemsSet]), MenuItemGroup() };
         return Group("menus", "Menus: list, show, create, set, rm, items", subs, list, "site menus list shop");
     }
 }
