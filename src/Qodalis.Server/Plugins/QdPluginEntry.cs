@@ -292,7 +292,7 @@ public sealed class QdPluginContext
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
         if (_provide != null) _provide(name, value, replaceable);
-        else Builder.PluginServices.Set(name, value);
+        else Builder.PluginServices.Provide(PluginId, name, value, replaceable);
     }
 
     /// <summary>

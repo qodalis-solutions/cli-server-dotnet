@@ -685,10 +685,6 @@ public sealed partial class QdServerPlugins
     /// <summary>The states of the candidates not attempted yet (<see cref="QdPluginContext.Plugin"/> does not see them).</summary>
     private readonly HashSet<QdServerPluginState> _pending = [];
 
-    /// <summary>Which plugin shared a service (<see cref="QdPluginContext.Provide"/>).</summary>
-    private readonly Dictionary<string, string> _providers = new(StringComparer.Ordinal);
-    /// <summary>The services whose provider said another plugin may replace them (<c>Provide(name, value, replaceable: true)</c>).</summary>
-    private readonly HashSet<string> _replaceable = new(StringComparer.Ordinal);
 
     /// <summary>The host's packages (installed without an entry) this start counted as loaded plugins.</summary>
     public IReadOnlyList<QdPluginGraphHost> HostPackages
@@ -1077,19 +1073,9 @@ public sealed partial class QdServerPlugins
             return provider;
         }, candidate.Source, candidate.Options, PluginSettingsStore, () => ShareAssemblies(candidate.Entry), (name, value, replaceable) =>
         {
-            // A service that exists (the host's or another plugin's) is not replaced unless its first provider declared it replaceable; a plugin may replace its own
-            string? previous;
-            lock (_lock)
-            {
-                var exists = builder.PluginServices.Has(name);
-                previous = _providers.GetValueOrDefault(name);
-                if (exists && previous != candidate.Name && !(previous != null && _replaceable.Contains(name)))
-                    throw new InvalidOperationException($"the plugin \"{candidate.Name}\" cannot provide the service \"{name}\": it is already provided by {(previous == null ? "the host" : $"the plugin \"{previous}\"")}");
-                _providers[name] = candidate.Name;
-                if (replaceable) _replaceable.Add(name); else _replaceable.Remove(name);
-                builder.PluginServices.Set(name, value);
-            }
-            if (previous != null && previous != candidate.Name) logger.LogWarning("replaces the service {Name} provided by {Previous}", name, previous);
+            // the one rule lives in QdPluginServices.Provide, the same for a plugin added in code and a loaded one
+            var previous = builder.PluginServices.Provide(candidate.Name, name, value, replaceable);
+            if (previous != null) logger.LogWarning("replaces the service {Name} provided by {Previous}", name, previous);
         }, PluginInfo);
         if (candidate.Source == QdServerPluginSources.Marketplace && !IsEarlyOrder(candidate.Order) && Enabled)
             context.BootApply = provider => ApplyBootSetupAnswers(candidate.Name, provider, logger);
