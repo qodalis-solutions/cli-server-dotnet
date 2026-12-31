@@ -50,4 +50,30 @@ public static class AiToolList
                 if (t.Name == "server_info" || (pagePlugin is not null && t.Provider == pagePlugin) || (loaded?.Contains(t.Name) ?? false)) chosen.TryAdd(t.Name, t);
         return [.. chosen.Values.OrderBy(t => t.Name, StringComparer.Ordinal)];
     }
+
+    /// <summary>The built-ins are not counted in the areas.</summary>
+    private static readonly string[] BuiltinToolNames = ["tools_search", "guide_search", "guide_read"];
+
+    /// <summary>The most single tools named in the areas text.</summary>
+    private const int MaxSingleTools = 30;
+
+    /// <summary>The areas of the visible tools for the instructions; null when all of them are listed anyway (at most <see cref="MaxListedTools"/>).</summary>
+    public static string? ToolAreas(IReadOnlyCollection<QdToolInfo> visible)
+    {
+        if (visible.Count <= MaxListedTools) return null;
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in visible)
+        {
+            if (BuiltinToolNames.Contains(t.Name)) continue;
+            var at = t.Name.IndexOf('_');
+            var area = (at < 0 ? t.Name : t.Name[..at]).ToLowerInvariant();
+            counts[area] = counts.GetValueOrDefault(area) + 1;
+        }
+        var many = counts.Where(p => p.Value >= 2).OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).ToList();
+        var singles = counts.Where(p => p.Value == 1).Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        if (many.Count == 0 && singles.Count == 0) return null;
+        var text = $"Tools of this server by area (find and load them with tools_search): {string.Join(", ", many.Select(p => $"{p.Key} {p.Value}"))}.";
+        if (singles.Count > 0) text += $" Single tools: {string.Join(", ", singles.Take(MaxSingleTools))}{(singles.Count > MaxSingleTools ? ", …" : "")}.";
+        return text;
+    }
 }
