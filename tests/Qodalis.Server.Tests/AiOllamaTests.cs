@@ -22,6 +22,7 @@ namespace Qodalis.Server.Tests;
 /// The Ollama provider (port of Node's <c>ai-ollama.test.ts</c>): the shared vectors <c>providers.ollama</c> (no network), the HTTP side with a fake handler (show before chat, the context size, think), the
 /// timeouts and the stop, what an error may say, the models, the tester and the entry point.
 /// </summary>
+[Collection(AiTimingCollection.Name)]
 public class AiOllamaTests
 {
     private const string Key = "ollama-TEST-SECRET-KEY-0123456789";

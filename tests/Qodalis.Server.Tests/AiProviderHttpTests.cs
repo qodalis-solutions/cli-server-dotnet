@@ -12,6 +12,7 @@ namespace Qodalis.Server.Tests;
 /// The HTTP pieces the provider plugins share (<see cref="AiHttp"/>): the timeouts of Node's <c>fetch</c> (connect 10 s, response headers 300 s, silence between body chunks 300 s, no total
 /// time for a streamed answer), a stop that ends every wait at once and disposes the response, and errors that never carry a URL, a key or a message of the framework.
 /// </summary>
+[Collection(AiTimingCollection.Name)]
 public class AiProviderHttpTests
 {
     private static readonly IReadOnlyDictionary<string, string> NoHeaders = new Dictionary<string, string>();

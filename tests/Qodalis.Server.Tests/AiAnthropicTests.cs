@@ -22,6 +22,7 @@ namespace Qodalis.Server.Tests;
 /// The Anthropic provider (port of Node's <c>ai-anthropic.test.ts</c>): the shared vectors <c>providers.anthropic</c> (no network), the HTTP side with a fake handler, the timeouts and the stop, what an error
 /// may say, the models, the tester and the entry point.
 /// </summary>
+[Collection(AiTimingCollection.Name)]
 public class AiAnthropicTests
 {
     private const string Key = "sk-ant-api03-TEST-SECRET-KEY-0123456789";
