@@ -31,8 +31,8 @@ jobs:
             @qodalis/console-module-filesystem@3.5.0 @qodalis/console-module-data-explorer@3.5.0 @qodalis/console-module-tokens@3.5.0 \
             @qodalis/console-module-users@3.5.0 @qodalis/console-module-weather@3.5.0 \
             @qodalis/console-module-docker@3.5.0 @qodalis/console-module-content@3.5.0 @qodalis/console-module-site@3.5.0 @qodalis/console-module-messaging@3.5.0 @qodalis/console-module-reports@3.5.0 \
-            @qodalis/console-module-flows@3.5.0 @qodalis/console-module-tasks@3.5.0
-          for m in databases jobs audit filesystem data-explorer tokens users weather docker content site messaging reports flows tasks; do
+            @qodalis/console-module-flows@3.5.0 @qodalis/console-module-tasks@3.5.0 @qodalis/console-module-ai@3.6.0
+          for m in databases jobs audit filesystem data-explorer tokens users weather docker content site messaging reports flows tasks ai; do
             test -f node_modules/@qodalis/console-module-$m/dist/extension.js
           done
 

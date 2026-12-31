@@ -8,7 +8,7 @@ RUN npm install --no-save --no-package-lock --ignore-scripts --prefix modules \
       @qodalis/console-module-users@3.5.0 @qodalis/console-module-weather@3.5.0 \
       @qodalis/console-module-docker@3.5.0 @qodalis/console-module-content@3.5.0 @qodalis/console-module-site@3.5.0 \
       @qodalis/console-module-messaging@3.5.0 @qodalis/console-module-reports@3.5.0 \
-      @qodalis/console-module-flows@3.5.0 @qodalis/console-module-tasks@3.5.0
+      @qodalis/console-module-flows@3.5.0 @qodalis/console-module-tasks@3.5.0 @qodalis/console-module-ai@3.6.0
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src

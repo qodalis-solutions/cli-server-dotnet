@@ -37,4 +37,9 @@
     <!-- The package's icon on the Console's plugins page (QdInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="✨" />
   </ItemGroup>
+  <!-- The Console page this package serves (build/Qd.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QdConsoleModule Include="ai" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qd.ConsoleModules.targets" />
 </Project>
