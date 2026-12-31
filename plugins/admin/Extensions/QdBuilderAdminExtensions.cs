@@ -211,6 +211,7 @@ public static class QdBuilderAdminExtensions
         builder.Services.AddHostedService(sp => new UpdateCheckerStartup(sp.GetService<UpdateChecker>(), sp.GetService<IQdEventBus>(),
             sp.GetService<IHostApplicationLifetime>()));
         builder.Services.AddMcpToolProvider<UpdatesMcpToolProvider>();
+        builder.Services.AddMcpToolProvider<PluginsMcpToolProvider>();
         builder.AddRoutePermission(UpdateChecker.ApiPath, Qodalis.Server.Security.QdRoutePolicy.AdminAccess);
 
         // Register the admin plugin controller assembly
