@@ -51,7 +51,6 @@ public static class SiteThemeZip
         long total = 0;
         // the byte ranges of the entries (local header and data), which may not overlap
         var ranges = new List<(long Start, long End)>();
-        var strict = new UTF8Encoding(false, true);
         for (var i = 0; i < count; i++)
         {
             if (p + 46 > buf.Length || U32(p) != 0x02014b50) throw Damaged();
@@ -67,9 +66,13 @@ public static class SiteThemeZip
             long local = U32(p + 42);
             var nameAt = p + 46;
             if (nameAt + nameLen > buf.Length) throw Damaged();
-            string name;
-            try { name = strict.GetString(buf, (int)nameAt, nameLen); }
-            catch (ArgumentException) { throw new SiteThemeZipException("invalid_path", "A file name in the zip is not valid UTF-8."); }
+            // the bytes are checked before any decoding: a decoder may drop a leading byte-order mark, so a name is built from the bytes only once each is plain ASCII
+            for (var k = 0; k < nameLen; k++)
+            {
+                var b = buf[nameAt + k];
+                if (b is < 0x20 or > 0x7e or 0x5c) throw new SiteThemeZipException("invalid_path", "File names must be plain ASCII, without a backslash.");
+            }
+            var name = Encoding.ASCII.GetString(buf, (int)nameAt, nameLen);
             p += 46 + nameLen + extraLen + commentLen;
             if (name.EndsWith('/')) continue;
             if ((flags & 1) != 0) throw new SiteThemeZipException("invalid_archive", $"{name} is encrypted.");

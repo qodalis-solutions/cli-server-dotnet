@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies what this repo takes from the site engine (@qodalis/site-engine): the block catalogue, the page templates and the default theme
 # (all three embedded in the plugin), the ten bundled themes (packed into plugins/site/bundled-themes, embedded),
-# the vectors (validation, normalization, parts, theme, warnings, data, markdown-lite, template, render, site-theme, site-scripts, site-actions, site-texts; embedded in the tests) and the engine's version.
+# the vectors (npm-tarballs, validation, normalization, parts, theme, warnings, data, markdown-lite, template, render, site-theme, site-scripts, site-actions, site-texts; embedded in the tests) and the engine's version.
 #   scripts/sync-site-engine.sh [path-to-site-engine]      (default: ../site-engine, a sibling checkout)
 # Needs the engine built (dist/catalog.json): run `npm run build` there first.
 set -euo pipefail
@@ -14,6 +14,8 @@ vectors=tests/Qodalis.Server.Tests/site-vectors
 rm -rf "$vectors"
 mkdir -p "$vectors/data" "$vectors/template" "$vectors/render" "$vectors/site-theme" "$vectors/site-scripts" "$vectors/site-actions" "$vectors/site-texts"
 cp "$engine/vectors/validation.json" "$engine/vectors/normalize.json" "$engine/vectors/markdown-lite.json" "$engine/vectors/parts.json" "$engine/vectors/theme.json" "$engine/vectors/warnings.json" "$vectors/"
+# the npm tarball corpus (the strict tarball reader, src/Qodalis.Server/Plugins/NpmTarball.cs): read by NpmTarballCorpusTests
+cp "$engine/vectors/npm-tarballs.json" "$vectors/"
 cp "$engine/vectors/data/"*.json "$vectors/data/"
 cp "$engine/vectors/template/"*.json "$vectors/template/"
 cp "$engine/vectors/render/"*.json "$vectors/render/"

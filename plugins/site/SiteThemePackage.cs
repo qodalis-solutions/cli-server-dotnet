@@ -74,6 +74,45 @@ public static partial class SiteThemePackage
         return null;
     }
 
+    private static string AsciiFold(string p) => string.Create(p.Length, p, static (span, src) =>
+    {
+        for (var i = 0; i < src.Length; i++) span[i] = src[i] is >= 'A' and <= 'Z' ? (char)(src[i] + 32) : src[i];
+    });
+
+    /// <summary>
+    /// Paths that name one file for a reader that folds ASCII case (<c>A</c>..<c>Z</c> to <c>a</c>..<c>z</c>, nothing else: paths are ASCII), or that sit below a
+    /// path that is a file. Checked for the whole list, so the order does not matter; the issue is on the later path (same name) or on the path below the file.
+    /// </summary>
+    private static List<(string Path, string Code, string Message)> TreeProblems(IEnumerable<string> paths)
+    {
+        var output = new List<(string, string, string)>();
+        var byFold = new Dictionary<string, string>(StringComparer.Ordinal);
+        var unique = new List<string>();
+        foreach (var p in paths)
+        {
+            var key = AsciiFold(p);
+            if (byFold.TryGetValue(key, out var earlier)) output.Add((p, "duplicate_path", $"{p} and {earlier} are the same name when case is ignored."));
+            else
+            {
+                byFold[key] = p;
+                unique.Add(p);
+            }
+        }
+        foreach (var p in unique)
+        {
+            var parts = AsciiFold(p).Split('/');
+            for (var i = 1; i < parts.Length; i++)
+            {
+                if (byFold.TryGetValue(string.Join('/', parts.Take(i)), out var file))
+                {
+                    output.Add((p, "path_conflict", $"{p} is inside {file}, which is a file."));
+                    break;
+                }
+            }
+        }
+        return output;
+    }
+
     private static string? KindOf(string path)
     {
         foreach (var (kind, pattern) in PathRules) if (pattern.IsMatch(path)) return kind;
@@ -362,6 +401,11 @@ public static partial class SiteThemePackage
             files[path] = new Entry(f, kind, size);
         }
         if (total > UnpackedBytes) r.Err("", "package_too_large", "A package is at most 40 MB unpacked.");
+        foreach (var (path, code, message) in TreeProblems(files.Keys))
+        {
+            r.Err(path, code, message);
+            files.Remove(path);
+        }
         List<string> Kinds(string k) => files.Where(e => e.Value.Kind == k).Select(e => e.Key).Order(StringComparer.Ordinal).ToList();
         if (Kinds("css").Count > MaxCss) r.Err("css", "too_many_css", $"A package has at most {MaxCss} stylesheets.");
         if (Kinds("js").Count > MaxJs) r.Err("js", "too_many_js", $"A package has at most {MaxJs} scripts.");
@@ -723,6 +767,7 @@ public static partial class SiteThemePackage
                 else CheckFileContent(r, rawPath, kind, content);
             }
         }
+        foreach (var (path, code, message) in TreeProblems(files.Keys)) r.Err(path, code, message);
         if (files.Count > MaxFiles || total > UnpackedBytes) r.Err("", "package_too_large", "A pack has at most 400 files and 40 MB.");
         string? TextOf(string path, int max)
         {
