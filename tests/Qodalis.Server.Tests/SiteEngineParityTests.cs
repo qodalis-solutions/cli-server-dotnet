@@ -84,6 +84,7 @@ public class SiteEngineParityTests
     {
         var start = (Regex)typeof(SiteService).GetField("TextStart", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
         Assert.True(start.IsMatch("\uFEFF<svg/>"));
+        Assert.True(start.IsMatch("\u00a0<svg/>"));
         Assert.False(start.IsMatch("\u0085<svg/>"));
     }
 }

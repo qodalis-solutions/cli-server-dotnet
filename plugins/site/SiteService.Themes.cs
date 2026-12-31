@@ -502,7 +502,11 @@ public sealed partial class SiteService
         {
             JsonNode? json = null;
             try { json = await ReadThemeJsonAsync(id, folder, name); }
-            catch (Exception ex) when (ex is SiteException or System.Text.Json.JsonException or FormatException) { /* a document that cannot be used is listed by its id */ }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // a document that cannot be used (or cannot be read now) is listed by its id, as in the Node plugin; the cause is logged unless it is the package's own fault
+                if (ex is not (SiteException or System.Text.Json.JsonException or FormatException)) _logger?.LogWarning(ex, "site: reading {Folder}/{Name} of the theme {Id} failed: {Message}", folder, name, id, ex.Message);
+            }
             var title = json?["name"] is JsonValue t && t.TryGetValue<string>(out var n) ? n : name;
             if (folder == "pages")
                 list.Add(new JsonObject { ["id"] = name, ["title"] = title, ["slug"] = json?["slug"] is JsonValue sl && sl.TryGetValue<string>(out var slug) ? slug : name });

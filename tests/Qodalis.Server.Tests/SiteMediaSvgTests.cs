@@ -54,6 +54,21 @@ public abstract class SiteMediaSvgTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal((201, "image/svg+xml"), (linked.Status, linked.Body!["mime"]!.GetValue<string>()));
     }
 
+    [Fact]
+    public async Task AFileThatStartsWithANoBreakSpaceIsReadWholeToo_NeitherItsHostileAttributePastTheFirstBytesNorItsTextBeforeTheRootIsMissed()
+    {
+        await StartSite();
+        var hostile = $"\u00a0<svg xmlns=\"http://www.w3.org/2000/svg\"><desc>{new string('x', 1500)}</desc><rect width=\"1\" height=\"1\" onload=\"alert(1)\"/></svg>";
+        await H.PutFileAsync("/in/nbsp.svg", Encoding.UTF8.GetBytes(hostile));
+        var link = await A.Post($"/sites/{_siteId}/media", new { path = "/in/nbsp.svg", alt = "x" });
+        Assert.Equal((400, "unsafe_svg"), (link.Status, link.Code));
+        // a clean one of the same shape is refused for the text before its root, which is what the engine's check says of it (read whole, not cut at the first bytes)
+        var clean = $"\u00a0<svg xmlns=\"http://www.w3.org/2000/svg\"><desc>{new string('x', 1500)}</desc><rect width=\"1\" height=\"1\"/></svg>";
+        await H.PutFileAsync("/in/nbsp-clean.svg", Encoding.UTF8.GetBytes(clean));
+        var refused = await A.Post($"/sites/{_siteId}/media", new { path = "/in/nbsp-clean.svg", alt = "x" });
+        Assert.Equal((400, "text outside the <svg> element"), (refused.Status, refused.Body!["error"]!.GetValue<string>()));
+    }
+
     [Theory]
     [MemberData(nameof(HostileCases))]
     public async Task AnSvgWithAScriptAHandlerAnExternalAddressOrAForeignObject_IsRefusedWith400UnsafeSvg_OnUploadAndOnLink(int index, string name)

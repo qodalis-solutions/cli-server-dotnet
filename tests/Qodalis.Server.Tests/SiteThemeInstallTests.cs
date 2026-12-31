@@ -80,6 +80,25 @@ public abstract class SiteThemeInstallTests(SiteStoreKind kind) : SiteTestBase(k
     }
 
     [Fact]
+    public async Task HeadOnAThemeFileAnswersLikeGetWithoutABody_AndAStoreErrorWhileListingDocumentsDoesNotBreakTheTheme()
+    {
+        await Start(spy: true);
+        Assert.Equal(201, (await Upload("/themes/upload", Pack("harbor"))).Status);
+        var path = $"{SiteTestHost.Admin}/themes/harbor/files/screenshots/cover.png";
+        var get = await H.Client.SendAsync(new HttpRequestMessage(HttpMethod.Get, path));
+        var head = await H.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+        Assert.Equal((200, 200), ((int)get.StatusCode, (int)head.StatusCode));
+        Assert.Equal(get.Content.Headers.ContentLength, head.Content.Headers.ContentLength);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync());
+        Assert.Equal(get.Headers.ETag, head.Headers.ETag);
+        // the files of the package are read for the lists of pages and sections: a store error there lists them by id instead of a 500
+        H.Spy!.Before["GetThemeFileAsync"] = _ => throw new InvalidOperationException("the store is down");
+        var shown = await A.Get("/themes/harbor");
+        H.Spy.Before.Clear();
+        Assert.Equal(200, shown.Status);
+    }
+
+    [Fact]
     public async Task UploadsAPackage_201WithTheItem_ListShowFilesAndDownloadAnswerFromWhatWasStored()
     {
         await Start();

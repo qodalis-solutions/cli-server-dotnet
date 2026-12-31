@@ -424,7 +424,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     public async Task<IActionResult> GetTheme(string id) => Json(await site.GetThemeAsync(id));
 
     /// <summary>A file of a package a browser may be sent: always sandboxed and never sniffed, so an SVG opened in a tab runs nothing, also on the Console's origin.</summary>
-    [HttpGet("themes/{id}/files/{**path}")]
+    [AcceptVerbs("GET", "HEAD", Route = "themes/{id}/files/{**path}")]
     public async Task<IActionResult> GetThemeFile(string id, string? path)
     {
         var file = await site.GetThemeFileAsync(id, path ?? "");
@@ -436,7 +436,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         Response.Headers.ETag = etag;
         if ((Request.Headers.IfNoneMatch.ToString()).Split(',').Any(t => (t.Trim().StartsWith("W/", StringComparison.Ordinal) ? t.Trim()[2..] : t.Trim()) == etag)) return StatusCode(304);
         Response.ContentLength = file.Bytes.Length;
-        await Response.Body.WriteAsync(file.Bytes);
+        if (!HttpMethods.IsHead(Request.Method)) await Response.Body.WriteAsync(file.Bytes);
         return new EmptyResult();
     }
 
