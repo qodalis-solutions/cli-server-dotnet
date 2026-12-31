@@ -313,7 +313,8 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.False(string.IsNullOrEmpty(etag));
         Assert.Equal(304, (await Get("/demo", r => r.Headers.TryAddWithoutValidation("If-None-Match", etag))).Status);
         var css = Regex.Match(home.Text, "href=\"(/demo/assets/[^\"]+)\"").Groups[1].Value;
-        Assert.Equal("public, max-age=31536000, immutable", (await Get(css)).Header("Cache-Control"));
+        // the hand-made stylesheet has no hash in its name: ordinary cache seconds, immutable only for a checked hash
+        Assert.Equal("public, max-age=60", (await Get(css)).Header("Cache-Control"));
         // a trailing slash: 301 to the path without it, the query string kept
         var slash = await Get("/demo/about/?a=1");
         Assert.Equal((301, "/demo/about?a=1"), (slash.Status, slash.Location));

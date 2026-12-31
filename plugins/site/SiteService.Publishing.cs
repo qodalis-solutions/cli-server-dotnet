@@ -417,7 +417,7 @@ public sealed partial class SiteService
     internal const string SitemapPath = "/sitemap.xml";
 
     /// <summary>The markers the engine writes into the sitemap for the pages of a collection (<c>site.ts</c>): <c>qs:list</c> with <c>qs:each</c> inside. No other marker (an item marker, a condition) is the sitemap's.</summary>
-    private static readonly Regex SitemapMarker = new(@"<!--/?qs:(\w*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex SitemapMarker = new(@"<!--/?qs:([A-Za-z]*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static bool SitemapMarkersOnly(string content) =>
         SitemapMarker.Matches(content).All(m => m.Groups[1].Value is "list" or "each") && content.Split("<!--qs:").Skip(1).All(part => part.StartsWith("list ", StringComparison.Ordinal) || part.StartsWith("each-->", StringComparison.Ordinal));
