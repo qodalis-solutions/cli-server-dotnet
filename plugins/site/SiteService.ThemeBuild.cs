@@ -121,13 +121,29 @@ public sealed partial class SiteService
         return known;
     }
 
-    /// <summary>The paths a <c>&lt;form&gt;</c> of the site's pages may post to: the action of every form of the bundle that is a safe path (the engine's <c>siteFormTargets</c>; this server has no site actions).</summary>
+    private static readonly Regex ActionIdPattern = new(@"^[A-Za-z0-9_-]{1,32}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>The public route of the actions of a site (the engine's <c>actionsRoute</c>): <c>actionsPath</c>, else <c>/api/qd/site/public/sites/&lt;id&gt;/actions</c>; null when it is not a safe path.</summary>
+    private static string? ActionsRoute(JsonNode? site)
+    {
+        var path = SiteValidation.AsString(site?["actionsPath"]) ?? $"{SiteConstants.PublicPrefix}/sites/{SiteValidation.AsString(site?["id"])}/actions";
+        return SafePath.IsMatch(path) && !path.EndsWith('/') ? path : null;
+    }
+
+    /// <summary>The paths a <c>&lt;form&gt;</c> of the site's pages may post to (the engine's <c>siteFormTargets</c>): the action of every form of the bundle that is a safe path and the route of every enabled action that starts a flow.</summary>
     internal static List<string> SiteFormTargets(JsonObject bundle)
     {
         var targets = new SortedSet<string>(StringComparer.Ordinal);
         if (bundle["forms"] is JsonArray forms)
             foreach (var form in forms.OfType<JsonObject>())
                 if (SiteValidation.AsString(form["action"]) is { } action && SafePath.IsMatch(action)) targets.Add(action);
+        var site = bundle["site"];
+        var flowsOff = site?["flows"] is JsonValue fv && fv.TryGetValue<bool>(out var flows) && !flows;
+        if (ActionsRoute(site) is { } route && !flowsOff && site?["actions"] is JsonArray actions)
+            foreach (var a in actions.OfType<JsonObject>())
+                if (a["enabled"] is JsonValue e && e.TryGetValue<bool>(out var enabled) && enabled && SiteValidation.AsString(a["id"]) is { } id && ActionIdPattern.IsMatch(id)
+                    && SiteValidation.AsString(a["flowId"]) is { Length: > 0 })
+                    targets.Add($"{route}/{id}");
         return targets.ToList();
     }
 
