@@ -212,6 +212,13 @@ public class AiRulesTests
     }
 
     [Fact]
+    public void The_plugins_of_the_instructions_come_from_plugins_never_from_features()
+    {
+        Assert.Equal(["ai", "users"], AiInstructions.PluginsOf(new JsonObject { ["features"] = new JsonArray("mcp"), ["plugins"] = new JsonArray("ai", "users") }));
+        Assert.Empty(AiInstructions.PluginsOf(new JsonObject { ["features"] = new JsonArray("mcp") }));
+    }
+
+    [Fact]
     public void The_built_in_tools_search_tools_and_the_guide()
     {
         var visible = new List<QdToolInfo>

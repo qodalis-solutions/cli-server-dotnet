@@ -388,7 +388,7 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         });
     }
 
-    /// <summary>What the instructions say of the server: from the tool <c>server_info</c> (name, version and the features that are on).</summary>
+    /// <summary>What the instructions say of the server: from the tool <c>server_info</c> (name, version and the plugins that are loaded).</summary>
     private static async Task<AiServerInfo?> ServerInfoAsync(Qodalis.Server.Tools.IQdTools tools, AiCaller caller)
     {
         var result = await tools.CallAsync(caller.ToPrincipal(), "server_info", new JsonObject());
@@ -396,7 +396,7 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         if (info is null) return null;
         static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         return new AiServerInfo(Str(info["name"]) is { Length: > 0 } name ? name : AiServerInfo.None.Name, Str(info["version"]) ?? "",
-            info["features"] is JsonArray features ? [.. features.Select(Str).OfType<string>()] : []);
+            AiInstructions.PluginsOf(info));
     }
 
     /// <summary>The streams of the turns that run get <c>restarting</c> and end, the turns stop their provider calls, give the tool calls the grace and leave <c>restarting</c>; then nothing of the plugin runs. Once.</summary>

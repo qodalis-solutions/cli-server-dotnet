@@ -8,6 +8,7 @@ using Qodalis.Server.Abstractions;
 using Qodalis.Server.Abstractions.Helpers;
 using Qodalis.Server.FileSystem;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Plugins;
 using Qodalis.Server.Plugin.FileSystem;
 using Qodalis.Server.Secrets;
 using Qodalis.Server.Security;
@@ -235,7 +236,7 @@ public sealed class QdTools : IQdTools
 
     // -- the server_info tool ----------------------------------------------------------------------------------------------------
 
-    /// <summary>The <c>server_info</c> tool: version, capabilities, enabled features, registered command names.</summary>
+    /// <summary>The <c>server_info</c> tool: version, capabilities, enabled features, loaded plugins, registered command names.</summary>
     private sealed class ServerInfoProvider(QdTools tools) : IMcpToolProvider
     {
         public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken) =>
@@ -244,13 +245,18 @@ public sealed class QdTools : IQdTools
                 new McpToolDefinition
                 {
                     Name = "server_info",
-                    Description = "Show the server version, capabilities, enabled features and registered commands",
+                    Description = "Show the server version, capabilities, enabled features, loaded plugins and registered commands",
                     InputSchema = McpSchema.Object(),
                     Annotations = McpToolAnnotations.ReadOnly,
                     CallAsync = tools.ServerInfoAsync,
                 },
             ]);
     }
+
+    /// <summary>The ids of the server plugins that are loaded (code and installed ones; a plugin that waits for settings or dependencies is not), without duplicates, ordinal order.</summary>
+    private IEnumerable<string> LoadedPlugins() =>
+        (_services.GetService<QdServerPlugins>()?.States() ?? [])
+            .Where(s => s.Status == QdServerPluginStatuses.Loaded).Select(s => s.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
     private async Task<McpToolResult> ServerInfoAsync(JsonObject args, McpToolContext context, CancellationToken ct)
     {
@@ -265,6 +271,7 @@ public sealed class QdTools : IQdTools
             ["version"] = QdMcpServer.PackageVersion,
             ["capabilities"] = JsonSerializer.SerializeToNode(_serverInfo.GetCapabilities(), _serverInfo.GetCapabilities().GetType(), McpJson.Options),
             ["features"] = new JsonArray(features.Select(f => (JsonNode)f).ToArray()),
+            ["plugins"] = new JsonArray(LoadedPlugins().Select(f => (JsonNode)f).ToArray()),
             ["commands"] = new JsonArray(_registry.Processors.Select(p => (JsonNode)p.Command).ToArray()),
         };
         return McpToolResult.Ok(McpJson.Pretty(structured), structured);
