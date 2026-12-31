@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -60,6 +61,9 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
     }
 
     public string Url { get; }
+
+    /// <summary>False when the host gave its own HTTP handler: the address checks of the downloads are then the handler's.</summary>
+    internal bool ChecksDownloadAddresses => _realNetwork;
 
     public string Integrity(ReadOnlySpan<byte> bytes) => $"sha512-{Convert.ToBase64String(SHA512.HashData(bytes))}";
 
@@ -248,10 +252,12 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
 }
 
 /// <summary>Shares the Plugin store client as the plugin service <c>plugin-store</c> when the server starts (nothing when the store is off).</summary>
-internal sealed class PluginStoreShare(PluginStoreClient? client, Qodalis.Server.Plugins.QdPluginServices? services) : Microsoft.Extensions.Hosting.IHostedService
+internal sealed class PluginStoreShare(PluginStoreClient? client, Qodalis.Server.Plugins.QdPluginServices? services, Microsoft.Extensions.Logging.ILogger? logger = null) : Microsoft.Extensions.Hosting.IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        if (client != null && !client.ChecksDownloadAddresses)
+            logger?.LogWarning("plugin store: the marketplace option HttpHandler is set, so the checks of download addresses (private addresses refused, the address checked when connecting, an environment proxy refused) are off: the handler is responsible for them");
         if (client != null && services != null) services.Set(IQdPluginStore.Name, client);
         return Task.CompletedTask;
     }

@@ -139,7 +139,7 @@ public static class QdBuilderAdminExtensions
 
         // The Plugin store client other plugins use (the site plugin's themes), shared as the plugin service `plugin-store` once the server starts: one client, the options of the marketplace above
         builder.Services.AddSingleton(sp => sp.GetRequiredService<AdminConfig>().Marketplace is { Enabled: true } options ? new PluginStoreClient(options) : null!);
-        builder.Services.AddHostedService(sp => new PluginStoreShare(sp.GetService<PluginStoreClient>(), sp.GetService<Qodalis.Server.Plugins.QdPluginServices>()));
+        builder.Services.AddHostedService(sp => new PluginStoreShare(sp.GetService<PluginStoreClient>(), sp.GetService<Qodalis.Server.Plugins.QdPluginServices>(), sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Admin.PluginStore")));
 
         // Server plugins from the marketplace (the same marketplace options): NuGet packages installed into
         // <data dir>/server-plugins, loaded at the next start; changes need plugins:install
