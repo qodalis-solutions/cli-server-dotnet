@@ -492,7 +492,15 @@ public sealed class OllamaProvider : IQdAiProvider
         var b = (Setting(connection, "baseUrl") ?? DefaultBaseUrl).TrimEnd('/');
         if (Uri.TryCreate(b, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
-            b = new UriBuilder(uri) { Query = "", Fragment = "", UserName = "", Password = "" }.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            try
+            {
+                b = new UriBuilder(uri) { Query = "", Fragment = "", UserName = "", Password = "" }.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            }
+            catch (Exception e) when (e is UriFormatException or ArgumentException or InvalidOperationException)
+            {
+                // a URL that cannot be rebuilt is not usable: AiHttp refuses it (ERR_INVALID_URL) and a message says "the base URL"; its text is never kept
+                return "invalid-base-url";
+            }
         }
         return b;
     }
