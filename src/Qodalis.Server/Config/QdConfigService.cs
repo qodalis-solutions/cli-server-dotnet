@@ -129,6 +129,9 @@ public sealed class QdConfigService : IQdConfigService
     /// <summary>Completes once every provider has applied its stored settings.</summary>
     public Task ReadyAsync() => Registry.ReadyAsync();
 
+    /// <inheritdoc />
+    public void CheckWrite(QdConfigContext context) => RequirePermission(context, QdConfigPermissions.Write);
+
     private static void RequirePermission(QdConfigContext context, string permission)
     {
         if (!context.HasPermission(permission))
@@ -271,7 +274,7 @@ public sealed class QdConfigService : IQdConfigService
     private async Task<QdConfigUpdateResponse> UpdateCoreAsync(string providerId, string sectionId, QdConfigUpdateRequest request,
         QdConfigContext context, CancellationToken cancellationToken)
     {
-        RequirePermission(context, QdConfigPermissions.Write);
+        CheckWrite(context);
         await ReadyAsync();
         var provider = Provider(providerId, context);
         if (provider is not IQdConfigWriter writer) throw new QdConfigException(400, $"config provider {provider.Id} is read-only");

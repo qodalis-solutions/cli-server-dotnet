@@ -812,8 +812,8 @@ public sealed partial class FlowsService
         }
     }
 
-    /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
-    public async Task<FlowView> CreateAsync(QdPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
+    /// <summary>What <see cref="CreateAsync"/> checks before it writes: the permission, the name, texts and definition, and the secrets the caller may use. Writes nothing.</summary>
+    public Task<(string Name, string Title, string Description, JsonObject Draft)> CheckCreateAsync(QdPrincipal caller, FlowCreateRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var name = CheckName(body.Name);
@@ -821,6 +821,13 @@ public sealed partial class FlowsService
         var description = CheckText(body.Description, "description", 2000) ?? "";
         var draft = body.Definition == null ? (JsonObject)ManualDefinitionTemplate.DeepClone() : DefinitionOf(body.Definition);
         CheckSecretUse(caller, draft);
+        return Task.FromResult((name, title, description, draft));
+    }
+
+    /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
+    public async Task<FlowView> CreateAsync(QdPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
+    {
+        var (name, title, description, draft) = await CheckCreateAsync(caller, body, ct);
         var now = Now();
         var flow = new FlowRecord
         {
@@ -857,7 +864,12 @@ public sealed partial class FlowsService
         }
     }
 
-    public async Task<FlowView> SaveDraftAsync(QdPrincipal caller, string idOrName, FlowSaveRequest body, bool audit = true, CancellationToken ct = default)
+    /// <summary>
+    /// What <see cref="SaveDraftAsync"/> checks before it writes (the revision is compared with the stored one here and again, atomically, by the write).
+    /// Writes nothing.
+    /// </summary>
+    public async Task<(FlowRecord Flow, int ExpectedRevision, string? Title, string? Description, JsonObject Draft)> CheckSaveDraftAsync(QdPrincipal caller, string idOrName,
+        FlowSaveRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         if (!(FlowExpression.IsNumber(body.ExpectedRevision, out var revisionValue) && revisionValue == Math.Floor(revisionValue) && revisionValue >= 1 && revisionValue <= int.MaxValue))
@@ -870,6 +882,12 @@ public sealed partial class FlowsService
         if (IsCode(flow)) throw FlowsException.CodeFlow();
         var draft = definition ?? flow.Draft;
         if (definition != null) CheckSecretUse(caller, definition, flow.Draft);
+        return (flow, expected, title, description, draft);
+    }
+
+    public async Task<FlowView> SaveDraftAsync(QdPrincipal caller, string idOrName, FlowSaveRequest body, bool audit = true, CancellationToken ct = default)
+    {
+        var (flow, expected, title, description, draft) = await CheckSaveDraftAsync(caller, idOrName, body, ct);
         var next = flow with
         {
             Title = title ?? flow.Title,
@@ -957,8 +975,11 @@ public sealed partial class FlowsService
     /// <returns>The new version.</returns>
     public async Task<int> PublishAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default) => (await PublishWithIssuesAsync(caller, idOrName, note, ct)).Version;
 
-    /// <summary>Publishes the draft and answers the version with the warnings of the published draft.</summary>
-    public async Task<FlowPublished> PublishWithIssuesAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
+    /// <summary>
+    /// What <see cref="PublishWithIssuesAsync"/> checks before it writes: the permission, a valid draft that differs from the published one, the permissions it
+    /// lists, the subflow runners and the guards of other plugins. Writes nothing.
+    /// </summary>
+    public async Task<(FlowRecord Flow, string? Note, IReadOnlyList<FlowIssue> Issues)> CheckPublishAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Publish);
         var text = CheckText(note, "note", 500);
@@ -971,6 +992,17 @@ public sealed partial class FlowsService
         if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
         await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
         await CheckGuardsAsync(caller, flow, flow.Draft, ct);
+        return (flow, text, issues);
+    }
+
+    /// <summary>The published version of a flow as a definition (null before the first publication).</summary>
+    public async Task<JsonObject?> PublishedDefinitionAsync(FlowRecord flow, CancellationToken ct = default) =>
+        flow.PublishedVersion == null ? null : (await _store.GetVersionAsync(flow.Id, flow.PublishedVersion.Value, ct))?.Definition;
+
+    /// <summary>Publishes the draft and answers the version with the warnings of the published draft.</summary>
+    public async Task<FlowPublished> PublishWithIssuesAsync(QdPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
+    {
+        var (flow, text, issues) = await CheckPublishAsync(caller, idOrName, note, ct);
         var newest = (await _store.ListVersionsAsync(flow.Id, new FlowPageRequest(1, 1), ct)).Items.FirstOrDefault();
         var version = Math.Max(newest?.Version ?? 0, flow.PublishedVersion ?? 0) + 1;
         var now = Now();

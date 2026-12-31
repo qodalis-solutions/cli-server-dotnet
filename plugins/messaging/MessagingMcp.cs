@@ -1,6 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Qodalis.Server.Abstractions.Secrets;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Plugin.Messaging;
 
@@ -14,6 +17,38 @@ public sealed class MessagingMcpToolProvider(MessagingService messaging) : IMcpT
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     public string? Feature => "messaging";
+
+    /// <summary>
+    /// The preview of <c>messaging_send</c>: the checks of the send (<see cref="MessagingService.CheckSendAsync"/>, the one the call runs) and the message as it would go out. Nothing is
+    /// queued and no provider is called; a secret value in the text is masked.
+    /// </summary>
+    private async Task<QdToolPreview> PreviewSendAsync(JsonObject args, McpToolContext context, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(args.ToJsonString());
+            var m = await messaging.CheckSendAsync(MessagingInputs.ParseSend(doc.RootElement), MessagingCaller.Of(context.Principal), ct);
+            if (m.DuplicateOf != null)
+                return new QdToolPreview([new CalloutOutput { Tone = "warning", Title = "Already sent", Value = $"The idempotency key was used within the last 24 hours: the message already sent as {m.DuplicateOf} is the answer, and nothing new would be sent." }]);
+            static string Shown(string text) => QdSecretRedaction.Redact(text);
+            var entries = new List<KeyValueEntry> { new() { Key = "Channel", Value = m.Channel }, new() { Key = "To", Value = string.Join(", ", m.To) } };
+            if (m.Subject != null) entries.Add(new() { Key = "Subject", Value = Shown(m.Subject) });
+            if (m.Template != null) entries.Add(new() { Key = "Template", Value = m.Template });
+            entries.Add(new() { Key = "Priority", Value = m.Priority });
+            if (m.SendAt != null) entries.Add(new() { Key = "Send at", Value = m.SendAt.Value.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'") });
+            var blocks = new List<CliServerOutput> { new KeyValueOutput { Entries = [.. entries] } };
+            if (!string.IsNullOrEmpty(m.Text)) blocks.Add(new CodeOutput { Value = Shown(m.Text), Language = "text", Title = "Text" });
+            if (!string.IsNullOrEmpty(m.Html)) blocks.Add(new CodeOutput { Value = Shown(m.Html), Language = "html", Title = "HTML" });
+            if (m.Dropped.Count > 0) blocks.Add(new CalloutOutput { Tone = "warning", Title = "Would not be sent to", Value = string.Join('\n', m.Dropped) });
+            blocks.Add(new CalloutOutput { Tone = "info", Value = "Nothing is sent until the message is approved: a sent message cannot be taken back." });
+            return new QdToolPreview(blocks);
+        }
+        catch (Exception ex) when (ex is MessagingException or ArgumentException or InvalidOperationException or JsonException)
+        {
+            // A preview never throws: whatever refused is shown as the reason (a secret value in it is masked)
+            return new QdToolPreview([new CalloutOutput { Tone = "danger", Value = QdSecretRedaction.Redact(ex.Message) }]);
+        }
+    }
 
     private static McpToolResult Result(object value, string? text = null)
     {
@@ -53,6 +88,7 @@ public sealed class MessagingMcpToolProvider(MessagingService messaging) : IMcpT
                 }, "channel", "to"),
                 RequiredPermissions = [MessagingPermissions.Send],
                 Annotations = McpToolAnnotations.Destructive,
+                PreviewAsync = PreviewSendAsync,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
                     using var doc = JsonDocument.Parse(args.ToJsonString());

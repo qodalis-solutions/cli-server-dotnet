@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Server.Abstractions.Output;
 using Qodalis.Server.Expressions;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
 using Qodalis.Server.Plugin.Flows.Yaml;
 using Qodalis.Server.Security;
 using Qodalis.Server.Tools;
@@ -75,6 +77,98 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
     private static JsonNode? Take(JsonObject args, string key) => args[key]?.DeepClone();
 
     private static string NameArg(JsonObject args) => McpSchema.GetString(args, "name") ?? "";
+
+    // -- previews: what a change would do as output blocks, with the checks the call runs; nothing is saved -------------------------------------------------
+
+    private static CalloutOutput Callout(string tone, string value, string? title = null) => new() { Tone = tone, Value = value, Title = title };
+
+    private static string IssueLine(FlowIssue i) => $"{(i.NodeId != null ? i.NodeId + ": " : "")}{(i.Field != null ? i.Field + ": " : "")}{i.Message} ({i.Code})";
+
+    /// <summary>The check of a definition as one callout: its errors, else its warnings, else that it is valid.</summary>
+    private static CalloutOutput CheckCallout(IEnumerable<FlowIssue> issues, string subject)
+    {
+        var all = issues.ToList();
+        var errors = all.Where(i => i.Severity == "error").ToList();
+        var warnings = all.Where(i => i.Severity != "error").ToList();
+        if (errors.Count > 0) return Callout("danger", string.Join('\n', errors.Select(IssueLine)), $"{subject} has {errors.Count} problem(s)");
+        if (warnings.Count > 0) return Callout("warning", string.Join('\n', warnings.Select(IssueLine)), $"{subject} is valid, with warnings");
+        return Callout("success", $"{subject} is valid");
+    }
+
+    /// <summary>The message of a refused check as an error callout (with the line and column of each YAML error).</summary>
+    private static List<CliServerOutput> Failure(Exception ex)
+    {
+        if (ex is FlowsException flows)
+        {
+            var body = flows.ToBody();
+            var errors = (body["errors"] ?? body["issues"]) as JsonArray;
+            var detail = errors is { Count: > 0 }
+                ? "\n" + string.Join('\n', errors.OfType<JsonObject>().Select(e =>
+                    $"{(e["line"] != null ? $"{e["line"]}:{e["column"] ?? 1} " : "")}{e["message"]?.GetValue<string>() ?? e["code"]?.GetValue<string>()}"))
+                : "";
+            return [Callout("danger", flows.Message + detail)];
+        }
+        return [Callout("danger", ex.Message)];
+    }
+
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>> Previewed(Func<JsonObject, QdPrincipal, CancellationToken, Task<List<CliServerOutput>>> fn) =>
+        async (args, context, ct) =>
+        {
+            try
+            {
+                return new QdToolPreview(await fn(args, context.Principal ?? FlowsService.SystemCaller, ct));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return new QdToolPreview(Failure(ex));
+            }
+        };
+
+    /// <summary>A flow as the YAML the diffs compare: the same rendering on both sides, so only real changes show.</summary>
+    private async Task<string> YamlOfAsync(QdPrincipal caller, string flowName, string? title, string? description, bool? enabled, JsonNode definition, CancellationToken ct) =>
+        (await flows.ToYamlAsync(caller, new FlowYamlExportRequest
+        {
+            Name = JsonValue.Create(flowName), Title = title == null ? null : JsonValue.Create(title), Description = description == null ? null : JsonValue.Create(description),
+            Enabled = enabled == null ? null : JsonValue.Create(enabled.Value), Definition = definition.DeepClone(),
+        }, ct)).Yaml;
+
+    /// <summary>The reading of <c>flows_save_draft</c>'s arguments, the call's and the preview's: the definition (from YAML or given), its title and description.</summary>
+    private async Task<(string FlowName, JsonNode? Title, JsonNode? Description, JsonNode? Definition)> ReadDraftAsync(QdPrincipal caller, JsonObject args, CancellationToken ct)
+    {
+        var flowName = NameArg(args);
+        var title = Take(args, "title");
+        var description = Take(args, "description");
+        var definition = Take(args, "definition");
+        if (args["yaml"] != null)
+        {
+            if (definition != null) throw FlowsException.InvalidField("yaml", "give either yaml or definition");
+            var read = await flows.YamlCheckAsync(caller, Take(args, "yaml"), new JsonObject { ["name"] = flowName, ["title"] = McpSchema.GetString(args, "title") }, ct);
+            if (read.Errors.Count > 0) throw FlowsException.InvalidYaml([.. read.Errors.Select(e => (JsonNode?)JsonSerializer.SerializeToNode(e, FlowsJsonAttribute.Options))]);
+            if (read.Flows.Count != 1) throw FlowsException.InvalidField("yaml", "the YAML must hold exactly one flow");
+            var flow = read.Flows[0];
+            if (flow.Name != flowName) throw FlowsException.InvalidField("yaml", $"the YAML names the flow {flow.Name}, not {flowName}");
+            definition = flow.Definition.DeepClone();
+            title ??= JsonValue.Create(flow.Title);
+            description ??= flow.Description == null ? null : JsonValue.Create(flow.Description);
+        }
+        else if (definition == null) throw FlowsException.InvalidField("definition", "give a definition or yaml");
+        return (flowName, title, description, definition);
+    }
+
+    private async Task<FlowView?> ExistsAsync(QdPrincipal caller, string flowName, CancellationToken ct)
+    {
+        try
+        {
+            return await flows.GetAsync(caller, flowName, ct);
+        }
+        catch (FlowsException ex) when (ex.Code == "not_found")
+        {
+            return null;
+        }
+    }
+
+    private static JsonObject ActionDefinitionOf(JsonObject args) => (McpSchema.GetString(args, "yaml") is { } text ? FlowActionText.Parse(text) : Take(args, "definition")) as JsonObject
+        ?? throw FlowsException.InvalidField("definition", "definition must be an object");
 
     public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken)
     {
@@ -194,38 +288,34 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     ["expectedRevision"] = McpSchema.Property("integer", "The draftRevision you loaded; required to change an existing flow"),
                 }, "name"),
                 RequiredPermissions = [FlowsPermissions.Edit],
+                PreviewAsync = Previewed(async (args, caller, ct) =>
+                {
+                    var next = await ReadDraftAsync(caller, args, ct);
+                    var current = await ExistsAsync(caller, next.FlowName, ct);
+                    // The checks of the save, the ones the call runs (permission, name, texts, secrets, code flow, revision)
+                    if (current != null)
+                    {
+                        var checkedSave = await flows.CheckSaveDraftAsync(caller, next.FlowName,
+                            new FlowSaveRequest { Title = next.Title, Description = next.Description, Definition = next.Definition, ExpectedRevision = Take(args, "expectedRevision") }, ct);
+                        if (checkedSave.ExpectedRevision != current.DraftRevision) throw FlowsException.Conflict(current.DraftRevision);
+                    }
+                    else await flows.CheckCreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(next.FlowName), Title = next.Title, Description = next.Description, Definition = next.Definition }, ct);
+                    var title = FlowExpression.IsString(next.Title, out var t) ? t : current?.Title ?? next.FlowName;
+                    var description = FlowExpression.IsString(next.Description, out var d) ? d : current?.Description;
+                    // The YAML of the new draft is read back, so its check is the one the YAML check gives (and renders like the current draft)
+                    var written = await YamlOfAsync(caller, next.FlowName, title, description, current?.Enabled, next.Definition!, ct);
+                    var check = await flows.YamlCheckAsync(caller, JsonValue.Create(written), null, ct);
+                    if (check.Errors.Count > 0) throw FlowsException.InvalidYaml([.. check.Errors.Select(e => (JsonNode?)JsonSerializer.SerializeToNode(e, FlowsJsonAttribute.Options))]);
+                    var before = current == null ? "" : await YamlOfAsync(caller, current.Name, current.Title, current.Description, current.Enabled, current.Definition, ct);
+                    return [CheckCallout(check.Flows.FirstOrDefault()?.Issues ?? [], "The draft"), DiffBlock.Of(before, written, "yaml")];
+                }),
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
-                    var flowName = NameArg(args);
-                    var title = Take(args, "title");
-                    var description = Take(args, "description");
-                    var definition = Take(args, "definition");
-                    if (args["yaml"] != null)
-                    {
-                        if (definition != null) throw FlowsException.InvalidField("yaml", "give either yaml or definition");
-                        var read = await flows.YamlCheckAsync(caller, Take(args, "yaml"), new JsonObject { ["name"] = flowName, ["title"] = McpSchema.GetString(args, "title") }, ct);
-                        if (read.Errors.Count > 0) throw FlowsException.InvalidYaml([.. read.Errors.Select(e => (JsonNode?)JsonSerializer.SerializeToNode(e, FlowsJsonAttribute.Options))]);
-                        if (read.Flows.Count != 1) throw FlowsException.InvalidField("yaml", "the YAML must hold exactly one flow");
-                        var flow = read.Flows[0];
-                        if (flow.Name != flowName) throw FlowsException.InvalidField("yaml", $"the YAML names the flow {flow.Name}, not {flowName}");
-                        definition = flow.Definition.DeepClone();
-                        title ??= JsonValue.Create(flow.Title);
-                        description ??= flow.Description == null ? null : JsonValue.Create(flow.Description);
-                    }
-                    else if (definition == null) throw FlowsException.InvalidField("definition", "give a definition or yaml");
-                    var exists = true;
-                    try
-                    {
-                        await flows.GetAsync(caller, flowName, ct);
-                    }
-                    catch (FlowsException ex) when (ex.Code == "not_found")
-                    {
-                        exists = false;
-                    }
-                    if (!exists)
-                        return Result(await flows.CreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(flowName), Title = title, Description = description, Definition = definition }, ct: ct));
-                    return Result(await flows.SaveDraftAsync(caller, flowName,
-                        new FlowSaveRequest { Title = title, Description = description, Definition = definition, ExpectedRevision = Take(args, "expectedRevision") }, ct: ct));
+                    var next = await ReadDraftAsync(caller, args, ct);
+                    if (await ExistsAsync(caller, next.FlowName, ct) == null)
+                        return Result(await flows.CreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(next.FlowName), Title = next.Title, Description = next.Description, Definition = next.Definition }, ct: ct));
+                    return Result(await flows.SaveDraftAsync(caller, next.FlowName,
+                        new FlowSaveRequest { Title = next.Title, Description = next.Description, Definition = next.Definition, ExpectedRevision = Take(args, "expectedRevision") }, ct: ct));
                 }),
             },
             new()
@@ -234,6 +324,15 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                 Description = "Publishes the draft as a new version (it must be valid; the publisher must hold every permission the definition lists); a published flow can be run and enabled",
                 InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["note"] = McpSchema.Property("string", "A note kept with the version") }, "name"),
                 RequiredPermissions = [FlowsPermissions.Publish],
+                PreviewAsync = Previewed(async (args, caller, ct) =>
+                {
+                    // The checks of the publication, the ones the call runs (permissions, valid draft that changed, listed permissions, subflow runners, guards)
+                    var (flow, _, _) = await flows.CheckPublishAsync(caller, NameArg(args), Take(args, "note"), ct);
+                    var validation = await flows.ValidateAsync(caller, flow.Name, null, ct);
+                    var published = await flows.PublishedDefinitionAsync(flow, ct);
+                    Task<string> Render(JsonNode definition) => YamlOfAsync(caller, flow.Name, flow.Title, flow.Description, flow.Enabled, definition, ct);
+                    return [CheckCallout(validation.Issues, "The draft"), DiffBlock.Of(published == null ? "" : await Render(published), await Render(flow.Draft), "yaml")];
+                }),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await flows.PublishWithIssuesAsync(caller, NameArg(args), Take(args, "note"), ct))),
             },
             new()
@@ -442,6 +541,15 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     ["definition"] = McpSchema.Property("object", "The action definition"), ["yaml"] = McpSchema.Property("string", "The action as YAML or JSON text (instead of definition)"),
                 }),
                 RequiredPermissions = [FlowsPermissions.Edit],
+                PreviewAsync = Previewed(async (args, caller, ct) =>
+                {
+                    // The checks of the save, the ones the call runs (permission, definition, permissions to hold, runner of a flow action, code action)
+                    var request = new FlowActionRequest { Definition = ActionDefinitionOf(args) };
+                    var (definition, current) = await actions.CheckSaveAsync(caller, request, ct);
+                    var issues = await actions.ValidateAsync(caller, request);
+                    static string Render(JsonNode? value) => value == null ? "null" : value.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                    return [CheckCallout(issues, "The action"), DiffBlock.Of(current == null ? "" : Render(current.Definition), Render(definition), "json")];
+                }),
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
                     JsonNode? definition = McpSchema.GetString(args, "yaml") is { } text ? FlowActionText.Parse(text) : Take(args, "definition");

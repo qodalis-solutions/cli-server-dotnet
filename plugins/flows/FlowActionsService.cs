@@ -356,12 +356,40 @@ public sealed class FlowActionsService : IAsyncDisposable
         if (_options.MayRun != null && await _options.MayRun(caller, flow, ct) == false) throw FlowsException.RunnerEscalation(flow);
     }
 
+    /// <summary>What a save checks of the definition itself: the saver holds every permission it lists, and may start the flow of an action of kind flow.</summary>
+    private async Task CheckDefinitionAsync(QdPrincipal caller, JsonObject def, CancellationToken ct)
+    {
+        CheckPermissions(caller, def);
+        await CheckRunnerAsync(caller, def, ct);
+    }
+
+    /// <summary>
+    /// What a save of this action checks before it writes (the permission, the definition, the permissions to hold, the runner of a flow action, a code action):
+    /// the definition as it would be saved, and the stored action of that name (null for a new one). Writes nothing.
+    /// </summary>
+    public async Task<(JsonObject Definition, FlowActionView? Current)> CheckSaveAsync(QdPrincipal caller, FlowActionRequest body, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
+        await CheckDefinitionAsync(caller, def, ct);
+        var name = FlowExpression.ToText(def["name"]);
+        if (_code.ContainsKey(name)) throw FlowsException.CodeAction();
+        FlowActionView? current = null;
+        try
+        {
+            current = (await FindAsync(name, ct)).View;
+        }
+        catch (FlowsException ex) when (ex.Code == "not_found")
+        {
+        }
+        return (def, current);
+    }
+
     public async Task<FlowActionView> CreateAsync(QdPrincipal caller, FlowActionRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
-        CheckPermissions(caller, def);
-        await CheckRunnerAsync(caller, def, ct);
+        await CheckDefinitionAsync(caller, def, ct);
         var name = FlowExpression.ToText(def["name"]);
         if (_code.ContainsKey(name)) throw FlowsException.ActionNameTaken(name);
         var now = Now();
@@ -404,8 +432,7 @@ public sealed class FlowActionsService : IAsyncDisposable
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
         var name = FlowExpression.ToText(def["name"]);
         if (name != current.Name) throw FlowsException.InvalidField("name", "the name of an action cannot change");
-        CheckPermissions(caller, def);
-        await CheckRunnerAsync(caller, def, ct);
+        await CheckDefinitionAsync(caller, def, ct);
         var record = stored with { Title = FlowActionModel.Title(def, name), Group = FlowActionModel.Group(def), Definition = def, UpdatedAt = Now(), UpdatedBy = Actor(caller) };
         if (!await _store.UpdateActionAsync(record, expected, ct))
         {

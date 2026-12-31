@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Extensions;
+using Qodalis.Server.Models;
+using Qodalis.Server.Tools;
 using Qodalis.Server.Security;
 
 namespace Qodalis.Server.Mcp;
@@ -48,6 +50,64 @@ public sealed class ConfigMcpToolProvider : IMcpToolProvider
         {
             var body = ex.ToJson();
             return new McpToolResult { Text = McpJson.Pretty(body), Structured = body, IsError = true };
+        }
+    }
+
+    /// <summary>
+    /// The preview of <c>config_set</c>: the permission the call asks first (<see cref="IQdConfigService.CheckWrite"/>), then the setting as it is now and as it would be: a
+    /// secret is the mask on both sides, a reset the default, and a setting that takes effect after a restart says so. Changes nothing.
+    /// </summary>
+    private async Task<QdToolPreview> PreviewSetAsync(JsonObject args, McpToolContext context, CancellationToken ct)
+    {
+        static QdToolPreview Danger(string value) => new([new CalloutOutput { Tone = "danger", Value = value }]);
+        try
+        {
+            var ctx = Context(context);
+            _service.CheckWrite(ctx);
+            var provider = await _service.GetAsync(McpSchema.GetString(args, "provider") ?? string.Empty, ctx, ct);
+            var sectionId = McpSchema.GetString(args, "section");
+            var section = provider.Sections.FirstOrDefault(s => s.Id == sectionId);
+            if (section == null) return Danger($"unknown config section: {provider.Id}.{sectionId}");
+            if (!section.Mutable) return Danger($"the section {provider.Id}.{section.Id} cannot be changed");
+            if (McpSchema.GetString(args, "version") is { } version && section.Version != null && section.Version != version)
+                return Danger($"the section was changed since version {version}; read it again with config_get");
+            var rows = new List<object?[]>();
+            var problems = new List<string>();
+            var restart = false;
+            static string Text(JsonNode? value) => value == null ? "(not set)" : value is JsonValue v && v.TryGetValue<string>(out var s) ? s : value.ToJsonString();
+            foreach (var (key, next) in args["changes"] as JsonObject ?? [])
+            {
+                var entry = section.Entries.FirstOrDefault(e => e.Key == key);
+                if (entry == null)
+                {
+                    if (!section.AllowCustomKeys) problems.Add($"unknown setting: {provider.Id}.{section.Id}.{key}");
+                    else rows.Add([key, "(not set)", Text(next)]);
+                    continue;
+                }
+                if (!entry.Mutable)
+                {
+                    problems.Add($"{key} cannot be changed");
+                    continue;
+                }
+                restart |= entry.RequiresRestart;
+                if (entry.Type == QdConfigEntryTypes.Secret || entry.Sensitive)
+                    rows.Add([key, entry.IsSet == true ? QdConfigConstants.SecretMask : "(not set)",
+                        next == null || (next is JsonValue sv && sv.TryGetValue<string>(out var text) && text.Length == 0) ? "(cleared)" : QdConfigConstants.SecretMask]);
+                else rows.Add([key, Text(entry.Value), next == null ? $"{Text(entry.Default)} (default)" : Text(next)]);
+            }
+            if (problems.Count > 0) return Danger(string.Join('\n', problems));
+            var blocks = new List<CliServerOutput> { new TableOutput { Headers = ["Setting", "Now", "New"], Rows = [.. rows] } };
+            if (restart) blocks.Add(new CalloutOutput { Tone = "warning", Title = "Restart required", Value = "At least one of these settings takes effect after the server restarts." });
+            return new QdToolPreview(blocks);
+        }
+        catch (QdConfigException ex)
+        {
+            return Danger(ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A preview never throws: whatever refused is shown as the reason
+            return Danger(ex.Message);
         }
     }
 
@@ -125,6 +185,7 @@ public sealed class ConfigMcpToolProvider : IMcpToolProvider
                 }, "provider", "section", "changes"),
                 RequiredPermissions = [QdConfigPermissions.Write],
                 Annotations = new McpToolAnnotations { ReadOnlyHint = false, DestructiveHint = false, IdempotentHint = true },
+                PreviewAsync = PreviewSetAsync,
                 CallAsync = (args, ctx, ct) => RunAsync(async () =>
                 {
                     var changes = (args["changes"] as JsonObject ?? []).ToDictionary(p => p.Key, p => p.Value?.DeepClone());

@@ -351,19 +351,30 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
         return def;
     }
 
-    public async Task<ReportDefinition> CreateReportAsync(JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
+    /// <summary>What <see cref="CreateReportAsync"/> checks before it writes: the permission, the definition, the sources the caller may use and a free id. Writes nothing.</summary>
+    public async Task<ReportDefinition> CheckCreateAsync(JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
     {
         Require(caller, ReportsPermissions.Write);
         var def = ReportsValidation.Validate(body);
         await AssertCanUseSourcesAsync(def, caller, ct);
         if (await FindDefinitionAsync(def.Id, ct) != null) throw ReportException.Of("id_taken", $"the id \"{def.Id}\" is taken");
+        return def;
+    }
+
+    public async Task<ReportDefinition> CreateReportAsync(JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
+    {
+        var def = await CheckCreateAsync(body, caller, ct);
         var saved = Stamp(def, caller, 1);
         if (!await Store.SaveDefinitionAsync(saved, null, ct)) throw ReportException.Of("id_taken", $"the id \"{def.Id}\" is taken");
         await AuditAsync("reports.report.create", caller, $"reports:report/{def.Id}", $"Report created: {def.Title}", new() { ["id"] = def.Id });
         return saved;
     }
 
-    public async Task<ReportDefinition> UpdateReportAsync(string id, JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
+    /// <summary>
+    /// What <see cref="UpdateReportAsync"/> checks before it writes (a code report, a missing one, the definition, a stale version, the sources): the definition
+    /// and the saved one. Writes nothing.
+    /// </summary>
+    public async Task<(ReportDefinition Definition, ReportDefinition Current)> CheckUpdateAsync(string id, JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
     {
         Require(caller, ReportsPermissions.Write);
         if (_codeReports.ContainsKey(id)) throw ReportException.Of("code_report", $"\"{id}\" comes from code and cannot be changed here");
@@ -376,6 +387,12 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
         if (given is not JsonValue v || !v.TryGetValue<double>(out var version) || (int)version != current.Version)
             throw ReportException.Of("stale_version", "the report was changed by someone else; reload it and apply your change again", ("version", current.Version));
         await AssertCanUseSourcesAsync(def, caller, ct);
+        return (def, current);
+    }
+
+    public async Task<ReportDefinition> UpdateReportAsync(string id, JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
+    {
+        var (def, current) = await CheckUpdateAsync(id, body, caller, ct);
         var saved = Stamp(def, caller, current.Version + 1, current.CreatedAt, current);
         if (!await Store.SaveDefinitionAsync(saved, current.Version, ct)) throw ReportException.Of("stale_version", "the report was changed by someone else; reload it and apply your change again");
         await AuditAsync("reports.report.update", caller, $"reports:report/{id}", $"Report updated: {def.Title}", new() { ["id"] = id, ["version"] = saved.Version });
