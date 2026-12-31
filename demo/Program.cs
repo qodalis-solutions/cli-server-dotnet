@@ -345,7 +345,21 @@ builder.Services
             o.SetUserStore(_ => new Qodalis.Server.Plugin.Users.Stores.InMemoryUserStore(Qodalis.Server.Demo.DemoUsersSeed.IdOf));
         });
         // QD_DEMO_CONSOLE_DIST: a local build of the Console (its dist folder) for the admin plugin; unset: the embedded or sibling build
-        qd.AddAdmin(o => o.ConsolePath = Environment.GetEnvironmentVariable("QD_DEMO_CONSOLE_DIST"));
+        // QD_DEMO_THEME_STORE=1: a stand-in Plugin store with a few site themes (QD_DEMO_THEME_STORE_PORT, default 18147, localhost only), so the Themes page's Store tab has something to show.
+        // It is plain http, so nothing from it is trusted by the rule: a theme with scripts installs sandboxed (the administrator's trust switch can be tried).
+        string? demoThemeStoreUrl = null;
+        if (Environment.GetEnvironmentVariable("QD_DEMO_THEME_STORE") == "1")
+        {
+            var storePort = int.Parse(Environment.GetEnvironmentVariable("QD_DEMO_THEME_STORE_PORT") ?? "18147");
+            var store = Qodalis.Server.Demo.DemoThemeStore.StartAsync(storePort).GetAwaiter().GetResult();
+            demoThemeStoreUrl = store.Url;
+            Console.WriteLine($"Demo theme store on {store.Url}");
+        }
+        qd.AddAdmin(o =>
+        {
+            o.ConsolePath = Environment.GetEnvironmentVariable("QD_DEMO_CONSOLE_DIST");
+            if (demoThemeStoreUrl != null) o.Marketplace.Url = demoThemeStoreUrl;
+        });
         // Restart from the Console or `admin restart --yes`: the demo runs bare (dotnet run), with no supervisor, so it
         // starts itself again once the host stopped (self: the same command, environment and working directory). Under
         // Docker, systemd, PM2, Kubernetes or IIS leave the mode out (auto stops with exit code 75 for the supervisor).
