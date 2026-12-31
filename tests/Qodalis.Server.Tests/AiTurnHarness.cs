@@ -67,8 +67,8 @@ internal sealed class AiHarness : IAsyncDisposable
 
     private static string Q(JsonObject a, string key) => a[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
-    /// <summary>The filler read tools <c>f_01</c>... (30 by default; the vectors case field <c>extraTools</c> asks for more).</summary>
-    public int FillerCount { get; set; } = 30;
+    /// <summary>The filler read tools <c>f_01</c>... (none by default, as in Node; the vectors case field <c>extraTools</c> asks for more).</summary>
+    public int FillerCount { get; set; }
 
     private List<McpToolDefinition> Tools()
     {
@@ -125,7 +125,7 @@ internal sealed class AiHarness : IAsyncDisposable
         Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null, int? fillers = null)
     {
         var rig = await AiTestHelpers.Rig.MakeAsync(store);
-        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel), FillerCount = fillers ?? 30 };
+        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel), FillerCount = fillers ?? 0 };
         var host = await McpPlainHost.StartAsync(_ => { }, services => services.AddMcpToolProvider(new FakeToolProvider("fake", [.. h.Tools()])));
         h.Host = host;
         h.Provider = provider ?? h.Scripted;
