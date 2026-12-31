@@ -116,6 +116,8 @@ public abstract class SiteCommandsContentTests(SiteStoreKind kind) : SiteCommand
         await Put("/forms/news.json", """{ "name": "Newsletter", "fields": [{ "name": "email", "label": "Email", "type": "email" }], "submitLabel": "Join" }""");
         Assert.Matches("Form \"Newsletter\" created", (await Run("site forms create Demo --file /forms/news.json")).Plain);
         Assert.Equal(2, (await Run("site forms list Demo --json")).Json["total"]!.GetValue<int>());
+        // an unknown form names the forms of the site
+        Assert.Matches(@"form not found: Nope; forms of Demo: Contact \([0-9A-Z]{26}\), Newsletter \([0-9A-Z]{26}\)", (await Run("site forms show Demo:Nope")).Plain);
         Assert.Matches("Contact", (await Run("site forms list Demo")).Plain);
         var form = (await Run("site forms show Demo:Contact --json")).Json;
         form.AssertHolds("""{ "name": "Contact", "submitLabel": "Send" }""");

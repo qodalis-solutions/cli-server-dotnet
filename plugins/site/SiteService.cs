@@ -375,6 +375,21 @@ public sealed partial class SiteService
 
     private static bool ValidId(string id) => IdPattern.IsMatch(id);
 
+    /// <summary>The message of an unknown site (or form) for a caller who may read them: <c>&lt;what&gt; not found: &lt;given&gt;; &lt;label&gt;: name (id), …</c> (sorted by name, at most 10, then <c>, …</c>).</summary>
+    public static string NotFoundWithList(string what, string given, string label, IReadOnlyCollection<(string Id, string Name)> items)
+    {
+        if (items.Count == 0) return $"{what} not found: {given}; there are no {label}";
+        var shown = string.Join(", ", items.OrderBy(i => i.Name, StringComparer.Ordinal).Take(10).Select(i => $"{i.Name} ({i.Id})"));
+        return $"{what} not found: {given}; {label}: {shown}{(items.Count > 10 ? ", …" : "")}";
+    }
+
+    /// <summary>The error text of an unknown site for an MCP tool or a command (never for a visitor): names the sites the caller may read, none without <c>site:read</c>.</summary>
+    public async Task<string> SiteNotFoundMessageAsync(string given, SiteCaller caller)
+    {
+        var sites = caller.Can("site:read") ? await Store.ListSitesAsync() : [];
+        return NotFoundWithList("site", given, "sites", [.. sites.Select(s => (s.Id, s.Name))]);
+    }
+
     private async Task<SiteRecord> RequireSiteAsync(string id)
     {
         var site = ValidId(id) ? await Store.GetSiteAsync(id) : null;

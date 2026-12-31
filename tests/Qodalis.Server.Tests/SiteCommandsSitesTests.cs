@@ -36,7 +36,7 @@ public abstract class SiteCommandsSitesTests(SiteStoreKind kind) : SiteCommandsT
         shown.AssertHolds($$"""{ "id": "{{SiteId}}", "name": "Demo", "pathPrefix": "/demo" }""");
         var missing = await Run("site sites show nothing");
         Assert.Equal(1, missing.ExitCode);
-        Assert.Matches("site not found: nothing", missing.Plain);
+        Assert.Matches(@"site not found: nothing; sites: Demo \([0-9A-Z]{26}\)", missing.Plain);
         Assert.Matches("usage: site sites show <site>", (await Run("site sites show")).Plain);
         // what show prints, set accepts: nothing changes
         Assert.Matches("No change", (await Run($"site sites set Demo --json {Shell(shown.ToJsonString())}")).Plain);

@@ -341,6 +341,7 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
             ["editor"] = ["commands:execute", "site:read", "site:edit"],
             ["publisher"] = ["commands:execute", "site:read", "site:publish"],
             ["forms"] = ["commands:execute", "site:forms"],
+            ["writer"] = ["commands:execute", "site:edit"],
         };
         var site = (await A.SendAsync(HttpMethod.Post, $"{SiteTestHost.Admin}/sites", new { name = "Demo", pathPrefix = "/demo" }, root)).Body!;
         _siteId = Id(site);
@@ -357,6 +358,9 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(["site_block_set", "site_blocks_catalog", "site_data_collections", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_script_presets_list", "site_scripts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["editor"]));
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
         Assert.Equal(["site_form_submissions_list", "site_submission_values_set"], await ToolNames(tokens["forms"]));
+        // a caller without site:read learns no site name
+        Assert.Equal("site not found: nope; there are no sites", (await Call("site_page_create", new { siteId = "nope", title = "x" }, tokens["writer"])).Text);
+        Assert.Matches(@"^site not found: nope; sites: Demo \(", (await Call("site_pages_list", new { siteId = "nope" }, tokens["reader"])).Text);
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
         Assert.True(refused.IsError);
         Assert.Matches("(?i)site:edit|unknown tool|not found|permission", refused.Text);
@@ -366,6 +370,20 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.True(editorPublish.IsError);
         var publisherPublish = await Call("site_publish", new { siteId = _siteId, publish = new[] { _home } }, tokens["publisher"]);
         Assert.Matches("does not render sites", publisherPublish.Text);
+    }
+
+    [Fact]
+    public async Task An_unknown_site_names_the_sites_the_caller_may_read_ordered_by_name_and_capped_at_ten()
+    {
+        await StartMcp();
+        await A.Site("""{ "name": "Alpha", "pathPrefix": "/alpha" }""");
+        var missing = await Call("site_pages_list", new { siteId = "my-site" });
+        Assert.True(missing.IsError);
+        Assert.Matches(@"^site not found: my-site; sites: Alpha \([0-9A-Z]{26}\), Demo \(" + _siteId + @"\)$", missing.Text);
+        for (var i = 0; i < 9; i++) await A.Site($$"""{ "name": "S{{i:00}}", "pathPrefix": "/s{{i}}" }""");
+        var capped = (await Call("site_pages_list", new { siteId = "x" })).Text;
+        Assert.EndsWith(", …", capped);
+        Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(capped, @"\([0-9A-Z]{26}\)").Count);
     }
 
     [Fact]
