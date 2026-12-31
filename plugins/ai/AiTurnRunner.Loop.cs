@@ -238,7 +238,8 @@ public sealed partial class AiTurnRunner
 
     // ---- the loop ----------------------------------------------------------------------------------------------------------------------------------
 
-    private async Task LoopAsync(AiRun run)
+    /// <summary><paramref name="preload"/>: a person's message started this turn (a turn that goes on after an approval, a <c>continue</c> or a takeover does not preload again).</summary>
+    private async Task LoopAsync(AiRun run, bool preload)
     {
         while (true)
         {
@@ -248,7 +249,7 @@ public sealed partial class AiTurnRunner
             await RefreshAsync(run);
             var used = await AiBudget.UsedTodayByAsync(Deps.Store, Now(), run.UserId);
             if (await BudgetProblemAsync(run.UserId, used) is { } blocked) { await FinishAsync(run, "error", blocked.Code, blocked.Message); return; }
-            if (run.Steps == 0) await PreloadToolsAsync(run);
+            if (preload && run.Steps == 0) await PreloadToolsAsync(run);
             run.Steps++;
             var outcome = await ModelCallAsync(run, used);
             run.Nudging = false;
@@ -732,6 +733,12 @@ public sealed partial class AiTurnRunner
         run.Failed[CallKey(name, args)] = raw.Text.Length > 500 ? raw.Text[..500] : raw.Text;
     }
 
+    /// <summary>A call that ran and succeeded and is not a read changed something: what failed earlier in the turn may work now, so the turn forgets its failures.</summary>
+    private static void ForgetFailuresAfterChange(AiRun run, string cls, AiRawResult raw)
+    {
+        if (!raw.IsError && cls != "read") run.Failed.Clear();
+    }
+
     private static string TitleOf(string description)
     {
         var line = description.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
@@ -793,6 +800,7 @@ public sealed partial class AiTurnRunner
             var raw = await ExecuteAsync(run, name, args, visible);
             if (run.Abandoned) return;
             RememberFailure(run, name, args, raw);
+            ForgetFailuresAfterChange(run, cls, raw);
             await AiResults.StoreAsync(this, run, call.CallId, raw);
             return;
         }
@@ -849,8 +857,9 @@ public sealed partial class AiTurnRunner
     }
 
     /// <summary>
-    /// Before the first model step of a turn, on a server with more tools than are listed: the tools that fit the person's message best (score 3 or more: a word of the message is a segment of the tool's name or its plugin)
-    /// are loaded as a <c>tools_search</c> would. Nothing is shown and no event is written.
+    /// Once, when a person's message starts a turn, on a server with more tools than are listed: the tools the guide topic that fits the message names, then the
+    /// feature tools of the area the message names, then the best ranked matches (at most 30 in all) are added to the conversation's loaded tools as a <c>tools_search</c>
+    /// would, but only while there is room (below 40; nothing is dropped). Only tools the person may see are considered. Nothing is shown and no event is written.
     /// </summary>
     private async Task PreloadToolsAsync(AiRun run)
     {
@@ -862,7 +871,7 @@ public sealed partial class AiTurnRunner
             var text = last is null ? "" : string.Join(" ", last.Parts.Select(p => Kind(p) == "text" ? p["text"]?.GetValue<string>() ?? "" : "")).Trim();
             if (text.Length == 0) return;
             var found = AiBuiltinTools.PreloadNames(text, visible, Guide);
-            if (found.Count > 0 && !await NotOursAsync(run)) await LoadToolsAsync(run.ConversationId, found);
+            if (found.Count > 0 && !await NotOursAsync(run)) await LoadToolsAsync(run.ConversationId, found, AiBuiltinTools.MergePreloaded);
         }
         catch (Exception e)
         {
@@ -870,11 +879,11 @@ public sealed partial class AiTurnRunner
         }
     }
 
-    private async Task LoadToolsAsync(string conversationId, IReadOnlyList<string> found)
+    private async Task LoadToolsAsync(string conversationId, IReadOnlyList<string> found, Func<IEnumerable<string>, IReadOnlyList<string>, List<string>>? merge = null)
     {
         var conversation = await Deps.Store.Conversations.GetAsync(conversationId);
         if (conversation is null) return;
-        await Deps.Store.Conversations.UpdateAsync(conversationId, new AiConversationPatch { LoadedTools = AiBuiltinTools.MergeLoaded(conversation.LoadedTools, found) });
+        await Deps.Store.Conversations.UpdateAsync(conversationId, new AiConversationPatch { LoadedTools = (merge ?? AiBuiltinTools.MergeLoaded)(conversation.LoadedTools, found) });
     }
 
     // ---- approvals that were decided ---------------------------------------------------------------------------------------------------------------
@@ -908,6 +917,7 @@ public sealed partial class AiTurnRunner
                 var raw = await RunApprovedAsync(run, approval);
                 if (run.Abandoned) return;
                 RememberFailure(run, approval.Tool, approval.Args, raw);
+                ForgetFailuresAfterChange(run, approval.Class, raw);
                 var original = part["args"] as JsonObject ?? [];
                 if (approval.ArgsHash != AiApprovals.ArgsHash(original))
                     raw = new AiRawResult { Text = $"[The person changed the arguments before approving. The call ran with: {approval.Args.ToJsonString(AiJson.Options)}]\n{raw.Text}", IsError = raw.IsError, Blocks = raw.Blocks, Structured = raw.Structured };

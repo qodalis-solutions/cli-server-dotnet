@@ -685,7 +685,7 @@ public sealed partial class AiTurnRunner : IAiLeaseHandlers
                         await AiResults.CloseOpenCallsAsync(this, run.ConversationId, AiSentences.Interrupted);
                     }
                 }
-                await LoopAsync(run);
+                await LoopAsync(run, !resume);
             }
             catch (IdentityEndedException)
             {
