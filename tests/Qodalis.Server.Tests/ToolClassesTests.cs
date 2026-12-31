@@ -48,6 +48,18 @@ public class ToolClassesTests
     }
 
     [Fact]
+    public async Task TheDescriptionsThatSteerAModelSayWhatToUse()
+    {
+        await using var s = await ToolClassesServer.StartAsync();
+        var d = (await s.Tools.ListAsync(ToolClassesServer.Administrator)).ToDictionary(t => t.Name, t => t.Description);
+        Assert.StartsWith("Creates flows from YAML text (the usual way to create a flow): imports them as drafts, all or none", d["flows_import"]);
+        Assert.StartsWith("A custom action is a reusable step, not a flow (to create a flow use flows_import). ", d["flows_action_save"]);
+        Assert.EndsWith("The plugins built into this server's code are not listed here: server_info names every loaded plugin.", d["plugins_installed"]);
+        Assert.Contains(" Read the guide topic reports and the columns of the data source (data tools) before you write the definition.", d["reports_create"]);
+        Assert.Contains("loaded plugins", d["server_info"]);
+    }
+
+    [Fact]
     public async Task ImportingFlowsIsADestructiveCallOnlyWhenItOverwrites()
     {
         await using var s = await ToolClassesServer.StartAsync();

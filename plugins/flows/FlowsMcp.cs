@@ -243,7 +243,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             new()
             {
                 Name = "flows_import",
-                Description = "Imports the flows of a YAML text as drafts, all or none (a problem anywhere imports nothing and returns invalid_yaml with the errors). A flow with enabled: true is published and enabled. overwrite replaces the draft of an existing flow of the same name",
+                Description = "Creates flows from YAML text (the usual way to create a flow): imports them as drafts, all or none (a problem anywhere imports nothing and returns invalid_yaml with the errors). A flow with enabled: true is published and enabled. overwrite replaces the draft of an existing flow of the same name",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
                     ["yaml"] = McpSchema.Property("string", "The flows as YAML, documents separated by ---"),
@@ -535,7 +535,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             new()
             {
                 Name = "flows_action_save",
-                Description = "Creates a custom action, or replaces it when it exists (the name cannot change). The definition is an object { name, title, inputs, permissions, run, output } (permissions: what the action may do, default none; the saver must hold each) or YAML/JSON text in `yaml`; nothing is saved when it has problems",
+                Description = "A custom action is a reusable step, not a flow (to create a flow use flows_import). Creates a custom action, or replaces it when it exists (the name cannot change). The definition is an object { name, title, inputs, permissions, run, output } (permissions: what the action may do, default none; the saver must hold each) or YAML/JSON text in `yaml`; nothing is saved when it has problems",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
                     ["definition"] = McpSchema.Property("object", "The action definition"), ["yaml"] = McpSchema.Property("string", "The action as YAML or JSON text (instead of definition)"),

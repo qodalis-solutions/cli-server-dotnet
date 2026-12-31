@@ -125,7 +125,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
 
     private sealed class ActionsCreate : FlowActionsProcessor
     {
-        public ActionsCreate(IServiceProvider services) : base(services, "create", "Creates a custom action from YAML or JSON text")
+        public ActionsCreate(IServiceProvider services) : base(services, "create", "A custom action is a reusable step, not a flow (to create a flow use flows_import). Creates a custom action from YAML or JSON text")
         {
             RequiredPermissions = [FlowsPermissions.Edit];
             Parameters = [DefinitionParam(), JsonParam()];

@@ -291,7 +291,7 @@ internal sealed class PluginsMcpToolProvider(IServiceProvider services) : IMcpTo
             new()
             {
                 Name = "plugins_installed",
-                Description = "The server plugins installed from the Plugin store: package, version, status (loaded, pending restart, needs configuration, failed), whether an update is available",
+                Description = "The server plugins installed from the Plugin store: package, version, status (loaded, pending restart, needs configuration, failed), whether an update is available. The plugins built into this server's code are not listed here: server_info names every loaded plugin.",
                 InputSchema = Schema([]),
                 RequiredPermissions = Read,
                 Annotations = McpToolAnnotations.ReadOnly,
