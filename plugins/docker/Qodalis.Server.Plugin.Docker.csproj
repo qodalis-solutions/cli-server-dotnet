@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Docker</RootNamespace>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <Description>Docker for Qodalis Server: containers, images, compose stacks, volumes and networks through the Docker Engine API, from the Console, the terminal, MCP and a REST API, with an interactive exec socket</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

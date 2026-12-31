@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Database.SqlServer</RootNamespace>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <Description>The SQL Server driver of Qodalis Server: Microsoft.Data.SqlClient (ADO.NET, for the databases plugin) and Microsoft.EntityFrameworkCore.SqlServer (EF Core, for the EF Core stores), so the databases plugin and the EF Core stores installed from the marketplace can keep their data in SQL Server</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

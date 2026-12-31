@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Jobs.EfCore</RootNamespace>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <Description>Entity Framework Core persistence provider for Qodalis Server job storage</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

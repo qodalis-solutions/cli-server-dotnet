@@ -1159,7 +1159,7 @@ public class McpRevisedRulesTests
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion.Split('+')[0];
         Assert.Equal(expected, result.GetProperty("serverInfo").GetProperty("version").GetString());
-        Assert.Equal("3.3.0", expected);
+        Assert.Equal("3.4.0", expected);
     }
 
     [Fact]

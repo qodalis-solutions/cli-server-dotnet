@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Site</RootNamespace>
-    <Version>3.2.0</Version>
+    <Version>3.4.0</Version>
     <Description>Site builder plugin for Qodalis Server: sites made of pages of blocks, themes, menus, forms, uploads, drafts, revisions and published versions, served by host name or under a path</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

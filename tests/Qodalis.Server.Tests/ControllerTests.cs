@@ -33,7 +33,7 @@ public class ControllerTests
 
         Assert.NotNull(result);
         var json = JsonSerializer.Serialize(result.Value);
-        Assert.Contains("3.3.0", json);
+        Assert.Contains("3.4.0", json);
     }
 
     [Fact]

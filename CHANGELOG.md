@@ -3,6 +3,26 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 3.4.0
+
+### Added
+
+- **Site builder** (`Qodalis.Server.Plugin.Site`, store `Qodalis.Server.Plugin.Site.EfCore`). This server does not build pages: the Console (or `site-engine publish`) builds a site with the Qodalis site engine and uploads the files, and the server stores and serves them. It keeps sites, pages with drafts and revisions, reusable parts, menus, forms and their submissions (with moderation and statuses), redirects, texts, scripts, site actions and the automations they start, themes, media, and the published versions. Sites are served at the server's root, under a path prefix or on their own host names; a site can claim a host for itself (`isolateHost`) so that the Console and the private API do not answer there. A site has a maintenance mode (503 with `Retry-After`), `rebuildNeeded` tells when the live version is behind its sources, and `site` commands and MCP tools cover every operation. Plugins can offer blocks to the builder (block packs; the `weather` plugin is the example). The plugin needs the filesystem plugin: media are links to files of Files.
+- **Themes**: ten bundled themes (version 3.4.0 of the engine), uploads of theme packages, and themes from the Plugin store with a strict package reader, trust rules for scripts and a re-check of that trust.
+- **Files**: the filesystem API of the Files page (roots, paged and sorted listings, conditional writes, rename, move and copy, downloads with ranges, multi-file uploads, zip, search, usage of files by other plugins, download tickets), with the same behaviour on every storage. A write creates missing parent folders. The EF Core file storage compares paths case-sensitively on SQL Server and MySQL and gives etags that do not repeat after the database is recreated.
+- **Flows**: flows can belong to a scope (a site), recipes and test runs, and the site plugin offers flow steps and events.
+- **Error pages**: browsers get HTML pages for 404, 403, 500 and 503 (settings `errorPages` of the Console), under `/api` and `/ws` the answers are always JSON, and maintenance mode.
+- Plugin services: `server.hosts`, `server.root` and `server.mounts`; a plugin service can only be replaced by its own provider unless it was declared replaceable.
+- New setting `submissionsPerFormPerHour` (default 200) of the site plugin.
+
+### Security
+
+The final review of the site plugin found and fixed, among others: an uploaded file that is not a page (for example `.xml`) could be filled and sent with the policy of a page, so only pages and the sitemap are filled now and every other file is sent sandboxed; the site-only host gate now comes before every other plugin's middleware, survives a site database that is down and answers with `Cache-Control: no-store`; form limits count IPv6 clients by network and a form has a total per hour; `/assets/` files are only cached as immutable when their name carries the hash of their bytes; a loaded plugin cannot register blocks under another plugin's name. Open items of the review are tracked as issues.
+
+### Upgrade
+
+The site plugin creates its tables in the migration source `qd-site` (steps 1 to 7, all new in this release) and flows get migration 13. The SQLite file storage gets a revision column (`qd-filesystem` step 3) and the EF Core file storage a case-sensitive path collation on SQL Server and MySQL plus a small table `QdFilesMeta` (`qd-filesystem-efcore` step 2). Apply them as for any migration of this server before the first start of the new version. The files API answers errors as `{ error, code }`; `ls` without `page` still answers `{ entries }`.
+
 ## 3.3.0
 
 ### Fixed
