@@ -528,9 +528,12 @@ public abstract class SiteDynamicServeTests(SiteStoreKind kind) : SiteTestBase(k
         Assert.NotEqual(stamp, other);
         // and a change of the item page (its kind, its collection, its document, its title) too
         await Allow(siteId, "fake/posts");
-        Assert.Equal(stamp, (await A.Post($"/sites/{siteId}/bundle", new { publish = ids })).Body!["stamp"]!.GetValue<string>());
+        // (the allow-list is a feed: the counter moved, so the stamp is not the first one again; it is stable from here)
+        var back = (await A.Post($"/sites/{siteId}/bundle", new { publish = ids })).Body!["stamp"]!.GetValue<string>();
+        Assert.NotEqual(stamp, back);
+        Assert.Equal(back, (await A.Post($"/sites/{siteId}/bundle", new { publish = ids })).Body!["stamp"]!.GetValue<string>());
         Assert.Equal(200, (await A.Put($"/pages/{Id(item)}", new { revision = 1, title = "Entry" })).Status);
-        Assert.NotEqual(stamp, (await A.Post($"/sites/{siteId}/bundle", new { publish = ids })).Body!["stamp"]!.GetValue<string>());
+        Assert.NotEqual(back, (await A.Post($"/sites/{siteId}/bundle", new { publish = ids })).Body!["stamp"]!.GetValue<string>());
     }
 
     [Fact]

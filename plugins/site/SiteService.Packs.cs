@@ -28,9 +28,28 @@ public sealed partial class SiteService
     {
         Require(caller, SitePermissions.Admin);
         if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"^[a-z][a-z0-9-]{1,39}\z") || !Blocks.Registered(id)) throw new SiteException("block pack not found", 404, null, "not_found");
+        var was = Blocks.IsDisabled(id);
         await Blocks.SetDisabledAsync(id, disabled);
+        // the pages of a site that shows a block of the pack change (the block turns into a placeholder, its script stops), so they are out of date
+        if (was != disabled) await Store.BumpSourceAsync(await SitesShowingPackAsync(id));
         await AuditAsync(disabled ? "site.blockpack.disable" : "site.blockpack.enable", caller, $"blockpack:{id}", $"Block pack \"{id}\" {(disabled ? "switched off" : "switched on")}", new() { ["packId"] = id });
         return Blocks.Get(id).ToJson();
+    }
+
+    /// <summary>The ids of the sites whose live version has a block of the pack in one of its pages (as they are now) or in a part.</summary>
+    private async Task<List<string>> SitesShowingPackAsync(string packId)
+    {
+        var found = new List<string>();
+        foreach (var site in await Store.ListSitesAsync())
+        {
+            if (site.ActiveVersionId == null || await Store.GetVersionAsync(site.ActiveVersionId) is not { } live) continue;
+            var inLive = live.Routes.Select(r => r.PageId).ToHashSet(StringComparer.Ordinal);
+            var documents = new JsonArray();
+            foreach (var page in await Store.ListPagesAsync(site.Id)) if (inLive.Contains(page.Id)) documents.Add(page.Document.DeepClone());
+            foreach (var part in await Store.ListPartsAsync(site.Id)) documents.Add(part.Document.DeepClone());
+            if (BlockTypesOf(documents).Any(t => t.StartsWith(packId + ":", StringComparison.Ordinal))) found.Add(site.Id);
+        }
+        return found;
     }
 
     /// <summary>

@@ -128,4 +128,10 @@ public static class SiteBundles
 
     /// <summary>The stamp of a bundle: SHA-256 of its canonical serialization (what the server made, so a client's build can be checked against it).</summary>
     public static string StampOf(JsonNode bundle) => Sha256(CanonicalJson(bundle));
+
+    /// <summary>
+    /// The stamp the server gives a bundle: <c>sha256(StampOf(bundle) + ":" + sourceRevision)</c>, byte-equal to the Node plugin's (the counter read before the bundle was made). It covers the content of the bundle and the feeds
+    /// outside it, so a change that feeds the pages between the bundle and the upload makes it stale.
+    /// </summary>
+    public static string StampOf(JsonNode bundle, int sourceRevision) => Sha256($"{StampOf(bundle)}:{sourceRevision}");
 }

@@ -134,8 +134,7 @@ public abstract class SiteAddressTests(SiteStoreKind kind) : SiteTestBase(kind)
         var (site, _) = await StartLive(published: false);
         var res = await A.Put($"/sites/{Id(site)}", """{ "pathPrefix": "/other" }""");
         Assert.Equal(200, res.Status);
-        res.Body.AssertHolds("""{ "pathPrefix": "/other", "rebuilt": false }""");
-        Assert.False(res.Body!.AsObject().ContainsKey("rebuildNeeded"));
+        res.Body.AssertHolds("""{ "pathPrefix": "/other", "rebuilt": false, "rebuildNeeded": false }""");
         Assert.Equal(0, (await A.Get($"/sites/{Id(site)}/versions")).Body!["total"]!.GetValue<int>());
     }
 
@@ -143,10 +142,11 @@ public abstract class SiteAddressTests(SiteStoreKind kind) : SiteTestBase(kind)
     public async Task A_change_that_is_not_baked_into_the_files_needs_no_rebuild()
     {
         var (site, _) = await StartLive();
-        var res = await A.Put($"/sites/{Id(site)}", """{ "name": "Renamed", "hosts": ["site.example.com"] }""");
+        // the hosts are routing only: no file names them (a rename is a feed of the pages, see SiteRebuildNeededTests)
+        var res = await A.Put($"/sites/{Id(site)}", """{ "hosts": ["site.example.com"] }""");
         Assert.Equal(200, res.Status);
         Assert.False(res.Body!["rebuilt"]!.GetValue<bool>());
-        Assert.False(res.Body.AsObject().ContainsKey("rebuildNeeded"));
+        Assert.False(res.Body["rebuildNeeded"]!.GetValue<bool>());
         Assert.Equal(1, (await A.Get($"/sites/{Id(site)}/versions")).Body!["total"]!.GetValue<int>());
     }
 

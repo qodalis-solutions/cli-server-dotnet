@@ -228,8 +228,9 @@ public sealed partial class SiteService
             return new JsonObject { ["bundle"] = (await MakeBundleAsync(site, [], [], true)).Bundle };
         }
         Require(caller, SitePermissions.Publish);
+        // the counter is read (with the site) before the bundle is made and goes into the stamp: a change that feeds the pages after this, whatever it is, makes the stamp stale
         var made = await MakeBundleAsync(site, ReadIdList(body, "publish"), ReadIdList(body, "unpublish"), false);
-        return new JsonObject { ["bundle"] = made.Bundle, ["stamp"] = SiteBundles.StampOf(made.Bundle) };
+        return new JsonObject { ["bundle"] = made.Bundle, ["stamp"] = SiteBundles.StampOf(made.Bundle, site.SourceRevision) };
     }
 
     /// <summary><c>POST /sites/{id}/publish</c>: the .NET server does not render, so after the permission check this is always 409 <c>render_on_client</c>.</summary>
@@ -247,9 +248,9 @@ public sealed partial class SiteService
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Publish);
         var stamp = SiteValidation.Text(body, "stamp", 100, required: true)!;
-        return await PublishWithAsync(siteId, body, caller, bundle =>
+        return await PublishWithAsync(siteId, body, caller, (bundle, sourceRevision) =>
         {
-            if (SiteBundles.StampOf(bundle) != stamp) throw new SiteException("the site changed since the bundle was made; make the bundle again", 409, "stamp", "stale");
+            if (SiteBundles.StampOf(bundle, sourceRevision) != stamp) throw new SiteException("the site changed since the bundle was made; make the bundle again", 409, "stamp", "stale");
             return (ReadUploadedFiles(body["files"]), ReadUploadedRoutes(body["routes"]), ReadUploadedWarnings(body["warnings"]), ReadUploadedHosts(body["scriptHosts"], bundle));
         });
     }
@@ -435,7 +436,7 @@ public sealed partial class SiteService
         }
     }
 
-    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings, List<string> ScriptHosts)> produce)
+    private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, int, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings, List<string> ScriptHosts)> produce)
     {
         var publish = ReadIdList(body, "publish");
         var unpublish = ReadIdList(body, "unpublish");
@@ -443,8 +444,10 @@ public sealed partial class SiteService
         var (site, version, published, unpublished) = await WithPublishFailureAsync(siteId, () => LockedAsync($"publish:{siteId}", async () =>
         {
             var site = await RequireSiteAsync(siteId);
+            // the counter is read before the bundle is made again; the version records it (the stamp matched it) and a client never supplies it
+            var sourceRevision = site.SourceRevision;
             var made = await MakeBundleAsync(site, publish, unpublish, false);
-            var (files, routes, warnings, scriptHosts) = produce(made.Bundle);
+            var (files, routes, warnings, scriptHosts) = produce(made.Bundle, sourceRevision);
             CheckBuild(files, routes, made);
             warnings = [.. warnings, .. await PackOriginTextsAsync(made.Bundle)];
             // what the theme was when the version was built: trusted or not, and which scripts it had (a later theme with that id decides nothing about trust)
@@ -479,6 +482,7 @@ public sealed partial class SiteService
             var version = new VersionRecord
             {
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
+                SourceRevision = sourceRevision,
                 Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings), SiteRevision = site.Revision,
                 ThemeId = made.Theme?.Id, ThemeVersion = made.Theme?.Version,
                 ThemeTrusted = builtTheme != null && IsTrustedTheme(builtTheme),

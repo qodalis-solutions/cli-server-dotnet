@@ -27,6 +27,11 @@ public interface ISiteStore
     Task<IReadOnlyList<SiteRecord>> ListSitesAsync(CancellationToken ct = default);
     /// <summary>Inserts (<paramref name="create"/>) or updates; an update with <paramref name="expectedRevision"/> only applies when the stored revision is that one, else throws <see cref="SiteRevisionConflictException"/>.</summary>
     Task SaveSiteAsync(SiteRecord site, bool create, int? expectedRevision = null, CancellationToken ct = default);
+    /// <summary>
+    /// Raises <see cref="SiteRecord.SourceRevision"/> of the sites, one transaction (a change the store cannot see itself: a block pack switched on or off). The store raises it on its own, in the transaction of the change,
+    /// for every save that feeds the live pages (<see cref="SiteFeeds"/>): the site record, a menu, a header, footer or shared part, a replaced media file, the files of a theme (every site that uses it).
+    /// </summary>
+    Task BumpSourceAsync(IReadOnlyList<string> siteIds, CancellationToken ct = default);
     /// <summary>Removes the site and every row it owns.</summary>
     Task DeleteSiteAsync(string id, CancellationToken ct = default);
     /// <summary>The sites that have an active version, for the serving handler.</summary>

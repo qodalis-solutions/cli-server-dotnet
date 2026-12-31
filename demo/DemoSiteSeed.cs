@@ -301,7 +301,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
         var routed = routes.Select(r => r!["pageId"]!.GetValue<string>()).ToHashSet();
         await sites.CreateVersionAsync(siteId, new JsonObject
         {
-            ["stamp"] = made2["stamp"]!.GetValue<string>(), ["sourceRevision"] = made2["sourceRevision"]!.GetValue<int>(), ["publish"] = Ids(pages.Where(routed.Contains)), ["files"] = build.Files, ["routes"] = routes, ["note"] = "Seeded by the demo",
+            ["stamp"] = made2["stamp"]!.GetValue<string>(), ["publish"] = Ids(pages.Where(routed.Contains)), ["files"] = build.Files, ["routes"] = routes, ["note"] = "Seeded by the demo",
         }, caller);
         await SeedFlowsAsync(siteId, forms, callback);
     }

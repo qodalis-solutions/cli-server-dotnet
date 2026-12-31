@@ -68,11 +68,31 @@ public sealed class InMemorySiteStore : ISiteStore
             _sites.TryGetValue(site.Id, out var current);
             if (create && current != null) throw new SiteStoreConflictException("site");
             if (!create && expectedRevision != null && current?.Revision != expectedRevision) throw new SiteRevisionConflictException();
-            // an ordinary save never writes the publish state: the active version is the one stored (publish and activate own it)
-            if (!create && current != null) site = site with { ActiveVersionId = current.ActiveVersionId };
+            // an ordinary save never writes the publish state (the active version is the one stored: publish and activate own it) nor the source revision: the store raises it
+            // when the save changes what feeds the live pages
+            if (create || current == null) site = site with { SourceRevision = 0 };
+            else site = site with { ActiveVersionId = current.ActiveVersionId, SourceRevision = current.SourceRevision + (SiteFeeds.Differ(current, site) ? 1 : 0) };
             _sites[site.Id] = Copy(site);
         }
         return Task.CompletedTask;
+    }
+
+    public Task BumpSourceAsync(IReadOnlyList<string> siteIds, CancellationToken ct = default)
+    {
+        lock (_lock)
+            foreach (var id in siteIds) Raise(id);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Raises the source revision of a site (a change that feeds its live pages); the lock is held.</summary>
+    private void Raise(string siteId)
+    {
+        if (_sites.TryGetValue(siteId, out var site)) _sites[siteId] = site with { SourceRevision = site.SourceRevision + 1 };
+    }
+
+    private void RaiseThemeUsers(string themeId)
+    {
+        foreach (var id in _sites.Values.Where(s => s.ThemeId == themeId).Select(s => s.Id).ToList()) Raise(id);
     }
 
     public Task DeleteSiteAsync(string id, CancellationToken ct = default)
@@ -229,13 +249,17 @@ public sealed class InMemorySiteStore : ISiteStore
             if (create && current != null) throw new SiteStoreConflictException("part");
             if (!create && expectedRevision != null && current?.Revision != expectedRevision) throw new SiteRevisionConflictException();
             _parts[part.Id] = Copy(part);
+            if (SiteConstants.BundlePartKinds.Contains(part.Kind)) Raise(part.SiteId);
         }
         return Task.CompletedTask;
     }
 
     public Task DeletePartAsync(string id, CancellationToken ct = default)
     {
-        lock (_lock) _parts.Remove(id);
+        lock (_lock)
+        {
+            if (_parts.Remove(id, out var gone) && SiteConstants.BundlePartKinds.Contains(gone.Kind)) Raise(gone.SiteId);
+        }
         return Task.CompletedTask;
     }
 
@@ -258,13 +282,17 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             if (create && _menus.ContainsKey(menu.Id)) throw new SiteStoreConflictException("menu");
             _menus[menu.Id] = Copy(menu);
+            Raise(menu.SiteId);
         }
         return Task.CompletedTask;
     }
 
     public Task DeleteMenuAsync(string id, CancellationToken ct = default)
     {
-        lock (_lock) _menus.Remove(id);
+        lock (_lock)
+        {
+            if (_menus.Remove(id, out var gone)) Raise(gone.SiteId);
+        }
         return Task.CompletedTask;
     }
 
@@ -489,7 +517,10 @@ public sealed class InMemorySiteStore : ISiteStore
     {
         lock (_lock)
         {
-            if (_media.TryGetValue(id, out var m)) _media[id] = patch.Apply(m);
+            if (!_media.TryGetValue(id, out var m)) return Task.CompletedTask;
+            var next = patch.Apply(m);
+            _media[id] = next;
+            if (SiteFeeds.MediaDiffer(m, next)) Raise(m.SiteId);
         }
         return Task.CompletedTask;
     }
@@ -517,7 +548,9 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             if (create && _media.ContainsKey(media.Id)) throw new SiteStoreConflictException("media");
             if (_media.Values.Any(m => m.Id != media.Id && m.SiteId == media.SiteId && m.Path == media.Path)) throw new SiteStoreConflictException("media path");
+            _media.TryGetValue(media.Id, out var was);
             _media[media.Id] = media;
+            if (was != null && SiteFeeds.MediaDiffer(was, media)) Raise(media.SiteId);
         }
         return Task.CompletedTask;
     }
@@ -578,8 +611,11 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             if (!replace && _themes.ContainsKey(theme.Id)) throw new SiteStoreConflictException("theme");
             if (files.Select(f => f.Path).Distinct(StringComparer.Ordinal).Count() != files.Count) throw new SiteStoreConflictException("theme file");
+            var replaced = _themes.ContainsKey(theme.Id);
             _themes[theme.Id] = Copy(theme);
             _themeFiles[theme.Id] = files.ToDictionary(f => f.Path, f => f, StringComparer.Ordinal);
+            // a theme is global: the sites that use it get other files (its own update, an upload over it)
+            if (replaced) RaiseThemeUsers(theme.Id);
         }
         return Task.CompletedTask;
     }
@@ -590,6 +626,8 @@ public sealed class InMemorySiteStore : ISiteStore
         {
             if (!_themes.TryGetValue(id, out var theme)) return Done(false);
             _themes[id] = theme with { Trust = trust };
+            // whether the scripts of a theme run depends on its trust, so the pages of the sites that use it change with it
+            if (theme.HasScripts && (theme.Trust?.Trusted == true) != (trust?.Trusted == true)) RaiseThemeUsers(id);
             return Done(true);
         }
     }

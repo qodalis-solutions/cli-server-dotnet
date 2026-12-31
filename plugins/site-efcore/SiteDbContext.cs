@@ -155,6 +155,8 @@ public static class SiteModelBuilderExtensions
             // migration step 7: the actions buttons start (unbounded text, JSON)
             e.Property(s => s.Actions);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
+            // migration step 7: what feeds the live pages changed this many times
+            e.Property(s => s.SourceRevision);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
         });
@@ -267,6 +269,8 @@ public static class SiteModelBuilderExtensions
             e.Property(v => v.Note).HasMaxLength(Title);
             e.Property(v => v.Warnings);
             e.Property(v => v.SiteRevision);
+            // migration step 7: the source revision of the site the bundle was made at
+            e.Property(v => v.SourceRevision);
             e.Property(v => v.ThemeId).HasMaxLength(ThemeKey);
             e.Property(v => v.ThemeVersion).HasMaxLength(100);
             // migration step 7: the outside hosts of the version's scripts and what it was built from (unbounded text, JSON)

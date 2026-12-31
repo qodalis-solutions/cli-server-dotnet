@@ -335,8 +335,21 @@ public sealed partial class SiteService
 
     // ---------------------------------------------------------------- sites
 
-    private async Task<JsonObject> SiteJsonAsync(SiteRecord s) => new()
+    /// <summary>
+    /// Whether the live pages are out of date: something that feeds them changed after the bundle of the live version was made, and they were not built again for it (the site's <c>SourceRevision</c> is higher than the
+    /// live version's; after a rollback the older version's value counts). False without a live version. <paramref name="reread"/> reads the site's counter again (a save made a moment ago).
+    /// </summary>
+    private async Task<bool> RebuildNeededAsync(SiteRecord s, bool reread)
     {
+        if (s.ActiveVersionId == null) return false;
+        var live = await Store.GetVersionAsync(s.ActiveVersionId);
+        var fresh = reread ? (await Store.GetSiteAsync(s.Id))?.SourceRevision ?? s.SourceRevision : s.SourceRevision;
+        return live != null && fresh > (live.SourceRevision ?? 0);
+    }
+
+    private async Task<JsonObject> SiteJsonAsync(SiteRecord s, bool reread = true) => new()
+    {
+        ["rebuildNeeded"] = await RebuildNeededAsync(s, reread),
         ["id"] = s.Id, ["name"] = s.Name, ["pathPrefix"] = s.PathPrefix, ["hosts"] = Arr(s.Hosts), ["baseUrl"] = s.BaseUrl, ["language"] = s.Language, ["title"] = s.Title,
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
         ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
@@ -354,7 +367,7 @@ public sealed partial class SiteService
         // `q` is a part of the name, the path prefix or any host name (an empty `q` is no filter)
         var all = q == "" ? every : every.Where(s => new[] { s.Name, s.PathPrefix }.Concat(s.Hosts).Any(t => Qodalis.Server.Plugin.FileSystem.JsText.Lower(t).Contains(q, StringComparison.Ordinal))).ToList();
         var items = new List<JsonNode?>();
-        foreach (var s in all.Skip(skip).Take(size)) items.Add(await SiteJsonAsync(s));
+        foreach (var s in all.Skip(skip).Take(size)) items.Add(await SiteJsonAsync(s, false));
         return new JsonObject { ["items"] = Arr(items), ["total"] = all.Count };
     }
 

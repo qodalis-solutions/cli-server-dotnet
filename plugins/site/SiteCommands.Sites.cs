@@ -53,7 +53,7 @@ internal sealed partial class SiteCommandBuilder
         string Or(string key, string other = "-") => Str(s[key]) is { Length: > 0 } v ? v : other;
         c.Out.KeyValue(Kv(
             ("Id", Str(s["id"])), ("Name", Str(s["name"])), ("Title", Str(s["title"])), ("Language", Str(s["language"])), ("Address", AddressOf(s)), ("Base URL", Or("baseUrl")), ("Indexable", Str(s["indexable"])),
-            ("Pages", Str(s["pageCount"])), ("Revision", Str(s["revision"])), ("State", active != "" ? $"live (version {active})" : "not published"), ("Header part", Or("header")), ("Footer part", Or("footer")),
+            ("Pages", Str(s["pageCount"])), ("Revision", Str(s["revision"])), ("State", active != "" ? $"live (version {active}){(IsTrue(s["rebuildNeeded"]) ? ", out of date: publish or rebuild" : "")}" : "not published"), ("Header part", Or("header")), ("Footer part", Or("footer")),
             ("Header menu", Or("headerMenuId")), ("Footer menu", Or("footerMenuId")), ("Media folder", Or("mediaFolder", "(default)")), ("Data collections", string.Join(", ", (s["dataCollections"] as JsonArray)?.Select(Str) ?? []) is { Length: > 0 } d ? d : "-")));
     }
 

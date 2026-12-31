@@ -207,9 +207,36 @@ public sealed record SiteRecord
     public JsonArray Actions { get; init; } = [];
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
+    /// <summary>
+    /// Raised by the store, in the same transaction as every change that feeds the live pages (see <see cref="SiteFeeds"/>: the site's texts and settings that reach pages, menus, the header, footer and shared parts, a replaced
+    /// media file, the files of the theme it uses), never written by a save of the site record. A version records the value its bundle was made at: the live pages are out of date (<c>rebuildNeeded</c>) when this is higher (migration step 7).
+    /// </summary>
+    public int SourceRevision { get; init; }
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
     public string CreatedAt { get; init; } = "";
     public string UpdatedAt { get; init; } = "";
+}
+
+/// <summary>What feeds the live pages of a site, for <see cref="SiteRecord.SourceRevision"/> (the same rules as the Node store's <c>siteFeedsDiffer</c> and <c>mediaPatchFeeds</c>).</summary>
+public static class SiteFeeds
+{
+    /// <summary>
+    /// Whether a save from <paramref name="prev"/> to <paramref name="next"/> changes anything that reaches the live pages. Not feeds: <c>Hosts</c> (routing), <c>MediaFolder</c>, <c>Maintenance</c>, <c>ActiveVersionId</c>, <c>Revision</c>,
+    /// <c>SourceRevision</c> and the timestamps. An absent list or object is the same as an empty one, an absent text the same as an empty one.
+    /// </summary>
+    public static bool Differ(SiteRecord prev, SiteRecord next) =>
+        prev.Name != next.Name || prev.Language != next.Language || prev.BaseUrl != next.BaseUrl || prev.PathPrefix != next.PathPrefix || prev.Title != next.Title || prev.Description != next.Description
+        || Blank(prev.LogoMediaId) != Blank(next.LogoMediaId) || Blank(prev.FaviconMediaId) != Blank(next.FaviconMediaId) || Blank(prev.HeaderMenuId) != Blank(next.HeaderMenuId) || Blank(prev.FooterMenuId) != Blank(next.FooterMenuId)
+        || prev.FooterText != next.FooterText || prev.Indexable != next.Indexable || !JsonNode.DeepEquals(prev.Theme, next.Theme) || prev.HomePageId != next.HomePageId
+        || Blank(prev.Header) != Blank(next.Header) || Blank(prev.Footer) != Blank(next.Footer) || !prev.DataCollections.SequenceEqual(next.DataCollections, StringComparer.Ordinal)
+        || Blank(prev.ThemeId) != Blank(next.ThemeId) || Blank(prev.ThemeVersion) != Blank(next.ThemeVersion) || Blank(prev.ThemeScheme) != Blank(next.ThemeScheme)
+        || prev.Texts.Count != next.Texts.Count || prev.Texts.Any(t => !next.Texts.TryGetValue(t.Key, out var v) || v != t.Value)
+        || !JsonNode.DeepEquals(prev.Scripts, next.Scripts) || !JsonNode.DeepEquals(prev.Consent, next.Consent) || !JsonNode.DeepEquals(prev.Actions, next.Actions);
+
+    /// <summary>Whether a change of a media link alters what a page shows: other bytes (<c>Etag</c>, <c>Size</c>, <c>ContentType</c>) or another address (<c>Path</c>).</summary>
+    public static bool MediaDiffer(MediaRecord was, MediaRecord now) => was.Path != now.Path || was.Etag != now.Etag || was.Size != now.Size || was.ContentType != now.ContentType;
+
+    private static string Blank(string? s) => s ?? "";
 }
 
 /// <summary>What a revision keeps of a page.</summary>
@@ -419,6 +446,8 @@ public sealed record VersionRecord
     public IReadOnlyList<string> Warnings { get; init; } = [];
     /// <summary>The <c>revision</c> of the site at the moment the version was built; set once when the version is made, never changed (activation and later saves leave it). Null for a version of before the field: the JSON omits it.</summary>
     public int? SiteRevision { get; init; }
+    /// <summary>The site's <see cref="SiteRecord.SourceRevision"/> read before the bundle of this version was made (so a change made during the build still counts); set once, never changed. Null for a version of before the field: it counts as 0 (migration step 7).</summary>
+    public int? SourceRevision { get; init; }
     /// <summary>The theme the version was built with (kept even if the theme is removed later); null: the built-in look (migration step 7).</summary>
     public string? ThemeId { get; init; }
     /// <summary>The version of that theme; null exactly when <see cref="ThemeId"/> is null.</summary>

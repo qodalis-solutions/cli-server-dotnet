@@ -285,7 +285,7 @@ public static class EfCoreSiteExtensions
         }),
     };
 
-    /// <summary>The columns step 7 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>), all nullable: a row of before is on the built-in look, has no encoding, is not decorative, has moderation on, is not in maintenance, has no texts, no scripts, no consent texts and no actions, and a version has no script hosts and no recorded build.</summary>
+    /// <summary>The columns step 7 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>), all nullable: a row of before is on the built-in look, has no encoding, is not decorative, has moderation on, is not in maintenance, has no texts, no scripts, no consent texts and no actions, and a version has no script hosts and no recorded build, and a site and a version are at source revision 0 (a null reads as 0: the live pages of a version of before count as current).</summary>
     private static readonly (Type Entity, string Column)[] Step7Columns =
     [
         (typeof(SiteEntity), nameof(SiteEntity.ThemeId)), (typeof(SiteEntity), nameof(SiteEntity.ThemeVersion)), (typeof(SiteEntity), nameof(SiteEntity.ThemeScheme)),
@@ -297,6 +297,7 @@ public static class EfCoreSiteExtensions
         (typeof(SiteEntity), nameof(SiteEntity.Scripts)), (typeof(SiteEntity), nameof(SiteEntity.Consent)), (typeof(SiteEntity), nameof(SiteEntity.Actions)),
         (typeof(SiteVersionEntity), nameof(SiteVersionEntity.ScriptHosts)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Meta)),
         (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Trust)),
+        (typeof(SiteEntity), nameof(SiteEntity.SourceRevision)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.SourceRevision)),
     ];
 
     /// <summary>
@@ -319,6 +320,9 @@ public static class EfCoreSiteExtensions
                 if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
                     await QdEfStoreSchema.EnsureColumnsAsync(db, table, [column], session.CancellationToken);
             await QdEfStoreSchema.EnsureIndexesAsync(db, session.CancellationToken);
+            // the live pages of every version that exists now count as current: every site starts at source revision 0, and so does every version of before
+            await db.Set<SiteEntity>().Where(s => s.SourceRevision == null).ExecuteUpdateAsync(u => u.SetProperty(s => s.SourceRevision, 0), session.CancellationToken);
+            await db.Set<SiteVersionEntity>().Where(v => v.SourceRevision == null).ExecuteUpdateAsync(u => u.SetProperty(v => v.SourceRevision, 0), session.CancellationToken);
         }),
         Down = QdMigrationStep.FromCode(async session =>
         {

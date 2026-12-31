@@ -45,6 +45,8 @@ public class SiteEntity
     public string? Actions { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
+    /// <summary>Raised by the store with every change that feeds the live pages; null reads as 0 (migration step 7 adds the column, nullable).</summary>
+    public int? SourceRevision { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
 }
@@ -224,6 +226,8 @@ public class SiteVersionEntity
     public string? Warnings { get; set; }
     /// <summary>The site's revision when the version was built; null on a row written before migration step 5 added the column.</summary>
     public int? SiteRevision { get; set; }
+    /// <summary>The site's source revision the bundle of the version was made at; null reads as 0 (migration step 7 adds the column, nullable).</summary>
+    public int? SourceRevision { get; set; }
     /// <summary>The theme the version was built with (migration step 7, nullable): kept even when the theme is removed later.</summary>
     public string? ThemeId { get; set; }
     public string? ThemeVersion { get; set; }

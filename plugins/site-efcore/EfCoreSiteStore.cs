@@ -332,15 +332,23 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), Actions = Parse(e.Actions) as JsonArray ?? [], ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), Actions = Parse(e.Actions) as JsonArray ?? [], ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, SourceRevision = e.SourceRevision ?? 0, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
+
+    /// <summary>The row of a site; a new one starts at source revision 0 whatever the record says (an update leaves the column out: the store raises it).</summary>
+    private static SiteEntity Row(SiteRecord s, bool create)
+    {
+        var row = Row(s);
+        if (create) row.SourceRevision = 0;
+        return row;
+    }
 
     private static SiteEntity Row(SiteRecord s) => new()
     {
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
         Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ThemeId = Blank(s.ThemeId), ThemeVersion = Blank(s.ThemeId) == null ? null : s.ThemeVersion, ThemeScheme = Blank(s.ThemeScheme), Maintenance = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }.ToJsonString(),
-        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), Actions = s.Actions.Count == 0 ? null : s.Actions.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), Actions = s.Actions.Count == 0 ? null : s.Actions.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, SourceRevision = s.SourceRevision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -426,7 +434,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, SiteId = e.SiteId, Number = e.Number, CreatedAt = D(e.CreatedAt), CreatedBy = e.CreatedBy, EngineVersion = e.EngineVersion,
         Routes = Arr(e.Routes).OfType<JsonObject>().Select(r => new SiteRoute(Str(r["pageId"]) ?? "", Str(r["path"]) ?? "")).ToList(), FileCount = e.FileCount, Note = e.Note,
-        Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision, ThemeId = Blank(e.ThemeId), ThemeVersion = Blank(e.ThemeId) == null ? null : e.ThemeVersion ?? "",
+        Warnings = Strings(e.Warnings), SiteRevision = e.SiteRevision, SourceRevision = e.SourceRevision, ThemeId = Blank(e.ThemeId), ThemeVersion = Blank(e.ThemeId) == null ? null : e.ThemeVersion ?? "",
         ScriptHosts = Strings(e.ScriptHosts), ScriptIds = Strings((Parse(e.Meta) as JsonObject)?["scriptIds"]?.ToJsonString()),
         ScriptLabels = ((Parse(e.Meta) as JsonObject)?["scriptLabels"] as JsonObject)?.Where(kv => kv.Value is JsonObject).ToDictionary(kv => kv.Key, kv => new ScriptLabel(Str(kv.Value!["id"]) ?? "", Str(kv.Value["name"]) ?? "", Str(kv.Value["kind"]) ?? ""))
             ?? new Dictionary<string, ScriptLabel>(),
@@ -449,7 +457,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = v.Id, SiteId = v.SiteId, Number = v.Number, CreatedAt = v.CreatedAt, CreatedBy = v.CreatedBy, EngineVersion = v.EngineVersion,
         Routes = new JsonArray(v.Routes.Select(r => (JsonNode?)new JsonObject { ["pageId"] = r.PageId, ["path"] = r.Path }).ToArray()).ToJsonString(), FileCount = v.FileCount, Note = v.Note,
-        Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision, ThemeId = Blank(v.ThemeId), ThemeVersion = Blank(v.ThemeId) == null ? null : v.ThemeVersion ?? "",
+        Warnings = Hosts(v.Warnings), SiteRevision = v.SiteRevision, SourceRevision = v.SourceRevision, ThemeId = Blank(v.ThemeId), ThemeVersion = Blank(v.ThemeId) == null ? null : v.ThemeVersion ?? "",
         ScriptHosts = v.ScriptHosts.Count == 0 ? null : Hosts(v.ScriptHosts), Meta = MetaOf(v),
     };
 
@@ -470,8 +478,24 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     public Task SaveSiteAsync(SiteRecord site, bool create, int? expectedRevision = null, CancellationToken ct = default) => TxAsync(async db =>
     {
         if (!create && expectedRevision != null) await LockRevisionAsync<SiteEntity>(db, s => s.Id == site.Id, s => s.Revision, expectedRevision.Value, ct);
-        await SaveRowAsync(db, Row(site), create, ct, nameof(SiteEntity.ActiveVersionId));
+        // an ordinary save never writes the publish state nor the source revision: it is raised here, in this transaction, when the save changes what feeds the live pages
+        var before = create ? null : await db.Set<SiteEntity>().FirstOrDefaultAsync(s => s.Id == site.Id, ct);
+        await SaveRowAsync(db, Row(site, create), create, ct, nameof(SiteEntity.ActiveVersionId), nameof(SiteEntity.SourceRevision));
+        if (before != null && SiteFeeds.Differ(ToSite(before), site)) await RaiseAsync(db, site.Id, ct);
     }, ct);
+
+    public Task BumpSourceAsync(IReadOnlyList<string> siteIds, CancellationToken ct = default) => siteIds.Count == 0 ? Task.CompletedTask : TxAsync(async db =>
+    {
+        foreach (var id in siteIds) await RaiseAsync(db, id, ct);
+    }, ct);
+
+    /// <summary>Raises the source revision of one site (a change that feeds its live pages), inside the transaction of the change.</summary>
+    private static Task<int> RaiseAsync(TContext db, string siteId, CancellationToken ct) =>
+        db.Set<SiteEntity>().Where(s => s.Id == siteId).ExecuteUpdateAsync(u => u.SetProperty(s => s.SourceRevision, s => (s.SourceRevision ?? 0) + 1), ct);
+
+    /// <summary>The same for every site that uses a theme (a theme is global).</summary>
+    private static Task<int> RaiseThemeUsersAsync(TContext db, string themeId, CancellationToken ct) =>
+        db.Set<SiteEntity>().Where(s => s.ThemeId == themeId).ExecuteUpdateAsync(u => u.SetProperty(s => s.SourceRevision, s => (s.SourceRevision ?? 0) + 1), ct);
 
     public Task DeleteSiteAsync(string id, CancellationToken ct = default) => TxAsync(async db =>
     {
@@ -635,9 +659,15 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         if (!create && expectedRevision != null) await LockRevisionAsync<SitePartEntity>(db, p => p.Id == part.Id, p => p.Revision, expectedRevision.Value, ct);
         await SaveRowAsync(db, Row(part), create, ct);
+        if (SiteConstants.BundlePartKinds.Contains(part.Kind)) await RaiseAsync(db, part.SiteId, ct);
     }, ct);
 
-    public Task DeletePartAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SitePartEntity>().Where(p => p.Id == id).ExecuteDeleteAsync(ct), ct);
+    public Task DeletePartAsync(string id, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        var row = await db.Set<SitePartEntity>().Where(p => p.Id == id).Select(p => new { p.SiteId, p.Kind }).FirstOrDefaultAsync(ct);
+        await db.Set<SitePartEntity>().Where(p => p.Id == id).ExecuteDeleteAsync(ct);
+        if (row != null && SiteConstants.BundlePartKinds.Contains(row.Kind)) await RaiseAsync(db, row.SiteId, ct);
+    }, ct);
 
     // ---------------------------------------------------------------- menus
 
@@ -647,10 +677,18 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     public Task<MenuRecord?> GetMenuAsync(string id, CancellationToken ct = default) =>
         ReadAsync(async db => (await db.Set<SiteMenuEntity>().FirstOrDefaultAsync(m => m.Id == id, ct)) is { } e ? ToMenu(e) : null, ct);
 
-    public Task SaveMenuAsync(MenuRecord menu, bool create, CancellationToken ct = default) => TxAsync(
-        db => SaveRowAsync(db, new SiteMenuEntity { Id = menu.Id, SiteId = menu.SiteId, Name = menu.Name, Items = menu.Items.ToJsonString(), UpdatedAt = menu.UpdatedAt }, create, ct), ct);
+    public Task SaveMenuAsync(MenuRecord menu, bool create, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        await SaveRowAsync(db, new SiteMenuEntity { Id = menu.Id, SiteId = menu.SiteId, Name = menu.Name, Items = menu.Items.ToJsonString(), UpdatedAt = menu.UpdatedAt }, create, ct);
+        await RaiseAsync(db, menu.SiteId, ct);
+    }, ct);
 
-    public Task DeleteMenuAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SiteMenuEntity>().Where(m => m.Id == id).ExecuteDeleteAsync(ct), ct);
+    public Task DeleteMenuAsync(string id, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        var siteId = await db.Set<SiteMenuEntity>().Where(m => m.Id == id).Select(m => m.SiteId).FirstOrDefaultAsync(ct);
+        await db.Set<SiteMenuEntity>().Where(m => m.Id == id).ExecuteDeleteAsync(ct);
+        if (siteId != null) await RaiseAsync(db, siteId, ct);
+    }, ct);
 
     // ---------------------------------------------------------------- forms and submissions
 
@@ -839,17 +877,24 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         var row = await db.Set<SiteMediaEntity>().FirstOrDefaultAsync(m => m.Id == id, ct);
         if (row == null) return;
-        var next = ToMedia(row);
+        var was = ToMedia(row);
         db.ChangeTracker.Clear();
-        var changed = Row(patch.Apply(next));
+        var next = patch.Apply(was);
+        var changed = Row(next);
         var entry = db.Set<SiteMediaEntity>().Attach(changed);
         // only the columns of the patch: never the alt text
         foreach (var name in new[] { nameof(SiteMediaEntity.Path), nameof(SiteMediaEntity.FileName), nameof(SiteMediaEntity.ContentType), nameof(SiteMediaEntity.Etag), nameof(SiteMediaEntity.Size), nameof(SiteMediaEntity.Width), nameof(SiteMediaEntity.Height) })
             entry.Property(name).IsModified = true;
         await db.SaveChangesAsync(ct);
+        if (SiteFeeds.MediaDiffer(was, next)) await RaiseAsync(db, was.SiteId, ct);
     }, ct);
 
-    public Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default) => TxAsync(db => SaveRowAsync(db, Row(media), create, ct), ct);
+    public Task SaveMediaAsync(MediaRecord media, bool create, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        var before = create ? null : await db.Set<SiteMediaEntity>().FirstOrDefaultAsync(m => m.Id == media.Id, ct);
+        await SaveRowAsync(db, Row(media), create, ct);
+        if (before != null && SiteFeeds.MediaDiffer(ToMedia(before), media)) await RaiseAsync(db, media.SiteId, ct);
+    }, ct);
 
     public Task DeleteMediaAsync(string id, CancellationToken ct = default) => TxAsync(db => db.Set<SiteMediaEntity>().Where(m => m.Id == id).ExecuteDeleteAsync(ct), ct);
 
@@ -918,6 +963,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
                     await db.SaveChangesAsync(ct);
                 }
                 db.ChangeTracker.Clear();
+                // a theme is global: the sites that use it get other files (its own update, an upload over it)
+                if (exists) await RaiseThemeUsersAsync(db, theme.Id, ct);
             }, ct);
         }
         catch (Exception ex) when (ex is not SiteStoreConflictException && IsUniqueViolation(ex))
@@ -929,7 +976,11 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     public Task<bool> SetThemeTrustAsync(string id, ThemeTrust? trust, CancellationToken ct = default) => TxAsync(async db =>
     {
         var text = trust?.ToText();
-        return await db.Set<SiteThemeEntity>().Where(t => t.Id == id).ExecuteUpdateAsync(u => u.SetProperty(t => t.Trust, text), ct) > 0;
+        var row = await db.Set<SiteThemeEntity>().Where(t => t.Id == id).Select(t => new { t.HasScripts, t.Trust }).FirstOrDefaultAsync(ct);
+        var done = await db.Set<SiteThemeEntity>().Where(t => t.Id == id).ExecuteUpdateAsync(u => u.SetProperty(t => t.Trust, text), ct) > 0;
+        // whether the scripts of a theme run depends on its trust, so the pages of the sites that use it change with it
+        if (done && row!.HasScripts && (ThemeTrust.FromText(row.Trust)?.Trusted == true) != (trust?.Trusted == true)) await RaiseThemeUsersAsync(db, id, ct);
+        return done;
     }, ct);
 
     public Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default) => TxAsync(async db =>
