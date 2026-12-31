@@ -290,6 +290,30 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(1, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
     }
 
+    /// <summary>A body whose length is not known up front: sent chunked, without Content-Length.</summary>
+    private sealed class UnsizedContent(byte[] bytes, string contentType) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => stream.WriteAsync(bytes, 0, bytes.Length);
+        protected override bool TryComputeLength(out long length) { length = -1; return false; }
+    }
+
+    [SkippableFact]
+    public async Task A_chunked_multipart_body_without_Content_Length_over_64_KB_is_413_before_it_is_parsed()
+    {
+        await StartForm();
+        var boundary = "----qsboundary";
+        var text = $"--{boundary}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAna\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"message\"\r\n\r\n{new string('x', 70 * 1024)}\r\n--{boundary}--\r\n";
+        var content = new UnsizedContent(System.Text.Encoding.UTF8.GetBytes(text), "");
+        content.Headers.TryAddWithoutValidation("Content-Type", $"multipart/form-data; boundary={boundary}");
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{SiteTestHost.Public}/forms/{_formId}") { Content = content };
+        request.Headers.TransferEncodingChunked = true;
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        var response = await H.Client.SendAsync(request);
+        Assert.Null(content.Headers.ContentLength);
+        Assert.Equal(413, (int)response.StatusCode);
+        Assert.Equal(0, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
+    }
+
     [SkippableFact]
     public async Task Json_mode_201_ok_true()
     {
