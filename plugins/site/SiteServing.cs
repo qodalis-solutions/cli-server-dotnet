@@ -262,8 +262,7 @@ public static partial class SiteServing
             if (file.ContentType.StartsWith("text/html", StringComparison.Ordinal))
             {
                 // the policy of a page is decided now, from the scripts it links and the current settings (a change of themeScripts needs no new publish)
-                var (scheme, originHost) = await ResolveOriginAsync(context);
-                if (await service.PagePolicyAsync(site, site.ActiveVersionId, file.Content, $"{scheme}://{originHost}") is { } policy) response.Headers.ContentSecurityPolicy = policy;
+                await ApplyPagePolicyAsync(context, service, site, file.Content);
             }
             response.Headers.ETag = file.Etag;
             if (request.Headers.IfNoneMatch.ToString() == file.Etag && file.Status == 200)
@@ -311,10 +310,18 @@ public static partial class SiteServing
         await SendNotFoundAsync(context, service, site, maxAge);
     }
 
+    /// <summary>The policy of a page that is not a plain stored file (the 404 page, a filled list or item page): decided as for any page, from the scripts the body links.</summary>
+    internal static async Task ApplyPagePolicyAsync(HttpContext context, SiteService service, RoutingEntry site, string html)
+    {
+        var (scheme, originHost) = await ResolveOriginAsync(context);
+        if (await service.PagePolicyAsync(site, site.ActiveVersionId, html, $"{scheme}://{originHost}") is { } policy) context.Response.Headers.ContentSecurityPolicy = policy;
+    }
+
     private static async Task SendNotFoundAsync(HttpContext context, SiteService service, RoutingEntry site, string cacheControl)
     {
         var notFound = await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
         BaseHeaders(context.Response, cacheControl);
+        if (notFound != null) await ApplyPagePolicyAsync(context, service, site, notFound.Content);
         await Write(context.Response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(context.Request.Method), context.RequestAborted);
     }
 

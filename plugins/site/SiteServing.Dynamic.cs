@@ -177,6 +177,7 @@ public static partial class SiteServing
                 var notFound = await service.Store.GetVersionFileAsync(entry.ActiveVersionId, "/404", ct);
                 BaseHeaders(response, down ? "no-store" : $"public, max-age={Math.Min(service.CacheSeconds, service.DataCacheSeconds)}");
                 if (down) response.Headers["Retry-After"] = "30";
+                if (notFound != null) await ApplyPagePolicyAsync(context, service, entry, notFound.Content);
                 await Write(response, down ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status404NotFound, "text/html; charset=utf-8",
                     notFound?.Content ?? (down ? "Unavailable" : "Not found"), head, ct);
                 return;
@@ -189,6 +190,7 @@ public static partial class SiteServing
         var etag = $"\"{SiteBundles.Sha256(body)[..32]}\"";
         BaseHeaders(response, $"public, max-age={Math.Min(service.CacheSeconds, service.DataCacheSeconds)}");
         response.Headers.ETag = etag;
+        await ApplyPagePolicyAsync(context, service, entry, body);
         if (request.Headers.IfNoneMatch.ToString() == etag)
         {
             response.StatusCode = StatusCodes.Status304NotModified;

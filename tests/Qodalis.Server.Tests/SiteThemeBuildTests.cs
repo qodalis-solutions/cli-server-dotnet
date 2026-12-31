@@ -175,6 +175,27 @@ public abstract class SiteThemeBuildTests(SiteStoreKind kind) : SiteTestBase(kin
     }
 
     [Fact]
+    public async Task The404PageGetsThePagePolicyLikeOtherPages_ItsEngineScriptIsListedInTheCsp()
+    {
+        var (siteId, home) = await HarborSite();
+        var engine = (JsonObject)SiteService.CatalogNode()["engineScripts"]!["forms"]!;
+        var address = engine["address"]!.GetValue<string>();
+        var body = engine["body"]!.GetValue<string>();
+        var sent = await Send(siteId, home, (files, _) =>
+        {
+            var page = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Gone</title></head><body><h1>Gone</h1><script src=\"/demo" + address + "\" defer></script></body></html>";
+            var existing = files.FirstOrDefault(f => f!["path"]!.GetValue<string>() == "/404");
+            if (existing != null) existing["content"] = page;
+            else files.Add(new JsonObject { ["path"] = "/404", ["contentType"] = "text/html", ["content"] = page });
+            files.Add(new JsonObject { ["path"] = address, ["contentType"] = "text/javascript", ["content"] = body });
+        });
+        Assert.True(sent.Status == 201, sent.Text);
+        var missing = await A.Fetch("/demo/nothing-here");
+        Assert.Equal(404, missing.Status);
+        Assert.Matches($@"script-src http://[^ ]+/demo{System.Text.RegularExpressions.Regex.Escape(address)};", missing.Header("Content-Security-Policy")!);
+    }
+
+    [Fact]
     public async Task AFormOfTheSitePostsOnlyToItsOwnRoute_WithMethodPost_NoEnctypeNoTargetNoFormOverrides()
     {
         var (siteId, home) = await HarborSite();

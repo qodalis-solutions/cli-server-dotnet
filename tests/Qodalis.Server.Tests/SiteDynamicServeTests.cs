@@ -223,6 +223,28 @@ public abstract class SiteDynamicServeTests(SiteStoreKind kind) : SiteTestBase(k
     // ---------------------------------------------------------------- 9.3 .. 9.5
 
     [Fact]
+    public async Task AFilledListPageGetsThePagePolicyLikeOtherPages_ItsEngineScriptIsListedInTheCsp()
+    {
+        var siteId = await StartDyn(0);
+        await Allow(siteId, "fake/posts");
+        var home = (await A.Get($"/sites/{siteId}"))["homePageId"].GetValue<string>();
+        var page = await NewPage(siteId, new { title = "News", slug = "news", document = DocOfBlocks(ListBlock()) });
+        var engine = (JsonObject)SiteService.CatalogNode()["engineScripts"]!["forms"]!;
+        var address = engine["address"]!.GetValue<string>();
+        var res = await TryDynPublish(siteId, [home, Id(page)], (files, _) =>
+        {
+            var file = files.First(f => f!["path"]!.GetValue<string>() == "/news")!;
+            file["content"] = file["content"]!.GetValue<string>().Replace("</body>", $"<script src=\"/demo{address}\" defer></script></body>");
+            files.Add(new JsonObject { ["path"] = address, ["contentType"] = "text/javascript", ["content"] = engine["body"]!.GetValue<string>() });
+        });
+        Assert.True(res.Status == 201, res.Text);
+        var served = await A.Fetch("/demo/news");
+        Assert.Equal(200, served.Status);
+        Assert.Contains("Alpha", served.Text);
+        Assert.Matches($@"script-src http://[^ ]+/demo{System.Text.RegularExpressions.Regex.Escape(address)};", served.Header("Content-Security-Policy")!);
+    }
+
+    [Fact]
     public async Task T9_3_a_list_region_is_filled_on_every_request_sort_filters_size_and_paging_cache_control_is_the_smaller_of_the_two_times_the_etag_is_of_the_filled_body_and_HEAD_has_no_body()
     {
         var siteId = await StartDyn(30);
