@@ -211,6 +211,58 @@ public class AiRulesTests
         Assert.Null(await AiBudget.ProblemAsync(rig.Store, new AiSettings { DailyTokensPerUser = 0, MonthlyTokens = 0 }, now, "u1"));
     }
 
+    private static QdToolInfo Info(string name, string provider = "x", string? description = null) => new(name, description ?? $"tool {name}", new JsonObject(), [], null, provider, false);
+
+    [Fact]
+    public void The_tool_areas_follow_the_vectors()
+    {
+        foreach (var c in Section("toolList")["areas"]!["cases"]!.AsArray())
+            Assert.Equal(c!["expected"]?.GetValue<string>(), AiToolList.ToolAreas([.. c["visible"]!.AsArray().Select(n => Info(n!.GetValue<string>()))]));
+    }
+
+    [Fact]
+    public void Tools_search_follows_the_vectors()
+    {
+        var search = Section("toolList")["search"]!;
+        var visible = search["tools"]!.AsArray().Select(t => Info(t!["name"]!.GetValue<string>(), t["provider"]!.GetValue<string>(), t["description"]!.GetValue<string>())).ToList();
+        foreach (var c in search["cases"]!.AsArray())
+        {
+            var args = new JsonObject { ["query"] = c!["query"]!.GetValue<string>() };
+            if (c["limit"] is { } limit) args["limit"] = limit.GetValue<int>();
+            var result = AiBuiltinTools.Run("tools_search", args, visible, []);
+            Assert.False(result.IsError);
+            Assert.Equal(c["expected"]!["text"]!.GetValue<string>(), result.Text);
+            Assert.Equal(c["expected"]!["loaded"]!.AsArray().Select(n => n!.GetValue<string>()), result.Loaded);
+        }
+    }
+
+    [Fact]
+    public void The_guide_topic_pick_follows_the_vectors()
+    {
+        var pick = Section("guidePick");
+        var guide = pick["guide"]!.AsArray().Select(g => new AiGuideTopic { Topic = g!["topic"]!.GetValue<string>(), Title = g["title"]!.GetValue<string>(), Text = g["text"]!.GetValue<string>() }).ToList();
+        foreach (var c in pick["cases"]!.AsArray())
+            Assert.Equal(c!["expected"]?.GetValue<string>(), AiBuiltinTools.PickGuideTopic(c["message"]!.GetValue<string>(), guide)?.Topic);
+    }
+
+    [Fact]
+    public void Tool_results_go_to_the_model_as_compact_JSON_and_what_is_stored_stays()
+    {
+        static AiToolResult R(string text, JsonNode? structured = null) => new() { CallId = "c1", Text = text, Structured = structured };
+        var data = new JsonObject { ["items"] = new JsonArray(new JsonObject { ["id"] = 1, ["name"] = "a" }), ["total"] = 1 };
+        var stored = R(data.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), data);
+        Assert.Equal("{\"items\":[{\"id\":1,\"name\":\"a\"}],\"total\":1}", AiResults.ModelText(stored));
+        Assert.Contains('\n', stored.Text);
+        Assert.Equal("[1,2]", AiResults.ModelText(R("[\n  1,\n  2\n]")));
+        Assert.Equal("{\"a\":1}", AiResults.ModelText(R("{\n  \"a\": 1\n}")));
+        Assert.Equal("plain text", AiResults.ModelText(R("plain text")));
+        Assert.Equal("[1, 2]", AiResults.ModelText(R("[1, 2]")));
+        Assert.Equal("Found 1 item", AiResults.ModelText(R("Found 1 item", new JsonObject { ["a"] = 1 })));
+        Assert.Equal("{\n  broken", AiResults.ModelText(R("{\n  broken")));
+        var message = AiHistory.ToModelMessages([new AiStoredMessage { Id = "m", ConversationId = "c", Role = "tool", CreatedAt = AiTestHelpers.At(0), Result = R("[\n  1\n]") }], null);
+        Assert.Equal("[1]", message[0].Text);
+    }
+
     [Fact]
     public void The_plugins_of_the_instructions_come_from_plugins_never_from_features()
     {
@@ -229,7 +281,7 @@ public class AiRulesTests
         var found = AiBuiltinTools.Run("tools_search", new JsonObject { ["query"] = "flows" }, visible, AiBuiltinTools.BundledGuide);
         Assert.False(found.IsError);
         Assert.Equal(["flows_list"], found.Loaded);
-        Assert.Contains("flows_list (flows)", found.Text);
+        Assert.Contains("flows_list: Lists the flows", found.Text);
         var none = AiBuiltinTools.Run("tools_search", new JsonObject { ["query"] = "zzz" }, visible, AiBuiltinTools.BundledGuide);
         Assert.False(none.IsError);
         Assert.Empty(none.Loaded!);

@@ -27,6 +27,41 @@ public static class AiResults
     /// <summary>The most the blocks of a result may weigh (JSON text) in an event.</summary>
     public const int EventBlocksLimit = 16 * 1024;
 
+    private static readonly JsonSerializerOptions PrettyJson = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions CompactJson = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// The text of a stored result as the model gets it, before the cut: JSON the tools printed with indentation goes compact (the stored text and what the Console shows stay as they are). Structured data whose
+    /// indented form is the text, or a text that parses as JSON and starts with <c>{</c> or <c>[</c> and a line break (when there is no structured data), is written with no spaces; any other text is unchanged.
+    /// </summary>
+    public static string ModelText(AiToolResult result)
+    {
+        var (text, structured) = (result.Text, result.Structured);
+        if (structured is not null)
+        {
+            try
+            {
+                return structured.ToJsonString(PrettyJson) == text ? structured.ToJsonString(CompactJson) : text;
+            }
+            catch (Exception)
+            {
+                return text;
+            }
+        }
+        if (text.Length > 1 && text[0] is '{' or '[' && (text[1] == '\n' || (text[1] == '\r' && text.Length > 2 && text[2] == '\n')))
+        {
+            try
+            {
+                return JsonNode.Parse(text)?.ToJsonString(CompactJson) ?? text;
+            }
+            catch (Exception)
+            {
+                return text;
+            }
+        }
+        return text;
+    }
+
     private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
 
     /// <summary>The text cut in the middle to at most <paramref name="limit"/> bytes of UTF-8.</summary>
