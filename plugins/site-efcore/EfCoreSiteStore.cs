@@ -100,8 +100,87 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         return lease;
     }
 
+    /// <summary>One unit of work (<see cref="InTransactionAsync"/>): the connection and transaction every call of the unit shares, opened by its first call.</summary>
+    private sealed class Unit
+    {
+        public readonly SemaphoreSlim Mutex = new(1, 1);
+        public Lease? Lease;
+        public Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? Tx;
+        public int Savepoints;
+    }
+
+    private readonly AsyncLocal<Unit?> _unit = new();
+
+    public bool IsTransactional => true;
+
+    public async Task InTransactionAsync(Func<Task> work, CancellationToken ct = default)
+    {
+        if (_unit.Value != null)
+        {
+            await work();
+            return;
+        }
+        var unit = new Unit();
+        _unit.Value = unit;
+        try
+        {
+            await work();
+            if (unit.Tx != null) await unit.Tx.CommitAsync(ct);
+        }
+        catch
+        {
+            if (unit.Tx != null)
+            {
+                try { await unit.Tx.RollbackAsync(CancellationToken.None); }
+                catch (Exception) { /* the connection is gone: the database rolls the transaction back itself; the first error is the one to report */ }
+            }
+            throw;
+        }
+        finally
+        {
+            _unit.Value = null;
+            if (unit.Tx != null) await unit.Tx.DisposeAsync();
+            if (unit.Lease != null) await unit.Lease.DisposeAsync();
+        }
+    }
+
+    /// <summary>Runs one store call inside the unit: one at a time on its connection, in the unit's transaction; a write that fails is rolled back to a savepoint, so the work may go on.</summary>
+    private async Task<T> InUnitAsync<T>(Unit unit, Func<TContext, Task<T>> body, bool write, CancellationToken ct)
+    {
+        await unit.Mutex.WaitAsync(ct);
+        try
+        {
+            if (unit.Lease == null)
+            {
+                // SQLite has one writer: the unit takes the gate whatever its first call is, so that it never has to upgrade a read
+                unit.Lease = await OpenAsync(true, ct);
+                unit.Tx = await unit.Lease.Db.Database.BeginTransactionAsync(ct);
+            }
+            var db = unit.Lease.Db;
+            db.ChangeTracker.Clear();
+            if (!write || !unit.Tx!.SupportsSavepoints) return await body(db);
+            var name = $"qd_site_{++unit.Savepoints}";
+            await unit.Tx.CreateSavepointAsync(name, ct);
+            try
+            {
+                return await body(db);
+            }
+            catch
+            {
+                try { await unit.Tx.RollbackToSavepointAsync(name, CancellationToken.None); }
+                catch (Exception) { /* the transaction is lost: the unit fails as a whole */ }
+                throw;
+            }
+        }
+        finally
+        {
+            unit.Mutex.Release();
+        }
+    }
+
     private async Task<T> ReadAsync<T>(Func<TContext, Task<T>> read, CancellationToken ct)
     {
+        if (_unit.Value is { } unit) return await InUnitAsync(unit, read, false, ct);
         await using var l = await OpenAsync(false, ct);
         return await read(l.Db);
     }
@@ -109,6 +188,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     /// <summary>One transaction; a deadlock or serialization failure with another writer rolled it back and it is run again (twice at most), and only then it is an error.</summary>
     private async Task<T> TxAsync<T>(Func<TContext, Task<T>> body, CancellationToken ct)
     {
+        if (_unit.Value is { } unit) return await InUnitAsync(unit, body, true, ct);
         for (var attempt = 1; ; attempt++)
         {
             try

@@ -56,6 +56,43 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
     private static IReadOnlyList<VersionFileRecord> Files(string tag) =>
         [new VersionFileRecord("/index.html", "text/html; charset=utf-8", 200, "<p>" + tag + "</p>", "e1"), new VersionFileRecord("/a.js", "application/javascript; charset=utf-8", 200, "x=1", "e2")];
 
+    // ---- units of work
+
+    [Fact]
+    public async Task AUnitIsOneTransaction_ItSeesItsOwnWrites_AFailureRollsEverythingBack()
+    {
+        Assert.True(_store.IsTransactional);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _store.InTransactionAsync(async () =>
+        {
+            await _store.SaveSiteAsync(NewSite("S1"), true);
+            Assert.NotNull(await _store.GetSiteAsync("S1"));
+            await _store.SavePageAsync(NewPage("P1"), true, NewRevision(NewPage("P1")), 10);
+            throw new InvalidOperationException("boom");
+        }));
+        Assert.Null(await _store.GetSiteAsync("S1"));
+        Assert.Null(await _store.GetPageAsync("P1"));
+        await _store.InTransactionAsync(async () =>
+        {
+            await _store.SaveSiteAsync(NewSite("S2", 2, "/s2"), true);
+            await _store.InTransactionAsync(() => _store.SaveSiteAsync(NewSite("S3", 3, "/s3"), true));
+        });
+        Assert.NotNull(await _store.GetSiteAsync("S2"));
+        Assert.NotNull(await _store.GetSiteAsync("S3"));
+    }
+
+    [Fact]
+    public async Task AWriteThatFailsInAUnitIsRolledBackToItsSavepoint_TheUnitGoesOnAndCommits()
+    {
+        await _store.InTransactionAsync(async () =>
+        {
+            await _store.SaveSiteAsync(NewSite("S1"), true);
+            await Assert.ThrowsAsync<SiteStoreConflictException>(() => _store.SaveSiteAsync(NewSite("S1"), true));
+            await _store.SaveSiteAsync(NewSite("S2", 2, "/s2"), true);
+        });
+        Assert.NotNull(await _store.GetSiteAsync("S1"));
+        Assert.NotNull(await _store.GetSiteAsync("S2"));
+    }
+
     // ---- sites
 
     [Fact]

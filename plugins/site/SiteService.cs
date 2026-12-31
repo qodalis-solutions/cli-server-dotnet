@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -96,9 +97,14 @@ public sealed partial class SiteService
         public int Users;
     }
 
-    /// <summary>One at a time per key (publishing and address changes of a site, a form's rate limit), in this process.</summary>
+    /// <summary>The keys the current flow of calls holds (a lock is taken once per flow: asking again for a key the flow holds goes on, as the unit of a staged change takes its locks first and its steps ask again).</summary>
+    private readonly AsyncLocal<ImmutableHashSet<string>?> _held = new();
+
+    /// <summary>One at a time per key (publishing and address changes of a site, a form's rate limit), in this process. Re-entrant for the flow that holds the key.</summary>
     private async Task<T> LockedAsync<T>(string key, Func<Task<T>> fn)
     {
+        var held = _held.Value ?? ImmutableHashSet<string>.Empty;
+        if (held.Contains(key)) return await fn();
         KeyLock entry;
         lock (_locks)
         {
@@ -106,12 +112,14 @@ public sealed partial class SiteService
             entry.Users++;
         }
         await entry.Semaphore.WaitAsync();
+        _held.Value = held.Add(key);
         try
         {
             return await fn();
         }
         finally
         {
+            _held.Value = held;
             entry.Semaphore.Release();
             lock (_locks)
                 if (--entry.Users == 0) _locks.Remove(key);
@@ -137,33 +145,34 @@ public sealed partial class SiteService
     private sealed class Stage
     {
         public readonly List<Func<Task>> Audits = [];
+        /// <summary>Rows to take back (only where the store is not transactional).</summary>
         public readonly List<Func<Task>> Undo = [];
+        /// <summary>Files to remove: always, a transaction does not hold them.</summary>
+        public readonly List<Func<Task>> UndoFiles = [];
     }
 
     private readonly AsyncLocal<Stage?> _stage = new();
 
     /// <summary>
-    /// Runs a change that writes several things as one: what it audits waits until it succeeds (then goes out in order), and when it throws, what it made (parts, forms, media rows and their files, pages)
-    /// is taken back in reverse order. Nested calls join the outer one. Nothing is audited for a change that did not happen.
+    /// Runs a change that writes several things as one. On a database store everything it writes is one transaction (<see cref="ISiteStore.InTransactionAsync"/>): committed together or not at all, and what
+    /// it audits waits until the commit. The files it wrote (media) are removed when it fails, also when the commit fails. On the memory store, which has no transaction, what it made (parts, forms, media rows, pages)
+    /// is taken back in reverse order; a step that cannot be taken back is logged, never swallowed. Nested calls join the outer one. Nothing is audited for a change that did not happen.
     /// </summary>
     private async Task<T> StagedAsync<T>(Func<Task<T>> fn)
     {
         if (_stage.Value != null) return await fn();
         var stage = new Stage();
-        T result;
+        T result = default!;
         _stage.Value = stage;
         try
         {
-            result = await fn();
+            await Store.InTransactionAsync(async () => result = await fn());
         }
         catch
         {
             _stage.Value = null;
-            for (var i = stage.Undo.Count - 1; i >= 0; i--)
-            {
-                try { await stage.Undo[i](); }
-                catch (Exception ex) { _logger?.LogWarning("site: taking back a change failed: {Message}", ex.Message); }
-            }
+            if (!Store.IsTransactional) await RunUndoAsync(stage.Undo);
+            await RunUndoAsync(stage.UndoFiles);
             throw;
         }
         _stage.Value = null;
@@ -171,8 +180,20 @@ public sealed partial class SiteService
         return result;
     }
 
-    /// <summary>What to do to take back a write when the staged change fails (nothing outside one).</summary>
+    private async Task RunUndoAsync(List<Func<Task>> steps)
+    {
+        for (var i = steps.Count - 1; i >= 0; i--)
+        {
+            try { await steps[i](); }
+            catch (Exception ex) { _logger?.LogWarning(ex, "site: taking back a change failed: {Message}", ex.Message); }
+        }
+    }
+
+    /// <summary>What to do to take back a row written by the staged change when it fails (only on a store without transactions; nothing outside a staged change).</summary>
     private void OnUndo(Func<Task> undo) => _stage.Value?.Undo.Add(undo);
+
+    /// <summary>What to do to remove a file the staged change wrote when it fails (always: a transaction does not hold files).</summary>
+    private void OnUndoFile(Func<Task> undo) => _stage.Value?.UndoFiles.Add(undo);
 
     private Task AuditAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
     {
@@ -462,7 +483,8 @@ public sealed partial class SiteService
             : SiteTheme.DefaultTheme();
         var now = Iso();
         var ofTheme = fromTheme != null && fromTheme.ThemeId != BaseThemeId;
-        var site = await WithThemeLockAsync(fromTheme?.ThemeId, () => LockedAsync("addresses", async () =>
+        // One unit: the site, its home page, and what a theme adds (pages, parts, form, pictures) are written together; locks first (the theme, the addresses), the transaction opens inside them
+        var (site, withTheme, warnings) = await StagedAsync(() => WithThemeLockAsync(fromTheme?.ThemeId, () => LockedAsync("addresses", async () =>
         {
             if (ofTheme && await ManifestOfAsync(fromTheme!.ThemeId) == null) throw new SiteException($"the theme \"{fromTheme.ThemeId}\" is not installed", 400, "themeId", "unknown_theme");
             await CheckAddressAsync(null, pathPrefix, hosts);
@@ -481,26 +503,15 @@ public sealed partial class SiteService
                 ThemeId = ofTheme ? fromTheme!.ThemeId : null, ThemeVersion = ofTheme ? ThemeString(fromTheme!.Manifest, "version") : null, ThemeScheme = fromTheme?.Scheme,
             };
             await Store.SaveSiteAsync(record, true);
+            OnUndo(() => Store.DeleteSiteAsync(siteId));
             await Store.SavePageAsync(home, true, new RevisionRecord(homeId, 1, home.Snapshot(), now, ActorName(caller)), SiteLimits.MaxRevisions);
-            return record;
-        }));
-        var warnings = new List<ThemeWarning>();
-        var withTheme = site;
-        if (fromTheme != null)
-        {
-            try
-            {
-                (withTheme, warnings) = await StagedAsync(() => StartFromThemeAsync(site, fromTheme, caller));
-            }
-            catch
-            {
-                // A site that could not be made from its theme is not left half made
-                try { await Store.DeleteSiteAsync(site.Id); } catch (Exception) { /* the first error is the one to report */ }
-                throw;
-            }
-        }
-        await AuditAsync("site.site.create", caller, $"site:{site.Id}", $"Site \"{name}\" created{(fromTheme != null ? $" from theme {fromTheme.ThemeId}" : "")}",
-            fromTheme != null ? new() { ["siteId"] = site.Id, ["themeId"] = fromTheme.ThemeId, ["pages"] = fromTheme.Pages.Count } : new() { ["siteId"] = site.Id });
+            var made = record;
+            var madeWarnings = new List<ThemeWarning>();
+            if (fromTheme != null) (made, madeWarnings) = await StartFromThemeAsync(record, fromTheme, caller);
+            await AuditAsync("site.site.create", caller, $"site:{record.Id}", $"Site \"{name}\" created{(fromTheme != null ? $" from theme {fromTheme.ThemeId}" : "")}",
+                fromTheme != null ? new() { ["siteId"] = record.Id, ["themeId"] = fromTheme.ThemeId, ["pages"] = fromTheme.Pages.Count } : new() { ["siteId"] = record.Id });
+            return (record, made, madeWarnings);
+        })));
         if (fromTheme == null) return await SiteJsonAsync(site);
         await ThemeAppliedAsync(withTheme, "create", caller);
         var created = await SiteJsonAsync(withTheme);

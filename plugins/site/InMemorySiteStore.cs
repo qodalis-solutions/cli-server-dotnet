@@ -5,6 +5,11 @@ namespace Qodalis.Server.Plugin.Site;
 /// <summary>The site plugin's in-memory store (tests, demos; lost on a restart). Thread-safe: every operation runs under one lock and hands out copies.</summary>
 public sealed class InMemorySiteStore : ISiteStore
 {
+    public bool IsTransactional => false;
+
+    /// <summary>No transaction in memory: the work runs as it is and the service takes back what it made when it fails.</summary>
+    public Task InTransactionAsync(Func<Task> work, CancellationToken ct = default) => work();
+
     private readonly object _lock = new();
     private readonly Dictionary<string, SiteRecord> _sites = new();
     private readonly Dictionary<string, PageRecord> _pages = new();

@@ -331,6 +331,7 @@ public sealed partial class SiteService
                 var refreshed = existing with { ContentType = type.ContentType, Etag = etag, Size = file.Bytes.Length, Width = width, Height = height, Alt = fields["alt"] is { } a && SiteValidation.AsString(a) != null || decorative != null ? alt : existing.Alt,
                     Decorative = decorative ?? (fields["alt"] is { } a2 && SiteValidation.AsString(a2) != null && alt != "" ? false : existing.Decorative) };
                 await Store.SaveMediaAsync(refreshed, false);
+                OnUndo(() => Store.SaveMediaAsync(existing, false));
                 await AuditAsync("site.media.upload", caller, $"media:{refreshed.Id}", $"File \"{refreshed.FileName}\" uploaded over its link", new() { ["siteId"] = siteId });
                 return (MediaJson(refreshed, "ok"), false);
             }
@@ -340,11 +341,8 @@ public sealed partial class SiteService
                 Alt = alt, Decorative = decorative == true, CreatedAt = Iso(), CreatedBy = ActorName(caller),
             };
             await Store.SaveMediaAsync(media, true);
-            OnUndo(async () =>
-            {
-                await Store.DeleteMediaAsync(media.Id);
-                await FileApi().Provider.RemoveAsync(media.Path);
-            });
+            OnUndo(() => Store.DeleteMediaAsync(media.Id));
+            OnUndoFile(async () => await FileApi().Provider.RemoveAsync(media.Path));
             await AuditAsync("site.media.upload", caller, $"media:{media.Id}", $"File \"{media.FileName}\" uploaded", new() { ["siteId"] = siteId });
             return (MediaJson(media, "ok"), true);
         });

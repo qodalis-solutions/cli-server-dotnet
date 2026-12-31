@@ -9,6 +9,19 @@ namespace Qodalis.Server.Plugin.Site;
 /// </summary>
 public interface ISiteStore
 {
+    /// <summary>
+    /// True when <see cref="InTransactionAsync"/> is a real database transaction: what a unit writes is kept together or not at all, so the service does not take back rows after a failure
+    /// (it still removes files it wrote). False on the memory store, where the service takes back what it made itself.
+    /// </summary>
+    bool IsTransactional { get; }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> as one unit of the store: every read and write the work makes through this store is in one transaction (committed when it returns, rolled back when it throws), on the
+    /// store's own connection, and it sees its own writes. A failed statement inside is rolled back to a savepoint so that the work may handle it (a taken key) and go on. Calls nest: an inner call joins the outer unit.
+    /// The transaction opens at the first store call, so a caller that takes its locks first never waits for one while it holds the database.
+    /// </summary>
+    Task InTransactionAsync(Func<Task> work, CancellationToken ct = default);
+
     // Sites
     Task<SiteRecord?> GetSiteAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<SiteRecord>> ListSitesAsync(CancellationToken ct = default);

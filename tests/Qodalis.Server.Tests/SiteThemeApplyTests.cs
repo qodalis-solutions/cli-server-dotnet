@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Qodalis.Server.Plugin.Site;
 using static Qodalis.Server.Tests.SiteThemeFixtures;
 
@@ -263,6 +266,60 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(200, ok.Status);
         Assert.Equal(startParts + 2, await Parts());
         Assert.Equal(startAudits + 2, await Audits());
+    }
+
+    /// <summary>Collects what the site plugin logs, to see that a clean-up that fails is reported.</summary>
+    private sealed class LogCapture : ILoggerProvider
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Capture(Lines);
+
+        public void Dispose() { }
+
+        private sealed class Capture(ConcurrentQueue<string> lines) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => lines.Enqueue($"{logLevel}: {formatter(state, exception)}");
+        }
+    }
+
+    [Fact]
+    public async Task OnADatabaseStoreAnApplyIsOneTransaction_EvenWhenTheTakingBackCannotRun_OnTheMemoryStoreAFailedTakingBackIsLogged()
+    {
+        var log = new LogCapture();
+        await Start(null, c => c.Services.AddLogging(b => b.AddProvider(log)), spy: true);
+        Assert.Equal(201, (await UploadAsync(A, "/themes/upload", Pack("harbor"))).Status);
+        var site = await A.Site();
+        async Task<int> Parts() => (await H.Service.Store.ListPartsAsync(Id(site))).Count;
+        var start = await Parts();
+        var calls = 0;
+        H.Spy!.Before["SavePartAsync"] = _ => ++calls == 2 ? throw new InvalidOperationException("disk full") : Task.CompletedTask;
+        H.Spy.Before["DeletePartAsync"] = _ => throw new InvalidOperationException("cannot delete");
+        var failed = await A.Post($"/sites/{Id(site)}/theme", new { themeId = "harbor" });
+        H.Spy.Before.Clear();
+        Assert.True(failed.Status >= 500, failed.Text);
+        if (Kind == SiteStoreKind.Memory) Assert.Contains(log.Lines, l => l.StartsWith("Warning", StringComparison.Ordinal) && l.Contains("taking back", StringComparison.Ordinal));
+        else Assert.Equal(start, await Parts());
+    }
+
+    [Fact]
+    public async Task ANewSiteFromAThemeThatFailsAndCannotBeDeleted_IsNeverLeftSilently_RolledBackInTheDatabase_LoggedOnTheMemoryStore()
+    {
+        var log = new LogCapture();
+        await Start(null, c => c.Services.AddLogging(b => b.AddProvider(log)), spy: true);
+        Assert.Equal(201, (await UploadAsync(A, "/themes/upload", Pack("harbor", DotsTheme))).Status);
+        var writes = 0;
+        H.Spy!.Before["SavePageAsync"] = _ => ++writes == 2 ? throw new InvalidOperationException("disk full") : Task.CompletedTask;
+        H.Spy.Before["DeleteSiteAsync"] = _ => throw new InvalidOperationException("cannot delete");
+        var created = await A.Post("/sites", new { name = "From theme", pathPrefix = "/new", themeId = "harbor", pages = new[] { "dots", "contact" } });
+        H.Spy.Before.Clear();
+        Assert.True(created.Status >= 500, created.Text);
+        if (Kind == SiteStoreKind.Memory) Assert.Contains(log.Lines, l => l.StartsWith("Warning", StringComparison.Ordinal) && l.Contains("taking back", StringComparison.Ordinal));
+        else Assert.DoesNotContain(await H.Service.Store.ListSitesAsync(), s => s.Name == "From theme");
     }
 
     [Fact]

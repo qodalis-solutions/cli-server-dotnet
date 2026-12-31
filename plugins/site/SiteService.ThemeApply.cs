@@ -558,8 +558,8 @@ public sealed partial class SiteService
             sections.Add((id, json));
         }
         var sectionDocs = sections.Select(s => new JsonObject { ["version"] = 1, ["blocks"] = s.Json["blocks"]!.DeepClone() }).ToList();
-        // No lock around the whole: the pictures and the form are made through code that takes the site's lock itself (a page that appears meanwhile with the same address is a 409 from the store)
-        return await StagedAsync(async () =>
+        // The site's lock is held for the whole (the pictures and the form are made through code that asks for it again, which a flow that holds it may): the transaction opens inside it, never before
+        return await StagedAsync(() => LockSiteAsync(siteId, async () =>
         {
             var everyone = Everyone(caller);
             var existing = await Store.ListPagesAsync(siteId);
@@ -628,7 +628,7 @@ public sealed partial class SiteService
                 ["parts"] = new JsonArray(addedParts.ToArray()),
                 ["warnings"] = ThemeWarning.ToJson(warnings),
             };
-        });
+        }));
     }
 
     // ---------------------------------------------------------------- previews (made where the engine runs)
