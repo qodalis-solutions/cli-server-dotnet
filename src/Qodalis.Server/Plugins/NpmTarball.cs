@@ -170,8 +170,9 @@ public static class NpmTarball
         pos = inflater.Position;
         CrossCheck(src, deflateStart, pos - deflateStart, output.Buffer, memberStart, output.Length - memberStart);
         if (src.Length - pos < 8) throw Fail("bad_gzip", bad);
-        var crc = BitConverter.ToUInt32(src, pos);
-        var size = BitConverter.ToUInt32(src, pos + 4);
+        // the trailer is little-endian whatever the machine is
+        var crc = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(src.AsSpan(pos, 4));
+        var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(src.AsSpan(pos + 4, 4));
         pos += 8;
         var length = output.Length - memberStart;
         if (crc != Crc32.Of(output.Buffer, memberStart, length) || size != (uint)(length & 0xffffffff)) throw Fail("bad_gzip", bad);
