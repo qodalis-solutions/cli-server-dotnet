@@ -20,6 +20,12 @@ public class FilesRealDatabaseTests
         return builder;
     }
 
+    /// <summary>
+    /// The provider's constructor prepares the tables and blocks on that (it has no async form). On a pool thread that is fine, as in a host; on the test's own thread it deadlocks when xUnit has one worker
+    /// (<c>MaxParallelThreads=1</c>), because the awaited work needs that thread to continue.
+    /// </summary>
+    private static Task<EfCoreFileStorageProvider> NewProviderAsync(SiteEngine e, string connection) => Task.Run(() => new EfCoreFileStorageProvider(Context(e, connection)));
+
     private static async Task<string?> CollationOfAsync(SiteEngine e, string connection, string column)
     {
         var sql = e == SiteEngine.MySql
@@ -37,7 +43,7 @@ public class FilesRealDatabaseTests
         var (connection, drop) = await SiteRealDb.NewDatabaseAsync(e);
         try
         {
-            using var provider = new EfCoreFileStorageProvider(Context(e, connection));
+            using var provider = await NewProviderAsync(e, connection);
             Assert.Contains("bin", (await CollationOfAsync(e, connection, "Path"))!, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("bin", (await CollationOfAsync(e, connection, "ParentPath"))!, StringComparison.OrdinalIgnoreCase);
 
@@ -93,7 +99,7 @@ public class FilesRealDatabaseTests
         try
         {
             string etag;
-            using (var first = new EfCoreFileStorageProvider(Context(e, connection)))
+            using (var first = await NewProviderAsync(e, connection))
             {
                 etag = await first.WriteFileIfAsync("/a.txt", [1], new WriteCondition { IfNoneMatch = "*" });
             }
@@ -104,7 +110,7 @@ public class FilesRealDatabaseTests
             Assert.DoesNotContain("bin", (await CollationOfAsync(e, connection, "ParentPath"))!, StringComparison.OrdinalIgnoreCase);
 
             // the provider upgrades it on first use (and again is a no-op): the paths are binary and the generation is new
-            using var second = new EfCoreFileStorageProvider(Context(e, connection));
+            using var second = await NewProviderAsync(e, connection);
             Assert.Contains("bin", (await CollationOfAsync(e, connection, "Path"))!, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("bin", (await CollationOfAsync(e, connection, "ParentPath"))!, StringComparison.OrdinalIgnoreCase);
             Assert.NotEqual(etag, await second.EtagAsync("/a.txt"));
