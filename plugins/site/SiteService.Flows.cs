@@ -17,6 +17,21 @@ public sealed partial class SiteService
         catch (Exception ex) { _logger?.LogWarning("site: publishing the event {Type} failed: {Message}", type, ex.Message); }
     }
 
+    /// <summary>Raises an event of the server that belongs to no site (<c>site:theme-installed</c>, <c>site:theme-removed</c>). Never throws.</summary>
+    private async Task EmitServerAsync(string type, JsonObject data)
+    {
+        if (_options.PublishEvent == null) return;
+        try { await _options.PublishEvent(type, data); }
+        catch (Exception ex) { _logger?.LogWarning("site: publishing the event {Type} failed: {Message}", type, ex.Message); }
+    }
+
+    /// <summary><c>site:theme-applied</c> for the theme the site is on now (<paramref name="change"/>: apply, restore, create or tokens).</summary>
+    private Task EmitThemeAppliedAsync(SiteRecord site, string change) =>
+        EmitAsync(SiteConstants.ThemeAppliedEvent, site, new JsonObject
+        {
+            ["themeId"] = site.ThemeId ?? BaseThemeId, ["themeVersion"] = site.ThemeVersion, ["scheme"] = site.ThemeScheme, ["change"] = change,
+        });
+
     /// <summary><c>site:page-saved</c> from inside a lock: not awaited, so a subscriber cannot hold the site's lock.</summary>
     private void EmitPageSaved(SiteRecord site, PageRecord page, string action) =>
         _ = EmitAsync(SiteConstants.PageSavedEvent, site, new JsonObject { ["pageId"] = page.Id, ["title"] = page.Title, ["slug"] = page.Slug, ["revision"] = page.Revision, ["action"] = action });

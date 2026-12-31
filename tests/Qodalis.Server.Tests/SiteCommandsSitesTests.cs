@@ -24,7 +24,7 @@ public abstract class SiteCommandsSitesTests(SiteStoreKind kind) : SiteCommandsT
     {
         await Begin();
         var res = await Run("site");
-        foreach (var group in new[] { "sites", "pages", "parts", "menus", "media", "forms", "data", "theme", "publish", "versions", "redirects", "export", "flows" }) Assert.Contains(group, res.Plain);
+        foreach (var group in new[] { "sites", "pages", "parts", "menus", "media", "forms", "data", "theme", "themes", "publish", "versions", "redirects", "export", "flows" }) Assert.Contains(group, res.Plain);
     }
 
     [Fact]

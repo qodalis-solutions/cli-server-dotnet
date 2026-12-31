@@ -642,7 +642,7 @@ public sealed partial class SiteService
         });
         if (touched.Count == 0) return await SiteJsonAsync(site);
         await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
-        if (touched.Contains("theme")) await EmitAsync(SiteConstants.ThemeAppliedEvent, next, new JsonObject { ["themeId"] = "base" });
+        if (touched.Contains("theme")) await EmitThemeAppliedAsync(next, "tokens");
         // This server does not render, so a live site is never rebuilt here (rebuilt is false; rebuildNeeded tells the client)
         if (touched.Contains("pathPrefix") || touched.Contains("hosts"))
             await EmitAsync(SiteConstants.AddressChangedEvent, next, new JsonObject

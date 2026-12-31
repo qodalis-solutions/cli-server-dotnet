@@ -69,12 +69,13 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         _host = await SiteTestHost.StartAsync();
         var catalog = _host.Host.Services.GetRequiredService<IQdEventCatalog>();
         var entries = catalog.All().Where(e => e.Type.StartsWith("site:")).ToList();
-        Assert.Equal(["site:address-changed", "site:changed", "site:data-changed", "site:form-submitted", "site:page-published", "site:page-saved", "site:published", "site:theme-applied"], entries.Select(e => e.Type));
+        Assert.Equal(["site:address-changed", "site:changed", "site:data-changed", "site:form-submitted", "site:page-published", "site:page-saved", "site:published", "site:theme-applied", "site:theme-installed", "site:theme-removed"], entries.Select(e => e.Type));
         string Audience(string type) => catalog.Find(type)!.Audience.ToJson().ToJsonString();
         Assert.Equal("\"internal\"", Audience("site:changed"));
         Assert.Equal("{\"permission\":\"site:read\"}", Audience("site:published"));
         Assert.Equal("{\"permission\":\"site:forms\"}", Audience("site:form-submitted"));
         foreach (var type in new[] { "site:page-saved", "site:page-published", "site:theme-applied", "site:address-changed" }) Assert.Equal("{\"permission\":\"site:read\"}", Audience(type));
+        foreach (var type in new[] { "site:theme-installed", "site:theme-removed" }) Assert.Equal("{\"permission\":\"site:themes\"}", Audience(type));
         var qdOptions = _host.Host.Services.GetRequiredService<QdServerOptions>();
         Assert.Contains(qdOptions.RoutePermissions, r => r == new QdRoutePermission("/api/v1/qd/site", "site:read", "site:read"));
         Assert.Contains(qdOptions.RoutePermissions, r => r.Public && r.Path == "/api/qd/site/public");

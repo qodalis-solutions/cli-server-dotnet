@@ -134,6 +134,42 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_themes_list",
+                Description = "Lists the installed themes (the looks a site can have): id, name, version, source, whether it brings scripts, and how many sites use it. `base` is the built-in look",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["q"] = Str("Text to search in the id, name, author and description") }, Paging())),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "q") is { Length: > 0 } q) query["q"] = q;
+                    var result = await site.ListThemesAsync(query);
+                    var text = string.Join("\n", Items(result).Select(x => $"{S(x["id"])} {S(x["name"])} {S(x["version"])} ({S(x["source"])}, used by {S(x["usedBy"])})"));
+                    return Json(result, text.Length == 0 ? "No themes" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_theme_apply",
+                Description = "Puts an installed theme on a site: its colours and fonts and its header and footer (each can be kept as it is). Nothing is published: publish the site afterwards. The answer has `undo`, which restores the earlier look when sent as `restore`",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["siteId"] = Str("The site id"), ["themeId"] = Str("The id of an installed theme (base: the built-in look)"), ["scheme"] = Str("A colour scheme of the theme"),
+                    ["tokens"] = Str("theme (default) or keep").With("enum", new JsonArray("theme", "keep")), ["chrome"] = Str("theme (default) or keep").With("enum", new JsonArray("theme", "keep")),
+                    ["restore"] = new JsonObject { ["type"] = "object", ["description"] = "The `undo` of an earlier answer: puts that look back instead of applying a theme" },
+                }, "siteId"),
+                RequiredPermissions = [SitePermissions.Design],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var body = (JsonObject)args.DeepClone();
+                    var siteId = McpSchema.GetString(args, "siteId") ?? "";
+                    body.Remove("siteId");
+                    var done = await site.ApplyThemeAsync(siteId, body, caller);
+                    return Json(done, $"Theme {S(done["site"]?["themeId"])} is on the site (not published)");
+                }),
+            },
+            new()
+            {
                 Name = "site_blocks_catalog",
                 Description = "The block catalogue: every block type with its category, whether it holds other blocks, and its settings (name, type, required, limits, options). A page document is `{ version: 1, blocks: [{ id, type, settings, children? }] }`",
                 InputSchema = McpSchema.Object(),

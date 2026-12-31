@@ -5,7 +5,7 @@ namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
 /// The flow steps of the site plugin, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (this plugin does not reference flows; nothing reads them without it):
-/// <c>site.publish</c>, <c>site.page.unpublish</c>, <c>site.rebuild</c> and <c>site.submission.mark</c>. Each runs as the flow: the flow must grant the permission the step lists, and
+/// <c>site.publish</c>, <c>site.page.unpublish</c>, <c>site.theme.apply</c>, <c>site.rebuild</c> and <c>site.submission.mark</c>. Each runs as the flow: the flow must grant the permission the step lists, and
 /// the service checks it again for the run's identity (403 before 400, as for the routes). A missing site, page or submission, or a bad setting, is <c>config_error</c>; a 403 and anything
 /// else is <c>step_error</c>.
 /// <para>
@@ -21,7 +21,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
 
     public string PluginId => "site";
 
-    public IEnumerable<FlowStepType> Steps => [Publish, Unpublish, Rebuild, MarkSubmission];
+    public IEnumerable<FlowStepType> Steps => [Publish, Unpublish, ApplyTheme, Rebuild, MarkSubmission];
 
     private static SiteCaller CallerOf(FlowStepContext ctx) => new() { Name = ctx.Caller.UserName, UserId = ctx.Caller.UserId, SignedIn = true, Can = ctx.Caller.Can };
 
@@ -136,6 +136,58 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
             var page = reference == "" ? null : await service().FindPageAsync(site.Id, reference);
             if (page == null) throw new FlowStepException("config_error", $"unknown page: {reference}");
             return await BuildAsync(ctx, site, new JsonObject { ["publish"] = new JsonArray(), ["unpublish"] = new JsonArray(page.Value.Id), ["note"] = $"Unpublished {page.Value.Path}" });
+        },
+    };
+
+    private FlowStepType ApplyTheme => new()
+    {
+        Type = "site.theme.apply",
+        Title = "Apply a theme to a site",
+        Group = "Site",
+        Icon = "🎨",
+        Description = "Puts an installed theme on a site (its colours and fonts, and its header and footer unless you keep them). Nothing is published: add a Publish step to make it live.",
+        Ports = ["out"],
+        ConfigSchema = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["site"] = SiteProperty,
+                ["theme"] = Prop("Theme", "The id of an installed theme (base is the built-in look)"),
+                ["scheme"] = Prop("Colour scheme", "A colour scheme of the theme; empty: the theme's own colours"),
+                ["tokens"] = Prop("Colours and fonts", "theme (default) takes the theme's, keep leaves the site's own", ("enum", new JsonArray("theme", "keep"))),
+                ["chrome"] = Prop("Header and footer", "theme (default) adds the theme's, keep leaves the site's own", ("enum", new JsonArray("theme", "keep"))),
+            },
+            ["required"] = new JsonArray("site", "theme"),
+        },
+        OutputSchema = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["themeId"] = new JsonObject { ["type"] = "string" }, ["themeVersion"] = new JsonObject { ["type"] = "string" },
+                ["tokens"] = new JsonObject { ["type"] = "boolean" }, ["chrome"] = new JsonObject { ["type"] = "boolean" },
+            },
+        },
+        RequiredPermissions = [SitePermissions.Design],
+        Execute = async (ctx, _) =>
+        {
+            var site = await SiteOf(ctx);
+            var theme = Text(ctx.Config["theme"]).Trim();
+            if (theme == "") throw new FlowStepException("config_error", "the theme is required");
+            return await Run(async () =>
+            {
+                var body = new JsonObject { ["themeId"] = theme };
+                foreach (var key in new[] { "scheme", "tokens", "chrome" })
+                    if (ctx.Config[key] is JsonValue v && v.TryGetValue<string>(out var value) && value != "") body[key] = value;
+                var done = await service().ApplyThemeAsync(site.Id, body, CallerOf(ctx));
+                var applied = done["site"]!.AsObject();
+                return FlowStepResult.Next("out", new JsonObject
+                {
+                    ["themeId"] = Text(applied["themeId"]), ["themeVersion"] = Text(applied["themeVersion"]),
+                    ["tokens"] = done["changes"]!["tokens"]!.GetValue<bool>(), ["chrome"] = done["changes"]!["chrome"]!.GetValue<bool>(),
+                });
+            });
         },
     };
 

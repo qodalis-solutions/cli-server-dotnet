@@ -105,6 +105,8 @@ public sealed partial class SiteService
         return (theme, created);
     }
 
-    /// <summary>Called after a site was exported as a theme. Sub-step (f) audits <c>site.theme.export</c> here.</summary>
-    private Task ThemeExportedAsync(SiteRecord site, string themeId, string version, int pages, int sections, SiteCaller caller) => Task.CompletedTask;
+    /// <summary>Called after a site was exported as a theme: audits <c>site.theme.export</c> (the install of the package has its own entry and event).</summary>
+    private Task ThemeExportedAsync(SiteRecord site, string themeId, string version, int pages, int sections, SiteCaller caller) =>
+        AuditAsync("site.theme.export", caller, $"site:{site.Id}", $"Site \"{site.Name}\" exported as theme \"{themeId}\" {version}",
+            new() { ["siteId"] = site.Id, ["themeId"] = themeId, ["version"] = version, ["pages"] = pages, ["sections"] = sections });
 }

@@ -145,7 +145,7 @@ GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
 Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
 `site:published` (`versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
 `site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
-`site:theme-applied` (`themeId`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
+`site:theme-applied` (`themeId`, `themeVersion`, `scheme`, `change`: `apply`, `restore`, `create` or `tokens`), `site:theme-installed` and `site:theme-removed` (`site:themes` holders only; `themeId`, `name`, `version`, `source`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
 render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
 `site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.delete`, `site.media.*`, `site.redirect.*`.
 
@@ -174,8 +174,7 @@ candidates. Simple values are `key=value` words (`site sites set shop name="Shop
 without it, it prints what it would do and ends with 1. `--revision <n>` makes a change fail when the item changed meanwhile (without it the last writer wins).
 
 This server does not render: `site publish`, `site pages publish|unpublish` check the site and the permission, then end with 1 (`render_on_client`) and say to publish from the Console or with
-`site-engine publish`; a version made by the client is listed, shown, activated, deleted and exported as usual. Changing the address of a live site says the client builds it again. Not built here: `site themes ...`
-(the routes below exist; the commands are not built yet).
+`site-engine publish`; a version made by the client is listed, shown, activated, deleted and exported as usual. Changing the address of a live site says the client builds it again. `site themes list|show|install|download|rm|apply|add|preview|export` are the commands of the theme routes (`preview` answers `render_on_client`); the flow step `site.theme.apply` and the MCP tools `site_themes_list` and `site_theme_apply` do the same.
 
 Themes on a site (routes under `/api/v1/qd/site`; the rules are those of the Node plugin's "Themes rules"): `POST /sites/{id}/theme` `{ themeId, scheme?, tokens: theme|keep, chrome: theme|keep, headerMenuId?, footerMenuId?, revision? }`
 or `{ restore }` (`site:design`; never publishes; the answer has `changes`, `addedParts`, `warnings` as `{ code, message, params }`, `unpublished` and `undo`), `GET /sites/{id}/theme/suggest`, `POST /sites/{id}/theme/add`

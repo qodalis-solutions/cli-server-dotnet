@@ -420,11 +420,25 @@ public sealed partial class SiteService
         return (item, created);
     }
 
-    /// <summary>Called after a theme was installed or updated by a person or a route (not for the bundled install at start). Sub-step (f) audits <c>site.theme.install</c>/<c>site.theme.update</c> and raises <c>site:theme-installed</c> here.</summary>
-    private Task ThemeInstalledAsync(ThemeRecord record, ThemeRecord? previous, bool created, SiteCaller caller) => Task.CompletedTask;
+    /// <summary>Called after a theme was installed or updated by a person or a route (not for the bundled install at start): audits <c>site.theme.install</c> or <c>site.theme.update</c> and raises <c>site:theme-installed</c>.</summary>
+    private async Task ThemeInstalledAsync(ThemeRecord record, ThemeRecord? previous, bool created, SiteCaller caller)
+    {
+        var properties = new Dictionary<string, object?> { ["themeId"] = record.Id, ["version"] = record.Version, ["source"] = record.Source };
+        if (previous != null) properties["previousVersion"] = previous.Version;
+        await AuditAsync(created ? "site.theme.install" : "site.theme.update", caller, $"theme:{record.Id}",
+            created ? $"Theme \"{record.Name}\" {record.Version} installed" : $"Theme \"{record.Name}\" updated from {previous!.Version} to {record.Version}", properties);
+        var data = new JsonObject { ["themeId"] = record.Id, ["name"] = record.Name, ["version"] = record.Version, ["source"] = record.Source, ["updated"] = !created };
+        if (previous != null) data["previousVersion"] = previous.Version;
+        await EmitServerAsync(SiteConstants.ThemeInstalledEvent, data);
+    }
 
-    /// <summary>Called after a theme was removed. Sub-step (f) audits <c>site.theme.remove</c> and raises <c>site:theme-removed</c> here.</summary>
-    private Task ThemeRemovedAsync(ThemeRecord record, SiteCaller caller) => Task.CompletedTask;
+    /// <summary>Called after a theme was removed: audits <c>site.theme.remove</c> and raises <c>site:theme-removed</c>.</summary>
+    private async Task ThemeRemovedAsync(ThemeRecord record, SiteCaller caller)
+    {
+        await AuditAsync("site.theme.remove", caller, $"theme:{record.Id}", $"Theme \"{record.Name}\" {record.Version} removed",
+            new() { ["themeId"] = record.Id, ["version"] = record.Version, ["source"] = record.Source });
+        await EmitServerAsync(SiteConstants.ThemeRemovedEvent, new JsonObject { ["themeId"] = record.Id, ["name"] = record.Name, ["version"] = record.Version, ["source"] = record.Source });
+    }
 
     /// <summary><c>GET /themes?q&amp;page&amp;size</c> (<c>site:read</c>): <c>{ items, total }</c>.</summary>
     public async Task<JsonObject> ListThemesAsync(IReadOnlyDictionary<string, string?>? query)

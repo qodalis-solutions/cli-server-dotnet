@@ -145,7 +145,7 @@ public sealed class SiteFlowsTests : SiteTestBase
     {
         await StartWith();
         var steps = (await A.SendAsync(HttpMethod.Get, $"{F}/steps")).Body!.AsArray();
-        foreach (var type in new[] { "site.publish", "site.page.unpublish", "site.rebuild", "site.submission.mark" })
+        foreach (var type in new[] { "site.publish", "site.page.unpublish", "site.theme.apply", "site.rebuild", "site.submission.mark" })
         {
             var step = steps.Single(s => (string?)s!["type"] == type)!;
             Assert.Equal("Site", (string?)step["group"]);
@@ -155,6 +155,8 @@ public sealed class SiteFlowsTests : SiteTestBase
         Assert.Equal(["site:publish"], Required("site.publish"));
         Assert.Equal(["site:publish"], Required("site.page.unpublish"));
         Assert.Equal(["site:publish"], Required("site.rebuild"));
+        Assert.Equal(["site:design"], Required("site.theme.apply"));
+        Assert.Equal(["site", "theme"], steps.Single(s => (string?)s!["type"] == "site.theme.apply")!["configSchema"]!["required"]!.AsArray().Select(p => (string)p!));
         Assert.Equal(["site:forms"], Required("site.submission.mark"));
         Assert.Equal(["site"], steps.Single(s => (string?)s!["type"] == "site.publish")!["configSchema"]!["required"]!.AsArray().Select(p => (string)p!));
     }

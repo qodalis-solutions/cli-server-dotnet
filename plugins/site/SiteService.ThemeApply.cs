@@ -362,8 +362,14 @@ public sealed partial class SiteService
         return new ApplyOutcome(site, next, undo, warnings, added, tokensChanged, chromeChanged, restored);
     }
 
-    /// <summary>Called after a theme was applied or restored. Sub-step (f) audits <c>site.theme.apply</c> and raises <c>site:theme-applied</c> (<c>change</c> <c>apply</c> or <c>restore</c>) here.</summary>
-    private Task ThemeAppliedAsync(SiteRecord site, string change, SiteCaller caller) => Task.CompletedTask;
+    /// <summary>Called after a theme was applied or restored (audit <c>site.theme.apply</c>) or a site was made from a theme (<c>create</c>: its own audit entry is <c>site.site.create</c>); raises <c>site:theme-applied</c>.</summary>
+    private async Task ThemeAppliedAsync(SiteRecord site, string change, SiteCaller caller)
+    {
+        if (change != "create")
+            await AuditAsync("site.theme.apply", caller, $"site:{site.Id}", $"Theme \"{site.ThemeId ?? BaseThemeId}\" {(change == "restore" ? "restored on" : "applied to")} \"{site.Name}\"",
+                new() { ["siteId"] = site.Id, ["themeId"] = site.ThemeId ?? BaseThemeId, ["themeVersion"] = site.ThemeVersion, ["scheme"] = site.ThemeScheme });
+        await EmitThemeAppliedAsync(site, change);
+    }
 
     // ---------------------------------------------------------------- pictures and forms of a theme's pages
 

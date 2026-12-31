@@ -6,7 +6,7 @@ using static Qodalis.Server.Plugin.Site.SiteCtx;
 namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
-/// <c>site theme ...</c>: the design tokens of a site (colours, fonts, spacing) and the engine's ready-made presets. <c>site themes ...</c> (installable theme packages) is not built on this server: it has no theme store.
+/// <c>site theme ...</c>: the design tokens of a site (colours, fonts, spacing) and the engine's ready-made presets. <c>site themes ...</c> (installable theme packages) is in <c>SiteCommands.Themes.cs</c>.
 /// </summary>
 internal sealed partial class SiteCommandBuilder
 {

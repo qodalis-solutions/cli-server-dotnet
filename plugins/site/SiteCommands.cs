@@ -16,8 +16,8 @@ namespace Qodalis.Server.Plugin.Site;
 /// <summary>
 /// The <c>site</c> terminal command: everything the Console does to a site, from the terminal (output v2). The commands call <see cref="SiteService"/> as the routes do, with the calling user, so the permissions, the
 /// validation and the errors are the routes' (a refusal is one <c>Error:</c> line and the exit code 1). A site is named by its id, name or address; a page by its id or <c>&lt;site&gt;:&lt;path&gt;</c>.
-/// The groups live in <c>SiteCommands.*.cs</c>: <c>site sites|pages|parts|menus|media|forms|data|theme|publish|versions|redirects|export|flows</c>, plus <c>site info</c> and <c>site stats</c>.
-/// This server never renders, so what publishes answers where to publish (<c>render_on_client</c>); <c>site themes</c> (the theme store) is not built here.
+/// The groups live in <c>SiteCommands.*.cs</c>: <c>site sites|pages|parts|menus|media|forms|data|theme|themes|publish|versions|redirects|export|flows</c>, plus <c>site info</c> and <c>site stats</c>.
+/// This server never renders, so what publishes or previews answers where to do it (<c>render_on_client</c>).
 /// </summary>
 public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcessor
 {
@@ -33,7 +33,7 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
         Examples = [new CliCommandExample("site pages list shop", "A site is named by its id, name or address")];
         Processors =
         [
-            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.ThemeGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
+            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
         ];
     }
 
@@ -306,18 +306,17 @@ internal sealed class SiteCtx
         return body;
     }
 
-    /// <summary>A JSON file of Files, read with the caller's <c>files:read</c> (503 when the file service is absent).</summary>
-    public async Task<JsonNode> ReadJsonFile(string path)
+    /// <summary>A file of Files as bytes, read with the caller's <c>files:read</c> (503 when the file service is absent, 400 <c>too_large</c> past <paramref name="max"/> bytes).</summary>
+    public async Task<byte[]> ReadFileBytes(string path, long max, string unavailable)
     {
-        var files = Service.OpenFiles() ?? throw new SiteException("the filesystem plugin is not loaded: --file reads a file of Files; use --json with the text instead", 503, null, "files_unavailable");
+        var files = Service.OpenFiles() ?? throw new SiteException(unavailable, 503, null, "files_unavailable");
         if (!Caller.Can("files:read")) throw new SiteException("forbidden: missing permission files:read", 403);
-        byte[] bytes;
         try
         {
             var stat = await files.StatAsync(path, Ct);
             if (stat.Type != "file") throw new SiteException($"{path} is a folder", 400, "file");
-            if (stat.Size > 4 * 1024 * 1024) throw new SiteException($"{path} is larger than 4 MB", 400, "file", "too_large");
-            bytes = await files.ReadBytesAsync(path, stat.Size, Ct);
+            if (stat.Size > max) throw new SiteException($"{path} is larger than {max / 1024 / 1024} MB", 400, "file", "too_large");
+            return await files.ReadBytesAsync(path, stat.Size, Ct);
         }
         catch (Exception ex) when (ex is not SiteException and not OperationCanceledException)
         {
@@ -326,6 +325,12 @@ internal sealed class SiteCtx
             if (ex is Qodalis.Server.Plugin.FileSystem.FileStorageIsADirectoryError or Qodalis.Server.FileSystem.FsApiException { Code: "is_a_directory" }) throw new SiteException($"{path} is a folder", 400, "file");
             throw;
         }
+    }
+
+    /// <summary>A JSON file of Files, read with the caller's <c>files:read</c> (503 when the file service is absent).</summary>
+    public async Task<JsonNode> ReadJsonFile(string path)
+    {
+        var bytes = await ReadFileBytes(path, 4 * 1024 * 1024, "the filesystem plugin is not loaded: --file reads a file of Files; use --json with the text instead");
         try
         {
             return JsonNode.Parse(bytes) ?? throw new SiteException($"{path} is not valid JSON", 400, "file", "invalid_json");
