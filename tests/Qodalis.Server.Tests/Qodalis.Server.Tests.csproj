@@ -109,6 +109,7 @@
     <ProjectReference Include="..\..\plugins\ai\Qodalis.Server.Plugin.Ai.csproj" />
     <ProjectReference Include="..\..\plugins\ai-anthropic\Qodalis.Server.Plugin.Ai.Anthropic.csproj" />
     <ProjectReference Include="..\..\plugins\ai-openai\Qodalis.Server.Plugin.Ai.OpenAi.csproj" />
+    <ProjectReference Include="..\..\plugins\ai-ollama\Qodalis.Server.Plugin.Ai.Ollama.csproj" />
     <ProjectReference Include="..\..\plugins\tasks-efcore\Qodalis.Server.Plugin.Tasks.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\tasks\Qodalis.Server.Plugin.Tasks.csproj" />
     <ProjectReference Include="..\..\plugins\events-efcore\Qodalis.Server.Plugin.Events.EfCore.csproj" />
