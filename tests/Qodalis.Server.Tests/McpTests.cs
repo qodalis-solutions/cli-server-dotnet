@@ -996,9 +996,10 @@ public class McpFeatureToolsTests
         Assert.False(everyJob.GetProperty("isError").GetBoolean());
         Assert.Equal(System.Text.Json.JsonValueKind.Array, everyJob.GetProperty("structuredContent").GetProperty("items").ValueKind);
         Assert.False((await Mcp.CallAsync(h.Client, "jobs_history", new { status = "failed" })).GetProperty("isError").GetBoolean());
-        var badStatus = await Mcp.CallAsync(h.Client, "jobs_history", new { status = "nope" });
-        Assert.True(badStatus.GetProperty("isError").GetBoolean());
-        Assert.Contains("statuses: running, completed, failed, cancelled, timed_out", Mcp.Text(badStatus));
+        // a status that is not one of the run statuses is refused by the schema
+        var (badCode, badMessage) = await Mcp.ErrorAsync(h.Client, "tools/call", new { name = "jobs_history", arguments = new { status = "nope" } });
+        Assert.Equal(-32602, badCode);
+        Assert.Contains("must be one of: running, completed, failed, cancelled, timed_out", badMessage);
         Assert.False(tools.Single(t => t.GetProperty("name").GetString() == "jobs_history").GetProperty("inputSchema").TryGetProperty("required", out var required) && required.GetArrayLength() > 0);
 
         var missing = await Mcp.CallAsync(h.Client, "jobs_get", new { id = "nope" });
