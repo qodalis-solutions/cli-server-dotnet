@@ -181,6 +181,9 @@ public class SiteRealDatabaseTests
     private const string Kanji = "\u65E5"; // 1 UTF-16 unit, 3 bytes
     private const string Accent = "\u00E9";
 
+    /// <summary>The ids of the migration steps in the order they are registered (2 to 7 follow step 1, the model).</summary>
+    private static readonly string[] AllSteps = ["1", "2", "3", "4", "5", "6", "7"];
+
     private static string Rep(string unit, int n) => string.Concat(Enumerable.Repeat(unit, n));
 
     private static int CodePoints(string s) => s.EnumerateRunes().Count();
@@ -240,9 +243,9 @@ public class SiteRealDatabaseTests
             await using (allSp)
             await using (stepSp)
             {
-                Assert.Equal(["1", "2", "3"], (await all.StatusAsync()).Select(s => s.Id));
-                await UpToAsync(all, "3");
-                foreach (var id in new[] { "1", "2", "3" }) await UpToAsync(step, id);
+                Assert.Equal(AllSteps, (await all.StatusAsync()).Select(s => s.Id));
+                await UpToAsync(all, "7");
+                foreach (var id in AllSteps) await UpToAsync(step, id);
                 var a = await SiteRealDb.ColumnsAsync(e, allCs);
                 var b = await SiteRealDb.ColumnsAsync(e, stepCs);
                 var indexes = await SiteRealDb.IndexesAsync(e, allCs);
@@ -254,8 +257,8 @@ public class SiteRealDatabaseTests
 
                 // every step runs a second time on the tables that are there: nothing changes and nothing fails
                 await ForgetHistoryAsync(e, allCs);
-                await UpToAsync(all, "3");
-                foreach (var id in new[] { "1", "2", "3" })
+                await UpToAsync(all, "7");
+                foreach (var id in AllSteps)
                 {
                     await ForgetHistoryAsync(e, stepCs);
                     await UpToAsync(step, id);
@@ -265,13 +268,14 @@ public class SiteRealDatabaseTests
                 Assert.Equal(indexes, await SiteRealDb.IndexesAsync(e, allCs));
                 Assert.Equal(indexes, await SiteRealDb.IndexesAsync(e, stepCs));
 
-                // step 2 down (drops its columns and table) and up again
-                await UpToAsync(all, "3");
+                // steps 2 to 7 down (drop their columns, indexes and tables) and up again
+                await UpToAsync(all, "7");
                 var down = await all.DownAsync(new QdMigrationRunOptions { To = "1" });
                 Assert.True(down.Status == "succeeded", $"down: {down.Error}");
                 var without = await SiteRealDb.ColumnsAsync(e, allCs);
-                Assert.DoesNotContain(without.Keys, k => k.StartsWith("QdSiteDatasets.") || k == "QdSiteSites.DataCollections");
-                await UpToAsync(all, "3");
+                Assert.DoesNotContain(without.Keys, k => k.StartsWith("QdSiteDatasets.") || k.StartsWith("QdSiteParts.") || k.StartsWith("QdSiteThemes.") || k.StartsWith("QdSiteThemeFiles.") || k == "QdSiteSites.DataCollections" || k == "QdSiteSites.ThemeId");
+                Assert.DoesNotContain(await SiteRealDb.IndexesAsync(e, allCs), i => i.EndsWith(".IX_QdSiteSites_ThemeId"));
+                await UpToAsync(all, "7");
                 Assert.Equal(a, await SiteRealDb.ColumnsAsync(e, allCs));
             }
         }
@@ -312,6 +316,104 @@ public class SiteRealDatabaseTests
                 var back = await (await OpenStoreAsync(e, cs)).GetSiteAsync(site.Id);
                 Assert.Equal("Old" + Emoji, back!.Name);
                 Assert.Empty(back.DataCollections);
+            }
+        }
+        finally { await drop(); }
+    }
+
+    // ----------------------------------------------------------------------------------------------------------- step 7 (site themes)
+
+    [SkippableTheory]
+    [InlineData("postgres")]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    public async Task Step_7_up_down_and_up_again_adds_the_theme_tables_columns_and_index_and_takes_them_away_keeping_every_row(string engine)
+    {
+        var e = SiteRealDb.Parse(engine);
+        var (cs, drop) = await SiteRealDb.NewDatabaseAsync(e);
+        try
+        {
+            var (sp, runner) = await MigrationsAsync(e, cs);
+            await using (sp)
+            {
+                await UpToAsync(runner, "6");
+                var before = await SiteRealDb.ColumnsAsync(e, cs);
+                Assert.DoesNotContain(before.Keys, k => k.StartsWith("QdSiteThemes.") || k == "QdSiteSites.ThemeId" || k == "QdSiteForms.Moderation" || k == "QdSiteMedia.Decorative");
+                await UpToAsync(runner, "7");
+                var after = await SiteRealDb.ColumnsAsync(e, cs);
+                foreach (var column in new[] { "QdSiteSites.ThemeId", "QdSiteSites.ThemeVersion", "QdSiteSites.ThemeScheme", "QdSiteVersions.ThemeId", "QdSiteVersions.ThemeVersion", "QdSiteVersionFiles.Encoding", "QdSiteMedia.Decorative", "QdSiteForms.Moderation" })
+                    Assert.Contains(after.Keys, k => k == column);
+                // every added column is nullable: a row of before is on the built-in look, is not decorative and has moderation on
+                foreach (var column in new[] { "QdSiteSites.ThemeId", "QdSiteSites.ThemeVersion", "QdSiteSites.ThemeScheme", "QdSiteVersions.ThemeId", "QdSiteVersions.ThemeVersion", "QdSiteVersionFiles.Encoding", "QdSiteMedia.Decorative", "QdSiteForms.Moderation" })
+                    Assert.DoesNotContain("NOT NULL", after[column]);
+                // the key of the theme files is (ThemeId 40, Path 160); on MySQL and SQL Server it is binary, so it fits the engine's key limits and tells A from a
+                Assert.Contains("(40)", after["QdSiteThemeFiles.ThemeId"]);
+                Assert.Contains("(160)", after["QdSiteThemeFiles.Path"]);
+                Assert.Contains(await SiteRealDb.IndexesAsync(e, cs), i => i == "QdSiteSites.IX_QdSiteSites_ThemeId");
+                Assert.Contains(await SiteRealDb.IndexesAsync(e, cs), i => i.StartsWith("QdSiteThemeFiles."));
+
+                var store = await OpenStoreAsync(e, cs);
+                var site = new SiteRecord { Id = Id(), Name = "Themed", PathPrefix = "/t", HomePageId = Id(), CreatedAt = Now, UpdatedAt = Now, ThemeId = Rep("a", 40), ThemeVersion = "1.2.3", ThemeScheme = "pine" };
+                await store.SaveSiteAsync(site, true);
+                var theme = new ThemeRecord { Id = Rep("a", 40), Version = "1.2.3", Name = "Long" + Emoji, Manifest = new JsonObject { ["id"] = Rep("a", 40) }, InstalledAt = Now };
+                var files = new[] { "css/a.css", "css/A.css", $"css/{Rep("z", 156)}" }.Select(p => new ThemeFileRecord(p, "text/css", 1, Rep("0", 64), "eA==")).ToList();
+                await store.SaveThemeAsync(theme, files, false);
+                Assert.Equal(["css/A.css", "css/a.css", $"css/{Rep("z", 156)}"], (await store.ListThemeFilesAsync(theme.Id)).Select(f => f.Path).Order(StringComparer.Ordinal));
+                Assert.Equal("css/A.css", (await store.GetThemeFileAsync(theme.Id, "css/A.css"))!.Path);
+                Assert.Equal([site.Id], (await store.SitesUsingThemeAsync(theme.Id)).Select(x => x.Id));
+                Assert.False(await store.DeleteThemeAsync(theme.Id, unlessUsed: true));
+
+                // down: the index, the columns and the two tables go; the site row stays
+                var down = await runner.DownAsync(new QdMigrationRunOptions { To = "6" });
+                Assert.True(down.Status == "succeeded", $"down: {down.Error}");
+                Assert.Equal(before.Keys, (await SiteRealDb.ColumnsAsync(e, cs)).Keys);
+                Assert.DoesNotContain(await SiteRealDb.IndexesAsync(e, cs), i => i.EndsWith(".IX_QdSiteSites_ThemeId"));
+                Assert.Single(await SiteRealDb.RowsAsync(e, cs, $"SELECT 1 FROM {SiteRealDb.Q(e, "QdSiteSites")}"));
+                await UpToAsync(runner, "7");
+                Assert.Equal(after, await SiteRealDb.ColumnsAsync(e, cs));
+            }
+        }
+        finally { await drop(); }
+    }
+
+    [SkippableTheory]
+    [InlineData("postgres")]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    public async Task A_database_of_step_six_holding_rows_is_upgraded_to_seven_twice_and_the_rows_read_with_the_defaults_of_before(string engine)
+    {
+        var e = SiteRealDb.Parse(engine);
+        var (cs, drop) = await SiteRealDb.NewDatabaseAsync(e);
+        try
+        {
+            var (sp, runner) = await MigrationsAsync(e, cs);
+            await using (sp)
+            {
+                await UpToAsync(runner, "7");
+                var store = await OpenStoreAsync(e, cs);
+                var site = new SiteRecord { Id = Id(), Name = "Old" + Emoji, PathPrefix = "/old", HomePageId = Id(), CreatedAt = Now, UpdatedAt = Now };
+                await store.SaveSiteAsync(site, true);
+                var form = new FormRecord { Id = Id(), SiteId = site.Id, Name = "Contact", UpdatedAt = Now };
+                await store.SaveFormAsync(form, true);
+                var media = new MediaRecord { Id = Id(), SiteId = site.Id, Path = "/m/a.png", FileName = "a.png", ContentType = "image/png", Etag = "e", Size = 1, Alt = "a", CreatedAt = Now };
+                await store.SaveMediaAsync(media, true);
+                // the database as step 6 left it: the rows stay, the columns of step 7 are gone
+                var rolled = await runner.DownAsync(new QdMigrationRunOptions { To = "6" });
+                Assert.True(rolled.Status == "succeeded", $"down: {rolled.Error}");
+                for (var i = 0; i < 2; i++)
+                {
+                    await UpToAsync(runner, "7");
+                    await ForgetHistoryAsync(e, cs, "7");
+                }
+                await UpToAsync(runner, "7");
+                var reopened = await OpenStoreAsync(e, cs);
+                var back = await reopened.GetSiteAsync(site.Id);
+                Assert.Equal(("Old" + Emoji, null, null), (back!.Name, back.ThemeId, back.ThemeVersion));
+                Assert.True((await reopened.GetFormAsync(form.Id))!.Moderation);
+                Assert.False((await reopened.GetMediaAsync(media.Id))!.Decorative);
+                // and the new columns take values
+                await reopened.SaveSiteAsync(back with { ThemeId = "harbor", ThemeVersion = "1.0.0" }, false);
+                Assert.Equal("harbor", (await reopened.GetSiteAsync(site.Id))!.ThemeId);
             }
         }
         finally { await drop(); }
@@ -406,7 +508,7 @@ public class SiteRealDatabaseTests
             var (sp, runner) = await MigrationsAsync(e, cs);
             await using (sp)
             {
-                await UpToAsync(runner, "3");
+                await UpToAsync(runner, "7");
                 var store = await OpenStoreAsync(e, cs);
                 var site = new SiteRecord { Id = Id(), Name = "S", PathPrefix = "/s", HomePageId = Id(), CreatedAt = Now, UpdatedAt = Now };
                 await store.SaveSiteAsync(site, true);
@@ -449,7 +551,7 @@ public class SiteRealDatabaseTests
             var (sp, runner) = await MigrationsAsync(e, cs);
             await using (sp)
             {
-                await UpToAsync(runner, "3");
+                await UpToAsync(runner, "7");
                 var store = await OpenStoreAsync(e, cs);
                 var site = new SiteRecord { Id = Id(), Name = "S", PathPrefix = "/" + Rep("a", 199), HomePageId = Id(), CreatedAt = Now, UpdatedAt = Now };
                 await store.SaveSiteAsync(site, true);
@@ -502,7 +604,7 @@ public class SiteRealDatabaseTests
             var (sp, runner) = await MigrationsAsync(e, cs);
             await using (sp)
             {
-                await UpToAsync(runner, "3");
+                await UpToAsync(runner, "7");
                 var store = await OpenStoreAsync(e, cs);
                 var n = 0;
                 foreach (var ch in new[] { Emoji, Kanji, Accent })
