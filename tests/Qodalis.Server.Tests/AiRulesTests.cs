@@ -237,6 +237,17 @@ public class AiRulesTests
     }
 
     [Fact]
+    public void The_preload_follows_the_vectors()
+    {
+        var preload = Section("toolList")["preload"]!;
+        var visible = preload["tools"]!.AsArray().Select(t => new QdToolInfo(t!["name"]!.GetValue<string>(), t["description"]!.GetValue<string>(), new JsonObject(), [],
+            t["readOnly"]?.GetValue<bool>() == true ? McpToolAnnotations.ReadOnly : null, t["provider"]!.GetValue<string>(), false)).ToList();
+        var guide = preload["guide"]!.AsArray().Select(g => new AiGuideTopic { Topic = g!["topic"]!.GetValue<string>(), Title = g["title"]!.GetValue<string>(), Text = g["text"]!.GetValue<string>() }).ToList();
+        foreach (var c in preload["cases"]!.AsArray())
+            Assert.True(Strings(c!["expected"]).SequenceEqual(AiBuiltinTools.PreloadNames(c["message"]!.GetValue<string>(), visible, guide)), c["name"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void The_guide_topic_pick_follows_the_vectors()
     {
         var pick = Section("guidePick");

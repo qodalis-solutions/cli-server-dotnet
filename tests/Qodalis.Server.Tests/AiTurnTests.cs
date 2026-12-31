@@ -49,7 +49,7 @@ public class AiTurnTests
     private static async Task RunVectorAsync(int index, string store)
     {
         var c = Cases[index]!.AsObject();
-        await using var h = await AiHarness.StartAsync(c["settings"] as JsonObject, c["script"]!.AsArray().Select(s => AiHarness.Step(s!)), store);
+        await using var h = await AiHarness.StartAsync(c["settings"] as JsonObject, c["script"]!.AsArray().Select(s => AiHarness.Step(s!)), store, fillers: c["extraTools"]?.GetValue<int>());
         var conversation = await h.ConversationAsync();
         foreach (var action in c["actions"]!.AsArray())
         {

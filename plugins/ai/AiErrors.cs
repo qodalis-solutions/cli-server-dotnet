@@ -32,7 +32,8 @@ public static class AiSentences
     public const string NoEnd = "The model provider ended its answer without saying why.";
     public const string ProviderError = "The model provider reported an error.";
     public const string NoAnswer = "The model returned no answer. Ask again or rephrase the request.";
-    public const string WriteAnswer = "Your last step had no answer and no tool call. Call the tool you need now, or write the answer for the person.";
+    public const string WriteAnswer = "Your last step had no answer and no tool call. If the tool you need is not in your list, call tools_search with its name now. Otherwise call the tool, or write the answer for the person.";
+    public const string ToolLoaded = "The tool {name} was not in your list; it is now. Call it again.";
     public const string RepeatedCall = "You already made this exact call in this turn and it failed with: {error}. Change the arguments, use another tool, or tell the person what is missing.";
     public const string Refused = "The model declined to answer.";
     public const string Internal = "The assistant failed unexpectedly.";

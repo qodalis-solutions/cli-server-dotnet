@@ -79,6 +79,9 @@ public sealed class AiRun
     /// <summary>The next model call is the one after an empty answer: its request ends with the note that asks for the answer.</summary>
     public bool Nudging { get; set; }
 
+    /// <summary>The names of the tools the last model call was given (built-ins included): a call of any other tool is answered with <c>ToolLoaded</c>.</summary>
+    public HashSet<string>? Listed { get; set; }
+
     /// <summary>The calls of this turn that returned an error (tool name and canonical JSON of the arguments) with the first 500 characters of the error.</summary>
     public Dictionary<string, string> Failed { get; } = new(StringComparer.Ordinal);
 
