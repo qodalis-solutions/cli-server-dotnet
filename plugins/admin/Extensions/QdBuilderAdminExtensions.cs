@@ -137,6 +137,10 @@ public static class QdBuilderAdminExtensions
         foreach (var path in ConsoleMarketplacePaths)
             builder.AddRoutePermission(path, Qodalis.Server.Security.QdRoutePolicy.AdminAccess, Qodalis.Server.Security.QdRoutePolicy.ConsoleInstall);
 
+        // The Plugin store client other plugins use (the site plugin's themes), shared as the plugin service `plugin-store` once the server starts: one client, the options of the marketplace above
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<AdminConfig>().Marketplace is { Enabled: true } options ? new PluginStoreClient(options) : null!);
+        builder.Services.AddHostedService(sp => new PluginStoreShare(sp.GetService<PluginStoreClient>(), sp.GetService<Qodalis.Server.Plugins.QdPluginServices>()));
+
         // Server plugins from the marketplace (the same marketplace options): NuGet packages installed into
         // <data dir>/server-plugins, loaded at the next start; changes need plugins:install
         builder.Services.AddSingleton(sp =>

@@ -68,6 +68,12 @@ public class ConsoleMarketplaceOptions
     /// </summary>
     public IList<string> TrustedDependencies { get; set; } = [];
 
+    /// <summary>The npm registry the tarballs of site themes come from (its host is allowed for the downloads of the shared Plugin store client).</summary>
+    public string NpmRegistry { get; set; } = PluginStoreClient.DefaultNpmRegistry;
+
+    /// <summary>Hosts a download for another plugin (a site theme's tarball) may come from, besides the Plugin store's and the npm registry's.</summary>
+    public IList<string> DownloadHosts { get; set; } = [];
+
     /// <summary>Throws <see cref="ArgumentException"/> <c>invalid marketplace url</c> or <c>invalid marketplace install policy</c>.</summary>
     public void Validate()
     {
@@ -80,6 +86,8 @@ public class ConsoleMarketplaceOptions
         if (Timeout <= TimeSpan.Zero) throw new ArgumentException("invalid plugin store timeout", nameof(Timeout));
         if (!Regex.IsMatch((NuGetFeed ?? string.Empty).Trim(), @"^https?://[^/\s]+", RegexOptions.IgnoreCase))
             throw new ArgumentException($"invalid NuGet feed: {NuGetFeed}", nameof(NuGetFeed));
+        if (!Regex.IsMatch((NpmRegistry ?? string.Empty).Trim(), @"^https?://[^/\s]+", RegexOptions.IgnoreCase))
+            throw new ArgumentException($"invalid npm registry: {NpmRegistry}", nameof(NpmRegistry));
     }
 }
 
