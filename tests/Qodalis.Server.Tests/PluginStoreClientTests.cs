@@ -257,6 +257,11 @@ public class PluginStoreClientTests
     [InlineData("fe80::1", true)]
     [InlineData("ff02::1", true)]
     [InlineData("2606:4700::1111", false)]
+    [InlineData("::ffff:0:7f00:1", true)]
+    [InlineData("::ffff:0:a00:1", true)]
+    [InlineData("::ffff:0:808:808", false)]
+    [InlineData("100::1", true)]
+    [InlineData("100:0:0:1::1", false)]
     public void Private_addresses_are_recognised(string address, bool isPrivate) => Assert.Equal(isPrivate, PluginStoreClient.IsPrivateAddress(IPAddress.Parse(address)));
 
     [Fact]

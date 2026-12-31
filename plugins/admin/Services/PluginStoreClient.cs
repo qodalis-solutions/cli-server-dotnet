@@ -201,7 +201,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
 
     // ------------------------------------------------------------------------------------------------ addresses
 
-    /// <summary>Whether a download must not go to this address: private, loopback, link-local, unspecified, multicast, carrier-grade NAT, benchmarking, documentation, unique-local, and the IPv6 forms that carry an IPv4 address or hide one (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo).</summary>
+    /// <summary>Whether a download must not go to this address: private, loopback, link-local, unspecified, multicast, carrier-grade NAT, benchmarking, documentation, unique-local, and the IPv6 forms that carry an IPv4 address or hide one (IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64, 6to4, Teredo) and the discard-only 100::/64.</summary>
     public static bool IsPrivateAddress(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) return IsPrivateV4(address.MapToIPv4().GetAddressBytes());
@@ -209,6 +209,8 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
         if (b.Length == 4) return IsPrivateV4(b);
         static bool V4(byte[] x, int at) => IsPrivateV4([x[at], x[at + 1], x[at + 2], x[at + 3]]);
         if (b.Take(12).All(x => x == 0)) return true; // ::, ::1 and the IPv4-compatible ::a.b.c.d
+        if (b.Take(8).All(x => x == 0) && b[8] == 0xff && b[9] == 0xff && b[10] == 0 && b[11] == 0) return V4(b, 12); // IPv4-translated ::ffff:0:a.b.c.d (RFC 2765)
+        if (b[0] == 0x01 && b.Skip(1).Take(7).All(x => x == 0)) return true; // discard-only 100::/64
         if (b[0] == 0 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b) return b.Skip(4).Take(8).All(x => x == 0) ? V4(b, 12) : true; // NAT64
         if (b[0] == 0x20 && b[1] == 0x02) return V4(b, 2); // 6to4
         if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return true; // Teredo
