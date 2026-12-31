@@ -411,15 +411,15 @@ public class AiAnthropicTests
     public async Task Silence_Between_Chunks_Is_Bounded_Unavailable_While_A_Stream_Longer_Than_The_Limit_That_Keeps_Talking_Is_Not_Cut()
     {
         var lines = Case("anthropic", "streamCases", 0)["lines"]!.AsArray().Select(l => l!.GetValue<string>()).ToList();
-        // every line 40 ms apart: more than the 150 ms of the limit in all, never more than it between two lines
+        // 24 lines 70 ms apart (1680 ms in all) with a limit of 1000 ms: more than the limit in all, each gap about a fourteenth of it, so a loaded machine does not trip it
         var talking = new StepStream();
-        foreach (var line in lines) talking.Add(line + "\n", 40);
-        var (events, error) = await Run(Provider(new FakeHandler(_ => Streamed(talking)), o => o.IdleMs = 150), Req());
+        foreach (var line in lines) talking.Add(line + "\n", 70);
+        var (events, error) = await Run(Provider(new FakeHandler(_ => Streamed(talking)), o => o.IdleMs = 1000), Req());
         Assert.Null(error);
         AssertJson(Case("anthropic", "streamCases", 0)["events"], EventsJson(events));
 
         var silent = new StepStream().Add(string.Join("\n", lines.Take(6)) + "\n").Stall();
-        var (_, cut) = await Run(Provider(new FakeHandler(_ => Streamed(silent)), o => o.IdleMs = 150), Req());
+        var (_, cut) = await Run(Provider(new FakeHandler(_ => Streamed(silent)), o => o.IdleMs = 1000), Req());
         Assert.Equal("unavailable", Assert.IsType<AiProviderError>(cut).Code);
     }
 
