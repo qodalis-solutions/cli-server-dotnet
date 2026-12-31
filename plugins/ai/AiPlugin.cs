@@ -22,6 +22,8 @@ namespace Qodalis.Server.Plugin.Ai;
 /// </summary>
 public sealed class AiPluginEntry : IQdPluginEntry
 {
+    internal const string NoDatabasesMessage = "the databases plugin is not loaded: add it (builder.AddDatabases) before ai, or empty the database setting";
+
     public IReadOnlyList<string>? Provides => ["ai"];
 
     public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["databases"] = "*", ["users"] = "*" };
@@ -143,7 +145,7 @@ public sealed class AiPluginEntry : IQdPluginEntry
         });
         context.Provide(AiConstants.Service, service);
         // The model pickers: registered before the check for a missing setting, so they answer while the plugin is being set up
-        context.Builder.AddChoiceProvider(AiModelChoices.ProviderId, _ => AiModelChoices.ListAsync(service.Settings, providers, context.Connections.ForSetting("connection")), new QdChoiceProviderOptions { Replace = true });
+        context.Builder.AddChoiceProvider(AiModelChoices.ProviderId, request => request.Caller is { } caller && !caller.HasPermission("ai:admin") ? Task.FromResult<IReadOnlyList<QdConfigChoice>>([]) : AiModelChoices.ListAsync(service.Settings, providers, context.Connections.ForSetting("connection")), new QdChoiceProviderOptions { Replace = true });
 
         context.Builder.AddEventsOnce("ai", AiEvents.Declare);
         context.Builder.AddPermissionsOnce("ai", p =>
@@ -160,6 +162,9 @@ public sealed class AiPluginEntry : IQdPluginEntry
             else if (settings.Connection.Length == 0 && settings.Model.Length == 0) context.NeedsConfiguration("model");
             return;
         }
+        // A database named in the setting needs the databases plugin: without it the plugin fails to load (an unknown name is found once the connections started)
+        if (settings.Database.Trim().Length > 0 && !context.Services.Any(d => d.ServiceType == typeof(QdDatabases)) && context.Services.LastOrDefault(d => d.ServiceType == typeof(AiOptions))?.ImplementationInstance is not AiOptions { Store: not null })
+            throw new InvalidOperationException(NoDatabasesMessage);
         // What the host gave in code (`AddAi`), else the defaults
         var options = context.Services.LastOrDefault(d => d.ServiceType == typeof(AiOptions))?.ImplementationInstance as AiOptions ?? new AiOptions();
         context.Services.TryAddSingleton(options);
@@ -204,6 +209,9 @@ internal sealed class AiAttentionProvider(AiService service) : IQdAttentionProvi
 
     public Task<IReadOnlyList<QdAttentionItem>> GetAsync(CancellationToken cancellationToken)
     {
+        if (service.StartProblem is { } problem)
+            return Task.FromResult<IReadOnlyList<QdAttentionItem>>(
+                [new QdAttentionItem { Id = "ai.start", Level = QdAttentionLevels.Error, Source = "ai", Title = "The assistant could not start", Detail = problem }]);
         IReadOnlyList<QdAttentionItem> items = service.Started && service.Store.Kind == "memory"
             ?
             [
@@ -227,25 +235,43 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
     private AiLease? _lease;
     private IDisposable? _cleanup;
     private IDisposable? _stopping;
+    private IDisposable? _started;
     private IQdEventBus? _events;
     private Task? _shutdown;
     private readonly object _sync = new();
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // The store, the runner and the lease start once the whole server started (ApplicationStarted): the server's secrets, connections and settings stores start as hosted services
+        // registered after the plugins, so a connection (the database setting) and the vault do not answer before that, and a conversation left restarting must not be taken over before them.
+        // Until then the routes answer 503 not_configured.
+        // A shutdown begins with the host's first step, not after the web server has drained its connections: the streams of the turns that run get `restarting` at once
+        var lifetime = services.GetService<IHostApplicationLifetime>();
+        _stopping = lifetime?.ApplicationStopping.Register(() => _ = ShutdownAsync());
+        if (lifetime is null) return InitializeAsync();
+        // The callbacks run on the thread that starts the host, one after the other: the plugin is ready when the host's StartAsync returns
+        _started = lifetime.ApplicationStarted.Register(() => InitializeAsync().GetAwaiter().GetResult());
+        return Task.CompletedTask;
+    }
+
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            await StartPluginAsync();
+        }
+        catch (Exception e)
+        {
+            // A failure here (an unknown or unavailable database) leaves the plugin without a runner: the routes answer 503 and the Needs attention list says why
+            service.StartProblem = AiResults.RedactText(e.Message);
+            logger.LogError("ai: the plugin could not start: {Message}", service.StartProblem);
+        }
+    }
+
+    private async Task StartPluginAsync()
     {
         var settings = service.Settings;
-        IAiStore store = options.Store ?? new AiMemoryStore();
-        if (options.Store is null && settings.Database.Length > 0)
-        {
-            var runner = services.GetService<QdDatabases>()?.Database(settings.Database);
-            if (runner is null) logger.LogWarning("ai: the database {Database} is not available: the conversations are kept in memory", settings.Database);
-            else
-            {
-                var sql = new AiSqlStore(runner);
-                await sql.ReadyAsync();
-                store = sql;
-            }
-        }
+        IAiStore store = options.Store ?? await ChooseStoreAsync(settings);
         await store.ReadyAsync();
         service.SetStore(store);
         var bus = services.GetService<IQdEventBus>();
@@ -257,8 +283,6 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         service.Identity = identity;
         service.Announce = Announce;
         service.WriteAudit = entry => WriteAudit(entry);
-        // A shutdown begins here, with the host's first step, not after the web server has drained its connections: the streams of the turns that run get `restarting` at once
-        _stopping = services.GetService<IHostApplicationLifetime>()?.ApplicationStopping.Register(() => _ = ShutdownAsync());
         // The tool service exists from the start of the host (not while the plugin registers)
         var tools = services.GetService<Qodalis.Server.Tools.IQdTools>();
         if (tools is null)
@@ -279,6 +303,31 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         _lease = lease;
         if (bus is not null) _cleanup = AiUserCleanup.Subscribe(bus, store, logger);
         lease.Start();
+    }
+
+    /// <summary>
+    /// The database the setting names; unset: the default SQL connection when the databases plugin is loaded, else memory. A name the databases plugin does not know, or a database
+    /// that cannot be opened, is an error (never a silent fall back to memory).
+    /// </summary>
+    private async Task<IAiStore> ChooseStoreAsync(AiSettings settings)
+    {
+        var explicitName = settings.Database.Trim();
+        var databases = services.GetService<QdDatabases>();
+        if (databases is null)
+        {
+            if (explicitName.Length > 0) throw new InvalidOperationException(AiPluginEntry.NoDatabasesMessage);
+            logger.LogWarning("ai: the databases plugin is not loaded: the conversations stay in memory");
+            return new AiMemoryStore();
+        }
+        var runner = databases.Database(explicitName.Length > 0 ? explicitName : null);
+        if (runner is null)
+        {
+            if (explicitName.Length > 0) throw new InvalidOperationException($"unknown database: {explicitName}");
+            return new AiMemoryStore();
+        }
+        var sql = new AiSqlStore(runner);
+        await sql.ReadyAsync();
+        return sql;
     }
 
     private void OnEvent(string conversationId, string type)
@@ -374,6 +423,7 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _started?.Dispose();
         _stopping?.Dispose();
         await ShutdownAsync();
     }

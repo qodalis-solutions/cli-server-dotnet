@@ -26,7 +26,8 @@ public sealed class AiController(AiService service, AiStreams streams, QdServerO
     private const int MaxTitle = 200;
     private static readonly string[] ImageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-    private IAiStore Store => service.Store;
+    // Before the plugin started (the host is still starting) a route answers not_configured, as when there is no runner
+    private IAiStore Store => service.Started ? service.Store : throw new AiError("not_configured", AiSentences.NotConfigured, 503);
 
     private bool Can(string permission) => AiApi.Can(HttpContext, options, permission);
 

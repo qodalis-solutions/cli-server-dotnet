@@ -8,6 +8,7 @@ using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Config;
 using Qodalis.Server.Extensions;
 using Qodalis.Server.Plugin.Ai;
+using Qodalis.Server.Plugin.Databases;
 using Qodalis.Server.Plugins;
 using Xunit;
 
@@ -174,5 +175,101 @@ public sealed class AiPluginEntryTests : IAsyncLifetime
         Assert.Null(choices.Single(c => c.Value == "test-model").Disabled);
         // without a connection only the manual models are offered
         Assert.Equal(["plain"], (await AiModelChoices.ListAsync(settings, providers, null)).Select(c => c.Value));
+    }
+
+    // ---- the model choices need ai:admin ----------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_Models_Choices_Answer_An_Empty_List_To_A_Caller_Without_Ai_Admin_And_The_Models_To_One_With_It_And_To_A_Server_Without_Authentication()
+    {
+        var manual = new JsonObject
+        {
+            ["id"] = "fine", ["capabilities"] = new JsonObject
+            {
+                ["tools"] = true, ["parallelTools"] = true, ["streaming"] = true, ["images"] = false, ["files"] = false, ["reasoning"] = false, ["structuredOutput"] = false, ["promptCaching"] = false,
+                ["contextWindow"] = 8000, ["maxOutput"] = 1000,
+            },
+        };
+        var host = await StartAsync(qd =>
+        {
+            qd.AddConnectionType(new Qodalis.Server.Abstractions.Connections.QdConnectionTypeDescriptor { Id = "ai-test", Title = "Test model", Kind = "ai", Fields = [] });
+            qd.AddConnection("main", "ai-test", "ai");
+            qd.AddPlugin<AiPluginEntry>(new { connection = "main", model = "fine", models = new JsonArray(manual) });
+        });
+        async Task<string[]> Ask(string[]? permissions)
+        {
+            var caller = permissions is null ? null : new QdConfigCaller("u", "u", permissions);
+            var page = await host.Services.GetRequiredService<QdConfigService>().ChoicesAsync("ai.models", new QdConfigChoiceRequest(), QdConfigContext.For(caller));
+            return [.. page.Items.Select(c => c.Value)];
+        }
+        ServiceOf(host).RegisterProvider(new Qodalis.Server.Plugin.Ai.Testing.AiScriptedProvider());
+        Assert.Contains("test-model", await Ask(["ai:admin", "config:read"]));
+        Assert.Empty(await Ask(["ai:use", "config:read"]));
+        Assert.Empty(await Ask(["ai:audit", "config:read"]));
+        Assert.Contains("test-model", await Ask(null));
+    }
+
+    // ---- the database of the plugin -------------------------------------------------------------------------------------------------------------
+
+    private async Task<(IHost Host, string File)> StartWithDatabaseAsync(object settings, bool databasesPlugin = true, bool storedConnection = false)
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"qd-ai-db-{Guid.NewGuid():N}.db");
+        _dirs.Add(file);
+        var host = await StartAsync(qd =>
+        {
+            qd.AddConnectionType(new Qodalis.Server.Abstractions.Connections.QdConnectionTypeDescriptor { Id = "ai-test", Title = "Test model", Kind = "ai", Fields = [] });
+            qd.AddConnection("main", "ai-test", "ai");
+            if (databasesPlugin) qd.AddDatabases(d => d.AddDatabase("code-db", db => db.UseConnection(_ => new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={file}"))));
+            // A stored connection is known to the server only after its connections service started
+            if (storedConnection) qd.AddConnection("stored-db", "sqlite", "sql", new JsonObject { ["file"] = file });
+            qd.AddPlugin<AiPluginEntry>(settings);
+        });
+        return (host, file);
+    }
+
+    private static AiService ServiceOf(IHost host) => host.Services.GetRequiredService<QdPluginServices>().Get<AiService>(AiConstants.Service)!;
+
+    [Fact]
+    public async Task An_Unset_Database_Is_The_Default_SQL_Connection_When_The_Databases_Plugin_Is_Loaded()
+    {
+        var (host, _) = await StartWithDatabaseAsync(new { connection = "main", model = "m" });
+        Assert.Equal("sql", ServiceOf(host).Store.Kind);
+    }
+
+    [Fact]
+    public async Task An_Unset_Database_Without_The_Databases_Plugin_Keeps_The_Conversations_In_Memory_And_The_Plugin_Loads()
+    {
+        var (host, _) = await StartWithDatabaseAsync(new { connection = "main", model = "m" }, databasesPlugin: false);
+        Assert.Equal(QdServerPluginStatuses.Loaded, host.Services.GetRequiredService<QdServerPlugins>().States().Single(s => s.Name == "ai").Status);
+        Assert.Equal("memory", ServiceOf(host).Store.Kind);
+    }
+
+    [Fact]
+    public async Task A_Named_Database_Without_The_Databases_Plugin_Fails_The_Plugin_Naming_It()
+    {
+        var (host, _) = await StartWithDatabaseAsync(new { connection = "main", model = "m", database = "db" }, databasesPlugin: false);
+        var state = host.Services.GetRequiredService<QdServerPlugins>().States().Single(s => s.Name == "ai");
+        Assert.Equal(QdServerPluginStatuses.Failed, state.Status);
+        Assert.Contains("databases plugin is not loaded", state.Error);
+    }
+
+    [Fact]
+    public async Task An_Unknown_Named_Database_Leaves_The_Plugin_Without_A_Runner_And_Says_Why_Instead_Of_Using_Memory()
+    {
+        var (host, _) = await StartWithDatabaseAsync(new { connection = "main", model = "m", database = "typo" });
+        var service = ServiceOf(host);
+        Assert.False(service.Started);
+        Assert.Null(service.Runner);
+        Assert.Contains("unknown database: typo", service.StartProblem);
+        var items = await host.Services.GetServices<Qodalis.Server.Abstractions.Health.IQdAttentionProvider>().Single(p => p.Source == "ai").GetAsync(default);
+        Assert.Equal(Qodalis.Server.Abstractions.Health.QdAttentionLevels.Error, Assert.Single(items).Level);
+    }
+
+    [Fact]
+    public async Task A_Database_Setting_That_Names_A_Stored_Connection_Resolves_After_The_Server_Connections_Started_So_The_Store_Is_SQL()
+    {
+        var (host, _) = await StartWithDatabaseAsync(new { connection = "main", model = "m", database = "stored-db" }, storedConnection: true);
+        Assert.Equal("sql", ServiceOf(host).Store.Kind);
+        Assert.NotNull(ServiceOf(host).Runner);
     }
 }
