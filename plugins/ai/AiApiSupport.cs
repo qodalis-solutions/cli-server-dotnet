@@ -22,7 +22,7 @@ internal sealed class AiApiErrorsAttribute : ExceptionFilterAttribute
     {
         var (status, body) = context.Exception switch
         {
-            AiError e => (e.Status, Merge(new JsonObject { ["error"] = e.Code, ["message"] = e.Message }, e.Extra)),
+            AiError e => (e.Status, BodyOf(e)),
             AiCapabilityError e => (400, new JsonObject { ["error"] = "capability_missing", ["capability"] = e.Capability, ["message"] = e.Message }),
             AiFieldError e => (400, new JsonObject { ["error"] = "invalid_field", ["message"] = e.Message, ["field"] = e.Field }),
             _ => (0, null),
@@ -31,6 +31,9 @@ internal sealed class AiApiErrorsAttribute : ExceptionFilterAttribute
         context.Result = AiApi.Json(body, status);
         context.ExceptionHandled = true;
     }
+
+    /// <summary>The body of an error answer: <c>{ error, message, ...extra }</c>.</summary>
+    internal static JsonObject BodyOf(AiError e) => Merge(new JsonObject { ["error"] = e.Code, ["message"] = e.Message }, e.Extra);
 
     private static JsonObject Merge(JsonObject body, object? extra)
     {

@@ -84,7 +84,13 @@ public sealed class AiPluginEntryTests : IAsyncLifetime
         Assert.True(by["model"].Required);
         Assert.Equal(("Storage", "sql", true), (by["database"].Group, by["database"].Connection!.Kind, by["database"].Connection!.Optional));
         foreach (var key in new[] { "models", "instructions", "tools", "exclude", "alwaysAsk" }) Assert.True(by[key].Advanced, key);
-        Assert.Equal(["ai:use", "ai:admin", "ai:audit"], AiPluginEntry.Permissions.Select(p => p.Name));
+        Assert.Equal(
+            [
+                ("ai:use", "Talk to the assistant and see its own conversations and usage"),
+                ("ai:admin", "See which model provider the assistant uses, list its models, and change its settings"),
+                ("ai:audit", "Read other people's conversations with the assistant and the usage of everyone"),
+            ],
+            AiPluginEntry.Permissions.Select(p => (p.Name, p.Description)));
     }
 
     [Fact]

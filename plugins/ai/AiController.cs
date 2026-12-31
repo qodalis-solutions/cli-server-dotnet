@@ -353,7 +353,7 @@ public sealed class AiController(AiService service, AiStreams streams, QdServerO
 
     private async Task WriteErrorAsync(AiError e)
     {
-        var result = AiApi.Json(new JsonObject { ["error"] = e.Code, ["message"] = e.Message }, e.Status);
+        var result = AiApi.Json(AiApiErrorsAttribute.BodyOf(e), e.Status);
         Response.StatusCode = e.Status;
         Response.ContentType = result.ContentType;
         await Response.WriteAsync(result.Content!);

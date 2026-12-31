@@ -43,6 +43,9 @@ internal sealed class AiHostOptions
     public int? ForceMs { get; init; }
     public Func<DateTimeOffset>? Now { get; init; }
     public bool NoProvider { get; init; }
+
+    /// <summary>Leaves the tool service (<c>IQdTools</c>) out; Open mode only.</summary>
+    public bool NoTools { get; init; }
 }
 
 /// <summary>One call a fake tool received on an API test server.</summary>
@@ -230,7 +233,11 @@ internal sealed class AiApiHost : IAsyncDisposable
             {
                 if (options.Kestrel) web.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
                 else web.UseTestServer();
-                web.ConfigureServices(s => s.AddControllers().AddQd(ConfigureQd));
+                web.ConfigureServices(s =>
+                {
+                    s.AddControllers().AddQd(ConfigureQd);
+                    if (options.NoTools) Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<Qodalis.Server.Tools.IQdTools>(s);
+                });
                 web.Configure(app =>
                 {
                     app.UseWebSockets();
