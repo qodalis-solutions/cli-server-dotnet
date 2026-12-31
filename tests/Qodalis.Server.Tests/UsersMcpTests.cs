@@ -73,12 +73,12 @@ public class UsersMcpTests
         Assert.Equal(1, list["size"]!["minimum"]!.GetValue<long>());
         Assert.Equal(100, list["size"]!["maximum"]!.GetValue<long>());
         Assert.Equal(200, (await tools.ListAsync(Reader)).Single(t => t.Name == "users_get").InputSchema["properties"]!["user"]!["maxLength"]!.GetValue<long>());
-        foreach (var bad in new JsonObject[] { new() { ["size"] = 0 }, new() { ["size"] = 500 }, new() { ["page"] = 0 }, new() { ["q"] = new string('x', 201) } })
+        // As the Node server: values outside the limits are clamped, nothing is refused
+        foreach (var odd in new JsonObject[] { new() { ["size"] = 0 }, new() { ["size"] = 500 }, new() { ["page"] = 0 }, new() { ["q"] = new string('x', 201) } })
         {
-            var result = await tools.CallAsync(Reader, "users_list", bad);
-            Assert.True(result.IsError, bad.ToJsonString());
+            var result = await tools.CallAsync(Reader, "users_list", odd);
+            Assert.False(result.IsError, odd.ToJsonString());
         }
-        Assert.True((await tools.CallAsync(Reader, "users_get", new JsonObject { ["user"] = new string('x', 201) })).IsError);
         Assert.False((await tools.CallAsync(Reader, "users_list", new JsonObject { ["size"] = 100, ["page"] = 1 })).IsError);
     }
 
