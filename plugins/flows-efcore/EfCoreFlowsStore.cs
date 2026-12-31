@@ -124,7 +124,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     await QdEfStoreSchema.EnsureIndexesAsync(lease.Db, ct);
                     // The columns a later version added (RunnersJson) to a flows table of an earlier one
                     if (lease.Db.Model.FindEntityType(typeof(FlowEntity))?.GetTableName() is { } flowsTable)
-                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson), nameof(FlowEntity.ScopePlugin), nameof(FlowEntity.ScopeId)], ct);
+                        await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson), nameof(FlowEntity.ScopePlugin), nameof(FlowEntity.ScopeId), nameof(FlowEntity.RecipeJson)], ct);
                     // PendingJson (signals kept for a step that has not parked yet) on a runs table of an earlier version
                     if (lease.Db.Model.FindEntityType(typeof(FlowRunEntity))?.GetTableName() is { } runsTable)
                         await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson), nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail), nameof(FlowRunEntity.WaitDataJson)], ct);
@@ -327,6 +327,22 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     private static FlowActors? RunnersOf(string? json) =>
         string.IsNullOrEmpty(json) ? null : FlowActors.FromJson(JsonNode.Parse(json)) is { IsEmpty: false } actors ? actors : null;
 
+    private static FlowRecipe? RecipeOf(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            return JsonNode.Parse(json) is JsonObject o && o["recipe"] is JsonValue r && r.TryGetValue<string>(out var recipe) && o["hash"] is JsonValue h && h.TryGetValue<string>(out var hash)
+                ? new FlowRecipe(recipe, o["params"] as JsonObject ?? new JsonObject(), hash) : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? RecipeText(FlowRecipe? recipe) => recipe == null ? null : new JsonObject { ["recipe"] = recipe.Recipe, ["params"] = recipe.Params.DeepClone(), ["hash"] = recipe.Hash }.ToJsonString();
+
     private static string? RunnersText(FlowActors? runners) => runners == null || runners.IsEmpty ? null : runners.ToJson().ToJsonString();
 
     private static FlowTrigger TriggerOf(string type, string? ev, string? filter, string? cron, string? zone) =>
@@ -362,7 +378,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private sealed record FlowColumns(
         string Id, string Name, string Title, string Description, bool Enabled, int? PublishedVersion, bool DraftChanged, string TriggerType, string? TriggerEvent, string? TriggerCron,
-        string? TriggerTimeZone, string? TriggerFilter, int MaxConcurrentRuns, string Overlap, int MaxQueued, string? RunnersJson, string? ScopePlugin, string? ScopeId, string Origin, string? OriginSource, string? OriginDetail, string? ContentHash,
+        string? TriggerTimeZone, string? TriggerFilter, int MaxConcurrentRuns, string Overlap, int MaxQueued, string? RunnersJson, string? ScopePlugin, string? ScopeId, string? RecipeJson, string Origin, string? OriginSource, string? OriginDetail, string? ContentHash,
         bool Missing, bool EnabledBySource, string? LastTriggerErrorJson, string? LastRunId, string? LastRunStatus, string? LastRunAt, string CreatedAt, string? CreatedBy, string UpdatedAt, string? UpdatedBy);
 
     private static FlowListRow ToListRow(FlowColumns f) => new()
@@ -371,6 +387,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         Trigger = TriggerOf(f.TriggerType, f.TriggerEvent, f.TriggerFilter, f.TriggerCron, f.TriggerTimeZone), Limits = LimitsOf(f.MaxConcurrentRuns, f.Overlap, f.MaxQueued),
         Runners = RunnersOf(f.RunnersJson),
         Scope = string.IsNullOrEmpty(f.ScopePlugin) || string.IsNullOrEmpty(f.ScopeId) ? null : new FlowScope(f.ScopePlugin, f.ScopeId),
+        Recipe = RecipeOf(f.RecipeJson),
         Origin = f.Origin == FlowOrigins.Code ? FlowOrigins.Code : FlowOrigins.Ui, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail, ContentHash = f.ContentHash, Missing = f.Missing,
         EnabledBySource = f.EnabledBySource, LastRun = string.IsNullOrEmpty(f.LastRunId) ? null : new FlowLastRun(f.LastRunId, f.LastRunStatus ?? "", f.LastRunAt ?? ""),
         LastTriggerError = TriggerErrorOf(f.LastTriggerErrorJson),
@@ -379,16 +396,16 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private static readonly Expression<Func<FlowEntity, FlowColumns>> ColumnsOf = f => new FlowColumns(
         f.Id, f.Name, f.Title, f.Description, f.Enabled, f.PublishedVersion, f.DraftChanged, f.TriggerType, f.TriggerEvent, f.TriggerCron, f.TriggerTimeZone, f.TriggerFilter, f.MaxConcurrentRuns, f.Overlap,
-        f.MaxQueued, f.RunnersJson, f.ScopePlugin, f.ScopeId, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastTriggerErrorJson, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
+        f.MaxQueued, f.RunnersJson, f.ScopePlugin, f.ScopeId, f.RecipeJson, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastTriggerErrorJson, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
 
     private static FlowRecord ToRecord(FlowEntity e)
     {
         var row = ToListRow(new FlowColumns(e.Id, e.Name, e.Title, e.Description, e.Enabled, e.PublishedVersion, e.DraftChanged, e.TriggerType, e.TriggerEvent, e.TriggerCron, e.TriggerTimeZone, e.TriggerFilter,
-            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.RunnersJson, e.ScopePlugin, e.ScopeId, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastTriggerErrorJson, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
+            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.RunnersJson, e.ScopePlugin, e.ScopeId, e.RecipeJson, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastTriggerErrorJson, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
         return new FlowRecord
         {
             Id = row.Id, Name = row.Name, Title = row.Title, Description = row.Description, Enabled = row.Enabled, PublishedVersion = row.PublishedVersion, HasDraftChanges = row.HasDraftChanges,
-            Trigger = row.Trigger, Limits = row.Limits, Runners = row.Runners, Scope = row.Scope, Origin = row.Origin, OriginSource = row.OriginSource, OriginDetail = row.OriginDetail, ContentHash = row.ContentHash, Missing = row.Missing,
+            Trigger = row.Trigger, Limits = row.Limits, Runners = row.Runners, Scope = row.Scope, Recipe = row.Recipe, Origin = row.Origin, OriginSource = row.OriginSource, OriginDetail = row.OriginDetail, ContentHash = row.ContentHash, Missing = row.Missing,
             EnabledBySource = row.EnabledBySource, LastRun = row.LastRun, LastTriggerError = row.LastTriggerError, CreatedAt = row.CreatedAt, CreatedBy = row.CreatedBy, UpdatedAt = row.UpdatedAt, UpdatedBy = row.UpdatedBy,
             Draft = Read<JsonObject>(e.DraftJson) ?? new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(), ["edges"] = new JsonArray() },
             DraftRevision = e.DraftRevision,
@@ -399,7 +416,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         Id = f.Id, Name = f.Name, Title = f.Title, Description = f.Description, Enabled = f.Enabled, DraftJson = f.Draft.ToJsonString(), DraftRevision = f.DraftRevision, PublishedVersion = f.PublishedVersion,
         DraftChanged = f.HasDraftChanges, TriggerType = f.Trigger.Type, TriggerEvent = f.Trigger.Event, TriggerCron = f.Trigger.Cron, TriggerTimeZone = f.Trigger.TimeZone, TriggerFilter = f.Trigger.Filter,
-        MaxConcurrentRuns = f.Limits.MaxConcurrentRuns, Overlap = f.Limits.Overlap, MaxQueued = f.Limits.MaxQueued, RunnersJson = RunnersText(f.Runners), ScopePlugin = f.Scope?.Plugin, ScopeId = f.Scope?.Id, Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail,
+        MaxConcurrentRuns = f.Limits.MaxConcurrentRuns, Overlap = f.Limits.Overlap, MaxQueued = f.Limits.MaxQueued, RunnersJson = RunnersText(f.Runners), ScopePlugin = f.Scope?.Plugin, ScopeId = f.Scope?.Id, RecipeJson = RecipeText(f.Recipe), Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail,
         ContentHash = f.ContentHash, Missing = f.Missing, EnabledBySource = f.EnabledBySource, CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
         LastRunId = f.LastRun?.Id, LastRunStatus = f.LastRun?.Status, LastRunAt = f.LastRun?.StartedAt,
         LastTriggerErrorJson = f.LastTriggerError == null ? null : System.Text.Json.JsonSerializer.Serialize(f.LastTriggerError),
@@ -505,7 +522,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 .SetProperty(f => f.DraftJson, e.DraftJson).SetProperty(f => f.PublishedVersion, e.PublishedVersion).SetProperty(f => f.DraftChanged, e.DraftChanged)
                 .SetProperty(f => f.TriggerType, e.TriggerType).SetProperty(f => f.TriggerEvent, e.TriggerEvent).SetProperty(f => f.TriggerFilter, e.TriggerFilter)
                 .SetProperty(f => f.TriggerCron, e.TriggerCron).SetProperty(f => f.TriggerTimeZone, e.TriggerTimeZone)
-                .SetProperty(f => f.MaxConcurrentRuns, e.MaxConcurrentRuns).SetProperty(f => f.Overlap, e.Overlap).SetProperty(f => f.MaxQueued, e.MaxQueued).SetProperty(f => f.RunnersJson, e.RunnersJson).SetProperty(f => f.ScopePlugin, e.ScopePlugin).SetProperty(f => f.ScopeId, e.ScopeId)
+                .SetProperty(f => f.MaxConcurrentRuns, e.MaxConcurrentRuns).SetProperty(f => f.Overlap, e.Overlap).SetProperty(f => f.MaxQueued, e.MaxQueued).SetProperty(f => f.RunnersJson, e.RunnersJson).SetProperty(f => f.ScopePlugin, e.ScopePlugin).SetProperty(f => f.ScopeId, e.ScopeId).SetProperty(f => f.RecipeJson, e.RecipeJson)
                 .SetProperty(f => f.Origin, e.Origin).SetProperty(f => f.OriginSource, e.OriginSource).SetProperty(f => f.OriginDetail, e.OriginDetail).SetProperty(f => f.ContentHash, e.ContentHash)
                 .SetProperty(f => f.Missing, e.Missing).SetProperty(f => f.EnabledBySource, e.EnabledBySource)
                 .SetProperty(f => f.UpdatedAt, e.UpdatedAt).SetProperty(f => f.UpdatedBy, e.UpdatedBy)
@@ -533,6 +550,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             if (patch.Limits is { } limits) s.SetProperty(f => f.MaxConcurrentRuns, limits.MaxConcurrentRuns).SetProperty(f => f.Overlap, limits.Overlap).SetProperty(f => f.MaxQueued, limits.MaxQueued);
             if (patch.Runners is { } runners) s.SetProperty(f => f.RunnersJson, RunnersText(runners.Value));
             if (patch.Scope is { } scope) s.SetProperty(f => f.ScopePlugin, scope.Value?.Plugin).SetProperty(f => f.ScopeId, scope.Value?.Id);
+            if (patch.Recipe is { } recipe) s.SetProperty(f => f.RecipeJson, RecipeText(recipe.Value));
             if (patch.ContentHash is { } hash) s.SetProperty(f => f.ContentHash, hash.Value);
             if (patch.Origin is { } origin) s.SetProperty(f => f.Origin, origin);
             if (patch.OriginSource is { } source) s.SetProperty(f => f.OriginSource, source.Value);
@@ -978,8 +996,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     public async Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
-        var row = await l.Db.Set<FlowActionEntity>().GroupBy(_ => 1).Select(g => new { Count = g.Count(), Latest = g.Max(a => a.UpdatedAt) }).FirstOrDefaultAsync(ct);
-        return row == null ? new FlowChangeStamp(0, null) : new FlowChangeStamp(row.Count, row.Latest);
+        var row = await l.Db.Set<FlowActionEntity>().GroupBy(_ => 1).Select(g => new { Count = g.Count(), Latest = g.Max(a => a.UpdatedAt), Revisions = g.Sum(a => (long)a.Revision) }).FirstOrDefaultAsync(ct);
+        // The sum of the revisions is part of the stamp: two writes within one timestamp tick (same count, same latest) still change it
+        return row == null ? new FlowChangeStamp(0, null) : new FlowChangeStamp(row.Count, row.Latest == null ? null : $"{row.Latest}#{row.Revisions}");
     }
 
     // ---------------------------------------------------------------- versions

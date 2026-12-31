@@ -257,7 +257,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied", "qd-flows:12 applied"],
+        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied", "qd-flows:12 applied", "qd-flows:13 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QdFlowRuns_Status_CreatedAt,IX_QdFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QdFlowRuns_Status_CreatedAt', 'IX_QdFlowRuns_Status_FlowId') ORDER BY name)"));
@@ -524,7 +524,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheFlowsSchemaSource_RunsMigrationsOneToTwelve_OnADatabaseOfTheFirstRelease_KeepingItsRows()
+    public async Task TheFlowsSchemaSource_RunsMigrationsOneToThirteen_OnADatabaseOfTheFirstRelease_KeepingItsRows()
     {
         // A database of the first release: written by the store, then cut back to the tables, indexes and columns of that release
         string flowId;
@@ -540,14 +540,14 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         }
         SqliteConnection.ClearAllPools();
         Sql("DROP TABLE QdFlowTaskActors; DROP TABLE QdFlowTasks; DROP TABLE QdFlowHooks; DROP TABLE QdFlowActions; DROP TABLE QdFlowEventWaits; " +
-            "DROP INDEX IX_QdFlowRuns_Status_CreatedAt; DROP INDEX IX_QdFlowRuns_Status_FlowId; DROP INDEX IX_QdFlows_ScopePlugin_ScopeId; ALTER TABLE QdFlows DROP COLUMN ScopePlugin; ALTER TABLE QdFlows DROP COLUMN ScopeId; ALTER TABLE QdFlows DROP COLUMN RunnersJson; ALTER TABLE QdFlows DROP COLUMN LastTriggerErrorJson; ALTER TABLE QdFlowRuns DROP COLUMN PendingJson; ALTER TABLE QdFlowRuns DROP COLUMN Debug; ALTER TABLE QdFlowRuns DROP COLUMN WaitKind; ALTER TABLE QdFlowRuns DROP COLUMN WaitNodeId; ALTER TABLE QdFlowRuns DROP COLUMN WaitSince; ALTER TABLE QdFlowRuns DROP COLUMN WaitRef; ALTER TABLE QdFlowRuns DROP COLUMN WaitDetail; ALTER TABLE QdFlowRuns DROP COLUMN WaitDataJson; ALTER TABLE QdFlowRunSteps DROP COLUMN TraceJson");
+            "DROP INDEX IX_QdFlowRuns_Status_CreatedAt; DROP INDEX IX_QdFlowRuns_Status_FlowId; DROP INDEX IX_QdFlows_ScopePlugin_ScopeId; ALTER TABLE QdFlows DROP COLUMN ScopePlugin; ALTER TABLE QdFlows DROP COLUMN ScopeId; ALTER TABLE QdFlows DROP COLUMN RecipeJson; ALTER TABLE QdFlows DROP COLUMN RunnersJson; ALTER TABLE QdFlows DROP COLUMN LastTriggerErrorJson; ALTER TABLE QdFlowRuns DROP COLUMN PendingJson; ALTER TABLE QdFlowRuns DROP COLUMN Debug; ALTER TABLE QdFlowRuns DROP COLUMN WaitKind; ALTER TABLE QdFlowRuns DROP COLUMN WaitNodeId; ALTER TABLE QdFlowRuns DROP COLUMN WaitSince; ALTER TABLE QdFlowRuns DROP COLUMN WaitRef; ALTER TABLE QdFlowRuns DROP COLUMN WaitDetail; ALTER TABLE QdFlowRuns DROP COLUMN WaitDataJson; ALTER TABLE QdFlowRunSteps DROP COLUMN TraceJson");
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QdFlowTasks', 'QdFlowHooks', 'QdFlowActions', 'QdFlowTaskActors', 'QdFlowEventWaits')"));
 
         var migrations = await StartAsync(
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied", "qd-flows:12 applied"],
+        Assert.Equal(["qd-flows:1 applied", "qd-flows:2 applied", "qd-flows:3 applied", "qd-flows:4 applied", "qd-flows:5 applied", "qd-flows:6 applied", "qd-flows:7 applied", "qd-flows:8 applied", "qd-flows:9 applied", "qd-flows:10 applied", "qd-flows:11 applied", "qd-flows:12 applied", "qd-flows:13 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         // what each migration added, checked on the file before the store touched it
         Assert.Equal("QdFlowActions,QdFlowEventWaits,QdFlowHooks,QdFlowRunSteps,QdFlowRuns,QdFlowTaskActors,QdFlowTasks,QdFlowVersions,QdFlows",
@@ -557,6 +557,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'RunnersJson'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'LastTriggerErrorJson'"));
         Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name IN ('ScopePlugin', 'ScopeId')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'RecipeJson'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QdFlows_ScopePlugin_ScopeId'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlowRuns') WHERE name = 'PendingJson'"));
         Assert.Equal(7L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlowRuns') WHERE name IN ('Debug', 'WaitKind', 'WaitNodeId', 'WaitSince', 'WaitRef', 'WaitDetail', 'WaitDataJson')"));
@@ -578,14 +579,18 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.True(await store.SetFlowStateAsync(flowId, new Qodalis.Server.Plugin.Flows.FlowStatePatch { Scope = new Qodalis.Server.Plugin.Flows.FlowSet<Qodalis.Server.Plugin.Flows.FlowScope?>(new Qodalis.Server.Plugin.Flows.FlowScope("site", "s1")) }, new Qodalis.Server.Plugin.Flows.FlowStamp(FlowsStoreContract.At(2))));
         Assert.Equal(["persisted"], (await store.ListFlowsAsync(new Qodalis.Server.Plugin.Flows.FlowListQuery { Scope = new Qodalis.Server.Plugin.Flows.FlowScope("site", "s1") })).Items.Select(f => f.Name));
 
-        // Down of step 12 drops the index and the two columns and keeps the rows; up again puts them back
+        // Down of step 13 drops the recipe column; of step 12 the index and the two scope columns; both keep the rows; up again puts them back
+        var downRecipe = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "12" });
+        Assert.Equal(["13"], downRecipe.Applied.Select(a => a.Id));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'RecipeJson'"));
         var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "11" });
         Assert.Equal(["12"], down.Applied.Select(a => a.Id));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name IN ('ScopePlugin', 'ScopeId')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'IX_QdFlows_ScopePlugin_ScopeId'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdFlows WHERE Name = 'persisted'"));
-        Assert.Equal(["12"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        Assert.Equal(["12", "13"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'IX_QdFlows_ScopePlugin_ScopeId'"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdFlows') WHERE name = 'RecipeJson'"));
     }
 
     [Fact]

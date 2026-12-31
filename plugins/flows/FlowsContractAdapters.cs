@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Server.Abstractions.Flows;
@@ -38,6 +39,107 @@ internal sealed class FlowsScopesAdapter(FlowsService service) : IFlowsScopes
             items.Add(new System.Text.Json.Nodes.JsonObject { ["name"] = f.Name, ["title"] = f.Title, ["enabled"] = f.Enabled, ["publishedVersion"] = f.PublishedVersion });
         return new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["total"] = result.Total };
     }
+}
+
+/// <summary>
+/// What a plugin that makes flows from recipes asks of flows (<see cref="IFlowsRecipes"/>): the flows as JSON, made, saved, published, switched and removed on a person's account (the flows
+/// plugin checks their permissions, and those a definition declares), the marker of the recipe set only here.
+/// </summary>
+internal sealed class FlowsRecipesAdapter(FlowsService service) : IFlowsRecipes
+{
+    private static readonly string[] Known = [FlowsPermissions.Read, FlowsPermissions.Edit, FlowsPermissions.Publish, FlowsPermissions.Run];
+
+    /// <summary>The caller as a principal that holds what they hold among the flows permissions, those the definition declares and those its steps need (a person's own answers decide each).</summary>
+    private QdPrincipal PrincipalOf(FlowsPortCaller caller, JsonObject? definition = null)
+    {
+        if (ReferenceEquals(caller, FlowsPortCaller.System)) return FlowsService.SystemCaller;
+        var wanted = new HashSet<string>(Known, StringComparer.Ordinal);
+        foreach (var p in (definition?["permissions"] as JsonArray)?.OfType<JsonValue>() ?? [])
+            if (p.TryGetValue<string>(out var text)) wanted.Add(text);
+        foreach (var node in (definition?["nodes"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            if (node["type"] is JsonValue t && t.TryGetValue<string>(out var type) && service.StepKind(type) is { } kind)
+                foreach (var p in kind.RequiredPermissions) wanted.Add(p);
+        return new QdPrincipal(caller.UserId ?? "system", caller.UserName ?? caller.UserId ?? "system", [.. wanted.Where(caller.Can)]);
+    }
+
+    private static async Task<T> Port<T>(Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (FlowsException ex)
+        {
+            throw new FlowsPortException(ex.Status, ex.Code, ex.Message, ex.Details);
+        }
+    }
+
+    private static JsonObject Row(FlowListRow f, int? draftRevision = null)
+    {
+        var o = new JsonObject
+        {
+            ["id"] = f.Id, ["name"] = f.Name, ["title"] = f.Title, ["description"] = f.Description, ["enabled"] = f.Enabled, ["publishedVersion"] = f.PublishedVersion, ["hasDraftChanges"] = f.HasDraftChanges,
+            ["trigger"] = new JsonObject { ["type"] = f.Trigger.Type, ["event"] = f.Trigger.Event, ["filter"] = f.Trigger.Filter, ["cron"] = f.Trigger.Cron, ["timeZone"] = f.Trigger.TimeZone },
+        };
+        if (draftRevision != null) o["draftRevision"] = draftRevision;
+        if (f.Scope != null) o["scope"] = new JsonObject { ["plugin"] = f.Scope.Plugin, ["id"] = f.Scope.Id };
+        if (f.Recipe != null) o["recipe"] = new JsonObject { ["recipe"] = f.Recipe.Recipe, ["params"] = f.Recipe.Params.DeepClone() };
+        if (f.LastRun != null) o["lastRun"] = new JsonObject { ["id"] = f.LastRun.Id, ["status"] = f.LastRun.Status, ["startedAt"] = f.LastRun.StartedAt };
+        return o;
+    }
+
+    public Task<JsonObject> GetAsync(FlowsPortCaller caller, string idOrName, CancellationToken cancellationToken = default) =>
+        Port(async () => { var view = await service.GetAsync(PrincipalOf(caller), idOrName, cancellationToken); return Row(view, view.DraftRevision); });
+
+    public async Task<JsonObject> ListScopeRowsAsync(string plugin, string id, int page, int size, CancellationToken cancellationToken = default)
+    {
+        var result = await service.ListAsync(FlowsService.SystemCaller, new FlowQuery { Page = page.ToString(System.Globalization.CultureInfo.InvariantCulture), Size = size.ToString(System.Globalization.CultureInfo.InvariantCulture), Scope = $"{plugin}:{id}" }, cancellationToken);
+        var items = new JsonArray();
+        foreach (var f in result.Items) items.Add(Row(f));
+        return new JsonObject { ["items"] = items, ["total"] = result.Total };
+    }
+
+    public Task<JsonObject> CreateAsync(FlowsPortCaller caller, string name, string title, string description, JsonObject definition, string recipe, JsonObject recipeParams, CancellationToken cancellationToken = default) =>
+        Port(async () =>
+        {
+            var view = await service.CreateAsync(PrincipalOf(caller, definition), new FlowCreateRequest { Name = JsonValue.Create(name), Title = JsonValue.Create(title), Description = JsonValue.Create(description), Definition = definition, Recipe = new FlowRecipeGiven(recipe, recipeParams) }, ct: cancellationToken);
+            return Row(view, view.DraftRevision);
+        });
+
+    public Task<JsonObject> SaveDraftAsync(FlowsPortCaller caller, string idOrName, string title, JsonObject definition, int expectedRevision, string recipe, JsonObject recipeParams, CancellationToken cancellationToken = default) =>
+        Port(async () =>
+        {
+            var view = await service.SaveDraftAsync(PrincipalOf(caller, definition), idOrName, new FlowSaveRequest { Title = JsonValue.Create(title), Definition = definition, ExpectedRevision = JsonValue.Create(expectedRevision), Recipe = new FlowRecipeGiven(recipe, recipeParams) }, ct: cancellationToken);
+            return Row(view, view.DraftRevision);
+        });
+
+    public Task PublishAsync(FlowsPortCaller caller, string idOrName, CancellationToken cancellationToken = default) =>
+        Port(async () => { await service.PublishAsync(PrincipalOf(caller, (await service.GetAsync(FlowsService.SystemCaller, idOrName, cancellationToken)).Definition), idOrName, null, cancellationToken); return 0; });
+
+    public Task SetEnabledAsync(FlowsPortCaller caller, string idOrName, bool enabled, CancellationToken cancellationToken = default) =>
+        Port(async () => { await service.SetEnabledAsync(PrincipalOf(caller), idOrName, enabled, cancellationToken); return 0; });
+
+    public Task RemoveAsync(FlowsPortCaller caller, string idOrName, bool force, CancellationToken cancellationToken = default) =>
+        Port(async () => { await service.RemoveAsync(PrincipalOf(caller), idOrName, force, cancellationToken); return 0; });
+
+    public Task<string> StartTestRunAsync(FlowsPortCaller caller, string idOrName, JsonObject input, CancellationToken cancellationToken = default) =>
+        Port(() => service.StartRunAsync(idOrName, new FlowRunRequest { Input = input, Test = true }, PrincipalOf(caller), ct: cancellationToken));
+
+    public async Task<int> RunCountSinceAsync(string flowId, string from, CancellationToken cancellationToken = default)
+    {
+        var page = await service.RunsAsync(FlowsService.SystemCaller, new FlowQuery { Flow = flowId, From = from, Size = "1" }, cancellationToken);
+        return page.Total;
+    }
+
+    public async Task<JsonObject?> RunErrorAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        try { return (await service.RunAsync(FlowsService.SystemCaller, runId, cancellationToken)).Error?.DeepClone() as JsonObject; }
+        catch (FlowsException) { return null; }
+    }
+
+    public string? CheckHttpTarget(string url) => service.CheckHttpTarget(url);
+
+    public bool StepAvailable(string type) => service.StepKind(type)?.Available == true;
 }
 
 /// <summary>

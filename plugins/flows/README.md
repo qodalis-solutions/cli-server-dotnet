@@ -321,6 +321,14 @@ A definition may carry `scope: { plugin, id }` (optional, no other meaning for t
 - **For plugins**: `IFlowsScopes.DisableScopeAsync(plugin, id, by)` (`Qodalis.Server.Abstractions.Flows`, resolved from DI, null without the flows plugin) disables every enabled flow of a scope that a person switches (a flow a definition source switches by its file is left) and answers how many; the site plugin calls it when a site is deleted. `IFlowsScopes.ScopeOfAsync(flowIdOrName, version)` answers what a flow belongs to (`(plugin, id)`, or null), read from the published version a run executes when `version` is above 0 (a later change of the draft does not widen a running flow): the site plugin's steps use it to keep a flow scoped to a site inside that site (`out_of_scope`).
 - **Step names**: a plugin's step may have up to three parts joined by dots (`site.page.unpublish`).
 
+## Recipes and test runs (for plugins)
+
+A plugin that makes flows from recipes (the site plugin's "a button starts a flow") uses `IFlowsRecipes` (`Qodalis.Server.Abstractions.Flows`, resolved from DI, null without the flows plugin): flows as JSON, `CreateAsync`, `SaveDraftAsync`, `PublishAsync`, `SetEnabledAsync`, `RemoveAsync`, `ListScopeRowsAsync`, `StartTestRunAsync`, `RunCountSinceAsync`, `RunErrorAsync`, `CheckHttpTarget` (an `https` address whose host the setting `httpAllowedHosts` lets through) and `StepAvailable`. Each call runs as the person it is given (`FlowsPortCaller`): the flows plugin checks `flows:edit`, `flows:publish`, `flows:run` and the permissions the definition declares against what they hold, and refuses with a `FlowsPortException` that carries the API's status and code.
+
+- **The recipe marker** (`recipe: { recipe, params }` on a flow, column `RecipeJson`, migration 13): set only by a plugin calling the service in process; the HTTP API and the MCP tools never read it (a forged `recipe` in a body is dropped). It is bound to the draft the plugin made (a hash) and is kept while the draft is still that; a save made another way (the flow editor, an import, a restore of another version) clears it; a duplicate does not copy it. A plugin that edits such a flow through its own form saves with a new marker.
+- **Test runs** (`FlowRunRequest.Test`, never set by the API): the input is an object that carries `test: true`, and the `overlap: skip` limit is not applied; `maxQueued` still is, because a test really does the work (mail is sent, tasks are made, addresses are called). The caller still needs `flows:run`.
+- The action change stamp (what tells another copy of the server that a custom action changed) holds the sum of the revisions after the latest time, so two writes within one timestamp tick still move it.
+
 ## More blocks
 
 | Step (YAML) | What it does |

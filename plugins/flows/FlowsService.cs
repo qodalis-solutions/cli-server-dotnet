@@ -215,7 +215,16 @@ public sealed record FlowCreateRequest
     public JsonNode? Title { get; init; }
     public JsonNode? Description { get; init; }
     public JsonNode? Definition { get; init; }
+
+    /// <summary>
+    /// What a plugin made the flow from (a recipe and its values), set only by a plugin calling this service in process: the HTTP API and the MCP tools never fill it, so nobody can claim a flow was made by a recipe.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FlowRecipeGiven? Recipe { get; init; }
 }
+
+/// <summary>A recipe marker as a plugin gives it (the hash is computed by the flows plugin from the draft that is saved).</summary>
+public sealed record FlowRecipeGiven(string Recipe, JsonObject Params);
 
 /// <summary>The body of a draft save: only what is given changes; <see cref="ExpectedRevision"/> is the <c>draftRevision</c> the caller loaded.</summary>
 public sealed record FlowSaveRequest
@@ -224,6 +233,10 @@ public sealed record FlowSaveRequest
     public JsonNode? Description { get; init; }
     public JsonNode? Definition { get; init; }
     public JsonNode? ExpectedRevision { get; init; }
+
+    /// <summary>A new marker from a plugin (see <see cref="FlowCreateRequest.Recipe"/>); without one the old marker is kept while the draft is still what the recipe made.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FlowRecipeGiven? Recipe { get; init; }
 }
 
 public sealed record FlowDuplicateRequest
@@ -238,6 +251,13 @@ public sealed record FlowRunRequest
     public JsonNode? Input { get; init; }
     public int? Version { get; init; }
     public bool Draft { get; init; }
+
+    /// <summary>
+    /// A test run (a plugin starting it for a person who is trying a button or a form): the input is an object that carries <c>test: true</c> and the flow's <c>overlap</c> limit is not applied
+    /// (<c>maxQueued</c> still is: a test really does the work). The caller still needs <c>flows:run</c>. Never set by the HTTP API or the MCP tools.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Test { get; init; }
 
     /// <summary>A run whose input and trigger payload are used instead of <see cref="Input"/> (also without <see cref="Debug"/>).</summary>
     public string? FromRun { get; init; }
@@ -805,7 +825,7 @@ public sealed partial class FlowsService
         var flow = new FlowRecord
         {
             Id = Guid.NewGuid().ToString(), Name = name, Title = title, Description = description, Enabled = false, PublishedVersion = null, HasDraftChanges = true,
-            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Runners = RunnersOf(draft), Scope = ScopeOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
+            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Runners = RunnersOf(draft), Scope = ScopeOf(draft), Recipe = RecipeOf(body.Recipe, draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
             Draft = draft, DraftRevision = 1,
         };
         await InsertAsync(flow, ct);
@@ -813,6 +833,17 @@ public sealed partial class FlowsService
         await EmitAsync("flow:created", flow, ct);
         return await ViewOfAsync(flow, ct);
     }
+
+    /// <summary>The hash a recipe marker holds: of the draft as the plugin made it.</summary>
+    private static string DraftHash(JsonObject draft) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(draft.ToJsonString()))).ToLowerInvariant();
+
+    /// <summary>The marker of a flow a plugin makes from a recipe, bound to the draft it made.</summary>
+    private static FlowRecipe? RecipeOf(FlowRecipeGiven? given, JsonObject draft) =>
+        given == null || string.IsNullOrEmpty(given.Recipe) ? null : new FlowRecipe(given.Recipe, (JsonObject)given.Params.DeepClone(), DraftHash(draft));
+
+    /// <summary>The marker after a save: the one given, else the old one while the draft is still what the recipe made, else none.</summary>
+    private static FlowRecipe? RecipeKept(FlowRecord flow, JsonObject draft, FlowRecipeGiven? given) =>
+        given != null ? RecipeOf(given, draft) : flow.Recipe != null && flow.Recipe.Hash == DraftHash(draft) ? flow.Recipe : null;
 
     private async Task InsertAsync(FlowRecord flow, CancellationToken ct)
     {
@@ -844,6 +875,7 @@ public sealed partial class FlowsService
             Title = title ?? flow.Title,
             Description = description ?? flow.Description,
             Draft = draft,
+            Recipe = RecipeKept(flow, draft, body.Recipe),
             HasDraftChanges = await ChangedFromPublishedAsync(flow, draft, ct),
             // The trigger columns are those of the published version while there is one
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
@@ -900,7 +932,7 @@ public sealed partial class FlowsService
         var now = Now();
         var flow = source with
         {
-            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft), Runners = RunnersOf(source.Draft), Scope = ScopeOf(source.Draft),
+            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft), Runners = RunnersOf(source.Draft), Scope = ScopeOf(source.Draft), Recipe = null,
             Origin = FlowOrigins.Ui, OriginSource = null, OriginDetail = null, ContentHash = null, Missing = false, EnabledBySource = false, LastRun = null,
             CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller), Draft = (JsonObject)source.Draft.DeepClone(), DraftRevision = 1,
         };
@@ -1030,6 +1062,7 @@ public sealed partial class FlowsService
         var next = flow with
         {
             Draft = draft,
+            Recipe = RecipeKept(flow, draft, null),
             HasDraftChanges = await ChangedFromPublishedAsync(flow, draft, ct),
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
             Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
@@ -1132,7 +1165,14 @@ public sealed partial class FlowsService
         // The published version's limits are columns of the flow; another version or the draft brings its own
         var limits = request.Version == null && !request.Draft ? flow.Limits : LimitsOf(definition);
         var unfinished = await _store.UnfinishedRunCountAsync(flow.Id, ct);
-        if (limits.Overlap == "skip" && unfinished >= limits.MaxConcurrentRuns) throw FlowsException.FlowBusy($"the flow already has {unfinished} unfinished run(s) (overlap: skip)");
+        if (request.Test)
+        {
+            // a test run is not counted against the flow's overlap limit, and says so in its payload
+            var testInput = input is JsonObject own ? (JsonObject)own.DeepClone() : new JsonObject();
+            testInput["test"] = true;
+            input = testInput;
+        }
+        else if (limits.Overlap == "skip" && unfinished >= limits.MaxConcurrentRuns) throw FlowsException.FlowBusy($"the flow already has {unfinished} unfinished run(s) (overlap: skip)");
         if (await _store.QueuedRunCountAsync(flow.Id, ct) >= limits.MaxQueued) throw FlowsException.FlowBusy($"the flow has {limits.MaxQueued} queued runs (maxQueued)");
 
         var by = new FlowStartedBy(caller.UserId, caller.UserName);
@@ -1623,6 +1663,15 @@ public sealed partial class FlowsService
 
     /// <summary>The problem of an expression's text, or null when it parses.</summary>
     public string? CheckExpression(string expression) => FlowExpression.Check(expression, _registry.Expressions)?.Message;
+
+    /// <summary>Whether the HTTP step may call this address now: null, or why not (an <c>https</c> address whose host <c>httpAllowedHosts</c> lets through). The step checks again when it runs.</summary>
+    public string? CheckHttpTarget(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)) return "the address is not valid";
+        if (parsed.Scheme != Uri.UriSchemeHttps) return "the address must start with https://";
+        var allowed = _options.Settings?.HttpAllowedHosts?.Invoke() ?? [];
+        return allowed.Count > 0 && !Qodalis.Server.Abstractions.Actions.HttpAction.HostAllowed(parsed.DnsSafeHost, allowed) ? $"the host {parsed.DnsSafeHost} is not one this server may call" : null;
+    }
 
     /// <summary>A step type of the registry as a job sees it: null for an unknown type.</summary>
     public FlowStepKind? StepKind(string type)

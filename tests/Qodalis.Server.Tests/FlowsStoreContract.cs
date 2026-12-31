@@ -208,6 +208,47 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowScope("site", "s9"), (await Store.GetFlowAsync("a"))!.Scope);
     }
 
+    [SkippableFact]
+    public async Task TheRecipeMarker_IsStoredWithTheFlow_SetAndClearedByTheStatePatch_AndCarriedByAnUpdate()
+    {
+        var marker = new FlowRecipe("notify-me", new JsonObject { ["message"] = "hi" }, "abc123");
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "made", Recipe = marker }));
+        await Store.InsertFlowAsync(Flow(x => x with { Name = "plain" }));
+        var made = (await Store.GetFlowAsync("made"))!;
+        Assert.Equal(("notify-me", "hi", "abc123"), (made.Recipe!.Recipe, (string)made.Recipe.Params["message"]!, made.Recipe.Hash));
+        Assert.Null((await Store.GetFlowAsync("plain"))!.Recipe);
+        var listed = (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items;
+        Assert.Equal("notify-me", listed.Single(f => f.Name == "made").Recipe!.Recipe);
+        Assert.Null(listed.Single(f => f.Name == "plain").Recipe);
+        await Store.SetFlowStateAsync(made.Id, new FlowStatePatch { Recipe = new FlowSet<FlowRecipe?>(null) }, new FlowStamp(At(5)));
+        Assert.Null((await Store.GetFlowAsync("made"))!.Recipe);
+        await Store.SetFlowStateAsync(made.Id, new FlowStatePatch { Recipe = new FlowSet<FlowRecipe?>(marker with { Hash = "def456" }) }, new FlowStamp(At(6)));
+        Assert.Equal("def456", (await Store.GetFlowAsync("made"))!.Recipe!.Hash);
+        var again = (await Store.GetFlowAsync("made"))!;
+        Assert.True(await Store.UpdateFlowAsync(again with { Recipe = null, UpdatedAt = At(7) }, again.DraftRevision));
+        Assert.Null((await Store.GetFlowAsync("made"))!.Recipe);
+    }
+
+    /// <summary>The stamp is the count and the latest time, with the sum of the revisions after a <c>#</c> (a store may leave it out).</summary>
+    private static void StampIs(FlowChangeStamp stamp, int count, string latest)
+    {
+        Assert.Equal(count, stamp.Count);
+        Assert.Matches($"^{System.Text.RegularExpressions.Regex.Escape(latest)}(#\\d+)?$", stamp.Latest);
+    }
+
+    [SkippableFact]
+    public async Task TheActionStamp_ChangesWithTwoWritesInOneTimestampTick()
+    {
+        var first = Action("a1", a => a with { UpdatedAt = At(1) });
+        await Store.InsertActionAsync(first);
+        var one = await Store.ActionStampAsync();
+        var current = (await Store.GetActionAsync(first.Id))!;
+        Assert.True(await Store.UpdateActionAsync(current with { Title = "changed", UpdatedAt = At(1) }, current.Revision));
+        var two = await Store.ActionStampAsync();
+        Assert.NotEqual(one, two);
+        Assert.Equal(one.Count, two.Count);
+    }
+
     internal static FlowActionRecord Action(string name, Func<FlowActionRecord, FlowActionRecord>? over = null)
     {
         var action = new FlowActionRecord
@@ -230,7 +271,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         await Store.InsertActionAsync(Action("b_two"));
         await Store.InsertActionAsync(Action("a_one", a => a with { UpdatedAt = At(5) }));
         await Assert.ThrowsAsync<FlowNameTakenException>(() => Store.InsertActionAsync(Action("a_one", a => a with { Id = "other" })));
-        Assert.Equal(new FlowChangeStamp(2, At(5)), await Store.ActionStampAsync());
+        StampIs(await Store.ActionStampAsync(), 2, At(5));
         Assert.Equal("b_two", (await Store.GetActionAsync("id-b_two"))!.Name);
         var one = (await Store.GetActionAsync("a_one"))!;
         Assert.Equal(("a_one", 1, "Custom", At(5), "ann"), (one.Name, one.Revision, one.Group, one.UpdatedAt, one.UpdatedBy));
@@ -245,7 +286,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.True(await Store.UpdateActionAsync(one with { Title = "Changed", UpdatedAt = At(9), CreatedBy = "someone else" }, 1));
         var changed = (await Store.GetActionAsync("a_one"))!;
         Assert.Equal(("Changed", 2, At(9), "ann"), (changed.Title, changed.Revision, changed.UpdatedAt, changed.CreatedBy));
-        Assert.Equal(new FlowChangeStamp(2, At(9)), await Store.ActionStampAsync());
+        StampIs(await Store.ActionStampAsync(), 2, At(9));
         await Store.DeleteActionAsync("id-b_two");
         Assert.Null(await Store.GetActionAsync("b_two"));
         Assert.Equal(1, (await Store.ActionStampAsync()).Count);

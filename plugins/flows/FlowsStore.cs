@@ -41,6 +41,9 @@ public sealed record FlowLastRun(string Id, string Status, string StartedAt);
 /// <summary>What a flow belongs to: the id of a plugin and an id of that plugin's (<c>site</c> and a site id). Optional, no other meaning for the flows plugin.</summary>
 public sealed record FlowScope(string Plugin, string Id);
 
+/// <summary>What a plugin made a flow from: the recipe's id and values, and the hash of the draft as the plugin made it (the marker counts only while the draft is still that).</summary>
+public sealed record FlowRecipe(string Recipe, JsonObject Params, string Hash);
+
 /// <summary>A flow without its draft document: what <c>GET /flows</c> lists.</summary>
 public record FlowListRow
 {
@@ -64,6 +67,10 @@ public record FlowListRow
 
     /// <summary>What the flow belongs to (the draft's <c>scope</c>); null: nothing.</summary>
     public FlowScope? Scope { get; init; }
+
+    /// <summary>Set by a plugin that made the flow from a recipe: kept while the draft is what it was made as (<see cref="FlowRecipe.Hash"/>), cleared by the first change made another way.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FlowRecipe? Recipe { get; init; }
 
     public string Origin { get; init; } = FlowOrigins.Ui;
     public string? OriginSource { get; init; }
@@ -103,7 +110,7 @@ public sealed record FlowRecord : FlowListRow
 
     public FlowListRow ToListRow() => new()
     {
-        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners, Scope = Scope,
+        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners, Scope = Scope, Recipe = Recipe,
         Origin = Origin, OriginSource = OriginSource, OriginDetail = OriginDetail, ContentHash = ContentHash, Missing = Missing, EnabledBySource = EnabledBySource, LastRun = LastRun, LastTriggerError = LastTriggerError,
         CreatedAt = CreatedAt, CreatedBy = CreatedBy, UpdatedAt = UpdatedAt, UpdatedBy = UpdatedBy,
     };
@@ -369,6 +376,7 @@ public sealed record FlowStatePatch
     public FlowLimitColumns? Limits { get; init; }
     public FlowSet<FlowActors?>? Runners { get; init; }
     public FlowSet<FlowScope?>? Scope { get; init; }
+    public FlowSet<FlowRecipe?>? Recipe { get; init; }
     public FlowSet<string?>? ContentHash { get; init; }
     public string? Origin { get; init; }
     public FlowSet<string?>? OriginSource { get; init; }

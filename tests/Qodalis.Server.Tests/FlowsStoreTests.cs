@@ -278,7 +278,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(["QdFlowActions", "QdFlowEventWaits", "QdFlowHooks", "QdFlowRunSteps", "QdFlowRuns", "QdFlowTaskActors", "QdFlowTasks", "QdFlowVersions", "QdFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             ["Id", "Name", "Title", "Description", "Enabled", "DraftJson", "DraftRevision", "PublishedVersion", "DraftChanged", "TriggerType", "TriggerEvent", "TriggerCron", "TriggerTimeZone", "TriggerFilter",
-             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "ScopePlugin", "ScopeId", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastTriggerErrorJson", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
+             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "ScopePlugin", "ScopeId", "RecipeJson", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastTriggerErrorJson", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
             Query("SELECT name FROM pragma_table_info('QdFlows') ORDER BY cid"));
         Assert.Equal(["FlowId", "Version", "DefinitionJson", "Note", "PublishedAt", "PublishedBy"], Query("SELECT name FROM pragma_table_info('QdFlowVersions') ORDER BY cid"));
         Assert.Equal(

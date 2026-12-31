@@ -141,6 +141,7 @@ public static class FlowsBuilderExtensions
         // What the tasks plugin asks of flows: names of flows and the end of waits (the contract types live in the abstractions)
         builder.Services.AddSingleton<IFlowsNames>(sp => new FlowsNamesAdapter(sp.GetRequiredService<FlowsService>()));
         builder.Services.AddSingleton<IFlowsScopes>(sp => new FlowsScopesAdapter(sp.GetRequiredService<FlowsService>()));
+        builder.Services.AddSingleton<IFlowsRecipes>(sp => new FlowsRecipesAdapter(sp.GetRequiredService<FlowsService>()));
         builder.Services.AddSingleton(sp => new FlowWebhooks(sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FlowSecretResolver>(),
             () => sp.GetService<FlowWorker>()?.Wake(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();

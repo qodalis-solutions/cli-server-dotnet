@@ -236,7 +236,12 @@ public sealed class InMemoryFlowsStore : IFlowsStore
 
     public Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default)
     {
-        lock (_lock) return Done(new FlowChangeStamp(_actions.Count, _actions.Values.Select(a => a.UpdatedAt).DefaultIfEmpty().Max(StringComparer.Ordinal)));
+        lock (_lock)
+        {
+            var latest = _actions.Values.Select(a => a.UpdatedAt).DefaultIfEmpty().Max(StringComparer.Ordinal);
+            // The sum of the revisions is part of the stamp, as in the database store
+            return Done(new FlowChangeStamp(_actions.Count, latest == null ? null : $"{latest}#{_actions.Values.Sum(a => (long)a.Revision)}"));
+        }
     }
 
     // ------------------------------------------------------------------ flows
@@ -342,6 +347,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
                 Limits = patch.Limits ?? f.Limits,
                 Runners = patch.Runners is { } rn ? rn.Value : f.Runners,
                 Scope = patch.Scope is { } sc ? sc.Value : f.Scope,
+                Recipe = patch.Recipe is { } rc ? rc.Value : f.Recipe,
                 ContentHash = patch.ContentHash is { } ch ? ch.Value : f.ContentHash,
                 Origin = patch.Origin ?? f.Origin,
                 OriginSource = patch.OriginSource is { } os ? os.Value : f.OriginSource,

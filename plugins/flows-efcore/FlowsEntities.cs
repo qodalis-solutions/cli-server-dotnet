@@ -30,6 +30,9 @@ public class FlowEntity
     public string? ScopePlugin { get; set; }
     public string? ScopeId { get; set; }
 
+    /// <summary>What a plugin made the flow from (JSON <c>{ recipe, params, hash }</c>, migration 13); null: nothing.</summary>
+    public string? RecipeJson { get; set; }
+
     public string Origin { get; set; } = "ui";
     public string? OriginSource { get; set; }
     public string? OriginDetail { get; set; }
