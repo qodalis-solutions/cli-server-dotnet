@@ -282,6 +282,15 @@ public static class DataExplorerPolicy
     public static DataExplorerStatementKind StatementKind(DataExplorerLanguage language, string statement, DataExplorerDialect? dialect) => Checks.StatementKind(language, statement, dialect);
 
     /// <summary>
+    /// Whether one statement that writes cannot be undone, or cannot be told to: SQL <c>DROP</c>, <c>TRUNCATE</c>, <c>ALTER ... DROP</c>, <c>MERGE</c>, a
+    /// <c>DELETE</c> or <c>UPDATE</c> with no condition of its own, several statements or a hidden one; Mongo <c>deleteMany</c> / <c>updateMany</c> (any
+    /// <c>delete*</c> / <c>update*</c> but the <c>One</c> forms) with an empty or missing filter, and a text the reader refuses. Read by the lexer under every
+    /// reading of the <paramref name="dialect"/> (none: all). Other languages: false.
+    /// </summary>
+    public static bool StatementIrreversible(DataExplorerLanguage language, string statement, DataExplorerDialect? dialect = null) =>
+        Checks.StatementIrreversible(language, statement, dialect);
+
+    /// <summary>
     /// The count that tells what a write touches, or null when it cannot be told safely. The caller must run the full policy on
     /// the original statement before asking for the estimate, and run the count query through the same policy. SQL: exactly
     /// <c>UPDATE &lt;one table&gt; SET ... [WHERE ...]</c> or <c>DELETE FROM &lt;one table&gt; [WHERE ...]</c>: <c>SELECT COUNT(*) FROM &lt;table&gt;

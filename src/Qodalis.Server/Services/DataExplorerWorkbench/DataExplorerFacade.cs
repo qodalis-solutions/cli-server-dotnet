@@ -635,8 +635,11 @@ public sealed class DataExplorerFacade
         return Success(new JsonObject { ["deleted"] = true, ["id"] = id }, StatusCodes.Status204NoContent);
     });
 
-    /// <summary>Runs a saved query by <c>id</c> or <c>name</c>, as <see cref="ExecuteAsync"/> does (the same confirmation rule).</summary>
-    public Task<DataAnswer> SavedRunAsync(JsonObject args, DataCall call) => GuardAsync(async () =>
+    /// <summary>
+    /// The saved query a <c>saved_run</c> with these arguments runs, found the way the run finds it (by <c>id</c>, or by <c>name</c> among those the caller sees),
+    /// and the source it runs on (its own, else the one given). Throws what refuses the run.
+    /// </summary>
+    private async Task<(DataExplorerSavedQuery Saved, string SourceName)> SavedToRunAsync(JsonObject args, DataCall call)
     {
         var id = args["id"] == null ? null : RequireString(args["id"], "id", 200);
         var name = args["name"] == null ? null : RequireString(args["name"], "name", 200);
@@ -660,6 +663,31 @@ public sealed class DataExplorerFacade
         if (string.IsNullOrEmpty(sourceName)) throw new Invalid("This saved query is not tied to a source: give \"source\".");
         if (_registry.Get(sourceName) is { } target && !string.IsNullOrEmpty(saved.Language) && !string.Equals(target.Options.Language.ToString(), saved.Language, StringComparison.OrdinalIgnoreCase))
             throw new Invalid($"This saved query is written in {saved.Language}, and the source \"{sourceName}\" speaks {JsonNamingPolicy.CamelCase.ConvertName(target.Options.Language.ToString())}.");
+        return (saved, sourceName);
+    }
+
+    /// <summary>
+    /// The <c>(source, query)</c> a <c>saved_run</c> with these arguments would run, found the way the run finds it; null when it cannot be told (no such query,
+    /// not visible to the caller, not tied to a source, no saved queries). It runs nothing.
+    /// </summary>
+    public async Task<(string Source, string Query)?> SavedStatementAsync(JsonObject args, DataCall call)
+    {
+        try
+        {
+            var (saved, source) = await SavedToRunAsync(args, call);
+            return (source, saved.Query);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // whatever refuses the run makes the statement unknown
+            return null;
+        }
+    }
+
+    /// <summary>Runs a saved query by <c>id</c> or <c>name</c>, as <see cref="ExecuteAsync"/> does (the same confirmation rule).</summary>
+    public Task<DataAnswer> SavedRunAsync(JsonObject args, DataCall call) => GuardAsync(async () =>
+    {
+        var (saved, sourceName) = await SavedToRunAsync(args, call);
         if (args["parameters"] != null && args["parameters"] is not JsonObject) throw new Invalid("\"parameters\" must be an object.");
         var merged = new JsonObject();
         if (saved.Parameters != null) foreach (var (key, value) in saved.Parameters) merged[key] = value?.DeepClone();

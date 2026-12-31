@@ -5,6 +5,7 @@ using Qodalis.Server.Abstractions.DataExplorer;
 using Qodalis.Server.Controllers;
 using Qodalis.Server.Security;
 using Qodalis.Server.Services;
+using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Mcp;
 
@@ -132,12 +133,56 @@ public sealed class DataExplorerMcpToolProvider : IMcpToolProvider
         var order = DataExplorerMcpToolDefinitions.All.Keys.ToList();
         IReadOnlyList<McpToolDefinition> tools = handlers
             .OrderBy(h => order.IndexOf(h.Name))
-            .Select(h => Define(h.Name, h.Handler))
+            .Select(h => Define(h.Name, h.Handler, ClassifierOf(h.Name)))
             .ToList();
         return Task.FromResult(tools);
     }
 
-    private static McpToolDefinition Define(string name, Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> handler)
+    // The class of a call follows the statement it would run; the annotation stays the worst case for clients that read only that
+    private Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolClass>>? ClassifierOf(string name) => name switch
+    {
+        "data_query" => (args, _, _) => Task.FromResult(ClassifyStatement(McpSchema.GetString(args, "source"), args["query"] is JsonValue q && q.TryGetValue<string>(out var text) ? text : null)),
+        "data_saved_run" => ClassifySavedRunAsync,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The class of running <paramref name="query"/> on <paramref name="source"/>, from the statement (spec 5.1), read by the data explorer's own lexer and policy
+    /// with the source's dialect: <c>read</c> when the source itself only reads (it refuses a write whatever the text) or the read-only guard says the text only
+    /// reads; <c>change</c> for one statement that inserts, updates, deletes or changes the schema; <c>destructive</c> for everything else: no source or text, an
+    /// unknown source, several statements (a script), a text the policy cannot read, a routine call, what cannot be undone (<c>drop</c>, <c>truncate</c>,
+    /// <c>alter ... drop</c>, a <c>delete</c> or <c>update</c> with no condition, a Mongo <c>deleteMany</c> / <c>updateMany</c> with an empty filter) and every other
+    /// write. It never answers <c>read</c> for a statement it could not check.
+    /// </summary>
+    internal QdToolClass ClassifyStatement(string? source, string? query)
+    {
+        if (string.IsNullOrEmpty(source) || query is null || query.Trim().Length == 0) return QdToolClass.Destructive;
+        if (_registry.Get(source) is not { } entry) return QdToolClass.Destructive;
+        var options = entry.Options;
+        if (DataExplorerPolicy.IsReadOnly(options)) return QdToolClass.Read;
+        var refusal = entry.Provider.ReadOnlyQueries
+            ? DataExplorerPolicy.OutsideAccessError(options.Language, query, options.Dialect)
+            : DataExplorerPolicy.ReadOnlyError(options.Language, query, options.Dialect);
+        var parseError = DataExplorerPolicy.QueryParseError(options.Language, query);
+        if (refusal is null && parseError is null) return QdToolClass.Read;
+        // A script: one of its statements may be a write whatever the others are
+        if (options.Language == DataExplorerLanguage.Sql && DataExplorerPolicy.SplitSqlStatements(query, options.Dialect).Count != 1) return QdToolClass.Destructive;
+        // Text the reader cannot parse is never less than the worst
+        if (parseError is not null) return QdToolClass.Destructive;
+        if (DataExplorerPolicy.StatementKind(options.Language, query, options.Dialect) is DataExplorerStatementKind.Insert or DataExplorerStatementKind.Update
+            or DataExplorerStatementKind.Delete or DataExplorerStatementKind.Ddl)
+            // What cannot be undone, or cannot be told to, is destructive
+            return DataExplorerPolicy.StatementIrreversible(options.Language, query, options.Dialect) ? QdToolClass.Destructive : QdToolClass.Change;
+        // Including a text the kind calls a read that the read-only guard refuses: it cannot be understood
+        return QdToolClass.Destructive;
+    }
+
+    /// <summary>From the saved statement, found as the run finds it; a query that cannot be found or is not tied to a source is the worst case.</summary>
+    private async Task<QdToolClass> ClassifySavedRunAsync(JsonObject args, McpToolContext context, CancellationToken ct) =>
+        await _facade.SavedStatementAsync(args, CallOf(context, ct)) is { } saved ? ClassifyStatement(saved.Source, saved.Query) : QdToolClass.Destructive;
+
+    private static McpToolDefinition Define(string name, Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> handler,
+        Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolClass>>? classify = null)
     {
         var definition = DataExplorerMcpToolDefinitions.All[name];
         var annotations = definition["annotations"] as JsonObject;
@@ -152,6 +197,7 @@ public sealed class DataExplorerMcpToolProvider : IMcpToolProvider
                 ReadOnlyHint = annotations["readOnlyHint"]?.GetValue<bool>(),
                 DestructiveHint = annotations["destructiveHint"]?.GetValue<bool>(),
             },
+            ClassifyAsync = classify,
             // Refusals and unexpected errors are answers of the facade (tool errors with the message), never a protocol error
             CallAsync = handler,
         };
