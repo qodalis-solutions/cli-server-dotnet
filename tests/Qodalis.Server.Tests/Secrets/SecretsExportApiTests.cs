@@ -197,8 +197,8 @@ public sealed class SecretsExportApiTests : IAsyncLifetime
             await using var b = await SecretsApiHost.StartAsync(qd => qd.ConfigureSecrets(o => o.Store = failing), dir);
             await b.Put("api-key", new { value = "before-restore-1" }, b.Admin);
             failing.FailOn = failing.Puts + 3;
-            // the host lets the error out: the test server throws it, a real host answers 500
-            await Assert.ThrowsAsync<IOException>(() => b.Post("/restore", new { file, passphrase = Pass }, b.Admin));
+            // an unexpected error under /api is the generic 500 (the detail is only logged)
+            Assert.Equal(500, Status(await b.Post("/restore", new { file, passphrase = Pass }, b.Admin)));
             failing.FailOn = -1;
             Assert.Equal("before-restore-1", b.Vault.Get("api-key"));
             Assert.Equal(1, (await b.Vault.DescribeAsync("api-key"))!.Version);
