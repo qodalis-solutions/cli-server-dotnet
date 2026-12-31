@@ -386,6 +386,7 @@ namespace Qodalis.Server.Extensions
             builder.Services.AddSingleton(sp => new TasksActions(sp.GetRequiredService<TasksService>(), options.ClockFn));
             // What the flows plugin finds here without referencing it: the My work registry, the guards of run data and publishing, the steps and the trigger
             builder.Services.AddSingleton<ITasksMyWork>(sp => sp.GetRequiredService<TasksService>().MyWork);
+            builder.Services.AddSingleton<ITasksMembers>(sp => new TasksMembersAdapter(sp.GetRequiredService<TasksService>()));
             builder.Services.AddSingleton<IFlowGuards>(sp => sp.GetRequiredService<TasksService>().FlowGuards);
             builder.Services.AddSingleton<IFlowStepProvider>(sp => new TasksFlowStepProvider(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<TasksActions>()));
             builder.Services.AddSingleton<IQdAttentionProvider, TasksAttentionProvider>();
