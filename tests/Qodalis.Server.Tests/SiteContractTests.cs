@@ -21,7 +21,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 1. errors
 
-    [Fact]
+    [SkippableFact]
     public async Task T1_every_error_is_error_code_field_with_camelCase_json_and_the_code_defaults_from_the_status()
     {
         await Start();
@@ -65,7 +65,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 2. paging
 
-    [Fact]
+    [SkippableFact]
     public async Task T2_every_list_takes_page_and_size_and_answers_items_total_anything_else_is_400_invalid_never_clamped()
     {
         await Start();
@@ -93,7 +93,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 3. shapes
 
-    [Fact]
+    [SkippableFact]
     public async Task T3_the_json_shapes_have_exactly_these_keys_ids_are_uppercase_ulids_and_times_utc_iso_text_nulls_are_kept()
     {
         await Start();
@@ -136,7 +136,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.True((await A.Get("/stats")).Body.Same("""{ "sites": 1, "pages": 3, "newSubmissions": 1 }"""));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T3b_status_codes_of_the_actions_creates_201_publish_and_versions_201_reads_and_updates_200_move_activate_restore_bundle_200_deletes_204()
     {
         await Start();
@@ -165,7 +165,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 4. publishing
 
-    [Fact]
+    [SkippableFact]
     public async Task T4_the_stamp_is_a_sha256_hex_of_the_bundle_a_different_stamp_is_409_stale_field_stamp()
     {
         await Start();
@@ -193,7 +193,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(201, (await A.TryPublish(siteId)).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T4b_the_build_checks_give_400_invalid_build_2500_files_paths_content_types_status_only_404_on_404_every_route_has_a_file()
     {
         await Start();
@@ -239,7 +239,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(201, (await Up((_, _) => { })).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T4c_automatic_redirects_old_to_new_when_a_page_path_changes_a_live_path_loses_its_redirect_deleting_the_active_version_is_409()
     {
         await Start();
@@ -259,7 +259,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("/team", (await A.Get($"/pages/{Id(page)}")).Body!["path"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T4d_render_on_the_client_publish_is_409_render_on_client()
     {
         await Start();
@@ -269,7 +269,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("client", (await A.Get("/info")).Body!["render"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T4e_uses_deleting_what_is_in_use_is_409_in_use_with_usage_pages_siteFields()
     {
         await Start();
@@ -294,7 +294,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 5. serving
 
-    [Fact]
+    [SkippableFact]
     public async Task T5_serving_the_headers_200_301_304_404_the_redirect_target_and_the_cache_rules()
     {
         await Start();
@@ -333,7 +333,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("https://example.com/x", (await Get("/demo/away")).Location);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T5b_choosing_the_site_the_host_listing_site_wins_then_the_longest_prefix_a_site_with_no_prefix_and_no_hosts_answers_its_own_404_for_what_no_route_serves()
     {
         await Start();
@@ -356,7 +356,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 6. public routes
 
-    [Fact]
+    [SkippableFact]
     public async Task T6_uploads_type_by_magic_bytes_415_for_the_rest_alt_required_for_images_the_public_file_has_the_spec_headers()
     {
         await Start();
@@ -377,7 +377,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("default-src 'none'; sandbox", file.Header("Content-Security-Policy"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T6b_form_posts_303_to_prefix_page_block_sent_or_error_json_mode_201_ok_or_the_error_the_honeypot_is_a_success()
     {
         await Start();
@@ -407,7 +407,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(404, (await A.PostForm(Missing, new())).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T6c_the_rate_limit_more_than_submissionsPerHour_10_from_one_address_to_one_form_is_429_too_many_requests()
     {
         await Start();
@@ -420,7 +420,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 9. review fixes: redirects stay on this server, publish records what it built, build checks
 
-    [Fact]
+    [SkippableFact]
     public async Task T9a_a_request_path_that_could_mean_another_host_is_never_redirected()
     {
         await Start();
@@ -445,7 +445,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal((301, "/h/x"), (ok.Status, ok.Location));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T9b_every_Location_of_an_internal_target_stays_on_this_server_a_bad_toPath_is_400_and_is_never_followed()
     {
         await Start();
@@ -471,7 +471,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal((303, "/#b1-sent"), (res2.Status, res2.Location));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T9c_a_publish_records_the_revisions_it_built_from_a_page_saved_while_the_publish_runs_is_changed_not_published()
     {
         await Start(spy: true);
@@ -501,7 +501,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(("published", revision + 1), (final["state"]!.GetValue<string>(), final["publishedRevision"]!.GetValue<int>()));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T9d_an_uploaded_build_is_checked_the_content_type_is_the_one_the_path_implies_and_the_html_has_no_script_http_equiv_base_javascript_address_or_foreign_iframe()
     {
         await Start();
@@ -550,7 +550,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(201, (await Upload(fine)).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T9e_a_form_export_has_the_consent_column_only_when_the_form_asks_for_consent_the_rate_limit_counts_and_saves_in_one_step()
     {
         await Start();
@@ -571,7 +571,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 10. porter findings (CHOICES.md)
 
-    [Fact]
+    [SkippableFact]
     public async Task T10a_the_audit_entry_of_a_move_records_the_position_the_page_really_has_never_minus_1()
     {
         await Start();
@@ -595,7 +595,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("0", await Position($$"""{ "parentId": "{{Id(p3)}}", "position": 0 }""", p2));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10b_a_move_or_a_rename_that_would_give_the_page_or_any_descendant_a_path_over_400_characters_is_400_path_too_long_nothing_changes()
     {
         await Start();
@@ -619,7 +619,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(200, (await A.Put($"/pages/{Id(a1)}", $$"""{ "revision": {{a1["revision"]}}, "slug": "{{Slug('a', 90)}}" }""")).Status); // 395: fine
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10c_restoring_a_revision_whose_media_or_form_was_deleted_since_is_refused_400_invalid_document_with_the_errors_the_page_does_not_change()
     {
         await Start();
@@ -643,7 +643,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(200, (await A.Post($"/pages/{Id(okPage)}/revisions/1/restore")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10d_publishing_a_site_that_does_not_exist_is_404_not_found_so_are_the_bundle_and_the_versions_upload()
     {
         await Start();
@@ -655,7 +655,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(404, (await A.Post("/sites/not-an-id/publish", """{ "publish": [] }""")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10e_an_uploaded_build_with_two_routes_for_one_page_or_for_one_path_is_400_invalid_build_field_routes()
     {
         await Start();
@@ -682,7 +682,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(201, (await Up(_ => { })).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10f_creating_a_site_page_menu_form_or_media_record_with_an_id_that_exists_is_a_store_conflict_in_both_stores_http_409_conflict()
     {
         await Start();
@@ -705,7 +705,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal("conflict", JsonNode.Parse(result.Content!)!["code"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10g_a_public_form_post_null_json_for_a_non_checkbox_field_is_empty_required_applies_an_optional_one_is_left_out_not_a_type_error()
     {
         await Start();
@@ -721,7 +721,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal((400, "name"), (notOne.Status, notOne.Field));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task T10h_a_date_field_takes_a_real_calendar_date_yyyy_mm_dd()
     {
         await Start();
@@ -738,7 +738,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
 
     // ------------------------------------------------------------------ 7. limits
 
-    [Fact]
+    [SkippableFact]
     public void T7_the_limits_and_constants()
     {
         Assert.Equal((2000, 4, 20, 50, 30, 50, 2500, 20 * 1024 * 1024, 50, 64 * 1024), (SiteLimits.MaxPagesPerSite, SiteLimits.MaxDepth, SiteLimits.MaxHosts, SiteLimits.MaxMenuItems, SiteLimits.MaxFormFields, SiteLimits.MaxSelectOptions, SiteLimits.MaxBuildFiles, SiteLimits.MaxBuildBytes, SiteLimits.MaxRevisions, SiteLimits.MaxFormBodyBytes));

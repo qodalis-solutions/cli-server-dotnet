@@ -84,7 +84,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
 
     private async Task<JsonNode> Part(string id) => (await A.Get($"/parts/{id}")).Body!;
 
-    [Fact]
+    [SkippableFact]
     public async Task PutsTheThemeOnTheSite_TokensHeaderAndFooterAsNewParts_NothingPublished_TheOldLookIsInUndo()
     {
         await StartWithHarbor();
@@ -118,7 +118,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.DoesNotContain("\"menu\":\"header\"", part["document"]!.ToJsonString());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AColourSchemeReplacesTheColours_AnUnknownThemeOrSchemeIs400_AStaleRevisionIs409()
     {
         await StartWithHarbor();
@@ -135,7 +135,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal((409, "conflict"), (stale.Status, stale.Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheBuiltInLookCanBeApplied_ItsEightPresetsAreItsSchemes()
     {
         await StartWithHarbor();
@@ -149,7 +149,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal("#2f5bea", preset["site"]["theme"]!["colors"]!["primary"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TokensKeepLeavesTheSiteTokens_APaletteColourAPageStillUsesIsKeptWithAWarning()
     {
         await StartWithHarbor();
@@ -173,7 +173,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Contains("mine", res["site"]["theme"]!["palette"]!.AsArray().Select(c => c!["id"]!.GetValue<string>()));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Undo_TheAnswerOfAnApplySentBackAsRestorePutsTheEarlierLookBack()
     {
         await StartWithHarbor();
@@ -195,7 +195,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal((400, "invalid_restore"), (junk.Status, junk.Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ATheme_ThatIsUsedCannotBeRemoved()
     {
         await StartWithHarbor();
@@ -207,7 +207,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.True((await A.Get("/themes/harbor"))["sites"].Same($$"""[{ "id": "{{Id(site)}}", "name": "Demo" }]"""));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RestoreIsCheckedLikeAnApply_APartOfAnotherSiteOfTheWrongKindOrABadSchemeIs400InvalidRestore_AndTheSiteIsUnchanged()
     {
         await StartWithHarbor();
@@ -244,7 +244,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(200, (await A.Post($"/sites/{Id(site)}/theme", new { restore = undo.DeepClone() })).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ApplyIsAllOrNothing_AFooterThatFailsLeavesNoHeaderPartAndNoAuditEntry()
     {
         await StartWithHarbor(spy: true);
@@ -287,7 +287,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task OnADatabaseStoreAnApplyIsOneTransaction_EvenWhenTheTakingBackCannotRun_OnTheMemoryStoreAFailedTakingBackIsLogged()
     {
         var log = new LogCapture();
@@ -306,7 +306,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         else Assert.Equal(start, await Parts());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ANewSiteFromAThemeThatFailsAndCannotBeDeleted_IsNeverLeftSilently_RolledBackInTheDatabase_LoggedOnTheMemoryStore()
     {
         var log = new LogCapture();
@@ -322,7 +322,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         else Assert.DoesNotContain(await H.Service.Store.ListSitesAsync(), s => s.Name == "From theme");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ARestoreHoldsTheThemeItPutsBack_ABodyWithBothThemeIdAndRestoreLocksTheRestoredOne()
     {
         await StartWithHarbor(spy: true);
@@ -352,7 +352,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(409, (await removal!).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ARestoreThatWouldDropAPaletteColourAPageUses_IsRefusedLikeAnEditOfTheTheme_409InUse()
     {
         await StartWithHarbor();
@@ -369,7 +369,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal("brand", (await A.Get($"/sites/{Id(site)}")).Body!["theme"]!["palette"]![0]!["id"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ANewSiteThatFailsAfterItsPicturesAndFormWereMade_LeavesNoSiteNoFormNoMediaAndNoAuditEntry()
     {
         // a package with a PNG picture, so that a media row and a file exist when the second page write fails
@@ -389,7 +389,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.False(await H.Files.Provider.ExistsAsync("/site-media/from-theme/theme/harbor/dot.png"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheMenuBlocksOfThemesHeaderAndFooterAreBoundToTheSitesMenus_TheOneAskedFor_TheOneTheCurrentChromeUses_ElseTheFirst_OnlyASiteWithNoMenuLosesThem()
     {
         await StartWithHarbor();
@@ -431,7 +431,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         foreach (var w in none["warnings"].AsArray().Concat(first["warnings"].AsArray())) Assert.Equal(["code", "message", "params"], w!.SortedKeys());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ANewSiteCanStartFromATheme_ItsTokensItsHeaderAndFooterAndThePagesPicked_WithLinksBetweenThem()
     {
         await StartWithHarbor();
@@ -466,7 +466,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Contains(res["warnings"]!.AsArray(), w => w!["code"]!.GetValue<string>() == "form_created");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task PicturesOfATheme_SvgToo_BecomeMediaOfTheSiteWithTheAltTextThePackageDeclares_AndTheServedFileIsSandboxed()
     {
         await StartWithHarbor();
@@ -497,7 +497,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         ((JsonArray)manifest["pages"]!).Add("dots");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task APictureAThemeMarksDecorative_AltIsEmpty_StaysDecorative_APictureWithNoAltFallsBackToItsFileName_BothInTheFolderOfTheTheme()
     {
         await StartWithHarbor(package: Pack("harbor", DotsTheme));
@@ -515,7 +515,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal((plain.FileName, false), (plain.Alt, plain.Decorative));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task PagesAndSectionsOfTheThemeCanBeAddedLater_DraftsWithFreeAddresses_LinksKept_NothingPublished()
     {
         await StartWithHarbor();
@@ -534,7 +534,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.StartsWith("Harbor: ", (await A.Get($"/sites/{Id(site)}/parts?kind=shared")).Items[0]!["name"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AddingFromATheme_UnknownIdsAnEmptyRequestAndASiteOnTheBuiltInLookAre400()
     {
         await StartWithHarbor();
@@ -557,7 +557,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ANewSiteWithAnUnknownThemeSchemeOrPageIs400_AndLeavesNoSiteBehind()
     {
         await StartWithHarbor();
@@ -579,7 +579,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(0, (await A.Get("/sites"))["total"].GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AddressesUnderAMountOfTheServerAreRefusedAtApplyToo_ATheme_StoredByAnOlderServerCannotPutAPageThere()
     {
         await StartWithHarbor(o => o.ServerSegments = () => ["shop"]);
@@ -599,7 +599,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(1, (await A.Get("/sites"))["total"].GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AFreeAddressIsPickedWhenAThemePageWantsTheFirstSegmentOfAnotherSitesPrefix_OnASiteAtTheRoot()
     {
         await StartWithHarbor(package: Pack("harbor", (files, manifest) =>
@@ -615,7 +615,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal("blog-2", res["pages"][0]!["slug"]!.GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task APreviewAnswers409RenderOnClient_AfterTheSiteAndTheThemeAreChecked()
     {
         await StartWithHarbor();
@@ -628,7 +628,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Equal(404, (await A.Post("/themes/nope/preview", new { page = "about" })).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ASiteJsonNamesItsTheme_BaseUntilOneIsApplied()
     {
         await Start();

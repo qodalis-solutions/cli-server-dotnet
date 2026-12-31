@@ -29,7 +29,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
 
     private Task<Res> Bundle(object body) => A.Post($"/sites/{_siteId}/bundle", body);
 
-    [Fact]
+    [SkippableFact]
     public async Task A_publish_builds_the_whole_site_and_makes_the_version_active()
     {
         await StartAbout();
@@ -42,7 +42,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         (await A.Get($"/pages/{_about}")).Body.AssertHolds("""{ "state": "published", "publishedRevision": 1 }""");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_server_path_of_publishing_does_not_exist_here_POST_publish_is_409_render_on_client()
     {
         await StartAbout();
@@ -51,7 +51,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal("client", (await A.Get("/info"))["render"].GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Bundle_returns_the_pages_that_would_be_published_the_menus_forms_and_media_and_a_stamp_that_is_stable()
     {
         await StartAbout();
@@ -66,7 +66,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.NotEqual(first["stamp"].GetValue<string>(), (await Bundle(new { publish = new[] { _home } }))["stamp"].GetValue<string>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Bundle_with_draft_true_holds_every_page_at_its_current_revision_and_no_stamp()
     {
         await StartAbout();
@@ -77,7 +77,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(["/", "/about", "/draft-only"], res["bundle"]!["pages"]!.AsArray().Select(p => p!["path"]!.GetValue<string>()).Order(StringComparer.Ordinal));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_changed_site_makes_the_stamp_stale_409_stale()
     {
         await StartAbout();
@@ -94,7 +94,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal((409, "stale", "stamp"), (stale.Status, stale.Code, stale.Field));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_menu_or_theme_change_is_part_of_the_stamp_too()
     {
         await StartAbout();
@@ -106,7 +106,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.NotEqual(before, after);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_home_page_must_be_published_a_publish_naming_a_page_twice_an_unknown_page_or_a_bad_list_is_400_409()
     {
         await StartAbout();
@@ -120,7 +120,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal((400, "publish"), (notList.Status, notList.Field));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_pages_of_a_publish_are_the_named_ones_at_their_current_revision_and_the_others_at_their_published_revision()
     {
         await StartAbout();
@@ -137,7 +137,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal("Edited, not published", BodyOf(edited));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Publishing_again_without_pages_builds_the_site_again_a_menu_or_theme_change()
     {
         await StartAbout();
@@ -147,7 +147,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(2, again["routes"]!.AsArray().Count);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_build_checks_of_an_uploaded_build_paths_types_size_status_routes_400_invalid_build()
     {
         await StartAbout();
@@ -188,7 +188,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(201, (await Upload(good)).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Automatic_redirects_a_page_that_moves_is_redirected_old_to_new_a_path_that_is_live_again_loses_its_redirect()
     {
         await StartAbout();
@@ -211,7 +211,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
     private async Task<string[]> Redirects(bool withAuto) =>
         (await A.Get($"/sites/{_siteId}/redirects")).Items.Select(r => $"{r!["fromPath"]},{r["toPath"]}" + (withAuto ? $",{r["auto"]!.GetValue<bool>().ToString().ToLowerInvariant()}" : "")).Order(StringComparer.Ordinal).ToArray();
 
-    [Fact]
+    [SkippableFact]
     public async Task Manual_redirects_created_with_a_path_or_an_absolute_URL_listed_paged_deleted_invalid_ones_are_400_a_duplicate_409()
     {
         await StartAbout();
@@ -242,7 +242,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(404, (await A.Delete($"/redirects/{r.Id}")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_manual_redirect_whose_path_becomes_a_live_path_is_removed_by_the_publish_a_manual_one_is_never_overwritten_by_an_automatic_one()
     {
         await StartAbout();
@@ -256,7 +256,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(["/about,/team,true", "/about-us,/keep,false"], await Redirects(true));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Rollback_activating_an_older_version_switches_what_visitors_see_and_leaves_the_pages_as_they_are()
     {
         await StartAbout();
@@ -274,7 +274,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(["2:False", "1:True"], list);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Deleting_a_version_the_active_one_is_refused_409_active_version_another_is_removed()
     {
         await StartAbout();
@@ -288,7 +288,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(404, (await A.Post("/versions/nope/activate")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Keeps_the_newest_keepVersions_versions_and_never_deletes_the_active_one()
     {
         await StartAbout(o => o.KeepVersions = 3);
@@ -305,7 +305,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal([7, 6, 5], await Numbers());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Version_numbers_go_on_counting_and_the_list_is_paged()
     {
         await StartAbout();
@@ -317,7 +317,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(400, (await A.Get($"/sites/{_siteId}/versions?size=0")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Publishing_is_audited_and_published_as_the_event_site_published()
     {
         await StartAbout();
@@ -335,7 +335,7 @@ public abstract class SitePublishTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal("1", e.Data["number"]?.ToString());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_export_is_a_zip_of_the_version_the_paths_become_files_index_html_about_index_html_404_html()
     {
         await StartAbout();

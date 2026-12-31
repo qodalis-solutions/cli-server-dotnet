@@ -50,7 +50,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
 
     private Task<Res> Post(Dictionary<string, string> body, string? accept = null) => A.PostForm(_formId, body, accept);
 
-    [Fact]
+    [SkippableFact]
     public async Task Creates_a_form_with_its_defaults_and_the_counts_the_list_is_paged()
     {
         await StartForm();
@@ -76,7 +76,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         ["a missing label", """{ "fields": [{ "name": "a", "type": "text" }] }""", "label"],
     ];
 
-    [Theory]
+    [SkippableTheory]
     [MemberData(nameof(BadForms))]
     public async Task Refuses_a_bad_form_400(string label, string body, string field)
     {
@@ -85,7 +85,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal((label, 400, field), (label, res.Status, res.Field));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Updates_a_form_and_deletes_it_a_form_used_by_a_page_is_409_in_use_with_the_usage()
     {
         await StartForm();
@@ -100,7 +100,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(404, (await A.Get($"/forms/{Id(free)}")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_page_that_references_a_form_of_another_site_is_an_invalid_document()
     {
         await StartForm();
@@ -109,7 +109,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal((400, "invalid_document"), (res.Status, res.Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_valid_post_is_stored_answered_303_to_the_page_with_block_sent_data_holds_the_values()
     {
         await StartForm();
@@ -126,7 +126,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(1, (await A.Get("/stats")).Body!["newSubmissions"]!.GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_checkbox_that_is_absent_is_false()
     {
         await StartForm();
@@ -134,7 +134,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.False((await A.Get($"/forms/{_formId}/submissions")).Items[0]!["data"]!["news"]!.GetValue<bool>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Unknown_fields_are_dropped()
     {
         await StartForm();
@@ -143,7 +143,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(["email", "name", "news"], data.SortedKeys());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Page_that_is_not_a_path_of_the_active_version_sends_the_visitor_to_the_site_root_a_bad_block_gives_no_fragment()
     {
         await StartForm();
@@ -155,7 +155,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal("/demo#contact-form-sent", (await Post(external)).Location);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_site_at_the_root_redirects_to_slash_and_to_its_pages()
     {
         await Start();
@@ -169,7 +169,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal("/", home.Location);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_filled_honeypot_is_stored_as_spam_and_answered_as_a_success_no_event_no_notification()
     {
         await StartForm();
@@ -184,7 +184,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.True(json.Body.Same("""{ "ok": true }"""));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Validates_required_email_select_option_length_in_code_points_number_date_url_tel_the_browser_path_goes_back_with_block_error()
     {
         await StartForm();
@@ -208,7 +208,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(201, (await Send(new() { ["n"] = "12.5", ["d"] = "2026-12-30", ["u"] = "https://example.com", ["t"] = "+40 721 000 000", ["c"] = "abc" })).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task A_form_with_a_consent_label_needs_consent_data_then_holds_consent_true()
     {
         await StartForm(formExtra: """{ "notify": true, "consentLabel": "I agree to be contacted" }""");
@@ -218,7 +218,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.True((await A.Get($"/forms/{_formId}/submissions")).Items[0]!["data"]!["_consent"]!.GetValue<bool>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Rate_limit_more_than_submissionsPerHour_from_one_address_is_429_too_many_requests_another_hour_is_another_count()
     {
         await StartForm(o => o.SubmissionsPerHour = 2);
@@ -234,7 +234,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(3, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task No_such_form_is_404_for_the_browser_too_a_body_over_64_KB_is_refused()
     {
         await StartForm();
@@ -244,7 +244,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(413, big.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_lock_of_a_form_and_address_is_dropped_when_its_last_holder_is_done_many_addresses_leave_none_behind()
     {
         await StartForm(o => o.SubmissionsPerHour = 5);
@@ -261,7 +261,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(300 + 5, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task More_than_200_urlencoded_parameters_or_a_body_over_64_KB_is_413_too_large_never_a_500()
     {
         await StartForm();
@@ -290,7 +290,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(1, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Json_mode_201_ok_true()
     {
         await StartForm();
@@ -299,7 +299,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.True(res.Body.Same("""{ "ok": true }"""));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Publishes_site_form_submitted_and_notifies_the_holders_of_site_forms_when_the_form_has_notify()
     {
         await StartForm();
@@ -320,7 +320,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(("site.form.submission", "site:forms"), (note.Kind, note.RequiredPermission));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task No_notification_when_the_form_has_no_notify()
     {
         await StartForm(formExtra: """{ "notify": false }""");
@@ -328,7 +328,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Empty(H.Notes.Inputs);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Moderation_mark_read_or_spam_filter_by_status_delete_bad_status_is_400_missing_is_404()
     {
         await StartForm();
@@ -352,7 +352,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Contains("site.submission.delete", audit);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Exports_a_csv_the_field_columns_formulas_neutralised_quotes_escaped()
     {
         await StartForm();
@@ -368,7 +368,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Contains("\"say \"\"hi\"\", ok\"", lines[1]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task The_job_removes_submissions_older_than_the_forms_retention_0_keeps_them()
     {
         await StartForm(formExtra: """{ "notify": true, "retentionDays": 30 }""");
@@ -381,7 +381,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(1, (await A.Get($"/forms/{Id(keep)}/submissions")).Body!["total"]!.GetValue<int>());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Deleting_a_form_deletes_its_submissions_deleting_the_site_does_too()
     {
         await StartForm();
@@ -397,7 +397,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
 
     // ---- the client address of the rate limit: what the host's forwarded headers give
 
-    [Fact]
+    [SkippableFact]
     public async Task The_rate_limit_counts_by_the_address_the_host_resolves_behind_a_proxy_forwarded_headers_of_the_host_are_used()
     {
         await Start(o => o.SubmissionsPerHour = 2, beforeRouting: app => app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor }));
@@ -411,7 +411,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(201, (await From("203.0.113.2")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Without_forwarded_headers_configured_by_the_host_a_forged_header_does_not_get_around_the_rate_limit()
     {
         await Start(o => o.SubmissionsPerHour = 2);

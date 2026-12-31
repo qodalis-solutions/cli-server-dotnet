@@ -29,6 +29,20 @@ public enum SiteStoreKind
 {
     Memory,
     Sqlite,
+    /// <summary>A real PostgreSQL, MySQL or SQL Server: only through <see cref="SiteTestHost.RealStores"/>, set by the real-database test project.</summary>
+    Postgres,
+    MySql,
+    SqlServer,
+}
+
+/// <summary>Makes a throwaway database of a real engine for a test host (set by <c>Qodalis.Server.Tests.RealDatabases</c>; the main test project has no provider).</summary>
+public interface ISiteRealStores
+{
+    /// <summary>Whether the engine is configured (its connection variable is set).</summary>
+    bool Available(SiteStoreKind kind);
+
+    /// <summary>A new, empty database: how to point the site store at it and how to drop it.</summary>
+    Task<(Action<DbContextOptionsBuilder> Use, Func<Task> Drop)> NewAsync(SiteStoreKind kind);
 }
 
 /// <summary>Records the notifications the site plugin raises.</summary>
@@ -125,7 +139,13 @@ public sealed class SiteTestHost : IAsyncDisposable
 
     public const string Csp = SiteServing.Csp;
 
+    /// <summary>The hook of the real-database test project; null in the main test project.</summary>
+    public static ISiteRealStores? RealStores { get; set; }
+
+    public static bool IsReal(SiteStoreKind kind) => kind is SiteStoreKind.Postgres or SiteStoreKind.MySql or SiteStoreKind.SqlServer;
+
     private readonly List<string> _cleanup;
+    private Func<Task>? _dropDatabase;
 
     private SiteTestHost(IHost host, ManualTimeProvider time, RecordingNotifications notes, SiteStoreSpy? spy, List<string> cleanup)
     {
@@ -193,6 +213,13 @@ public sealed class SiteTestHost : IAsyncDisposable
         var notes = new RecordingNotifications();
         var cleanup = new List<string>();
         var spyHolder = new SiteStoreSpy?[1];
+        Action<DbContextOptionsBuilder>? useReal = null;
+        Func<Task>? dropReal = null;
+        if (IsReal(store))
+        {
+            if (RealStores == null || !RealStores.Available(store)) throw new InvalidOperationException($"No real database for {store}: run it from Qodalis.Server.Tests.RealDatabases with its variable set");
+            (useReal, dropReal) = await RealStores.NewAsync(store);
+        }
         // persistDir: the database and the uploads live in a folder of the test, which keeps them (a restart finds them)
         var dbFile = persistDir != null ? Path.Combine(persistDir, "site.db") : Path.Combine(Path.GetTempPath(), $"qd-site-test-{Guid.NewGuid():N}.db");
         var host = await new HostBuilder().ConfigureWebHost(web =>
@@ -214,7 +241,8 @@ public sealed class SiteTestHost : IAsyncDisposable
                         fileSystem?.Invoke(o);
                     });
                     qd?.Invoke(c);
-                    if (store == SiteStoreKind.Sqlite)
+                    if (useReal != null) c.AddSiteEfCore(useReal);
+                    else if (store == SiteStoreKind.Sqlite)
                     {
                         if (persistDir == null) cleanup.Add(dbFile);
                         c.AddSiteEfCore(o => o.UseSqlite($"Data Source={dbFile}"));
@@ -271,7 +299,7 @@ public sealed class SiteTestHost : IAsyncDisposable
         }).StartAsyncOrDispose();
         // the spy exists once the service was built
         _ = host.Services.GetRequiredService<SiteService>();
-        return new SiteTestHost(host, time, notes, spyHolder[0], cleanup) { DbFile = store == SiteStoreKind.Sqlite ? dbFile : null };
+        return new SiteTestHost(host, time, notes, spyHolder[0], cleanup) { DbFile = store == SiteStoreKind.Sqlite ? dbFile : null, _dropDatabase = dropReal };
     }
 
     public async ValueTask DisposeAsync()
@@ -280,6 +308,7 @@ public sealed class SiteTestHost : IAsyncDisposable
         await Host.StopAsync();
         Host.Dispose();
         SqliteConnection.ClearAllPools();
+        if (_dropDatabase != null) await _dropDatabase();
         foreach (var path in _cleanup)
         {
             try
@@ -670,9 +699,13 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
 
     protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null, Action<SiteStoreSpy>? spySetup = null)
     {
+        if (RealEngine) Skip.If(SiteTestHost.RealStores?.Available(kind) != true, $"the connection variable of {kind} is not set");
         H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage, spySetup: spySetup);
         return A = new SiteApi(H);
     }
+
+    /// <summary>Whether the host runs on a real PostgreSQL, MySQL or SQL Server.</summary>
+    protected bool RealEngine => SiteTestHost.IsReal(kind);
 
     public Task InitializeAsync() => Task.CompletedTask;
 

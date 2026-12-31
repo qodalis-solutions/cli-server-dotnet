@@ -40,7 +40,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
 
     private static string[] Names(JsonNode list) => list["items"]!.AsArray().Select(p => p!["name"]!.GetValue<string>()).ToArray();
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_1_parts_create_list_get_update_with_the_revision_kind_fixed_duplicate_delete_names_unique_per_site_and_kind_without_regard_to_case()
     {
         var (site, part) = await StartSite();
@@ -88,7 +88,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(404, (await A.Get($"/parts/{copy.Id}")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_2_a_site_has_at_most_100_parts_the_101st_is_409_too_many_parts()
     {
         var (site, _) = await StartSite();
@@ -96,7 +96,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(Res.Err(409, "too_many_parts", null), (await A.Post($"/sites/{Id(site)}/parts", """{ "kind": "snippet", "name": "one more" }""")).Error);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_3_documents_of_parts_are_validated_by_kind_no_shared_block_in_a_part_unknown_menu_part_media_and_palette_are_invalid_document_a_snippet_is_a_page_document()
     {
         var (site, part) = await StartSite();
@@ -121,7 +121,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal("invalid_document", (await A.Post($"/sites/{siteId}/parts", """{ "kind": "header", "name": "x1", "document": "no" }""")).Code);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_4_the_header_and_footer_of_a_site_and_of_a_page_wrong_kind_is_wrong_part_kind_unknown_is_unknown_part_saved_with_the_page_revision()
     {
         var (site, part) = await StartSite();
@@ -156,7 +156,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((200, Id(header), 3), (restored.Status, restored["header"].GetValue<string>(), restored["revision"].GetValue<int>()));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_5_a_part_in_use_cannot_be_deleted_409_in_use_with_usage_draft_and_published_revisions_count()
     {
         var (site, part) = await StartSite();
@@ -188,7 +188,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(204, (await A.Delete($"/parts/{Id(shared)}")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_6_a_menu_used_by_a_menu_block_and_a_form_used_by_a_part_cannot_be_deleted_either()
     {
         var (site, part) = await StartSite();
@@ -205,7 +205,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.True(f["usage"]["parts"].Same($$"""[{ "id": "{{Id(shared)}}", "name": "S", "kind": "shared" }]"""));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_7_the_bundle_has_the_parts_it_reaches_sorted_by_id_the_menu_names_and_the_site_and_page_choices_a_client_build_is_stored()
     {
         var (site, part) = await StartSite();
@@ -237,7 +237,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(201, (await A.TryPublish(siteId, [Id(site, "homePageId"), Id(page)])).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_8_the_stored_document_is_normalized_on_write_hideOn_becomes_style_a_hero_layout_becomes_variant()
     {
         var (site, _) = await StartSite();
@@ -259,7 +259,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         return o.ToJsonString();
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_9_the_palette_styles_use_only_colours_of_the_theme_removing_a_colour_in_use_is_409_in_use_with_usage_palette_the_published_revision_counts()
     {
         var (site, part) = await StartSite();
@@ -287,7 +287,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(200, (await A.Put($"/sites/{siteId}", $$"""{ "theme": {{Palette(theme, "[]")}} }""")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_10_fonts_woff2_by_signature_up_to_2_MB_a_theme_font_must_be_such_an_upload_a_font_in_use_cannot_be_deleted_and_the_csp_has_font_src()
     {
         var (site, _) = await StartSite();
@@ -320,7 +320,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Contains("font-src 'self'", home.Header("Content-Security-Policy"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_11_warnings_a_client_build_sends_its_own_the_version_keeps_them_cleaned_a_bad_list_is_400_invalid_warnings()
     {
         var (site, _) = await StartSite();
@@ -356,7 +356,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
 
     private static int SiteValidation_CodePoints(string s) => SiteValidation.CodePoints(s);
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_12_in_one_process_part_writes_take_the_site_lock_five_creates_of_one_name_give_one_201_and_four_409_name_taken()
     {
         var (site, _) = await StartSite();
@@ -393,7 +393,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_15_the_site_header_is_written_under_the_site_lock_a_site_that_names_a_part_cannot_lose_it_at_the_same_moment()
     {
         var (site, part) = await StartSite(spy: true);
@@ -405,7 +405,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(201, (await A.TryPublish(siteId, [Id(site, "homePageId")])).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_16_removing_a_palette_colour_and_saving_a_page_that_uses_it_at_the_same_moment_the_second_sees_the_first()
     {
         var (site, _) = await StartSite(spy: true);
@@ -419,7 +419,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(201, (await A.TryPublish(siteId, [Id(site, "homePageId"), Id(page)])).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_17_deleting_a_menu_and_saving_a_part_with_a_block_of_that_menu_at_the_same_moment_the_part_save_is_unknown_menu_and_the_other_way_round_the_delete_is_409()
     {
         var (site, part) = await StartSite(spy: true);
@@ -432,7 +432,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((409, "in_use"), ((await A.Delete($"/menus/{Id(menu2)}")).Status, (await A.Delete($"/menus/{Id(menu2)}")).Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_18_deleting_a_font_and_naming_it_in_the_theme_at_the_same_moment_the_theme_comes_second_and_is_invalid_theme()
     {
         var (site, _) = await StartSite(spy: true);
@@ -444,7 +444,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((204, 400, "invalid_theme"), (del.Status, put.Status, put.Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_19_deleting_a_form_and_saving_a_part_with_a_block_of_that_form_at_the_same_moment_the_part_save_comes_second_and_is_400()
     {
         var (site, _) = await StartSite(spy: true);
@@ -465,7 +465,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         return false;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_20_a_copy_is_named_name_copy_then_copy_2_cut_by_code_points_the_suffix_never_cut_never_a_lone_surrogate()
     {
         var (site, part) = await StartSite();
@@ -500,7 +500,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((200, true, false), (SiteValidation.CodePoints(copy), copy.EndsWith(" (copy)"), LoneSurrogate(copy)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_21_names_trimmed_stored_NFC_the_same_after_NFC_and_lower_casing_no_case_folding_q_follows_the_rule_the_101st_code_point_is_too_long()
     {
         var (site, part) = await StartSite();
@@ -522,7 +522,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal("name", (await A.Post($"/sites/{siteId}/parts", $$"""{ "kind": "template", "name": "{{string.Concat(Enumerable.Repeat("😀", 101))}}" }""")).Field);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_22_the_list_is_ordered_by_the_stored_name_in_code_unit_order_then_by_id()
     {
         var (site, part) = await StartSite();
@@ -538,7 +538,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(new[] { Id(same1), Id(same2) }.Order(StringComparer.Ordinal).ToArray(), ids);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_23_audit_events_of_parts_create_update_delete_with_siteId_partId_and_kind_update_also_revision_a_duplicate_also_from()
     {
         var (site, part) = await StartSite();
@@ -558,7 +558,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
             entries.Select(e => (e.Event, Props(e))).ToArray());
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_24_a_copy_counts_toward_the_100_parts()
     {
         var (site, _) = await StartSite();
@@ -567,7 +567,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(Res.Err(409, "too_many_parts", null), (await A.Post($"/parts/{Id(first)}/duplicate")).Error);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_25_a_background_image_of_a_style_used_inside_a_part_counts_as_a_media_use()
     {
         var (site, part) = await StartSite();
@@ -579,7 +579,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((409, "in_use"), (del.Status, del.Code));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_26_nulls_document_null_is_invalid_document_name_null_or_empty_on_update_is_400_kind_null_is_immutable_a_body_that_is_not_an_object_is_400()
     {
         var (site, part) = await StartSite();
@@ -595,7 +595,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(200, (await A.Put($"/parts/{Id(made)}", """{ "revision": 1 }""")).Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_27_revisions_read_in_todays_shape_a_snapshot_without_header_and_footer_answers_default_its_document_is_normalized()
     {
         var (site, _) = await StartSite();
@@ -618,7 +618,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Null(b["settings"]!["layout"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_29_a_font_of_exactly_2_MiB_is_accepted_one_byte_more_is_413_a_chrome_choice_that_names_no_part_is_refused_in_the_bundle_with_the_page_and_the_path()
     {
         var (site, part) = await StartSite();
@@ -636,7 +636,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal([(Id(page), "header", "unknown_part")], errors);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_28_the_usage_reads_published_revisions_in_batches_one_batched_read_and_no_read_per_page()
     {
         var (site, part) = await StartSite(spy: true);
@@ -655,7 +655,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal((0, 2), (spy.CallsOf("GetRevisionAsync") - one, spy.CallsOf("GetRevisionsAsync") - many));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_30_names_are_trimmed_with_the_whitespace_set_of_JavaScript_and_sorted_by_UTF16_code_units()
     {
         var (site, part) = await StartSite();
@@ -672,7 +672,7 @@ public abstract class SitePhase4ContractTests(SiteStoreKind kind) : SiteTestBase
         Assert.Equal(["\U0001F600", "\uff61"], names);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task P4_14_the_theme_vectors_also_through_PUT_sites()
     {
         var (site, _) = await StartSite();

@@ -11,9 +11,11 @@ namespace Qodalis.Server.Tests;
 /// </summary>
 public abstract class SiteVersionRevisionTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
-    [Fact]
+    [SkippableFact]
     public async Task A_version_made_before_the_field_answers_without_it()
     {
+        // the column is emptied with SQLite's own SQL or the in-memory record is edited: neither is possible on a real engine
+        Skip.If(RealEngine, "writes into the SQLite file or the in-memory record");
         await Start();
         var site = await A.Site();
         var siteId = Id(site);
@@ -39,7 +41,7 @@ public abstract class SiteVersionRevisionTests(SiteStoreKind kind) : SiteTestBas
         Assert.False(list.ContainsKey("siteRevision"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Is_the_site_revision_at_publish_listed_and_fetched_and_activation_leaves_it_alone()
     {
         await Start();
