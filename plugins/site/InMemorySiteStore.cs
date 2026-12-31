@@ -97,7 +97,7 @@ public sealed class InMemorySiteStore : ISiteStore
     {
         lock (_lock)
             return Done<IReadOnlyList<RoutingEntry>>(_sites.Values.Where(s => !string.IsNullOrEmpty(s.ActiveVersionId))
-                .Select(s => new RoutingEntry(s.Id, s.PathPrefix, s.Hosts.ToList(), s.ActiveVersionId!, s.Maintenance?.Message)).ToList());
+                .Select(s => new RoutingEntry(s.Id, s.PathPrefix, s.Hosts.ToList(), s.ActiveVersionId!, s.Maintenance?.Message, s.BaseUrl)).ToList());
     }
 
     public Task<int> CountSitesAsync(CancellationToken ct = default)

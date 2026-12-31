@@ -330,8 +330,46 @@ public static partial class SiteServing
     /// <summary>The policy of a page that is not a plain stored file (the 404 page, a filled list or item page): decided as for any page, from the scripts the body links.</summary>
     internal static async Task ApplyPagePolicyAsync(HttpContext context, SiteService service, RoutingEntry site, string html)
     {
-        var (scheme, originHost) = await ResolveOriginAsync(context);
-        if (await service.PagePolicyAsync(site, site.ActiveVersionId, html, $"{scheme}://{originHost}") is { } policy) context.Response.Headers.ContentSecurityPolicy = policy;
+        var origin = await RequestOriginAsync(context, site.Hosts, site.BaseUrl, "");
+        if (await service.PagePolicyAsync(site, site.ActiveVersionId, html, origin) is { } policy) context.Response.Headers.ContentSecurityPolicy = policy;
+    }
+
+    /// <summary>A name or an address literal with an optional port: the only shape of <c>Host</c> that is ever written into a policy.</summary>
+    [GeneratedRegex(@"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?\z", RegexOptions.CultureInvariant, 200)]
+    internal static partial Regex PlainHost();
+
+    [GeneratedRegex(@":[0-9]{1,5}\z", RegexOptions.CultureInvariant, 200)]
+    private static partial Regex PortSuffix();
+
+    /// <summary>
+    /// <see cref="RequestOrigin"/> for a request, from the scheme and host the request was made to as <see cref="ResolveOriginAsync"/> resolves them (a forged <c>X-Forwarded-Host</c> is ignored).
+    /// </summary>
+    internal static async Task<string> RequestOriginAsync(HttpContext context, IReadOnlyList<string> hosts, string? baseUrl, string fallback)
+    {
+        var (scheme, host) = await ResolveOriginAsync(context);
+        return RequestOrigin(scheme, host, hosts, baseUrl, fallback);
+    }
+
+    /// <summary>
+    /// The origin (<c>scheme://host[:port]</c>) a page, a preview or the address check names in its policy, from the request (port of Node's <c>requestOrigin</c>): only a plain host (a name or address literal with an
+    /// optional port, checked by pattern) is taken from the <c>Host</c> header, and when the site has hosts only one of them (any host when the site has none and no base address). Anything else (<c>a.com; script-src *</c>, or
+    /// a host that is not the site's) is replaced by the site's own address: its base address, else its first host, else <paramref name="fallback"/> ("" for a page: the sandboxed page then loads no script rather than one
+    /// from a stranger's address).
+    /// </summary>
+    internal static string RequestOrigin(string? requestScheme, string? hostHeader, IReadOnlyList<string> hosts, string? baseUrl, string fallback)
+    {
+        var scheme = string.Equals(requestScheme, "https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
+        var host = hostHeader ?? "";
+        var own = hosts.Count == 0
+            ? string.IsNullOrEmpty(baseUrl)
+            : hosts.Any(h => string.Equals(h, PortSuffix().Replace(host, ""), StringComparison.OrdinalIgnoreCase));
+        if (own && PlainHost().IsMatch(host)) return $"{scheme}://{host}";
+        if (!string.IsNullOrEmpty(baseUrl) && Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
+        {
+            var authority = u.Host + (u.IsDefaultPort ? "" : ":" + u.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (PlainHost().IsMatch(authority)) return $"{u.Scheme}://{authority}";
+        }
+        return hosts.Count > 0 && PlainHost().IsMatch(hosts[0]) ? $"{scheme}://{hosts[0].ToLowerInvariant()}" : fallback;
     }
 
     private static async Task SendNotFoundAsync(HttpContext context, SiteService service, RoutingEntry site, string cacheControl)

@@ -171,21 +171,25 @@ public sealed partial class SiteService
         return $"{u.Scheme}://{u.Host.ToLowerInvariant()}{(u.IsDefaultPort ? "" : ":" + u.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))}";
     }
 
+    [GeneratedRegex(@":[0-9]{1,5}\z", RegexOptions.CultureInvariant, 200)]
+    private static partial Regex PortOf();
+
     /// <summary>The origins a press may come from: the site's own addresses with their scheme and port (a host without a port is on the default port of http or https; the base address as it is written); a site that names no address, its request's own origin.</summary>
     private static HashSet<string> PressOrigins(SiteRecord site, PressRequest req)
     {
         var own = new HashSet<string>(StringComparer.Ordinal);
-        // a host of the site has the port of the host header the request came to; https always, http only when the request itself was http
-        var port = !string.IsNullOrEmpty(req.Host) && Uri.TryCreate($"http://{req.Host}", UriKind.Absolute, out var asked) && !asked.IsDefaultPort ? $":{asked.Port}" : "";
+        // only a plain host (checked by pattern) is taken from the Host header; the port is read from the header's own text, an absent one being the scheme's default
+        var asked = (req.Host ?? "").Trim();
+        var plain = SiteServing.PlainHost().IsMatch(asked);
+        var port = plain && PortOf().Match(asked) is { Success: true } pm ? pm.Value : "";
         var http = string.Equals(req.Scheme, "http", StringComparison.OrdinalIgnoreCase);
-        foreach (var h in site.Hosts)
+        var hosts = site.Hosts.Count > 0 ? site.Hosts : plain && string.IsNullOrEmpty(site.BaseUrl) ? [asked[..(asked.Length - port.Length)].ToLowerInvariant()] : [];
+        foreach (var h in hosts)
         {
             if (OriginOf($"https://{h}{port}") is { } secure) own.Add(secure);
-            if (http && OriginOf($"http://{h}{port}") is { } plain) own.Add(plain);
+            if (http && OriginOf($"http://{h}{port}") is { } plainOrigin) own.Add(plainOrigin);
         }
         if (OriginOf(site.BaseUrl) is { } b) own.Add(b);
-        // a site that names no address: the request's own origin
-        if (own.Count == 0 && !string.IsNullOrEmpty(req.Host) && OriginOf($"{(string.IsNullOrEmpty(req.Scheme) ? "http" : req.Scheme)}://{req.Host}") is { } self) own.Add(self);
         return own;
     }
 

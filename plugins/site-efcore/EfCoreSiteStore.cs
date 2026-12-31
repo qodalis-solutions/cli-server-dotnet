@@ -494,8 +494,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default) => ReadAsync<IReadOnlyList<RoutingEntry>>(async db =>
     {
-        var rows = await db.Set<SiteEntity>().Where(s => s.ActiveVersionId != null).Select(s => new { s.Id, s.PathPrefix, s.Hosts, s.ActiveVersionId, s.Maintenance }).ToListAsync(ct);
-        return rows.Select(r => new RoutingEntry(r.Id, r.PathPrefix, Strings(r.Hosts), r.ActiveVersionId!, MaintenanceOf(r.Maintenance)?.Message)).ToList();
+        var rows = await db.Set<SiteEntity>().Where(s => s.ActiveVersionId != null).Select(s => new { s.Id, s.PathPrefix, s.Hosts, s.ActiveVersionId, s.Maintenance, s.BaseUrl }).ToListAsync(ct);
+        return rows.Select(r => new RoutingEntry(r.Id, r.PathPrefix, Strings(r.Hosts), r.ActiveVersionId!, MaintenanceOf(r.Maintenance)?.Message, r.BaseUrl)).ToList();
     }, ct);
 
     public Task<int> CountSitesAsync(CancellationToken ct = default) => ReadAsync(db => db.Set<SiteEntity>().CountAsync(ct), ct);

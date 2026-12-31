@@ -80,13 +80,15 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
             return SiteHttp.Json(new JsonObject { ["error"] = "the site is in maintenance; try again later", ["code"] = "maintenance" }, 503);
         }
         var body = await ReadFormAsync(ct);
+        // the scheme and host as the host application sees them (a forged X-Forwarded-Host is ignored), as the page policy takes them
+        var (askedScheme, askedHost) = await SiteServing.ResolveOriginAsync(HttpContext);
         var outcome = await site.PressAsync(siteId, actionId, body, new PressRequest
         {
             Ip = HttpContext.Connection.RemoteIpAddress?.ToString(),
             Origin = Request.Headers.Origin.ToString(),
             Referer = Request.Headers.Referer.ToString(),
-            Host = Request.Host.Value,
-            Scheme = Request.Scheme,
+            Host = askedHost,
+            Scheme = askedScheme,
             UserAgent = Request.Headers.UserAgent.ToString(),
             Language = Request.Headers.AcceptLanguage.ToString(),
             ForwardedUntrusted = Request.Headers.ContainsKey("X-Forwarded-For") && !SiteHttp.TrustsProxy(HttpContext),

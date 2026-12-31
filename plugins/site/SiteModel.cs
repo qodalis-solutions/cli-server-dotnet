@@ -550,7 +550,7 @@ public sealed record RedirectRecord(string Id, string SiteId, string FromPath, s
 
 /// <summary>The routing table's row: what the serving handler needs of a site that has an active version.</summary>
 /// <param name="Maintenance">The message of the site's maintenance page while it is in maintenance (may be empty); null: it is not.</param>
-public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId, string? Maintenance = null);
+public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId, string? Maintenance = null, string BaseUrl = "");
 
 /// <summary>A site in maintenance: the message of its 503 page (up to 300 characters, may be empty).</summary>
 public sealed record SiteMaintenance(string Message);

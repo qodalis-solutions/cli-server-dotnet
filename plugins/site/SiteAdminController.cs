@@ -54,7 +54,7 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
 
     /// <summary>Checks an address without saving it (registered before <c>sites/{id}</c>).</summary>
     [HttpPost("sites/address-check")]
-    public async Task<IActionResult> CheckAddress(CancellationToken ct) => Json(await site.CheckSiteAddressAsync(await Body(ct), $"{Request.Scheme}://{Request.Host}"));
+    public async Task<IActionResult> CheckAddress(CancellationToken ct) => Json(await site.CheckSiteAddressAsync(await Body(ct), await SiteServing.RequestOriginAsync(HttpContext, [], "", "http://localhost")));
 
     [HttpGet("sites/{id}")]
     public async Task<IActionResult> GetSite(string id) => Json(await site.GetSiteAsync(id));

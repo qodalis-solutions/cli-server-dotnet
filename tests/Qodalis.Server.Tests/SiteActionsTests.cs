@@ -279,6 +279,28 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
+    public async Task Rule_2_the_port_is_read_from_the_Host_header_itself_an_absent_port_being_the_default_of_the_scheme()
+    {
+        await World();
+        var id = (string)(await Email()).Body!["action"]!["id"]!;
+        Assert.Equal(200, (await A.Put($"/sites/{_siteId}", new { hosts = new[] { "demo.example.com" }, baseUrl = "" })).Status);
+        Task<Res> From(string host, string origin) => Press(id, origin: origin, more: r => r.Headers.Host = host);
+        // no port: the default of the scheme (the test server speaks http, so both http and https are the site's)
+        Assert.True((bool)(await From("demo.example.com", "https://demo.example.com"))["ok"]);
+        Assert.True((bool)(await From("demo.example.com", "http://demo.example.com"))["ok"]);
+        Assert.False((bool)(await From("demo.example.com", "https://demo.example.com:80"))["ok"]);
+        // `:80` written in the header is a port of the https origin too (it is the default of http only)
+        Assert.True((bool)(await From("demo.example.com:80", "https://demo.example.com:80"))["ok"]);
+        Assert.True((bool)(await From("demo.example.com:80", "http://demo.example.com"))["ok"]);
+        Assert.False((bool)(await From("demo.example.com:80", "https://demo.example.com"))["ok"]);
+        // a site with no address takes a plain Host (both schemes while the request is http), another origin never
+        Assert.Equal(200, (await A.Put($"/sites/{_siteId}", new { hosts = Array.Empty<string>(), baseUrl = "" })).Status);
+        Assert.True((bool)(await From("a.example.com:8080", "http://a.example.com:8080"))["ok"]);
+        Assert.True((bool)(await From("a.example.com:8080", "https://a.example.com:8080"))["ok"]);
+        Assert.False((bool)(await From("a.example.com:8080", "http://evil.example:8080"))["ok"]);
+    }
+
+    [Fact]
     public async Task Rule_5_a_flow_that_is_gone_or_off_answers_the_failure_message_and_a_press_it_could_not_take_does_not_use_the_visitors_budget()
     {
         await World();
