@@ -332,28 +332,32 @@ public static class NpmTarball
             _pos += len;
         }
 
-        private static Huffman? _fixedLit, _fixedDist;
+        // made once, completely, by the type initializer (a lazily assigned pair could be seen half made by another thread)
+        private static readonly Huffman _fixedLit = BuildFixedLit();
+        private static readonly Huffman _fixedDist = BuildFixedDist();
 
-        private void Fixed()
+        private static Huffman BuildFixedLit()
         {
-            if (_fixedLit is null)
-            {
-                var lengths = new short[288];
-                for (var i = 0; i < 144; i++) lengths[i] = 8;
-                for (var i = 144; i < 256; i++) lengths[i] = 9;
-                for (var i = 256; i < 280; i++) lengths[i] = 7;
-                for (var i = 280; i < 288; i++) lengths[i] = 8;
-                var lit = new Huffman(288);
-                lit.Build(lengths, 0, 288);
-                var dl = new short[30];
-                Array.Fill(dl, (short)5);
-                var dist = new Huffman(30);
-                dist.Build(dl, 0, 30);
-                _fixedDist = dist;
-                _fixedLit = lit;
-            }
-            Codes(_fixedLit, _fixedDist!);
+            var lengths = new short[288];
+            for (var i = 0; i < 144; i++) lengths[i] = 8;
+            for (var i = 144; i < 256; i++) lengths[i] = 9;
+            for (var i = 256; i < 280; i++) lengths[i] = 7;
+            for (var i = 280; i < 288; i++) lengths[i] = 8;
+            var lit = new Huffman(288);
+            lit.Build(lengths, 0, 288);
+            return lit;
         }
+
+        private static Huffman BuildFixedDist()
+        {
+            var dl = new short[30];
+            Array.Fill(dl, (short)5);
+            var dist = new Huffman(30);
+            dist.Build(dl, 0, 30);
+            return dist;
+        }
+
+        private void Fixed() => Codes(_fixedLit, _fixedDist);
 
         private void Dynamic()
         {

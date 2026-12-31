@@ -329,4 +329,19 @@ public class NpmTarballInflaterTests
             Assert.True(code is null ? data is not null : code is "bad_gzip" or "too_large");
         }
     }
+
+    [Fact]
+    public void The_fixed_code_tables_are_built_once_by_the_type_initializer_and_never_published_half_made()
+    {
+        var inflater = typeof(NpmTarball).GetNestedType("Inflater", System.Reflection.BindingFlags.NonPublic)!;
+        var fields = inflater.GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Where(f => f.Name.StartsWith("_fixed", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(fields);
+        // a lazily assigned static is read by another thread before it is filled; a readonly one is made by the initializer (which the runtime runs once, completely)
+        Assert.All(fields, f => Assert.True(f.IsInitOnly, f.Name));
+        // and the tables work from many threads at once
+        var data = new byte[200];
+        new Random(5).NextBytes(data);
+        var packed = Deflate(data, CompressionLevel.Fastest);
+        Parallel.For(0, 64, _ => { var (code, got, _) = NpmTarball.InflateRawForTest(packed); Assert.Null(code); Assert.Equal(data, got); });
+    }
 }
