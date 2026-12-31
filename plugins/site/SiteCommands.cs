@@ -33,7 +33,7 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
         Examples = [new CliCommandExample("site pages list shop", "A site is named by its id, name or address")];
         Processors =
         [
-            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.MaintenanceCommand(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
+            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.ScriptsGroup(), b.MaintenanceCommand(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
         ];
     }
 
@@ -51,7 +51,7 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
 /// <summary>The words and flags of one command line: the service, the output, the caller, the targets and the <c>key=value</c> pairs.</summary>
 internal sealed class SiteCtx
 {
-    private static readonly Regex KeyName = new("^[A-Za-z][A-Za-z0-9-]*$", RegexOptions.Compiled);
+    private static readonly Regex KeyName = new("^[A-Za-z][A-Za-z0-9.-]*$", RegexOptions.Compiled);
     internal static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     /// <summary>An id of the plugin (a ULID): a target that looks like one is taken as an id.</summary>
     internal static readonly Regex IdLike = new("^[0-9A-Z]{26}$", RegexOptions.Compiled);

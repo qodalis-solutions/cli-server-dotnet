@@ -197,7 +197,7 @@ public sealed class SiteCommandsSqliteTests() : SiteCommandsTests(SiteStoreKind.
 public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
     private static readonly string[] Own =
-        ["site_block_set", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_maintenance_set", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_publish", "site_sites_list", "site_submission_values_set", "site_theme_apply", "site_themes_list"];
+        ["site_block_set", "site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_maintenance_set", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_publish", "site_script_presets_list", "site_script_set", "site_scripts_list", "site_sites_list", "site_submission_values_set", "site_theme_apply", "site_themes_list"];
 
     private string _siteId = "";
     private string _home = "";
@@ -353,8 +353,8 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
             await A.SendAsync(HttpMethod.Post, "/api/v1/qd/users", new { name = role, email = $"{role}@test.com", password = "pass1234", groups = new[] { $"{role}-group" } }, root);
             tokens[role] = (await A.SendAsync(HttpMethod.Post, "/api/v1/qd/sessions", new { username = role, password = "pass1234" }))["token"].GetValue<string>();
         }
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["reader"]));
-        Assert.Equal(["site_block_set", "site_blocks_catalog", "site_data_collections", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["editor"]));
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_script_presets_list", "site_scripts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["reader"]));
+        Assert.Equal(["site_block_set", "site_blocks_catalog", "site_data_collections", "site_menu_item_set", "site_page_create", "site_page_get", "site_page_update", "site_pages_list", "site_part_get", "site_parts_list", "site_script_presets_list", "site_scripts_list", "site_sites_list", "site_themes_list"], await ToolNames(tokens["editor"]));
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
         Assert.Equal(["site_form_submissions_list", "site_submission_values_set"], await ToolNames(tokens["forms"]));
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
@@ -372,7 +372,7 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
     public async Task A_read_only_server_leaves_out_the_four_writing_tools()
     {
         await StartMcp(mcp: false, qd: c => c.AddMcp(o => o.ReadOnly = true));
-        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_sites_list", "site_themes_list"], await ToolNames());
+        Assert.Equal(["site_blocks_catalog", "site_data_collections", "site_datasets_list", "site_form_submissions_list", "site_page_get", "site_pages_list", "site_part_get", "site_parts_list", "site_script_presets_list", "site_scripts_list", "site_sites_list", "site_themes_list"], await ToolNames());
     }
 
     [Fact]

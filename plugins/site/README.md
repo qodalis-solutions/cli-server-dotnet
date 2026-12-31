@@ -120,6 +120,7 @@ and the ETag of the filled body (304 on `If-None-Match`); an item without a row 
 | `site:design` | a site's name, texts, logo, theme, and menus in use |
 | `site:forms` | submissions (read, mark, delete, export, set the values of fields a flow sets), with `site:read` |
 | `site:admin` | create and delete sites, addresses (`pathPrefix`, `hosts`, `baseUrl`, `indexable`), delete versions, export |
+| `site:scripts` | the owner's own scripts and the consent texts of a site (`scripts`, `consent` of `PUT /sites/{id}`; checked before the body is read) and activating a version that has scripts the site no longer has |
 
 `PUT /sites/{id}` checks the permission per changed field (a field sent with its current value is not a change).
 
@@ -141,6 +142,7 @@ GET    /forms/{id}/submissions[/export]    PATCH|DELETE /submissions/{id}     PU
 POST   /sites/{id}/forms/{formId}/submissions/status   { ids (1 to 200), status } -> { changed, failed: [{ id, code }] }
 GET|POST /sites/{id}/media (JSON link: path, alt?, width?, height? | multipart: file, alt, width?, height?)     GET|PUT|DELETE /media/{id}     GET /media/{id}/usage
 GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
+GET    /script-presets               GET /sites/{id}/scripts   (scripts and consent are written with PUT /sites/{id}; site:scripts)
 GET    /sites/{id}/texts             PUT|DELETE /sites/{id}/texts/{name}   (DELETE ?force=1)
 POST   /sites/{id}/maintenance       { on, message? } -> { siteId, maintenance, message }
 ```
@@ -223,6 +225,7 @@ The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 40
 | `site forms create <site> <name> --json/--file`, `set <form> key=value`, `rm --yes` | `submit-label=`, `success-message=`, `error-message=`, `consent-label=`, `notify=`, `retention-days=`, `public-fields=`, fields by `--json` | `site:edit` |
 | `site forms submissions <form> [--status]`, `submission show <form> <id>`, `submission mark <status> <id>...`, `submission approve|reject <id>...`, `submission rm <id>... --yes`, `export <form>` | submissions and their CSV | `site:forms` |
 | `site texts list <site>` / `set <site> <name> <value...>` / `rm <site> <name> [force=1] --yes` | the named texts of a site | `site:read`; `site:edit` |
+| `site scripts list <site>` / `presets` / `add <site> <id> key=value...` / `set <site> <id> key=value...` / `enable\|disable <site> <id>` / `remove <site> <id> --yes` (words `value.<name>=`, `attr.<name>=`, `pages=all\|only:ids\|except:ids`) | the owner's scripts | `site:read`; `site:scripts` to change |
 | `site maintenance <site> on\|off [--message]` | one site answers 503 with the message, or comes back | `site:admin` |
 | `site pages blocks set <page> <block> --json`, `site parts blocks set <part> <block> --json` | fields of one block (Node has no command for the `site.block.set` step) | `site:edit` |
 | `site menus item add\|set\|rm <menu> <label> [--to --new-label --position]` | one item of a menu | `site:edit` |
@@ -242,6 +245,7 @@ The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 40
 
 `site_sites_list`, `site_pages_list`, `site_page_get`, `site_blocks_catalog`, `site_form_submissions_list` (read-only) and
 `site_page_create`, `site_page_update`, `site_publish` (not on a read-only server; `site_publish` is an error here: the server does not render).
+Scripts: `site_scripts_list` and `site_script_presets_list` (read-only), `site_script_set` (needs `site:scripts`; Node has no MCP tool for the presets, this one is added).
 
 ## Data
 
@@ -284,3 +288,18 @@ characters) puts one site in maintenance. Every address of that site then answer
 the other sites, the Console, the API and the sockets are not affected, and the server-wide maintenance of the admin plugin stays what it is (it is checked first). A visitor's form post to such a site is 503
 `{ error, code: "maintenance" }` with `Retry-After` (whatever the client accepts: a browser form is not sent back to the page), nothing stored and no flow started. Audit: `site.site.maintenance`; the audit
 entry drops the routing table, so the change is seen at once. The terminal has `site maintenance <site> on|off`, the MCP tool `site_maintenance_set` and the flow step `site.maintenance.set` (the Node server has the step only).
+
+## Site scripts (the owner's own scripts)
+
+`site.scripts` (a list of at most 20: presets, `external` https addresses, own `code`; `scripts` and `consent` in the site JSON, migration step 7) and `site.consent` (banner texts `{ text, accept, reject }`). The checks are the engine's
+(`SiteScripts.Validate` against `site-vectors/site-scripts`; 400 `invalid_scripts` with `errors`, a port above 65535 or in other than plain digits is refused); changing either needs `site:scripts` (403 before the body is read; audit
+`site.scripts.change` with each entry's name, kind and a hash of what it runs, never the code). `GET /script-presets` lists the catalogue's presets; `GET /sites/{id}/scripts` answers `{ scripts, consent, themeScripts }`, and
+`GET /sites/{id}` has `themeScripts { runs, reason }` (`site_scripts`: the owner's scripts are on and the theme is not trusted, so its script is left out; `policy`; `none`).
+
+**This server does not render:** the bundle carries `site.scripts` and `site.consent`, the client's engine writes one file `/assets/site.<hash20>.js` per entry with code (and the consent file) and the tags, and `POST /versions` checks the
+build: a script file must be one the server knows byte for byte (`script_unknown`, from the site's scripts and the engine's two files), each page's tags must be exactly the planned ones of that page (`invalid_build`, `finding`), and
+`scriptHosts` may name only hosts the scripts name (the host of an external address, a preset's hosts, the host of a preset's address value or its default: Umami without `scriptUrl` is `cloud.umami.is`). The version keeps the hosts
+(`ScriptHosts`) and the identity of each enabled script (`Meta`: `scriptIds`, `scriptLabels`); the page policy is decided when a page is served: owner scripts are never sandboxed, `script-src` has the exact addresses and `https://<host>`
+for each of the version's hosts and the https addresses the page links (an address that cannot be read is skipped, serving never throws), and an untrusted theme's script is left out next to them. Activating a version whose scripts
+(by identity: kind, address, attributes, code, preset values, placement, pages, consent; not name or switch) are not all in the site now needs `site:scripts` (**403** `scripts_differ`, `scripts: [{ id?, name, kind, change }]`); a
+version with fewer scripts is free. Applying or exporting a theme never touches the scripts.

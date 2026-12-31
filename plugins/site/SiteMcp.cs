@@ -263,6 +263,54 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_scripts_list",
+                Description = "The owner's own scripts of a site (analytics presets, external scripts, own code), the consent banner texts and whether the theme's script runs. Nothing runs until the site is published",
+                InputSchema = McpSchema.Object(new JsonObject { ["siteId"] = Str("The site id") }, "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var result = await site.ListScriptsAsync(McpSchema.GetString(args, "siteId") ?? "");
+                    var text = string.Join("\n", ((JsonArray)result["scripts"]!).OfType<JsonObject>().Select(x => $"{S(x["id"])} {S(x["name"])} ({S(x["kind"])}, {(x["enabled"]?.GetValue<bool>() == true ? "on" : "off")})"));
+                    return Json(result, text.Length == 0 ? "No scripts" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_script_presets_list",
+                Description = "The ready-made scripts (Google Analytics, Plausible, Matomo and the like) with the values each asks for, the hosts it talks to and the consent category it is usually put under",
+                InputSchema = McpSchema.Object(new JsonObject()),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller) =>
+                {
+                    var result = site.ScriptPresets();
+                    return Task.FromResult(Json(result, string.Join("\n", ((JsonArray)result["items"]!).OfType<JsonObject>().Select(p => $"{S(p["id"])}: {S(p["label"])}"))));
+                }),
+            },
+            new()
+            {
+                Name = "site_script_set",
+                Description = "Adds a script to a site, or replaces the one with the same id (other scripts are kept). kind preset (id of a preset with its values), external (an https src) or code (JavaScript). Needs site:scripts; publish the site afterwards",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["siteId"] = Str("The site id"),
+                    ["script"] = new JsonObject { ["type"] = "object", ["description"] = "The script: { id, name, enabled, kind, preset?, values?, src?, attributes?, code?, placement: head|bodyEnd, pages: all|{only:[ids]}|{except:[ids]}, consent: none|analytics|marketing|preferences }" },
+                }, "siteId", "script"),
+                RequiredPermissions = [SitePermissions.Scripts],
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var siteId = McpSchema.GetString(args, "siteId") ?? "";
+                    var script = args["script"] as JsonObject;
+                    var scripts = (JsonArray)(await site.ListScriptsAsync(siteId))["scripts"]!;
+                    var next = new JsonArray([.. scripts.Where(x => !(x is JsonObject o && script != null && S(o["id"]) == S(script["id"]))).Select(x => x?.DeepClone()), script?.DeepClone()]);
+                    var saved = await site.UpdateSiteAsync(siteId, new JsonObject { ["scripts"] = next }, caller);
+                    var all = (JsonArray)saved["scripts"]!;
+                    return Json(new JsonObject { ["scripts"] = all.DeepClone() }, $"Saved script {S(script?["id"])}; {all.Count} in all (not published)");
+                }),
+            },
+            new()
+            {
                 Name = "site_maintenance_set",
                 Description = "Puts one site in maintenance (every address of it answers 503 with the message) or takes it out; the other sites are not touched",
                 InputSchema = McpSchema.Object(new JsonObject
