@@ -1,3 +1,15 @@
+# The pages the plugins embed (@qodalis/console-module-<id>), from npm: build/Qd.ConsoleModules.targets reads them from ../node_modules
+FROM node:22-alpine AS console
+WORKDIR /dash
+RUN npm install --no-save --no-package-lock --ignore-scripts --prefix modules \
+      @qodalis/console-module-databases@3.4.0 @qodalis/console-module-jobs@3.4.0 \
+      @qodalis/console-module-audit@3.4.0 @qodalis/console-module-filesystem@3.4.0 \
+      @qodalis/console-module-data-explorer@3.4.0 @qodalis/console-module-tokens@3.4.0 \
+      @qodalis/console-module-users@3.4.0 @qodalis/console-module-weather@3.4.0 \
+      @qodalis/console-module-docker@3.4.0 @qodalis/console-module-content@3.4.0 @qodalis/console-module-site@3.4.0 \
+      @qodalis/console-module-messaging@3.4.0 @qodalis/console-module-reports@3.4.0 \
+      @qodalis/console-module-flows@3.4.0 @qodalis/console-module-tasks@3.4.0
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
@@ -51,6 +63,7 @@ COPY assets/ assets/
 COPY src/ src/
 COPY plugins/ plugins/
 COPY demo/ demo/
+COPY --from=console /dash/modules/node_modules node_modules
 
 # Install the Qodalis Console (the admin SPA) for embedding into the admin plugin
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
