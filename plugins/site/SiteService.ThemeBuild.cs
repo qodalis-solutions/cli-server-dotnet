@@ -201,17 +201,6 @@ public sealed partial class SiteService
         var engine = new List<string>();
         var packs = new List<string>();
         var themed = new List<string>();
-        foreach (var address in linked)
-        {
-            if (address.StartsWith("https://", StringComparison.Ordinal)) own.Add(address);
-            else if (address.StartsWith(assets, StringComparison.Ordinal))
-            {
-                var name = address[assets.Length..];
-                if (SiteOwnScript.IsMatch(name)) (engineAddresses.Contains($"/assets/{name}") ? engine : own).Add(address);
-                else if (name.StartsWith("pack.", StringComparison.Ordinal)) packs.Add(address);
-                else if (name.StartsWith("theme.", StringComparison.Ordinal)) themed.Add(address);
-            }
-        }
         // what the version was built with, recorded at publish: its theme, whether that was a trusted one, the hashes of its scripts and the outside hosts of the owner's scripts
         BuiltWith? built;
         lock (_versionThemes) _versionThemes.TryGetValue(versionId, out built);
@@ -223,6 +212,21 @@ public sealed partial class SiteService
             {
                 if (_versionThemes.Count > 500) _versionThemes.Clear();
                 _versionThemes[versionId] = built;
+            }
+        }
+        foreach (var address in linked)
+        {
+            // an outside script runs only from a host the version recorded (scriptHosts: limited at upload to the hosts the site's own scripts name), never from what a page merely links
+            if (address.StartsWith("https://", StringComparison.Ordinal))
+            {
+                if (SiteScripts.HostOf(address) is { } scriptHost && built.Hosts.Contains(scriptHost, StringComparer.OrdinalIgnoreCase)) own.Add(address);
+            }
+            else if (address.StartsWith(assets, StringComparison.Ordinal))
+            {
+                var name = address[assets.Length..];
+                if (SiteOwnScript.IsMatch(name)) (engineAddresses.Contains($"/assets/{name}") ? engine : own).Add(address);
+                else if (name.StartsWith("pack.", StringComparison.Ordinal)) packs.Add(address);
+                else if (name.StartsWith("theme.", StringComparison.Ordinal)) themed.Add(address);
             }
         }
         var record = built.ThemeId != null ? await Store.GetThemeAsync(built.ThemeId) : null;

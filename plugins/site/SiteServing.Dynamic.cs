@@ -190,7 +190,9 @@ public static partial class SiteServing
         var etag = $"\"{SiteBundles.Sha256(body)[..32]}\"";
         BaseHeaders(response, $"public, max-age={Math.Min(service.CacheSeconds, service.DataCacheSeconds)}");
         response.Headers.ETag = etag;
-        await ApplyPagePolicyAsync(context, service, entry, body);
+        // only a page gets the page policy: the sitemap is sandboxed with nothing loadable
+        if (SiteService.ImpliedContentType(file.Path) == "text/html") await ApplyPagePolicyAsync(context, service, entry, body);
+        else response.Headers.ContentSecurityPolicy = NonHtmlCsp;
         if (request.Headers.IfNoneMatch.ToString() == etag)
         {
             response.StatusCode = StatusCodes.Status304NotModified;

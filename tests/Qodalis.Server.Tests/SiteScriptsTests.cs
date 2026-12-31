@@ -332,8 +332,8 @@ public abstract class SiteScriptsTests(SiteStoreKind kind) : SiteTestBase(kind)
         var entry = (await H.Service.Store.RoutingTableAsync()).Single();
         var html = "<html><body><script src=\"https://a.example.com:99999/x.js\"></script></body></html>";
         var policy = await H.Service.PagePolicyAsync(entry, entry.ActiveVersionId, html, "http://localhost");
-        Assert.NotNull(policy);
-        Assert.DoesNotContain("99999", policy);
+        // the address names no host the version recorded: the page keeps the plain policy, which loads no script
+        Assert.DoesNotContain("99999", policy ?? "");
     }
 }
 

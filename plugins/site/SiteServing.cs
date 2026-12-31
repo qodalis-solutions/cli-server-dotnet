@@ -146,6 +146,9 @@ public static partial class SiteServing
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Back soon</title></head><body><main style=\"font-family:system-ui,sans-serif;max-width:36rem;margin:20vh auto;padding:0 1rem\"><h1>Back soon</h1><p>"
         + EscapeText(message == "" ? "This site is being updated. Please come back in a few minutes." : message) + "</p></main></body></html>";
 
+    /// <summary>What every file of a version that is not a page is sent with: a sandbox with nothing loadable, whatever the file holds.</summary>
+    internal const string NonHtmlCsp = "sandbox; default-src 'none'";
+
     private static void BaseHeaders(HttpResponse response, string cacheControl)
     {
         response.Headers.ContentSecurityPolicy = Csp;
@@ -368,7 +371,10 @@ public static partial class SiteServing
         // an item page's own file (<parent path>/[key]) is a template: it is never sent as it is
         var file = unsafePath || rel.EndsWith("/[key]", StringComparison.Ordinal) ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, rel, ct);
         var themeFile = file != null && SiteService.ThemeAsset.IsMatch(rel);
-        if (file != null && file.Encoding != "base64" && !themeFile && RegionCollections(file) is { } fileCollections)
+        // only a page (text/html by its path, never by what was stored) is filled and sent with the page policy
+        var isPage = SiteService.ImpliedContentType(rel) == "text/html";
+        // and the engine's own sitemap (it lists the items of a collection through a region), sent as any other file that is not a page
+        if (file != null && file.Encoding != "base64" && !themeFile && (isPage || rel == SiteService.SitemapPath) && RegionCollections(file) is { } fileCollections)
         {
             await SendFilledAsync(context, service, site, file, fileCollections, null, path + search, maxAge);
             return;
@@ -377,12 +383,12 @@ public static partial class SiteServing
         {
             BaseHeaders(response, rel.StartsWith("/assets/", StringComparison.Ordinal) ? "public, max-age=31536000, immutable" : maxAge);
             // A file a theme or a plugin brought (an SVG above all) never runs anything, whatever the checks missed: sandboxed, nothing loadable, never sniffed
-            if (themeFile) response.Headers.ContentSecurityPolicy = ThemeFileCsp;
-            if (file.ContentType.StartsWith("text/html", StringComparison.Ordinal))
+            if (isPage)
             {
                 // the policy of a page is decided now, from the scripts it links and the current settings (a change of themeScripts needs no new publish)
                 await ApplyPagePolicyAsync(context, service, site, file.Content);
             }
+            else response.Headers.ContentSecurityPolicy = themeFile ? ThemeFileCsp : NonHtmlCsp;
             response.Headers.ETag = file.Etag;
             if (request.Headers.IfNoneMatch.ToString() == file.Etag && file.Status == 200)
             {
@@ -499,11 +505,9 @@ public static partial class SiteServing
         return true;
     };
 
+    /// <summary>The Content-Type a file of a version is sent as: the one its path implies (a fixed table: a page, <c>.css</c>, <c>.xml</c>, <c>.txt</c> and the built assets), never the type the upload or the store holds and never sniffed; a path the table does not know is <c>application/octet-stream</c>.</summary>
     private static string TypeOf(VersionFileRecord file) =>
-        (file.ContentType.StartsWith("text/", StringComparison.Ordinal) || file.ContentType.StartsWith("application/xml", StringComparison.Ordinal))
-        && !file.ContentType.Contains("charset", StringComparison.OrdinalIgnoreCase)
-            ? $"{file.ContentType}; charset=utf-8"
-            : file.ContentType;
+        SiteService.ImpliedContentType(file.Path) is null ? "application/octet-stream" : SiteService.StoredContentType(file.Path, "");
 
     private static void Redirect(HttpResponse response, string location)
     {

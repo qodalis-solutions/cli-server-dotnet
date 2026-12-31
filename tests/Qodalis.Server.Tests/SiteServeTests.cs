@@ -61,7 +61,8 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(200, css.Status);
         Assert.StartsWith("text/css", css.Header("Content-Type"));
         Assert.Equal("public, max-age=31536000, immutable", css.Header("Cache-Control"));
-        Assert.Equal(Csp, css.Header("Content-Security-Policy"));
+        // a file that is not a page is sent sandboxed with nothing loadable
+        Assert.Equal("sandbox; default-src 'none'", css.Header("Content-Security-Policy"));
     }
 
     [Fact]

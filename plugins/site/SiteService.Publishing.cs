@@ -303,7 +303,7 @@ public sealed partial class SiteService
     }
 
     /// <summary>The content type a build file path implies: <c>.css</c>, <c>.xml</c> and <c>.txt</c> files by extension, any path without an extension is a page (HTML); another extension has none (null).</summary>
-    private static string? ImpliedContentType(string path)
+    internal static string? ImpliedContentType(string path)
     {
         var asset = ThemeAsset.Match(path);
         if (asset.Success) return AssetTypes[asset.Groups[1].Success ? asset.Groups[1].Value : asset.Groups[2].Value];
@@ -371,6 +371,13 @@ public sealed partial class SiteService
                 if (!IsBinaryType(implied) || !Base64Text.IsMatch(f.Content) || f.Content.Length % 4 != 0) throw Bad($"the file {f.Path} cannot be sent as base64: only the pictures and fonts of a theme are binary");
             }
             else if (IsBinaryType(implied)) throw Bad($"the file {f.Path} holds bytes: send it with encoding base64");
+            if (implied != "text/html")
+            {
+                // only an HTML page and the engine's own sitemap are ever filled: a region marker in any other file is an attempt to make it a page, and an XML document is a type a browser may render as XHTML or SVG
+                if (f.Encoding != "base64" && f.Content.Contains("<!--qs:", StringComparison.Ordinal) && !(f.Path == SitemapPath && SitemapMarkersOnly(f.Content))) throw Bad($"the file {f.Path} holds a region marker, which only a page may have");
+                if (f.Path.EndsWith(".xml", StringComparison.Ordinal) && !EngineXmlFiles.Contains(f.Path)) throw Bad($"the file {f.Path} is an XML document, which a site does not have (only {string.Join(", ", EngineXmlFiles.Order(StringComparer.Ordinal))})");
+                if (f.Path == SitemapPath && SitemapHoldsMarkup(f.Content)) throw Bad($"the file {f.Path} holds markup a sitemap never has (a script, an HTML or SVG document)");
+            }
             if (f.Status != null && (SiteValidation.AsNumber(f.Status) != 404 || f.Path != "/404")) throw Bad($"status is only allowed as 404 on /404 ({f.Path})");
             if (type == "text/html") CheckHtml(f, builtScripts);
             // a binary file counts by its bytes, not by the length of its base64 text (a theme may hold up to 40 MB, a build at most 20)
@@ -399,6 +406,21 @@ public sealed partial class SiteService
             if (pagePath != r.Path || !paths.Contains(r.Path)) throw Bad($"the route {r.Path} has no file or is not the page's path", "routes");
         }
     }
+
+    /// <summary>The <c>.xml</c> files the engine builds (<c>site-engine</c> <c>site.ts</c>: <c>sitemap.xml</c>; <c>robots.txt</c>, <c>/404</c>, the pages and the files under <c>/assets/</c> are the rest of its output). Any other <c>.xml</c> is never in a build.</summary>
+    internal const string SitemapPath = "/sitemap.xml";
+
+    /// <summary>The markers the engine writes into the sitemap for the pages of a collection (<c>site.ts</c>): <c>qs:list</c> with <c>qs:each</c> inside. No other marker (an item marker, a condition) is the sitemap's.</summary>
+    private static readonly Regex SitemapMarker = new(@"<!--/?qs:(\w*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static bool SitemapMarkersOnly(string content) =>
+        SitemapMarker.Matches(content).All(m => m.Groups[1].Value is "list" or "each") && content.Split("<!--qs:").Skip(1).All(part => part.StartsWith("list ", StringComparison.Ordinal) || part.StartsWith("each-->", StringComparison.Ordinal));
+
+    private static bool SitemapHoldsMarkup(string content) =>
+        content.Contains("<script", StringComparison.OrdinalIgnoreCase) || content.Contains("<html", StringComparison.OrdinalIgnoreCase)
+        || content.Contains("w3.org/1999/xhtml", StringComparison.OrdinalIgnoreCase) || content.Contains("w3.org/2000/svg", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> EngineXmlFiles = new(StringComparer.Ordinal) { SitemapPath };
 
     private static readonly Regex BuiltScript = new(@"^/assets/(theme|pack\.[a-z0-9-]+|site)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ThemeScriptFile = new(@"^/assets/(theme|pack\.[a-z0-9-]+)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
