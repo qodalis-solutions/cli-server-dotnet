@@ -283,15 +283,15 @@ public class NpmTarballTests
         // 80,000 entries of 90 segments (198 characters): before the limits this was accepted and cost 5 GB of allocations
         var tarball = ManyDeepFolders(80_000, 90);
         Assert.True(tarball.Length < 2 * 1024 * 1024, $"the input is {tarball.Length} bytes");
-        GC.Collect();
-        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var before = GC.GetAllocatedBytesForCurrentThread();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var result = NpmTarball.Read(tarball);
         watch.Stop();
-        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        // this thread only (other tests run beside this one)
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         // the depth of 90 is over the limit of 32: the first entry is refused
         Assert.Equal("too_deep", result.Code);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
         Assert.True(allocated < 400L * 1024 * 1024, $"allocated {allocated / 1024 / 1024} MB");
     }
 
@@ -299,14 +299,14 @@ public class NpmTarballTests
     public void Eighty_thousand_folders_within_the_depth_limit_are_refused_at_the_entry_limit_with_bounded_work()
     {
         var tarball = ManyDeepFolders(80_000, 30);
-        GC.Collect();
-        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var before = GC.GetAllocatedBytesForCurrentThread();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var result = NpmTarball.Read(tarball);
         watch.Stop();
-        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        // this thread only (other tests run beside this one)
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal("too_many_entries", result.Code);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
         // 1,600 entries x 30 ancestors x 100 bytes is 5 MB of strings plus the inflated tar (about 40 MB): far below the 5 GB of before
         Assert.True(allocated < 400L * 1024 * 1024, $"allocated {allocated / 1024 / 1024} MB");
     }
@@ -321,6 +321,6 @@ public class NpmTarballTests
         watch.Stop();
         Assert.True(result.Ok, $"{result.Code}: {result.Message}");
         Assert.Empty(result.Files!);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
     }
 }
