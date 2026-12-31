@@ -436,7 +436,7 @@ public sealed class AiController(AiService service, AiStreams streams, QdServerO
 
     private static JsonObject Totals(string key, string value, AiUsageTotals t) => new()
     {
-        [key] = value, ["input"] = t.Input, ["output"] = t.Output, ["cacheRead"] = t.CacheRead, ["cacheWrite"] = t.CacheWrite, ["billable"] = t.Billable,
+        [key] = value, ["input"] = t.Input, ["output"] = t.Output, ["cacheRead"] = t.CacheRead, ["cacheWrite"] = t.CacheWrite, ["billable"] = t.Billable, ["cost"] = t.Cost,
     };
 
     private static void SumInto(Dictionary<string, JsonObject> map, string key, string label, string value, AiUsageTotals row)
@@ -444,6 +444,7 @@ public sealed class AiController(AiService service, AiStreams streams, QdServerO
         if (!map.TryGetValue(key, out var t)) map[key] = t = Totals(label, value, new AiUsageTotals());
         foreach (var (k, v) in new[] { ("input", row.Input), ("output", row.Output), ("cacheRead", row.CacheRead), ("cacheWrite", row.CacheWrite), ("billable", row.Billable) })
             t[k] = t[k]!.GetValue<long>() + v;
+        if (row.Cost is { } cost) t["cost"] = (t["cost"]?.GetValue<double>() ?? 0) + cost;
     }
 
     [HttpGet("usage")]
@@ -476,7 +477,17 @@ public sealed class AiController(AiService service, AiStreams streams, QdServerO
             SumInto(byModel, row.Model, "model", row.Model, row);
             SumInto(byDay, row.Day, "day", row.Day, row);
         }
-        var body = new JsonObject { ["items"] = new JsonArray([.. people.Items.Select(p => (JsonNode?)Totals("userId", p.UserId, p))]), ["total"] = people.Total };
+        var names = await Store.Conversations.LatestUserNamesAsync([.. people.Items.Select(p => p.UserId)]);
+        var items = people.Items.Select(p =>
+        {
+            var row = Totals("userId", p.UserId, p);
+            // userId, userName (omitted when unknown), then the sums
+            var ordered = new JsonObject { ["userId"] = p.UserId };
+            if (names.TryGetValue(p.UserId, out var name)) ordered["userName"] = name;
+            foreach (var (k, v) in row.ToList()) { if (k != "userId") { row.Remove(k); ordered[k] = v; } }
+            return (JsonNode?)ordered;
+        });
+        var body = new JsonObject { ["items"] = new JsonArray([.. items]), ["total"] = people.Total };
         // The totals by model (and so the model ids) only with ai:admin as well
         if (Can("ai:admin")) body["byModel"] = new JsonArray([.. byModel.Values]);
         body["byDay"] = new JsonArray([.. byDay.Values]);

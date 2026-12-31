@@ -363,6 +363,21 @@ public sealed class AiSqlStore : IAiStore
                 return ids.Count;
             });
 
+        public Task<IReadOnlyDictionary<string, string>> LatestUserNamesAsync(IReadOnlyList<string> userIds) =>
+            s.SessionAsync(async c =>
+            {
+                var names = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (userIds.Count == 0) return (IReadOnlyDictionary<string, string>)names;
+                var rows = await c.Db.QueryAsync(
+                    $"SELECT {c.Q("UserId")}, {c.Q("UserName")} FROM {c.T("Conversations")} WHERE {c.Q("UserId")} IN ({Marks(userIds.Count)}) ORDER BY {c.Q("UpdatedAt")} DESC, {c.Q("Id")} DESC", [.. userIds]);
+                foreach (var r in rows)
+                {
+                    var id = S(r["UserId"])!;
+                    if (!names.ContainsKey(id) && S(r["UserName"]) is { Length: > 0 } name) names[id] = name;
+                }
+                return names;
+            });
+
         public Task<int> DeleteForUserAsync(string userId) =>
             s.TxAsync(async c =>
             {
@@ -558,9 +573,10 @@ public sealed class AiSqlStore : IAiStore
         t.CacheRead = N(r["CacheRead"]);
         t.CacheWrite = N(r["CacheWrite"]);
         t.Billable = N(r["Billable"]);
+        t.Cost = r["Cost"] is null or DBNull ? null : Convert.ToDouble(r["Cost"], CultureInfo.InvariantCulture);
     }
 
-    private static string Sums(Ctx c) => string.Join(", ", new[] { "Input", "Output", "CacheRead", "CacheWrite", "Billable" }.Select(n => $"SUM({c.Q(n)}) AS {c.Q(n)}"));
+    private static string Sums(Ctx c) => string.Join(", ", new[] { "Input", "Output", "CacheRead", "CacheWrite", "Billable", "Cost" }.Select(n => $"SUM({c.Q(n)}) AS {c.Q(n)}"));
 
     private sealed class UsageImpl(AiSqlStore s) : IAiUsageStore
     {

@@ -496,6 +496,35 @@ public sealed class AiApiTests
         Assert.Equal(400, (await s.GetAsync("ann", "/usage?from=yesterday")).Code);
     }
 
+    [Fact]
+    public async Task Usage_all_names_each_person_and_every_sum_has_a_cost_that_is_null_when_no_row_has_one()
+    {
+        await using var s = await AiApiHost.StartAsync(new AiHostOptions
+        {
+            Script = [S(T("a"), AiChatEvent.Usage(100, 20), EndStop), S(T("b"), AiChatEvent.Usage(7, 3), EndStop)],
+        });
+        await s.SayAsync("ann", await s.ConversationAsync("ann", "Ann"), "one");
+        await s.SayAsync("dan", await s.ConversationAsync("dan", "Dan"), "two");
+        var before = (await s.GetAsync("bob", "/usage/all")).Body;
+        Assert.All(before["items"]!.AsArray(), r => Assert.NotNull(r!["userName"]));
+        Assert.All(before["items"]!.AsArray(), r => Assert.True(r!.AsObject().ContainsKey("cost") && r["cost"] is null));
+        Assert.Null(before["byDay"]![0]!["cost"]);
+        Assert.Null(before["byModel"]![0]!["cost"]);
+        Assert.Null((await s.GetAsync("ann", "/usage")).Body["items"]![0]!["cost"]);
+        var at = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        AiUsageRow Row(double cost) => new() { UserId = "ghost", Purpose = "assistant", ProviderType = "test", Model = "test-model", Input = 1, Output = 1, At = at, Cost = cost };
+        await s.Store.Usage.AddAsync(Row(0.25));
+        await s.Store.Usage.AddAsync(Row(0.5));
+        var after = (await s.GetAsync("bob", "/usage/all")).Body;
+        var items = after["items"]!.AsArray();
+        var ghost = items.Single(r => r!["userId"]!.GetValue<string>() == "ghost")!;
+        Assert.Equal(0.75, ghost["cost"]!.GetValue<double>(), 6);
+        Assert.False(ghost.AsObject().ContainsKey("userName"));
+        Assert.Null(items.First(r => r!["userId"]!.GetValue<string>() != "ghost")!["cost"]);
+        Assert.Equal(0.75, after["byDay"]![0]!["cost"]!.GetValue<double>(), 6);
+        Assert.Equal(0.75, after["byModel"]![0]!["cost"]!.GetValue<double>(), 6);
+    }
+
     // ---- accounts ----------------------------------------------------------------------------------------------------------------------------------
 
     [Fact]
