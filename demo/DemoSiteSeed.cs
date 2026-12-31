@@ -8,7 +8,7 @@ using Qodalis.Server.Plugin.Tasks;
 namespace Qodalis.Server.Demo;
 
 /// <summary>
-/// The demo site of the site plugin, the same as the Node and Python demos: "Harbor" (a made-up shared inbox) at <c>/site</c> with the pages Home, Landing, About, Blog (a paged list of the
+/// The demo site of the site plugin, the same as the Node and Python demos: "Harbor" (a made-up shared inbox) at <c>/</c> (an empty path prefix) with the pages Home, Landing, About, Blog (a paged list of the
 /// content articles, an item page under it), Customers, Contact, Newsletter, Guestbook, Quote and Callback, four forms, two actions (a button press and a row button, made from recipes), the
 /// theme <c>harbor</c> with the menu Main, the site text <c>announcement</c> and the site's flows (<c>site-build/flows.json</c>). Made at the start when the database holds no site yet.
 /// <para>
@@ -82,7 +82,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
         await SeedArticleAsync();
         var site = await sites.CreateSiteAsync(new JsonObject
         {
-            ["name"] = "Harbor", ["title"] = "Harbor · Shared inbox for small teams", ["pathPrefix"] = "/site",
+            ["name"] = "Harbor", ["title"] = "Harbor · Shared inbox for small teams", ["pathPrefix"] = "",
             ["description"] = "Harbor puts your team’s email, chat and contact forms in one calm shared inbox, so everyone sees who is answering what and nobody replies twice.",
         }, caller);
         var siteId = site["id"]!.GetValue<string>();
@@ -90,7 +90,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
         var landing = await sites.CreatePageAsync(siteId, new JsonObject { ["title"] = "Landing", ["slug"] = "landing", ["document"] = PageDocument("landing", new() { ["@home"] = homeId }) }, caller);
         var landingId = landing["id"]!.GetValue<string>();
         var about = await sites.CreatePageAsync(siteId, new JsonObject { ["title"] = "About", ["slug"] = "about", ["document"] = PageDocument("about", new() { ["@home"] = homeId, ["@landing"] = landingId }) }, caller);
-        // Dynamic data: the articles of the content plugin. The Blog page is the paged list at /site/blog; its child item page serves the articles at /site/blog/<slug>
+        // Dynamic data: the articles of the content plugin. The Blog page is the paged list at /blog; its child item page serves the articles at /blog/<slug>
         // (an item page is addressed under its parent). The list names its item page, which is made under the Blog page: the Blog page starts without the list
         await sites.UpdateSiteAsync(siteId, new JsonObject { ["dataCollections"] = Ids(["content/articles"]), ["revision"] = site["revision"]!.DeepClone() }, caller);
         var blog = await sites.CreatePageAsync(siteId, new JsonObject { ["title"] = "Blog", ["slug"] = "blog" }, caller);
@@ -395,7 +395,7 @@ public sealed class DemoSiteSeed(SiteService sites, IServiceProvider services, F
             var input = new ContentArticleInput
             {
                 Title = "Hello from the demo blog", Slug = "hello", Excerpt = "The first article of the demo.", Status = "published", Language = "en", Authors = ["Demo"],
-                Body = "This article is a row of the content plugin. The Blog page lists it and the item page shows it at `/site/blog/hello`.\n\n- the list is filled on every request\n- so is this page",
+                Body = "This article is a row of the content plugin. The Blog page lists it and the item page shows it at `/blog/hello`.\n\n- the list is filled on every request\n- so is this page",
             };
             foreach (var key in new[] { "Title", "Slug", "Excerpt", "Status", "Language", "Authors", "Body" }) input.Present.Add(key);
             await content.CreateArticleAsync(input, ContentActor.System("demo"));

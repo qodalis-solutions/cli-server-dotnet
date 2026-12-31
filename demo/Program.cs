@@ -442,7 +442,7 @@ builder.Services
         // ---------------------------------------------------------------
         // Site: a website builder, its sites kept in the demo's SQLite database (see Qodalis.Server.Plugin.Site.EfCore)
         // ---------------------------------------------------------------
-        // "Demo site" is served at /site (made by DemoSiteSeed); manage sites from the Console's Site page, `site` in the terminal, or
+        // "Harbor" is served at / (made by DemoSiteSeed; the server's own routes win over its pages); manage sites from the Console's Site page, `site` in the terminal, or
         // /api/v1/qd/site. The server does not render: the Console or `site-engine publish` builds the files and uploads them.
         qd.AddSite();
         qd.AddSiteEfCore(o => o.UseSqlite($"Data Source={Environment.GetEnvironmentVariable("QD_DEMO_DB") ?? "demo.db"}"));
@@ -596,6 +596,6 @@ lifetime.ApplicationStopping.Register(() =>
     logSocketManager.BroadcastDisconnectAsync().GetAwaiter().GetResult();
 });
 
-lifetime.ApplicationStarted.Register(() => Console.WriteLine($"Site:      {demoBaseUrl}/site (admin API: /api/v1/qd/site)"));
+lifetime.ApplicationStarted.Register(() => Console.WriteLine($"Site:      {demoBaseUrl}/ (admin API: /api/v1/qd/site)"));
 
 app.Run();
