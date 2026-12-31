@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Qodalis.Server.Abstractions.Secrets;
+using Qodalis.Server.Mcp;
 using Qodalis.Server.Plugin.Ai;
 using Qodalis.Server.Tools;
 using Xunit;

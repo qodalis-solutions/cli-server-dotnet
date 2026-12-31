@@ -481,7 +481,7 @@ public class AiTurnTests
     [Fact]
     public async Task Tools_search_loads_a_tool_that_the_first_request_did_not_list()
     {
-        await using var h = await AiHarness.StartAsync(script: [Call("c1", "tools_search", new JsonObject { ["query"] = "lunar" }), Say("done")]);
+        await using var h = await AiHarness.StartAsync(fillers: 50, script: [Call("c1", "tools_search", new JsonObject { ["query"] = "lunar" }), Say("done")]);
         var c = await h.ConversationAsync();
         await h.SendAsync(c.Id, "go");
         Assert.DoesNotContain(h.Scripted.Requests[0].Tools, t => t.Name == "f_30");
@@ -493,7 +493,7 @@ public class AiTurnTests
     [Fact]
     public async Task With_more_than_40_tools_the_instructions_name_the_areas_between_the_server_and_the_person_lines()
     {
-        await using var h = await AiHarness.StartAsync(script: [Say("ok")]);
+        await using var h = await AiHarness.StartAsync(fillers: 50, script: [Say("ok")]);
         var c = await h.ConversationAsync();
         await h.SendAsync(c.Id, "go");
         var system = h.Scripted.Requests[0].System;
@@ -505,13 +505,13 @@ public class AiTurnTests
     [Fact]
     public async Task The_tools_that_fit_the_message_are_loaded_before_the_first_step_with_no_event_and_a_message_that_fits_none_loads_none()
     {
-        await using var h = await AiHarness.StartAsync(script: [Say("ok")]);
+        await using var h = await AiHarness.StartAsync(fillers: 50, script: [Say("ok")]);
         var c = await h.ConversationAsync();
         await h.SendAsync(c.Id, "Run the tool 30 for me");
         Assert.Equal(["f_30"], (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
         Assert.Contains(h.Scripted.Requests[0].Tools, t => t.Name == "f_30");
         Assert.Equal(["turn", "text", "done"], (await h.EventsAsync(c.Id)).Select(e => e.Type));
-        await using var none = await AiHarness.StartAsync(script: [Say("ok")]);
+        await using var none = await AiHarness.StartAsync(fillers: 50, script: [Say("ok")]);
         var c2 = await none.ConversationAsync();
         await none.SendAsync(c2.Id, "go");
         Assert.Empty((await none.Store.Conversations.GetAsync(c2.Id))!.LoadedTools);
