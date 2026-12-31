@@ -140,6 +140,41 @@ public class AiTurnTests
     }
 
     [Fact]
+    public async Task Edited_arguments_never_carry_the_mask_back_a_value_that_is_the_redacted_form_of_the_original_goes_back_to_the_original_what_the_person_changed_stays()
+    {
+        QdSecretRedaction.Register(AiHarness.SecretValue);
+        await using var h = await AiHarness.StartAsync(script:
+        [
+            Call("c1", "t_change", new JsonObject { ["v"] = AiHarness.SecretValue, ["note"] = "first", ["nested"] = new JsonObject { ["key"] = AiHarness.SecretValue, ["keep"] = "a" } }), Say("ok"),
+        ]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "go");
+        var approval = await h.ApprovalOfAsync(c.Id, "c1");
+        // What the approval view showed: the secret masked. The person edits only note and nested.keep
+        var shown = (JsonObject)AiResults.RedactDeep(approval.Args);
+        Assert.DoesNotContain(AiHarness.SecretValue, shown.ToJsonString());
+        shown["note"] = "second";
+        shown["nested"]!["keep"] = "b";
+        await h.DecideAsync(c.Id, "c1", true, null, shown, true);
+        var expected = new JsonObject { ["v"] = AiHarness.SecretValue, ["note"] = "second", ["nested"] = new JsonObject { ["key"] = AiHarness.SecretValue, ["keep"] = "b" } };
+        Assert.Equal(AiApprovals.CanonicalJson(expected), AiApprovals.CanonicalJson(Assert.Single(h.Calls, x => x.Tool == "t_change").Args));
+        var decided = await h.ApprovalOfAsync(c.Id, "c1");
+        Assert.Equal(AiApprovals.ArgsHash(expected), decided.ArgsHash);
+    }
+
+    [Fact]
+    public async Task Edited_arguments_where_the_person_typed_a_new_value_over_the_mask_keep_the_typed_value()
+    {
+        QdSecretRedaction.Register(AiHarness.SecretValue);
+        await using var h = await AiHarness.StartAsync(script: [Call("c1", "t_change", new JsonObject { ["v"] = AiHarness.SecretValue }), Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "go");
+        await h.ApprovalOfAsync(c.Id, "c1");
+        await h.DecideAsync(c.Id, "c1", true, null, new JsonObject { ["v"] = "typed" }, true);
+        Assert.Equal("typed", Assert.Single(h.Calls, x => x.Tool == "t_change").Args["v"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Edited_arguments_that_are_null_or_not_an_object_or_target_the_assistant_are_refused_and_the_approval_stays_pending()
     {
         await using var h = await AiHarness.StartAsync(script: [Call("c1", "plugins_settings_set", new JsonObject { ["plugin"] = "flows", ["changes"] = new JsonObject() }), Say("done")]);
