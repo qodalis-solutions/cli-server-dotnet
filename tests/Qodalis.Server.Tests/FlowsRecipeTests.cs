@@ -57,7 +57,8 @@ public sealed class FlowsRecipeTests
     [Fact]
     public async Task ATestRunCarriesTestTrueInItsInput_IgnoresOverlap_AndStillHoldsMaxQueued()
     {
-        await using var h = await FlowsApiHost.StartAsync();
+        // no worker: a queued run stays queued, so the queue limit is not a race
+        await using var h = await FlowsApiHost.StartAsync(f => f.Background(false));
         var recipes = h.Service<IFlowsRecipes>();
         var system = FlowsPortCaller.System;
         var limits = JsonNode.Parse("""{"maxQueued":5,"overlap":"skip","maxConcurrentRuns":1}""")!.AsObject();
@@ -74,6 +75,7 @@ public sealed class FlowsRecipeTests
         var run = (await h.Get($"/runs/{first}")).Body!;
         Assert.Equal("""{"a":1,"test":true}""", run["input"]!.ToJsonString());
         Assert.Equal("""{"a":1,"test":true}""", run["trigger"]!["data"]!.ToJsonString());
+        Assert.Equal("queued", (string)run["status"]!);
         _ = flow;
     }
 
