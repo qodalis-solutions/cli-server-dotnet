@@ -336,7 +336,10 @@ public class SiteRealDatabaseTests
             var (sp, runner) = await MigrationsAsync(e, cs);
             await using (sp)
             {
-                await UpToAsync(runner, "6");
+                // step 1 creates the tables from the whole model (a fresh database already has step 7's columns), so the schema of step 6 is what step 7 down leaves
+                await UpToAsync(runner, "7");
+                var cut = await runner.DownAsync(new QdMigrationRunOptions { To = "6" });
+                Assert.True(cut.Status == "succeeded", $"down: {cut.Error}");
                 var before = await SiteRealDb.ColumnsAsync(e, cs);
                 Assert.DoesNotContain(before.Keys, k => k.StartsWith("QdSiteThemes.") || k == "QdSiteSites.ThemeId" || k == "QdSiteForms.Moderation" || k == "QdSiteMedia.Decorative");
                 await UpToAsync(runner, "7");
@@ -543,6 +546,8 @@ public class SiteRealDatabaseTests
                 var narrowed = new List<string>();
                 foreach (var (entity, name) in SiteModelBuilderExtensions.CodePointColumns)
                 {
+                    // the tables of steps 4 and 7 never had the old widths: those steps make them at the width of the model, and step 3 leaves them alone
+                    if (SiteModelBuilderExtensions.Step4Entities.Contains(entity) || SiteModelBuilderExtensions.Step7Entities.Contains(entity)) continue;
                     var type = context.Model.FindEntityType(entity)!;
                     var property = type.FindProperty(name)!;
                     var table = type.GetTableName()!;
