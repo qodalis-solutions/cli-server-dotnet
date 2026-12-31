@@ -35,9 +35,10 @@ A host that does not load plugins in code can install both packages from the Plu
    both are set but no provider plugin serves the connection (its package is not added, or the provider plugin failed to load: see the plugin list), `GET /status` answers `configured: false`.
 3. Give the people who may use it the permission `ai:use`. The plugin has no preselected group.
 
-Add the databases plugin and set `database` to keep conversations in a SQL database (tables `QdAiConversations`, `QdAiMessages`, `QdAiApprovals`, `QdAiEvents` and `QdAiUsage`,
-with your `TablePrefix` in place of `Qd`; migration source `qd-ai`). The default is to keep them in memory: they are lost on a restart, and a notice on the Needs attention
-list says so. If the database named in `database` is not available at start, the plugin logs a warning and keeps the conversations in memory. The users plugin is optional.
+With the databases plugin loaded, conversations are kept in the server's default SQL connection (tables `QdAiConversations`, `QdAiMessages`, `QdAiApprovals`, `QdAiEvents` and
+`QdAiUsage`, with your `TablePrefix` in place of `Qd`; migration source `qd-ai`); set `database` to name another connection. Without the databases plugin (and `database` unset)
+they stay in memory: they are lost on a restart, and a notice on the Needs attention list says so. A `database` that names a connection that does not exist, or that is set while
+the databases plugin is not loaded, fails the plugin at start (its state says why); it never falls back to memory silently. The users plugin is optional.
 On a server with no sign-in, the assistant belongs to the anonymous administrator: every conversation is that one person's, and a tool call holds every permission except the
 ones a caller who is not signed in is never given (`plugins:install`, `config:write` and the others the server's `AllowAnonymousAdmin` option governs). **A server without sign-in
 is as open as the rest of that server.**
@@ -66,7 +67,7 @@ again before it goes on; when the session ended or the token was revoked, the co
 | `smallModel` | the model | The model for titles, summaries and short completions. |
 | `effort` | `medium` | `low`, `medium` or `high`, for a model that reasons. Refused for a model known not to reason, unless it is `medium`. |
 | `models` | `[]` | Models added or corrected by hand (id and capabilities). They win over the provider's table. |
-| `database` | none | The SQL connection (the databases plugin) that keeps conversations and usage. None: in memory. Needs a restart. |
+| `database` | the default SQL connection | The SQL connection (the databases plugin) that keeps conversations and usage. Unset: the default SQL connection when the databases plugin is loaded, else memory. Needs a restart. |
 | `instructions` | empty | Text added to the end of the assistant's instructions (at most 8000 characters). |
 | `tools` | `[]` (all) | Allow-list of the tools the assistant may use (names, a trailing `*` allowed). |
 | `exclude` | `[]` | Deny-list, applied after `tools`. A tool that is excluded never reaches the model. |
@@ -100,7 +101,7 @@ only reads, a change or a destructive call otherwise.
 
 An approval is bound to the exact arguments (`argsHash`, a SHA-256 of the canonical JSON). The person may edit the arguments; the call then runs with the edited ones and the model
 is told. "Run, don't ask again for this in this conversation" adds the tool to the conversation's grants; it is never offered for `destructive` calls or the shell. A tool in
-`alwaysAsk` asks every time: "don't ask again for this conversation" does not apply to it. A tool tells how a call would act with a **preview** (output blocks: text, table,
+`alwaysAsk` asks every time: its approvals answer `canGrant: false` and "don't ask again for this conversation" is never offered for it. Edited arguments never carry the mask back: a value sent as the approval showed it (redacted) is the original value again. A tool tells how a call would act with a **preview** (output blocks: text, table,
 key-value, code, diff, callout) that the person sees in the approval card. A preview is for the person only: it is never sent to the model. Approving and denying are audited
 (`ai.approval.approved`, `ai.approval.denied`; deleting a conversation is `ai.conversation.deleted`); the action itself is audited by its feature, marked with `via: "ai"` and
 `viaId` set to the conversation id.
@@ -132,7 +133,7 @@ Prefix `/api/v1/qd/ai`. Lists take `page` (from 1) and `size` (1 to 100, default
 | Method and path | Permission | Does |
 |---|---|---|
 | `GET /status` | `ai:use` | `{ configured, assistant: { capabilities }, shell, budget: { usedToday, dailyLimit }, canAdmin }` (`providerType`, `model`, `smallModel` only with `ai:admin`) |
-| `GET /models` | `ai:admin` | The models of the chosen connection with their capabilities |
+| `GET /models` | `ai:admin` | The models of the chosen connection with their capabilities (the choices of the `model` setting, `ai.models`, are empty for a caller without `ai:admin`) |
 | `GET /conversations`, `POST /conversations` | `ai:use` | The person's conversations (`q` searches titles; `user=<id>` with `ai:audit`), a new one |
 | `GET /conversations/{id}`, `/messages` | owner or `ai:audit` | One conversation with its pending approvals; its messages |
 | `PATCH`, `DELETE /conversations/{id}` | owner | Rename; delete (409 while running) |
@@ -140,9 +141,9 @@ Prefix `/api/v1/qd/ai`. Lists take `page` (from 1) and `size` (1 to 100, default
 | `GET /conversations/{id}/events?after=<seq>` | owner or `ai:audit` | Server-sent events from `seq + 1` (a comment line every 20 seconds) |
 | `POST /conversations/{id}/approvals/{approvalId}` | owner | `{ decision: "approve" \| "deny", scope?: "once" \| "conversation", args?, reason? }` |
 | `POST /conversations/{id}/stop`, `/continue` | owner | Stop the turn; run an `interrupted` conversation again |
-| `GET /usage`, `GET /usage/all` | `ai:use`, `ai:audit` | Usage by day (and model, with `ai:admin`) in tokens; by person |
+| `GET /usage`, `GET /usage/all` | `ai:use`, `ai:audit` | Usage by day (and model, with `ai:admin`) in tokens and cost; by person (`userName`, the name on that person's latest conversation) |
 
-Usage is counted in tokens only: no route answers a cost. A model id appears only for a caller with `ai:admin`. A message carries at most 4 attachments of 5 MiB each (images: PNG,
+Usage is counted in tokens; every usage answer also has `cost`, the sum of the cost the provider reported (`null` when no row has one). A model id appears only for a caller with `ai:admin`. A message carries at most 4 attachments of 5 MiB each (images: PNG,
 JPEG, WebP, GIF; files: PDF and text) and a page context of at most 2 KiB. A person may have 2 turns running at once.
 
 Events: `turn`, `text`, `reasoning`, `tool-call`, `tool-result`, `approval`, `approval-decided`, `usage`, `title`, `restarting`, `done`. Error codes of a request (HTTP status in
