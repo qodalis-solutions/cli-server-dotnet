@@ -20,6 +20,8 @@ public sealed class SiteServiceOptions
     public int CacheSeconds { get; init; } = 60;
     /// <summary>Setting <c>submissionsPerHour</c> (default 10).</summary>
     public int SubmissionsPerHour { get; init; } = 10;
+    /// <summary>Setting <c>submissionsPerFormPerHour</c> (default 200).</summary>
+    public int SubmissionsPerFormPerHour { get; init; } = 200;
     /// <summary>Setting <c>keepVersions</c> (default 20).</summary>
     public int KeepVersions { get; init; } = 20;
     /// <summary>Setting <c>dataMaxRows</c> (default 1000, at most 5000): rows fetched of a collection.</summary>

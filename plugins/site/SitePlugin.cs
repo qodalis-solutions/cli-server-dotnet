@@ -52,6 +52,11 @@ public sealed class SitePluginEntry : IQdPluginEntry
         },
         new()
         {
+            Key = "submissionsPerFormPerHour", Unit = "per hour", Label = "Submissions per form per hour", Description = "The most valid form posts per hour to one form, from all addresses together", Type = QdConfigEntryTypes.Number, Default = 200,
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 100000 },
+        },
+        new()
+        {
             Key = "keepVersions", Label = "Versions kept", Description = "The versions kept per site, newest first (the live one is never deleted)", Type = QdConfigEntryTypes.Number, Default = 20,
             RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 1000 },
         },
@@ -88,6 +93,7 @@ public sealed class SitePluginEntry : IQdPluginEntry
             o.MaxUploadMb = settings.Number("maxUploadMb", 10);
             o.CacheSeconds = (int)settings.Number("cacheSeconds", 60);
             o.SubmissionsPerHour = (int)settings.Number("submissionsPerHour", 10);
+            o.SubmissionsPerFormPerHour = (int)settings.Number("submissionsPerFormPerHour", 200);
             o.KeepVersions = (int)settings.Number("keepVersions", 20);
             o.DataMaxRows = (int)settings.Number("dataMaxRows", 1000);
             o.DataCacheSeconds = (int)settings.Number("dataCacheSeconds", 30);
@@ -216,6 +222,7 @@ public static class QdBuilderSiteExtensions
             MaxUploadMb = options.MaxUploadMb,
             CacheSeconds = options.CacheSeconds,
             SubmissionsPerHour = options.SubmissionsPerHour,
+            SubmissionsPerFormPerHour = options.SubmissionsPerFormPerHour,
             KeepVersions = options.KeepVersions,
             DataMaxRows = options.DataMaxRows,
             DataCacheSeconds = options.DataCacheSeconds,

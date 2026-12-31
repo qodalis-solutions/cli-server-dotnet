@@ -247,7 +247,7 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
     [SkippableFact]
     public async Task The_lock_of_a_form_and_address_is_dropped_when_its_last_holder_is_done_many_addresses_leave_none_behind()
     {
-        await StartForm(o => o.SubmissionsPerHour = 5);
+        await StartForm(o => { o.SubmissionsPerHour = 5; o.SubmissionsPerFormPerHour = 1000; });
         var fields = new Dictionary<string, string[]> { ["name"] = ["Ana"], ["email"] = ["ana@example.com"] };
         var tasks = Enumerable.Range(0, 300).Select(i => Task.Run(() => H.Service.SubmitFormAsync(_formId, fields, $"10.1.{i / 250}.{i % 250 + 1}")));
         await Task.WhenAll(tasks);
@@ -396,6 +396,69 @@ public abstract class SiteFormsTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     // ---- the client address of the rate limit: what the host's forwarded headers give
+
+    private Task<SiteFormResult> Submit(string ip, string name = "Ana") =>
+        H.Service.SubmitFormAsync(_formId, new Dictionary<string, string[]> { ["name"] = [name], ["email"] = ["ana@example.com"] }, ip);
+
+    private async Task<int> Status(string ip, string name = "Ana")
+    {
+        try { await Submit(ip, name); return 201; }
+        catch (SiteException ex) { return ex.Status; }
+    }
+
+    [SkippableFact]
+    public async Task Rate_limit_an_IPv6_address_counts_by_its_56_all_addresses_of_one_56_share_the_budget_another_56_has_its_own()
+    {
+        await StartForm(o => o.SubmissionsPerHour = 2);
+        Assert.Equal(201, await Status("2001:db8:1:100::1"));
+        Assert.Equal(201, await Status("2001:db8:1:1ff:aaaa:bbbb:cccc:dddd"));
+        // the third address is inside the same /56 (2001:db8:1:1xx), a fresh /64 does not help
+        Assert.Equal(429, await Status("2001:db8:1:142:1::9"));
+        // a different /56 of the same /48 has its own count
+        Assert.Equal(201, await Status("2001:db8:1:200::1"));
+    }
+
+    [SkippableFact]
+    public async Task Rate_limit_the_48_bucket_of_an_IPv6_address_holds_ten_times_the_limit_across_its_56s()
+    {
+        await StartForm(o => o.SubmissionsPerHour = 1);
+        // ten different /56 of one /48: one post each is fine (1 per /56), the 11th is over the /48 bucket (10 x 1)
+        for (var i = 0; i < 10; i++) Assert.Equal(201, await Status($"2001:db8:7:{i:x}00::1"));
+        Assert.Equal(429, await Status("2001:db8:7:a00::1"));
+        // another /48 is not touched
+        Assert.Equal(201, await Status("2001:db8:8::1"));
+    }
+
+    [SkippableFact]
+    public async Task Rate_limit_a_form_takes_submissionsPerFormPerHour_valid_posts_an_hour_from_everyone_then_nothing_is_stored_and_no_event_is_sent()
+    {
+        await StartForm(o => { o.SubmissionsPerHour = 100; o.SubmissionsPerFormPerHour = 3; });
+        var events = new List<string>();
+        H.Host.Services.GetRequiredService<IQdEventBus>().Subscribe("site:form-submitted", (e, _) => { lock (events) events.Add("e"); return Task.CompletedTask; });
+        for (var i = 0; i < 3; i++) Assert.Equal(201, await Status($"203.0.113.{i + 1}"));
+        await Task.Delay(100);
+        var before = events.Count;
+        var refused = await Post(Valid(), "application/json");
+        Assert.Equal((429, "too_many_requests"), (refused.Status, refused.Code));
+        Assert.Equal(429, await Status("203.0.113.99"));
+        await Task.Delay(100);
+        Assert.Equal(3, (await A.Get($"/forms/{_formId}/submissions")).Body!["total"]!.GetValue<int>());
+        Assert.Equal(before, events.Count);
+        // an hour later the budget is back
+        H.Time.Advance(TimeSpan.FromMilliseconds(3_700_000));
+        Assert.Equal(201, await Status("203.0.113.1"));
+    }
+
+    [SkippableFact]
+    public async Task Rate_limit_posts_refused_for_validation_do_not_use_the_form_budget()
+    {
+        await StartForm(o => { o.SubmissionsPerHour = 100; o.SubmissionsPerFormPerHour = 2; });
+        for (var i = 0; i < 5; i++) Assert.Equal(400, (await Post(new() { ["email"] = "ana@example.com" }, "application/json")).Status);
+        // stored posts (a robot-trap post is stored as spam) count
+        Assert.Equal(201, await Status("198.51.100.1"));
+        Assert.Equal(201, await Status("198.51.100.2"));
+        Assert.Equal(429, await Status("198.51.100.3"));
+    }
 
     [SkippableFact]
     public async Task The_rate_limit_counts_by_the_address_the_host_resolves_behind_a_proxy_forwarded_headers_of_the_host_are_used()

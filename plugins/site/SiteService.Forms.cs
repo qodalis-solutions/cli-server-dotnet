@@ -275,7 +275,9 @@ public sealed partial class SiteService
         var page = One("_page") ?? "";
         // `_page` is stored when it looks like a path; it is only a redirect target when it is a path of the active version
         var pagePath = page.StartsWith('/') && !page.StartsWith("//", StringComparison.Ordinal) && page.Length <= SiteLimits.MaxPathLength && BuildPath.IsMatch(page) ? page : "";
-        var ipHash = HashIp(ip);
+        var ipHash = HashIp(SitePressLimiter.IpKey(ip));
+        var wideKey = SitePressLimiter.IpWideKey(ip);
+        var wideHash = wideKey != null ? HashIp(wideKey) : "";
         var spam = One("website") is { } website && SiteValidation.JsTrim(website) != "";
         var now = Now;
         SubmissionRecord submission = null!;
@@ -289,6 +291,15 @@ public sealed partial class SiteService
                 if (await Store.CountSubmissionsByIpAsync(form.Id, ipHash, since, ct) >= _options.SubmissionsPerHour)
                     throw new SiteException("too many submissions from this address; try again later", 429, null, "too_many_requests");
             }
+            // in memory, per process: asked before the body is read (a refusal counts nothing) and counted only when the post is valid and about to be stored (an invalid post uses no budget)
+            long nowMs = now.ToUnixTimeMilliseconds();
+            string? visitor = ipHash != "" ? ipHash : null, wide = wideHash != "" ? wideHash : null;
+            void Refuse(string counted)
+            {
+                if (counted == "ok") return;
+                throw new SiteException(counted == "limit_site" ? "this form gets too many submissions; try again later" : "too many submissions from this address; try again later", 429, null, "too_many_requests");
+            }
+            Refuse(_formLimiter.Hit(site.Id, form.Id, visitor, wide, _options.SubmissionsPerHour, _options.SubmissionsPerFormPerHour, nowMs, false));
             var data = new JsonObject();
             if (spam)
             {
@@ -314,6 +325,7 @@ public sealed partial class SiteService
                     data["_consent"] = true;
                 }
             }
+            Refuse(_formLimiter.Hit(site.Id, form.Id, visitor, wide, _options.SubmissionsPerHour, _options.SubmissionsPerFormPerHour, nowMs));
             submission = new SubmissionRecord { Id = NewId(), FormId = form.Id, SiteId = site.Id, CreatedAt = SiteIds.Iso(now), Data = data, PagePath = pagePath, IpHash = ipHash, Status = spam ? "spam" : "new" };
             await Store.SaveSubmissionAsync(submission, ct);
             return 0;

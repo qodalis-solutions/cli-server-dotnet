@@ -15,6 +15,9 @@ public sealed class SiteOptions
     /// <summary>The most form posts per hour from one address to one form (default 10; setting <c>submissionsPerHour</c>).</summary>
     public int SubmissionsPerHour { get; set; } = 10;
 
+    /// <summary>The most valid form posts per hour to one form, from all addresses together (default 200; setting <c>submissionsPerFormPerHour</c>).</summary>
+    public int SubmissionsPerFormPerHour { get; set; } = 200;
+
     /// <summary>The versions kept per site, newest first; the live one is never deleted (default 20; setting <c>keepVersions</c>).</summary>
     public int KeepVersions { get; set; } = 20;
 

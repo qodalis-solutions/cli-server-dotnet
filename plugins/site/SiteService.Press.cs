@@ -49,7 +49,7 @@ public sealed class SitePressLimiter
     private readonly object _lock = new();
 
     /// <summary>Counts one press; says which limit refused it (nothing is counted past a refusal).</summary>
-    public string Hit(string siteId, string actionId, string? visitor, string? wide, int perVisitor, int perSite, long nowMs)
+    public string Hit(string siteId, string actionId, string? visitor, string? wide, int perVisitor, int perSite, long nowMs, bool count = true)
     {
         lock (_lock)
         {
@@ -70,6 +70,8 @@ public sealed class SitePressLimiter
                 if (wide != null && w.Wide.GetValueOrDefault(wide) >= perVisitor * WideFactor) return "limit_visitor";
             }
             if (w.Site >= perSite) return "limit_site";
+            // count false only asks (nothing is counted)
+            if (!count) return "ok";
             w.Site++;
             if (visitor != null)
             {
@@ -91,6 +93,7 @@ public sealed class SitePressLimiter
 public sealed partial class SiteService
 {
     private readonly SitePressLimiter _limiter = new();
+    private readonly SitePressLimiter _formLimiter = new();
     private int _warnedForwarded;
     private const int MinPressMs = 600;
     private const string DefaultSuccess = "Done.";
