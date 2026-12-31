@@ -234,10 +234,14 @@ public abstract class SiteDataPagesFormsTests(SiteStoreKind kind) : SiteTestBase
         Assert.Empty((await A.Post($"/sites/{_siteId}/data/rows", new { collection }))["rows"].AsArray());
         await Task.Delay(100);
         lock (changed) Assert.True(changed.Count(d => (string?)d["source"] == "forms") >= 2);
-        // a change between two other statuses is no approval
-        var before = (await H.AuditEventsAsync()).Count(e => e.StartsWith("site.submission.") && e != "site.submission.delete");
+        // a change between two other statuses is no approval (it is audited as a status change only)
+        int Count(List<string> audit, string name) => audit.Count(e => e == name);
+        var before = await H.AuditEventsAsync();
         await Status(s1, "new");
-        Assert.Equal(before, (await H.AuditEventsAsync()).Count(e => e.StartsWith("site.submission.") && e != "site.submission.delete"));
+        var after = await H.AuditEventsAsync();
+        Assert.Equal(Count(before, "site.submission.approve"), Count(after, "site.submission.approve"));
+        Assert.Equal(Count(before, "site.submission.unapprove"), Count(after, "site.submission.unapprove"));
+        Assert.Equal(Count(before, "site.submission.status") + 1, Count(after, "site.submission.status"));
     }
 
     [Fact]

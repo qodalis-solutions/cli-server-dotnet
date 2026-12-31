@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Qodalis.Server.Plugin.Site;
 
 /// <summary>
@@ -84,6 +86,10 @@ public interface ISiteStore
     Task DeleteSubmissionAsync(string id, CancellationToken ct = default);
     /// <summary>Newest first.</summary>
     Task<SitePage<SubmissionRecord>> ListSubmissionsAsync(string formId, string? status, int skip, int take, CancellationToken ct = default);
+    /// <summary>Newest first; the submissions in any of <paramref name="statuses"/> (what a public list shows).</summary>
+    Task<SitePage<SubmissionRecord>> ListSubmissionsInAsync(string formId, IReadOnlyList<string> statuses, int skip, int take, CancellationToken ct = default);
+    /// <summary>Replaces the values of a submission (the fields a flow sets).</summary>
+    Task SetSubmissionDataAsync(string id, JsonObject data, CancellationToken ct = default);
     /// <summary>Every submission of the form, oldest first (CSV export).</summary>
     Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default);
     /// <summary>Submissions of the form from this hashed address since <paramref name="since"/> (any status).</summary>

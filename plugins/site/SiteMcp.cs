@@ -267,7 +267,7 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             new()
             {
                 Name = "site_form_submissions_list",
-                Description = "The submissions of a form, newest first: time, status (new, read, spam, approved), page and the data. Filter by status",
+                Description = "The submissions of a form, newest first: time, status (new, read, approved, rejected, spam, done), page and the data. Filter by status",
                 InputSchema = McpSchema.Object(Props(new JsonObject { ["formId"] = Str("The form id"), ["status"] = Str("new, read, spam or approved") }, Paging()), "formId"),
                 RequiredPermissions = [SitePermissions.Forms],
                 Annotations = McpToolAnnotations.ReadOnly,

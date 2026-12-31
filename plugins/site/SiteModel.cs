@@ -57,7 +57,11 @@ public static class SiteConstants
     public const string BuiltinPartPrefix = "builtin-";
     /// <summary>The non-id values of a page's <c>Header</c> / <c>Footer</c>: the site's choice, or no header / footer at all.</summary>
     public static readonly string[] PageChrome = ["default", "none"];
-    public static readonly string[] SubmissionStatuses = ["new", "read", "spam", "approved"];
+    /// <summary><c>read</c> is the older name of what a person does when they have looked at one; <c>done</c> is the status of a flow that has dealt with it.</summary>
+    public static readonly string[] SubmissionStatuses = ["new", "read", "approved", "rejected", "spam", "done"];
+    /// <summary>The statuses a public list shows for a form without moderation (everything but spam and rejected).</summary>
+    public static readonly string[] PublicUnmoderated = ["new", "read", "approved", "done"];
+    public const string SubmissionStatusChangedEvent = "site:submission-status-changed";
     public static readonly string[] ReservedRootSlugs = ["api", "ws", "qd", "assets", "404"];
     public static readonly string[] ReservedPrefixSegments = ["api", "ws", "qd"];
     /// <summary>The admin API.</summary>
@@ -293,7 +297,7 @@ public sealed record FormRecord
     public int RetentionDays { get; init; }
     /// <summary>Names of the fields of an approved submission that a site may show; empty: the form is not a collection.</summary>
     public IReadOnlyList<string> PublicFields { get; init; } = [];
-    /// <summary>Whether the public list of the form shows only approved submissions (migration step 7; null in a row of before reads as true, the behaviour before the setting).</summary>
+    /// <summary>On (the default): public lists show only approved submissions. Off: every submission that is not spam or rejected. (Migration step 7; null in a row of before reads as true.)</summary>
     public bool Moderation { get; init; } = true;
     public string UpdatedAt { get; init; } = "";
 }
@@ -324,7 +328,7 @@ public sealed record SubmissionRecord
     public JsonObject Data { get; init; } = new();
     public string PagePath { get; init; } = "";
     public string IpHash { get; init; } = "";
-    /// <summary><c>new</c>, <c>read</c>, <c>spam</c> or <c>approved</c> (shown by a site that uses the form's collection).</summary>
+    /// <summary><c>new</c>, <c>read</c>, <c>approved</c>, <c>rejected</c>, <c>spam</c> or <c>done</c> (see <see cref="SiteConstants.SubmissionStatuses"/>).</summary>
     public string Status { get; init; } = "new";
 }
 

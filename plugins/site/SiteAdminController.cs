@@ -233,6 +233,12 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     [HttpGet("forms/{id}/submissions")]
     public async Task<IActionResult> ListSubmissions(string id) => Json(await site.ListSubmissionsAsync(id, Q, Caller));
 
+    [HttpPost("sites/{id}/forms/{formId}/submissions/status")]
+    public async Task<IActionResult> SetSubmissionsStatus(string id, string formId, CancellationToken ct) => Json(await site.SetSubmissionsStatusAsync(id, formId, await Body(ct), Caller));
+
+    [HttpPut("submissions/{id}/values")]
+    public async Task<IActionResult> UpdateSubmissionValues(string id, CancellationToken ct) => Json(await site.UpdateSubmissionValuesAsync(id, await Body(ct), Caller));
+
     [HttpPatch("submissions/{id}")]
     public async Task<IActionResult> UpdateSubmission(string id, CancellationToken ct) => Json(await site.UpdateSubmissionAsync(id, await Body(ct), Caller));
 

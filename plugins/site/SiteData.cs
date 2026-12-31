@@ -358,7 +358,11 @@ public sealed class SiteData
         if (c.Source == DatasetsSource) return await DatasetRowsAsync(c, cap);
         if (c.Source == FormsSource)
         {
-            var page = await _options.Store.ListSubmissionsAsync(c.FormId!, "approved", 0, cap);
+            // moderation on (the default): approved ones only; off: every one that is not spam or rejected
+            var form = await _options.Store.GetFormAsync(c.FormId!);
+            var page = form is { Moderation: false }
+                ? await _options.Store.ListSubmissionsInAsync(c.FormId!, SiteConstants.PublicUnmoderated, 0, cap)
+                : await _options.Store.ListSubmissionsAsync(c.FormId!, "approved", 0, cap);
             return page.Items.Select(s => FormRow(s)).ToList();
         }
         var source = ExternalSources().FirstOrDefault(s => s.Id == c.Source) ?? throw new SiteSourceUnavailableException($"the source {c.Source} is not there");
@@ -445,8 +449,9 @@ public sealed class SiteData
         if (collection.Source == FormsSource)
         {
             var s = await _options.Store.GetSubmissionAsync(key);
-            // an item page answers only an approved submission of its own form
-            if (s == null || s.FormId != collection.FormId || s.Status != "approved") return null;
+            // an item page answers only a submission of its own form that a public list shows (approved; with moderation off, anything but spam and rejected)
+            var form = s == null ? null : await _options.Store.GetFormAsync(s.FormId);
+            if (s == null || s.FormId != collection.FormId || !(form is { Moderation: false } ? SiteConstants.PublicUnmoderated.Contains(s.Status) : s.Status == "approved")) return null;
             return CoerceRow(FormRow(s), collection.Fields);
         }
         var rows = await FetchRowsAsync(collection, Math.Max(1, _options.MaxRows()));

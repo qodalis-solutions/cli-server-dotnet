@@ -158,6 +158,17 @@ public abstract class SiteCommandsContentTests(SiteStoreKind kind) : SiteCommand
         Assert.Equal(2, (await Run("site forms submissions Demo:Contact --json --status read", "root")).Json["total"]!.GetValue<int>());
         Assert.Matches("status must be one of", (await Run($"site forms submission mark bogus {Id(first)}", "root")).Plain);
         Assert.Matches("usage: site forms submission mark", (await Run("site forms submission mark read", "root")).Plain);
+        // approve and reject are mark with a status; every status of the list is one
+        Assert.Matches(@"1 submission\(s\) approved", (await Run($"site forms submission approve {Id(first)}", "root")).Plain);
+        Assert.Matches(@"1 submission\(s\) rejected", (await Run($"site forms submission reject {Id(second)}", "root")).Plain);
+        Assert.Equal(Id(first), (await Run("site forms submissions Demo:Contact --json --status approved", "root")).Json["items"]![0]!["id"]!.GetValue<string>());
+        Assert.Equal(1, (await Run("site forms submissions Demo:Contact --json --status rejected", "root")).Json["total"]!.GetValue<int>());
+        Assert.Matches(@"2 submission\(s\) marked done", (await Run($"site forms submission mark done {Id(first)} {Id(second)}", "root")).Plain);
+        Assert.Matches("usage: site forms submission approve", (await Run("site forms submission approve", "root")).Plain);
+        Assert.Matches("Form \"Contact\" saved", (await Run("site forms set Demo:Contact moderation=false", "root")).Plain);
+        (await Run("site forms show Demo:Contact --json", "root")).Json.AssertHolds("""{ "moderation": false }""");
+        Assert.Matches("moderation must be true or false", (await Run("site forms set Demo:Contact moderation=maybe", "root")).Plain);
+        await Run($"site forms submission mark read {Id(first)} {Id(second)}", "root");
         var csv = await Run("site forms export Demo:Contact", "root");
         Assert.Matches("^id,createdAt,status,pagePath,email,message", csv.Plain);
         Assert.Contains("a@x.io", csv.Plain);

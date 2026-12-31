@@ -229,7 +229,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
             ["properties"] = new JsonObject
             {
                 ["submission"] = Prop("Submission", "The id of the submission (the event site:form-submitted has it as submissionId)"),
-                ["status"] = Prop("Mark as", "", ("enum", new JsonArray("read", "spam")), ("default", "read")),
+                ["status"] = Prop("Mark as", "", ("enum", new JsonArray("read", "spam", "approved")), ("default", "read")),
             },
             ["required"] = new JsonArray("submission", "status"),
         },
@@ -240,7 +240,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
             var id = Text(ctx.Config["submission"]).Trim();
             var status = Text(ctx.Config["status"]);
             if (id == "") throw new FlowStepException("config_error", "the submission is required");
-            if (status is not ("read" or "spam")) throw new FlowStepException("config_error", "status must be read or spam");
+            if (status is not ("read" or "spam" or "approved")) throw new FlowStepException("config_error", "status must be read, spam or approved");
             return await Run(async () =>
             {
                 await service().UpdateSubmissionAsync(id, new JsonObject { ["status"] = status }, CallerOf(ctx));

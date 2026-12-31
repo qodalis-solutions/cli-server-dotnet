@@ -79,10 +79,10 @@ internal sealed partial class SiteCommandBuilder
     private static readonly KeySpec[] FormKeys =
     [
         new("name", "name", KeyType.Text), new("submit-label", "submitLabel", KeyType.Text), new("success-message", "successMessage", KeyType.Text), new("error-message", "errorMessage", KeyType.Text),
-        new("consent-label", "consentLabel", KeyType.Text), new("notify", "notify", KeyType.Bool), new("retention-days", "retentionDays", KeyType.Int), new("public-fields", "publicFields", KeyType.List),
+        new("consent-label", "consentLabel", KeyType.Text), new("notify", "notify", KeyType.Bool), new("moderation", "moderation", KeyType.Bool), new("retention-days", "retentionDays", KeyType.Int), new("public-fields", "publicFields", KeyType.List),
     ];
 
-    private static readonly string[] FormBodyKeys = ["name", "fields", "submitLabel", "successMessage", "errorMessage", "consentLabel", "notify", "retentionDays", "publicFields"];
+    private static readonly string[] FormBodyKeys = ["name", "fields", "submitLabel", "successMessage", "errorMessage", "consentLabel", "notify", "moderation", "retentionDays", "publicFields"];
 
     private Task<JsonObject> FormTarget(SiteCtx c, string reference) => c.ResolveNamed(reference, "form", (id, q) => S.ListFormsAsync(id, q), id => S.GetFormAsync(id));
 
@@ -151,7 +151,7 @@ internal sealed partial class SiteCommandBuilder
             c.Out.Success($"Form \"{Str(form["name"])}\" deleted.");
             return 0;
         }, false, SiteParams.Yes);
-        var submissions = Cmd("submissions", "Lists the submissions of a form, newest first (needs site:forms)", "site forms submissions <form> [--status new|read|spam|approved] [--page n --size n] [--json]", "site forms submissions shop:Contact --status new", SitePermissions.Forms, async c =>
+        var submissions = Cmd("submissions", "Lists the submissions of a form, newest first (needs site:forms)", "site forms submissions <form> [--status new|read|approved|rejected|spam|done] [--page n --size n] [--json]", "site forms submissions shop:Contact --status new", SitePermissions.Forms, async c =>
         {
             var form = await FormTarget(c, c.Need(0, "site forms submissions <form>"));
             var result = await S.ListSubmissionsAsync(Str(form["id"]), c.Query("status"), c.Caller);
@@ -161,7 +161,7 @@ internal sealed partial class SiteCommandBuilder
                     var data = string.Join("; ", At(s, "data").Select(p => $"{p.Key}={Str(p.Value)}"));
                     return [Str(s["id"]), Str(s["createdAt"]), Str(s["status"]), Str(s["pagePath"]), data.Length > 120 ? data[..120] : data];
                 }, r => $"site forms submission show {Str(form["id"])} {r[0]}");
-        }, false, [Param("status", "new, read, spam or approved"), SiteParams.JsonOut, .. SiteParams.Paging]);
+        }, false, [Param("status", "new, read, approved, rejected, spam or done"), SiteParams.JsonOut, .. SiteParams.Paging]);
         var subShow = Act("show", "Shows one submission of a form (needs site:forms)", "site forms submission show <form> <submission> [--json]", "site forms submission show shop:Contact 01H...", SitePermissions.Forms, async c =>
         {
             var form = await FormTarget(c, c.Need(0, "site forms submission show <form> <submission>"));
@@ -177,7 +177,7 @@ internal sealed partial class SiteCommandBuilder
             entries.AddRange(At(found, "data").Select(p => new KeyValuePair<string, object?>(p.Key, Str(p.Value))));
             c.Out.KeyValue(entries);
         }, false, SiteParams.JsonOut);
-        var subMark = Act("mark", "Sets the status of submissions: new, read, spam or approved (approved ones may be shown on a site; needs site:forms)", "site forms submission mark <status> <submission>...", "site forms submission mark read 01H...", SitePermissions.Forms, async c =>
+        var subMark = Act("mark", "Sets the status of submissions: new, read, approved, rejected, spam or done (approved ones are shown by a form with moderation; needs site:forms)", "site forms submission mark <status> <submission>...", "site forms submission mark read 01H...", SitePermissions.Forms, async c =>
         {
             var status = c.Need(0, "site forms submission mark <status> <submission>...");
             var ids = c.Plain.Skip(1).ToList();
@@ -185,6 +185,14 @@ internal sealed partial class SiteCommandBuilder
             foreach (var id in ids) await S.UpdateSubmissionAsync(id, new JsonObject { ["status"] = status }, c.Caller);
             c.Out.Success($"{ids.Count} submission(s) marked {status}.");
         });
+        ICliCommandProcessor Bulk(string name, string status, string text) => Act(name, $"{text} (needs site:forms)", $"site forms submission {name} <submission>...", $"site forms submission {name} 01H...", SitePermissions.Forms, async c =>
+        {
+            if (c.Plain.Count == 0) throw SiteCtx.Usage($"site forms submission {name} <submission>...");
+            foreach (var id in c.Plain) await S.UpdateSubmissionAsync(id, new JsonObject { ["status"] = status }, c.Caller);
+            c.Out.Success($"{c.Plain.Count} submission(s) {status}.");
+        });
+        var subApprove = Bulk("approve", "approved", "Approves submissions: a form with moderation then shows them in its public lists");
+        var subReject = Bulk("reject", "rejected", "Rejects submissions: they are never shown");
         var subRm = Cmd("rm", "Deletes submissions (needs site:forms)", "site forms submission rm <submission>... --yes", "site forms submission rm 01H... --yes", SitePermissions.Forms, async c =>
         {
             if (c.Plain.Count == 0) throw SiteCtx.Usage("site forms submission rm <submission>... --yes");
@@ -198,7 +206,7 @@ internal sealed partial class SiteCommandBuilder
             var form = await FormTarget(c, c.Need(0, "site forms export <form>"));
             c.Out.Text(await S.ExportSubmissionsAsync(Str(form["id"]), c.Caller));
         });
-        var subs = new[] { list, show, create, set, rm, submissions, Group("submission", "One submission: show, mark, rm", [subShow, subMark, subRm]), export };
+        var subs = new[] { list, show, create, set, rm, submissions, Group("submission", "One submission: show, mark, approve, reject, rm", [subShow, subMark, subApprove, subReject, subRm]), export };
         return Group("forms", "Forms: list, show, create, set, rm, submissions, submission, export", subs, list, "site forms list shop");
     }
 }

@@ -37,6 +37,9 @@ internal static class SiteEvents
         .Add(SiteConstants.FormSubmittedEvent, "A visitor submitted a form of a site (spam is not reported)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Forms),
             schema: QdEventPolicy.Fields("siteId", "siteName", "formId", "formName", "submissionId", "data:object", "pagePath"),
             sample: Sample("""{"siteId":"01H...","siteName":"Company","formId":"01H...","formName":"Contact","submissionId":"01H...","data":{"email":"ana@example.com"},"pagePath":"/contact"}"""))
+        .Add(SiteConstants.SubmissionStatusChangedEvent, "The status of a form submission changed (a person or a flow approved, rejected, marked it)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Forms),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "formId", "formName", "submissionId", "status", "previousStatus"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","formId":"01H...","formName":"Guestbook","submissionId":"01H...","status":"approved","previousStatus":"new"}"""))
         .Add(SiteConstants.PageSavedEvent, "A page of a site was created, saved or restored (a draft: it is not live until published)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Read),
             schema: QdEventPolicy.Fields("siteId", "siteName", "pageId", "title", "slug", "revision:integer", "action"),
             sample: Sample("""{"siteId":"01H...","siteName":"Company","pageId":"01H...","title":"About","slug":"about","revision":4,"action":"update"}"""))

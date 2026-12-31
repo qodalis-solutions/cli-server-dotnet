@@ -118,7 +118,7 @@ and the ETag of the filled body (304 on `If-None-Match`); an item without a row 
 | `site:edit` | pages (create, save, move, delete, restore), menus, forms' definitions, uploads |
 | `site:publish` | publish and unpublish, activate versions, redirects, a bundle for publishing |
 | `site:design` | a site's name, texts, logo, theme, and menus in use |
-| `site:forms` | submissions (read, mark, delete, export), with `site:read` |
+| `site:forms` | submissions (read, mark, delete, export, set the values of fields a flow sets), with `site:read` |
 | `site:admin` | create and delete sites, addresses (`pathPrefix`, `hosts`, `baseUrl`, `indexable`), delete versions, export |
 
 `PUT /sites/{id}` checks the permission per changed field (a field sent with its current value is not a change).
@@ -137,7 +137,8 @@ POST   /sites/{id}/bundle|publish|versions   GET /sites/{id}/versions   GET|DELE
 POST   /versions/{id}/activate       GET /versions/{id}/export
 GET|POST /sites/{id}/menus           GET|PUT|DELETE /menus/{id}
 GET|POST /sites/{id}/forms           GET|PUT|DELETE /forms/{id}
-GET    /forms/{id}/submissions[/export]    PATCH|DELETE /submissions/{id}
+GET    /forms/{id}/submissions[/export]    PATCH|DELETE /submissions/{id}     PUT /submissions/{id}/values
+POST   /sites/{id}/forms/{formId}/submissions/status   { ids (1 to 200), status } -> { changed, failed: [{ id, code }] }
 GET|POST /sites/{id}/media (JSON link: path, alt?, width?, height? | multipart: file, alt, width?, height?)     GET|PUT|DELETE /media/{id}     GET /media/{id}/usage
 GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
 ```
@@ -145,9 +146,9 @@ GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
 Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
 `site:published` (`versionId`, `number`, `note`), `site:page-published` (`pageId`, `title`, `path`, `revision`, `versionId`; once per page that went live, after `site:published`),
 `site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
-`site:theme-applied` (`themeId`, `themeVersion`, `scheme`, `change`: `apply`, `restore`, `create` or `tokens`), `site:theme-installed` and `site:theme-removed` (`site:themes` holders only; `themeId`, `name`, `version`, `source`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
+`site:submission-status-changed` (`site:forms` holders only; `formId`, `formName`, `submissionId`, `status`, `previousStatus`), `site:theme-applied` (`themeId`, `themeVersion`, `scheme`, `change`: `apply`, `restore`, `create` or `tokens`), `site:theme-installed` and `site:theme-removed` (`site:themes` holders only; `themeId`, `name`, `version`, `source`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
 render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
-`site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.delete`, `site.media.*`, `site.redirect.*`.
+`site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.status|approve|unapprove|update|delete`, `site.media.*`, `site.redirect.*`.
 
 ## Flows
 
@@ -201,7 +202,7 @@ The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 40
 | `site media link <site> <path in Files> alt=`, `set <file> alt=`, `rm <file>... --yes` | a terminal cannot upload: put the file in Files, then link it | `site:edit` (+ `files:read` to link) |
 | `site forms list <site>`, `show <form>` | forms | `site:read` |
 | `site forms create <site> <name> --json/--file`, `set <form> key=value`, `rm --yes` | `submit-label=`, `success-message=`, `error-message=`, `consent-label=`, `notify=`, `retention-days=`, `public-fields=`, fields by `--json` | `site:edit` |
-| `site forms submissions <form> [--status]`, `submission show <form> <id>`, `submission mark <status> <id>...`, `submission rm <id>... --yes`, `export <form>` | submissions and their CSV | `site:forms` |
+| `site forms submissions <form> [--status]`, `submission show <form> <id>`, `submission mark <status> <id>...`, `submission approve|reject <id>...`, `submission rm <id>... --yes`, `export <form>` | submissions and their CSV | `site:forms` |
 | `site data collections <site>`, `site data rows <site> <collection> [--limit]` | what a site may show; sample rows | `site:read` |
 | `site data sets list`, `show <id>`, `create <id> name= source= query= key= --json fields`, `set`, `rm --yes`, `test source= query=` | data sets (need the data explorer) | `site:admin` |
 | `site theme show <site>`, `presets` | the theme as JSON; the engine's ready-made themes | `site:read` |
@@ -231,3 +232,11 @@ Serving reads the host from `X-Forwarded-Host` only when the host application re
 ## Console
 
 The Site page (`@qodalis/console-module-site`) is copied into the package at build time (`build/Qd.ConsoleModules.targets`, from the sibling `qodalis-console` or the npm package) and served with the other Console pages; without it the plugin works the same, only without the page.
+
+## Forms: moderation, statuses and fields set by a flow
+
+Submission statuses: `new`, `read`, `approved`, `rejected`, `spam`, `done`. A form has `moderation` (default on; the column `Moderation` of migration step 7, empty reads as on): on, a public list of the form
+(the collection `forms/<id>`, and its item pages) shows approved submissions only; off, every submission that is not `spam` or `rejected`. A field may be `setByFlow` (never required): it is not in the
+bundle's form, a visitor's value for it is dropped, and only `PUT /submissions/{id}/values` writes it (400 `not_flow_field` for any other field; the value is checked like a visitor's, a number or a
+boolean is sent as text, an empty text removes the value). A number field set by a flow is stored as text, so a list reads it as empty (as on Node). A status change audits `site.submission.status`
+(and `approve`/`unapprove` when it enters or leaves `approved`), raises `site:submission-status-changed` and refreshes the data cache when a list shows or hides the submission.

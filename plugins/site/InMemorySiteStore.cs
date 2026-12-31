@@ -349,6 +349,23 @@ public sealed class InMemorySiteStore : ISiteStore
         }
     }
 
+    public Task<SitePage<SubmissionRecord>> ListSubmissionsInAsync(string formId, IReadOnlyList<string> statuses, int skip, int take, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var all = _submissions.Values.Where(s => s.FormId == formId && statuses.Contains(s.Status))
+                .OrderByDescending(s => s.CreatedAt, StringComparer.Ordinal).ThenByDescending(s => s.Id, StringComparer.Ordinal).ToList();
+            return Done(Slice(all, skip, take, Copy));
+        }
+    }
+
+    public Task SetSubmissionDataAsync(string id, JsonObject data, CancellationToken ct = default)
+    {
+        lock (_lock)
+            if (_submissions.TryGetValue(id, out var s)) _submissions[id] = s with { Data = Clone(data) };
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default)
     {
         lock (_lock)

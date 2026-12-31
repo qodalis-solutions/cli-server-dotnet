@@ -41,20 +41,108 @@ public sealed partial class SiteService
         return s ?? throw new SiteException("submission not found", 404);
     }
 
+    /// <summary>Whether a public list of the form shows a submission of this status: approved (moderation on, the default); anything but spam and rejected (off).</summary>
+    private static bool ShownInList(FormRecord? form, string status) => form is { Moderation: false } ? SiteConstants.PublicUnmoderated.Contains(status) : status == "approved";
+
     public async Task<JsonObject> UpdateSubmissionAsync(string id, JsonNode? bodyNode, SiteCaller caller)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Forms);
         var s = await RequireSubmissionAsync(id);
         var status = SiteValidation.OneOf(body, "status", SiteConstants.SubmissionStatuses) ?? throw new SiteException("status is required", 400, "status");
+        if (status == s.Status) return SubmissionJson(s);
+        var form = await Store.GetFormAsync(s.FormId);
         await Store.SetSubmissionStatusAsync(id, status);
+        // what a public list shows may have changed
+        if (ShownInList(form, status) != ShownInList(form, s.Status)) await DataChangedAsync(SiteData.FormsSource);
         if ((status == "approved") != (s.Status == "approved"))
-        {
             await AuditAsync($"site.submission.{(status == "approved" ? "approve" : "unapprove")}", caller, $"submission:{id}", status == "approved" ? "Submission approved" : "Submission no longer approved",
                 new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId });
-            await DataChangedAsync(SiteData.FormsSource);
-        }
+        await AuditAsync("site.submission.status", caller, $"submission:{id}", $"Submission {s.Status} -> {status}", new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId, ["from"] = s.Status, ["to"] = status });
+        var site = await Store.GetSiteAsync(s.SiteId);
+        if (site != null)
+            await EmitAsync(SiteConstants.SubmissionStatusChangedEvent, site, new JsonObject
+            {
+                ["formId"] = s.FormId, ["formName"] = form?.Name ?? "", ["submissionId"] = id, ["status"] = status, ["previousStatus"] = s.Status,
+            });
         return SubmissionJson(s with { Status = status });
+    }
+
+    /// <summary><c>POST /sites/{id}/forms/{formId}/submissions/status { ids (1 to 200), status }</c>: sets the status of many submissions of one form; the ones that could not be changed are listed with a code.</summary>
+    public async Task<JsonObject> SetSubmissionsStatusAsync(string siteId, string formId, JsonNode? bodyNode, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Forms);
+        var body = Body(bodyNode);
+        var form = await RequireFormAsync(formId);
+        if (form.SiteId != siteId) throw new SiteException("form not found", 404);
+        var status = SiteValidation.OneOf(body, "status", SiteConstants.SubmissionStatuses) ?? throw new SiteException("status is required", 400, "status");
+        if (body["ids"] is not JsonArray ids || ids.Count < 1 || ids.Count > 200 || ids.Any(i => SiteValidation.AsString(i) == null))
+            throw new SiteException("ids must be a list of 1 to 200 submission ids", 400, "ids");
+        var changed = 0;
+        var failed = new JsonArray();
+        foreach (var id in ids.Select(i => SiteValidation.AsString(i)!).Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                var s = await Store.GetSubmissionAsync(id);
+                if (s == null || s.FormId != formId)
+                {
+                    failed.Add(new JsonObject { ["id"] = id, ["code"] = "not_found" });
+                    continue;
+                }
+                if (s.Status != status)
+                {
+                    await UpdateSubmissionAsync(id, new JsonObject { ["status"] = status }, caller);
+                    changed++;
+                }
+            }
+            catch (SiteException ex)
+            {
+                failed.Add(new JsonObject { ["id"] = id, ["code"] = ex.Code });
+            }
+            catch (Exception)
+            {
+                failed.Add(new JsonObject { ["id"] = id, ["code"] = "failed" });
+            }
+        }
+        return new JsonObject { ["changed"] = changed, ["failed"] = failed };
+    }
+
+    /// <summary>One submission (<c>site:forms</c>); 404 for an id that is not one.</summary>
+    public async Task<JsonObject> GetSubmissionAsync(string id, SiteCaller caller)
+    {
+        Require(caller, SitePermissions.Forms);
+        return SubmissionJson(await RequireSubmissionAsync(id));
+    }
+
+    /// <summary>
+    /// <c>PUT /submissions/{id}/values</c> <c>{ values: { field: text|number|boolean } }</c>: sets fields the form declares "set by a flow" (<c>setByFlow</c>); any other field is 400 <c>not_flow_field</c>.
+    /// Values are checked like a visitor's (type, length), numbers and booleans written as text. Needs <c>site:forms</c>.
+    /// </summary>
+    public async Task<JsonObject> UpdateSubmissionValuesAsync(string id, JsonNode? bodyNode, SiteCaller caller)
+    {
+        var body = Body(bodyNode);
+        Require(caller, SitePermissions.Forms);
+        var s = await RequireSubmissionAsync(id);
+        var form = await RequireFormAsync(s.FormId);
+        if (body["values"] is not JsonObject values) throw new SiteException("values must be an object of field names and values", 400, "values");
+        var fields = FieldsOf(form);
+        var data = (JsonObject)s.Data.DeepClone();
+        foreach (var (name, raw) in values)
+        {
+            var field = fields.FirstOrDefault(f => f.Name == name);
+            if (field is not { SetByFlow: true }) throw new SiteException($"\"{name}\" is not a field the form lets a flow set", 400, "values", "not_flow_field");
+            var text = raw is JsonValue v ? (SiteValidation.AsString(v) ?? (SiteValidation.AsBool(v) is { } b ? (b ? "true" : "false") : SiteValidation.AsNumber(v) != null ? v.ToJsonString() : null)) : null;
+            if (text == null) throw new SiteException($"the value of \"{name}\" must be text, a number or a boolean", 400, "values");
+            var value = ReadSubmitted(field with { Required = false }, true, text);
+            if (value == null) data.Remove(name);
+            else data[name] = value;
+        }
+        await Store.SetSubmissionDataAsync(id, data);
+        var names = values.Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+        if (form.PublicFields.Any(names.Contains) && ShownInList(form, s.Status)) await DataChangedAsync(SiteData.FormsSource);
+        await AuditAsync("site.submission.update", caller, $"submission:{id}", "Submission values set by a flow", new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId, ["fields"] = new JsonArray(names.Select(n => (JsonNode?)n).ToArray()) });
+        return SubmissionJson(s with { Data = data });
     }
 
     public async Task DeleteSubmissionAsync(string id, SiteCaller caller)
@@ -62,7 +150,7 @@ public sealed partial class SiteService
         Require(caller, SitePermissions.Forms);
         var s = await RequireSubmissionAsync(id);
         await Store.DeleteSubmissionAsync(id);
-        if (s.Status == "approved") await DataChangedAsync(SiteData.FormsSource);
+        if (s.Status == "approved" || SiteConstants.PublicUnmoderated.Contains(s.Status)) await DataChangedAsync(SiteData.FormsSource);
         await AuditAsync("site.submission.delete", caller, $"submission:{id}", "Submission deleted", new() { ["siteId"] = s.SiteId, ["formId"] = s.FormId });
     }
 
@@ -92,12 +180,12 @@ public sealed partial class SiteService
     private static string HashIp(string? ip) =>
         string.IsNullOrEmpty(ip) ? "" : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(IpHashPrefix + ip)))[..32];
 
-    private sealed record FormField(string Name, string Label, string Type, bool Required, int? MaxLength, List<string> Options);
+    private sealed record FormField(string Name, string Label, string Type, bool Required, int? MaxLength, List<string> Options, bool SetByFlow = false);
 
     private static List<FormField> FieldsOf(FormRecord form) => form.Fields.OfType<JsonObject>().Select(f => new FormField(
         SiteValidation.AsString(f["name"]) ?? "", SiteValidation.AsString(f["label"]) ?? "", SiteValidation.AsString(f["type"]) ?? "text", SiteValidation.AsBool(f["required"]) == true,
         SiteValidation.AsNumber(f["maxLength"]) is { } m ? (int)m : null,
-        f["options"] is JsonArray o ? o.Select(x => SiteValidation.AsString(x) ?? "").ToList() : [])).ToList();
+        f["options"] is JsonArray o ? o.Select(x => SiteValidation.AsString(x) ?? "").ToList() : [], SiteValidation.AsBool(f["setByFlow"]) == true)).ToList();
 
     private static bool IsTruthyWord(JsonNode? raw) =>
         SiteValidation.AsBool(raw) == true || (SiteValidation.AsString(raw) is { } s && TrueWords.Contains(s.ToLowerInvariant()));
@@ -204,7 +292,7 @@ public sealed partial class SiteService
             var data = new JsonObject();
             if (spam)
             {
-                foreach (var f in fieldList)
+                foreach (var f in fieldList.Where(f => !f.SetByFlow))
                     if (One(f.Name) is { } text)
                     {
                         var clean = SiteValidation.StripNul(text);
@@ -215,6 +303,8 @@ public sealed partial class SiteService
             {
                 foreach (var f in fieldList)
                 {
+                    // a field a flow sets is not the visitor's to send
+                    if (f.SetByFlow) continue;
                     var value = ReadSubmitted(f, body.ContainsKey(f.Name), body[f.Name]);
                     if (value != null) data[f.Name] = value;
                 }

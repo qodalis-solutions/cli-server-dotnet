@@ -609,6 +609,18 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         return new SitePage<SubmissionRecord>(rows.Select(ToSubmission).ToList(), total);
     }, ct);
 
+    public Task<SitePage<SubmissionRecord>> ListSubmissionsInAsync(string formId, IReadOnlyList<string> statuses, int skip, int take, CancellationToken ct = default) => ReadAsync(async db =>
+    {
+        var wanted = statuses.ToList();
+        var q = db.Set<SiteSubmissionEntity>().Where(s => s.FormId == formId && wanted.Contains(s.Status));
+        var total = await q.CountAsync(ct);
+        var rows = await q.OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).Skip(skip).Take(take).ToListAsync(ct);
+        return new SitePage<SubmissionRecord>(rows.Select(ToSubmission).ToList(), total);
+    }, ct);
+
+    public Task SetSubmissionDataAsync(string id, JsonObject data, CancellationToken ct = default) =>
+        TxAsync(db => db.Set<SiteSubmissionEntity>().Where(s => s.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Data, data.ToJsonString()), ct), ct);
+
     public Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<SubmissionRecord>>(async db =>
         (await db.Set<SiteSubmissionEntity>().Where(s => s.FormId == formId).OrderBy(s => s.CreatedAt).ThenBy(s => s.Id).ToListAsync(ct)).Select(ToSubmission).ToList(), ct);
 

@@ -116,7 +116,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(Sorted("canonicalUrl", "description", "noindex", "ogImageMediaId", "title"), Keys(fullPage["seo"]!));
         Assert.Equal(Sorted("active", "createdAt", "createdBy", "engineVersion", "fileCount", "id", "note", "number", "routes", "siteId", "siteRevision", "warnings"), Keys(version));
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
-        Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
+        Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "moderation", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
         Assert.Equal(Sorted("alt", "createdAt", "createdBy", "decorative", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width"), Keys(media));
         Assert.Equal(Sorted("auto", "createdAt", "fromPath", "id", "siteId", "toPath"), Keys(redirect));
@@ -744,7 +744,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal((2000, 4, 20, 50, 30, 50, 2500, 20 * 1024 * 1024, 50, 64 * 1024), (SiteLimits.MaxPagesPerSite, SiteLimits.MaxDepth, SiteLimits.MaxHosts, SiteLimits.MaxMenuItems, SiteLimits.MaxFormFields, SiteLimits.MaxSelectOptions, SiteLimits.MaxBuildFiles, SiteLimits.MaxBuildBytes, SiteLimits.MaxRevisions, SiteLimits.MaxFormBodyBytes));
         Assert.Equal(["404", "api", "assets", "qd", "ws"], SiteConstants.ReservedRootSlugs.Order(StringComparer.Ordinal));
         Assert.Equal(["default", "narrow", "landing"], SiteConstants.PageLayouts);
-        Assert.Equal(["new", "read", "spam", "approved"], SiteConstants.SubmissionStatuses);
+        Assert.Equal(["new", "read", "approved", "rejected", "spam", "done"], SiteConstants.SubmissionStatuses);
     }
 }
 

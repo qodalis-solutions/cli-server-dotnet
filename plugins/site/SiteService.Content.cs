@@ -152,7 +152,10 @@ public sealed partial class SiteService
             if (!names.Add(name)) throw new SiteException($"{at}.name \"{name}\" appears twice", 400, $"{at}.name");
             var type = SiteValidation.AsString(raw["type"]);
             if (type == null || !FieldTypes.Contains(type)) throw new SiteException($"{at}.type must be one of: {string.Join(", ", FieldTypes)}", 400, $"{at}.type");
-            var field = new JsonObject { ["name"] = name, ["label"] = SiteValidation.Text(raw, "label", 100, required: true), ["type"] = type, ["required"] = SiteValidation.Boolean(raw, "required") ?? false };
+            var setByFlow = SiteValidation.Boolean(raw, "setByFlow") ?? false;
+            // a field only a flow writes is never required of a visitor
+            var field = new JsonObject { ["name"] = name, ["label"] = SiteValidation.Text(raw, "label", 100, required: true), ["type"] = type, ["required"] = !setByFlow && (SiteValidation.Boolean(raw, "required") ?? false) };
+            if (setByFlow) field["setByFlow"] = true;
             var maxLength = SiteValidation.Integer(raw, "maxLength", 1, 5000);
             if (maxLength != null) field["maxLength"] = maxLength;
             var placeholder = SiteValidation.Text(raw, "placeholder", 200);
@@ -176,7 +179,7 @@ public sealed partial class SiteService
         return new JsonObject
         {
             ["id"] = f.Id, ["siteId"] = f.SiteId, ["name"] = f.Name, ["fields"] = Clone(f.Fields), ["submitLabel"] = f.SubmitLabel, ["successMessage"] = f.SuccessMessage,
-            ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel, ["notify"] = f.Notify, ["retentionDays"] = f.RetentionDays, ["publicFields"] = Arr(f.PublicFields), ["updatedAt"] = f.UpdatedAt,
+            ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel, ["notify"] = f.Notify, ["moderation"] = f.Moderation, ["retentionDays"] = f.RetentionDays, ["publicFields"] = Arr(f.PublicFields), ["updatedAt"] = f.UpdatedAt,
             ["submissionCount"] = c.Total, ["newCount"] = c.New,
         };
     }
@@ -201,7 +204,7 @@ public sealed partial class SiteService
 
     public async Task<JsonObject> GetFormAsync(string id) => await FormJsonAsync(await RequireFormAsync(id));
 
-    private sealed record FormFlat(string Name, string SubmitLabel, string SuccessMessage, string ErrorMessage, string? ConsentLabel, bool Notify, int RetentionDays);
+    private sealed record FormFlat(string Name, string SubmitLabel, string SuccessMessage, string ErrorMessage, string? ConsentLabel, bool Notify, bool Moderation, int RetentionDays);
 
     private static FormFlat ReadFormFlat(JsonObject body, FormRecord? current)
     {
@@ -225,6 +228,7 @@ public sealed partial class SiteService
             Text("errorMessage", 500, current?.ErrorMessage ?? "Something went wrong. Please try again."),
             consent,
             SiteValidation.Boolean(body, "notify") ?? current?.Notify ?? false,
+            SiteValidation.Boolean(body, "moderation") ?? current?.Moderation ?? true,
             SiteValidation.Integer(body, "retentionDays", 0, 3650) ?? current?.RetentionDays ?? 0);
     }
 
@@ -254,7 +258,7 @@ public sealed partial class SiteService
         var form = new FormRecord
         {
             Id = NewId(), SiteId = siteId, Name = flat.Name, SubmitLabel = flat.SubmitLabel, SuccessMessage = flat.SuccessMessage, ErrorMessage = flat.ErrorMessage,
-            ConsentLabel = flat.ConsentLabel, Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields), UpdatedAt = Iso(),
+            ConsentLabel = flat.ConsentLabel, Notify = flat.Notify, Moderation = flat.Moderation, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields), UpdatedAt = Iso(),
         };
         await Store.SaveFormAsync(form, true);
         OnUndo(() => Store.DeleteFormAsync(form.Id));
@@ -273,7 +277,7 @@ public sealed partial class SiteService
         var form = current with
         {
             Name = flat.Name, SubmitLabel = flat.SubmitLabel, SuccessMessage = flat.SuccessMessage, ErrorMessage = flat.ErrorMessage, ConsentLabel = flat.ConsentLabel,
-            Notify = flat.Notify, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields, current.PublicFields), UpdatedAt = Iso(),
+            Notify = flat.Notify, Moderation = flat.Moderation, RetentionDays = flat.RetentionDays, Fields = formFields, PublicFields = ReadPublicFields(body, formFields, current.PublicFields), UpdatedAt = Iso(),
         };
         await Store.SaveFormAsync(form, false);
         if (form.PublicFields.Count > 0 || current.PublicFields.Count > 0) await DataChangedAsync(SiteData.FormsSource);

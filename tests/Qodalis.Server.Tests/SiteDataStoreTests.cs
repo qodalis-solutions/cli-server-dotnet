@@ -181,6 +181,26 @@ public abstract class SiteDataStoreTests(SiteStoreKind kind) : SiteTestBase(kind
     }
 
     [Fact]
+    public async Task Submissions_are_listed_by_a_set_of_statuses_and_their_values_are_replaced()
+    {
+        await StartStore();
+        await Store.SaveFormAsync(new FormRecord { Id = "F1", SiteId = _siteId, Name = "F", Fields = [], UpdatedAt = "2026-12-30T10:00:00.000Z" }, true);
+        var n = 0;
+        foreach (var status in new[] { "new", "read", "approved", "rejected", "spam", "done" })
+            await Store.SaveSubmissionAsync(new SubmissionRecord { Id = $"S{++n}", FormId = "F1", SiteId = _siteId, CreatedAt = $"2026-12-0{n}T10:00:00.000Z", Status = status, Data = new() { ["a"] = status } });
+        var shown = await Store.ListSubmissionsInAsync("F1", SiteConstants.PublicUnmoderated, 0, 10);
+        Assert.Equal(4, shown.Total);
+        Assert.Equal(["S6", "S3", "S2", "S1"], shown.Items.Select(s => s.Id));
+        var paged = await Store.ListSubmissionsInAsync("F1", ["approved", "spam"], 1, 1);
+        Assert.Equal((2, "S3"), (paged.Total, paged.Items.Single().Id));
+        Assert.Equal(0, (await Store.ListSubmissionsInAsync("F1", [], 0, 10)).Total);
+        await Store.SetSubmissionDataAsync("S3", new JsonObject { ["a"] = "approved", ["estimate"] = "290" });
+        Assert.Equal("290", (await Store.GetSubmissionAsync("S3"))!.Data["estimate"]!.GetValue<string>());
+        Assert.Equal("approved", (await Store.GetSubmissionAsync("S3"))!.Status);
+        await Store.SetSubmissionDataAsync("NOPE", new JsonObject());
+    }
+
+    [Fact]
     public async Task Data_sets_are_listed_by_name_then_id_and_a_second_create_is_a_conflict_named_dataset()
     {
         await StartStore();

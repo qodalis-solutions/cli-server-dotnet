@@ -72,6 +72,8 @@ public sealed class SiteFlowsTests : SiteTestBase
         var members = QdEventPolicy.SchemaProperties(catalog.Find("site:form-submitted")!.Schema);
         foreach (var member in new[] { "formId", "formName", "submissionId", "data", "pagePath" }) Assert.Contains(member, members);
         Assert.Contains("note", QdEventPolicy.SchemaProperties(catalog.Find("site:published")!.Schema));
+        var changed = QdEventPolicy.SchemaProperties(catalog.Find("site:submission-status-changed")!.Schema);
+        foreach (var member in new[] { "siteId", "siteName", "formId", "formName", "submissionId", "status", "previousStatus" }) Assert.Contains(member, changed);
     }
 
     [Fact]
@@ -225,7 +227,7 @@ public sealed class SiteFlowsTests : SiteTestBase
         Assert.Equal("render_on_client", render.Code);
         var forms = await Assert.ThrowsAsync<FlowStepException>(() => steps["site.submission.mark"].Execute!(Context(new JsonObject { ["submission"] = "x", ["status"] = "read" }), default));
         Assert.Equal("step_error", forms.Code);
-        var status = await Assert.ThrowsAsync<FlowStepException>(() => steps["site.submission.mark"].Execute!(Context(new JsonObject { ["submission"] = "x", ["status"] = "approved" }, "site:forms"), default));
+        var status = await Assert.ThrowsAsync<FlowStepException>(() => steps["site.submission.mark"].Execute!(Context(new JsonObject { ["submission"] = "x", ["status"] = "new" }, "site:forms"), default));
         Assert.Equal("config_error", status.Code);
         var missing = await Assert.ThrowsAsync<FlowStepException>(() => steps["site.submission.mark"].Execute!(Context(new JsonObject { ["submission"] = "nope", ["status"] = "spam" }, "site:forms"), default));
         Assert.Equal("config_error", missing.Code);
@@ -261,8 +263,11 @@ public sealed class SiteFlowsTests : SiteTestBase
         var read = await Run("mark-read", FlowOf([("m", "site.submission.mark", new JsonObject { ["submission"] = Id(submission), ["status"] = "read" })], ["site:forms"]));
         Assert.Equal("completed", read.Status);
         Assert.Equal("read", (string?)(await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!["status"]);
-        // a status other than read or spam is refused when the flow is saved for publishing
-        var bad = await Flows.CreateAsync(FlowsService.SystemCaller, new FlowCreateRequest { Name = "mark-bad", Definition = JsonNode.Parse(FlowOf([("m", "site.submission.mark", new JsonObject { ["submission"] = Id(submission), ["status"] = "approved" })], ["site:forms"])) });
+        // approved (what a moderation flow does: the entry then shows in a public list) works; another status is refused when the flow is saved for publishing
+        var approved = await Run("mark-approved", FlowOf([("m", "site.submission.mark", new JsonObject { ["submission"] = Id(submission), ["status"] = "approved" })], ["site:forms"]));
+        Assert.Equal("completed", approved.Status);
+        Assert.Equal("approved", (string?)(await A.Get($"/forms/{Id(form)}/submissions")).Items[0]!["status"]);
+        var bad = await Flows.CreateAsync(FlowsService.SystemCaller, new FlowCreateRequest { Name = "mark-bad", Definition = JsonNode.Parse(FlowOf([("m", "site.submission.mark", new JsonObject { ["submission"] = Id(submission), ["status"] = "new" })], ["site:forms"])) });
         Assert.Contains(bad.Issues, i => i.Code == "invalid_field" && i.Field == "status");
     }
 

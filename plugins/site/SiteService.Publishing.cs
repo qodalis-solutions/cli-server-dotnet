@@ -185,7 +185,7 @@ public sealed partial class SiteService
             ["parts"] = bundleParts,
             ["forms"] = Arr(forms.Select(f => (JsonNode?)new JsonObject
             {
-                ["id"] = f.Id, ["action"] = $"{SiteConstants.PublicPrefix}/forms/{f.Id}", ["fields"] = Clone(f.Fields), ["submitLabel"] = f.SubmitLabel,
+                ["id"] = f.Id, ["action"] = $"{SiteConstants.PublicPrefix}/forms/{f.Id}", ["fields"] = BundleFormFields(f.Fields), ["submitLabel"] = f.SubmitLabel,
                 ["successMessage"] = f.SuccessMessage, ["errorMessage"] = f.ErrorMessage, ["consentLabel"] = f.ConsentLabel,
             })),
             ["media"] = bundleMedia,
@@ -196,6 +196,10 @@ public sealed partial class SiteService
         return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id),
             bundlePages.ToDictionary(p => p.Id, p => chosen[p.Id].Page.Kind == "item" ? ItemAddress(p.Path) : p.Path), bundleTheme);
     }
+
+    /// <summary>The fields a visitor sees: the ones a flow sets are not in the bundle (the engine does not render them), and the marker is not either.</summary>
+    private static JsonArray BundleFormFields(JsonArray fields) =>
+        Arr(fields.OfType<JsonObject>().Where(f => SiteValidation.AsBool(f["setByFlow"]) != true).Select(f => { var c = (JsonObject)f.DeepClone(); c.Remove("setByFlow"); return (JsonNode?)c; }));
 
     /// <summary><c>POST /sites/{id}/bundle</c>: the bundle a client renders (with its stamp), or with <c>draft</c> the whole site at the current revisions (no stamp).</summary>
     public async Task<JsonObject> BundleAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
