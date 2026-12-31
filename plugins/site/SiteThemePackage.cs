@@ -797,7 +797,7 @@ public static partial class SiteThemePackage
             }
         }
         if (p.ContainsKey("publicRoutes") && (p["publicRoutes"] is not JsonArray routes || routes.Count > 8 || routes.Any(x => Str(x) is not { } rs || !RouteChars.IsMatch(rs))))
-            r.Err("", "invalid_route", "publicRoutes is a list of at most 8 paths of the plugin (/api/v1/qd/site/public/..., a-z, 0-9, . _ ~ - /).", "publicRoutes");
+            r.Err("", "invalid_route", "publicRoutes is a list of at most 8 paths of the plugin (/api/qd/<plugin>/public/..., a-z, 0-9, . _ ~ - /).", "publicRoutes");
         if (p["blocks"] is not JsonArray blocks || blocks.Count > SiteThemeBlocks.MaxBlocksPerPackage)
         {
             r.Err("", "invalid_block", $"blocks is a list of at most {SiteThemeBlocks.MaxBlocksPerPackage} blocks.", "blocks");
