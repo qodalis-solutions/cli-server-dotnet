@@ -182,7 +182,7 @@ public class SiteRealDatabaseTests
     private const string Accent = "\u00E9";
 
     /// <summary>The ids of the migration steps in the order they are registered (2 to 7 follow step 1, the model).</summary>
-    private static readonly string[] AllSteps = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    private static readonly string[] AllSteps = ["1", "2", "3", "4", "5", "6", "7"];
 
     private static string Rep(string unit, int n) => string.Concat(Enumerable.Repeat(unit, n));
 
@@ -244,7 +244,7 @@ public class SiteRealDatabaseTests
             await using (stepSp)
             {
                 Assert.Equal(AllSteps, (await all.StatusAsync()).Select(s => s.Id));
-                await UpToAsync(all, "8");
+                await UpToAsync(all, "7");
                 foreach (var id in AllSteps) await UpToAsync(step, id);
                 var a = await SiteRealDb.ColumnsAsync(e, allCs);
                 var b = await SiteRealDb.ColumnsAsync(e, stepCs);
@@ -257,7 +257,7 @@ public class SiteRealDatabaseTests
 
                 // every step runs a second time on the tables that are there: nothing changes and nothing fails
                 await ForgetHistoryAsync(e, allCs);
-                await UpToAsync(all, "8");
+                await UpToAsync(all, "7");
                 foreach (var id in AllSteps)
                 {
                     await ForgetHistoryAsync(e, stepCs);
@@ -268,14 +268,14 @@ public class SiteRealDatabaseTests
                 Assert.Equal(indexes, await SiteRealDb.IndexesAsync(e, allCs));
                 Assert.Equal(indexes, await SiteRealDb.IndexesAsync(e, stepCs));
 
-                // steps 2 to 8 down (drop their columns, indexes and tables) and up again
-                await UpToAsync(all, "8");
+                // steps 2 to 7 down (drop their columns, indexes and tables) and up again
+                await UpToAsync(all, "7");
                 var down = await all.DownAsync(new QdMigrationRunOptions { To = "1" });
                 Assert.True(down.Status == "succeeded", $"down: {down.Error}");
                 var without = await SiteRealDb.ColumnsAsync(e, allCs);
                 Assert.DoesNotContain(without.Keys, k => k.StartsWith("QdSiteDatasets.") || k.StartsWith("QdSiteParts.") || k.StartsWith("QdSiteThemes.") || k.StartsWith("QdSiteThemeFiles.") || k == "QdSiteSites.DataCollections" || k == "QdSiteSites.ThemeId");
                 Assert.DoesNotContain(await SiteRealDb.IndexesAsync(e, allCs), i => i.EndsWith(".IX_QdSiteSites_ThemeId"));
-                await UpToAsync(all, "8");
+                await UpToAsync(all, "7");
                 Assert.Equal(a, await SiteRealDb.ColumnsAsync(e, allCs));
             }
         }

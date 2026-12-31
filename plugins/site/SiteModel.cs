@@ -182,9 +182,9 @@ public sealed record SiteRecord
     public string? ThemeVersion { get; init; }
     /// <summary>The colour scheme of the theme the site picked; null: the theme's own tokens.</summary>
     public string? ThemeScheme { get; init; }
-    /// <summary>Maintenance of this site: while it is set every address of the site answers 503 with the message (the admin and API stay); null: off (migration step 8).</summary>
+    /// <summary>Maintenance of this site: while it is set every address of the site answers 503 with the message (the admin and API stay); null: off (migration step 7).</summary>
     public SiteMaintenance? Maintenance { get; init; }
-    /// <summary>Named texts any text field can show (<c>{ "bind": { "text": "name" } }</c>), at most 100 of at most 2000 characters (migration step 8; a row of before reads none).</summary>
+    /// <summary>Named texts any text field can show (<c>{ "bind": { "text": "name" } }</c>), at most 100 of at most 2000 characters (migration step 7; a row of before reads none).</summary>
     public IReadOnlyDictionary<string, string> Texts { get; init; } = new Dictionary<string, string>();
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;

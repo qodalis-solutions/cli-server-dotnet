@@ -267,7 +267,7 @@ boolean is sent as text, an empty text removes the value). A number field set by
 
 ## Site texts and maintenance
 
-**Texts** (`site.texts`, migration step 8): named, reusable texts a block field of type string, text or markdown can show with `{ "bind": { "text": "<name>" } }` instead of a text. A name is
+**Texts** (`site.texts`, migration step 7): named, reusable texts a block field of type string, text or markdown can show with `{ "bind": { "text": "<name>" } }` instead of a text. A name is
 `[a-z][a-z0-9_]{0,39}`, a site has at most 100, each is at most 2,000 characters without control characters (new lines are fine, a lone surrogate is not); the checks are the engine's (`validateSiteTexts`,
 codes `invalid_type`, `too_many_texts`, `invalid_text_name`, `invalid_text_value`) and run against its shared vectors (`site-vectors/site-texts`). `GET /sites/{id}/texts` lists them by name, paged, each with
 `usedBy`: the pages (`pageId`, `pageTitle`) and then the parts (`partId`, `partName`) whose draft binds it. `PUT /sites/{id}/texts/{name}` `{ value }` (`site:edit`) sets one and bumps the site's revision; an
@@ -279,7 +279,7 @@ and parts as plain text. A document that binds a name the site does not have is 
 (or `site-engine publish`) makes the bundle again, builds it with the engine and uploads it with `POST /sites/{id}/versions`; until then visitors see the old text. A site with no live version, and a change
 that changed nothing, answer `{ rebuilt: false }` only.
 
-**Maintenance** (`maintenance` of the site JSON: `null`, or `{ message }`; migration step 8): `POST /sites/{id}/maintenance` `{ on, message? }` (`site:admin`; `on` must be a boolean, the message at most 300
+**Maintenance** (`maintenance` of the site JSON: `null`, or `{ message }`; migration step 7): `POST /sites/{id}/maintenance` `{ on, message? }` (`site:admin`; `on` must be a boolean, the message at most 300
 characters) puts one site in maintenance. Every address of that site then answers 503 with `Retry-After: 300`, `Cache-Control: no-store` and a small page with the escaped message (a default sentence when it is empty);
 the other sites, the Console, the API and the sockets are not affected, and the server-wide maintenance of the admin plugin stays what it is (it is checked first). A visitor's form post to such a site is 503
 `{ error, code: "maintenance" }` with `Retry-After` (whatever the client accepts: a browser form is not sent back to the page), nothing stored and no flow started. Audit: `site.site.maintenance`; the audit

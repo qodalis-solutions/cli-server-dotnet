@@ -82,7 +82,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
         var fresh = new EfCoreSiteStore<SiteDbContext>(_services);
         await fresh.SaveSiteAsync(NewSite("S1") with { ThemeId = "harbor", ThemeVersion = "1.0.0", ThemeScheme = "pine" }, true);
         Assert.Equal("harbor", (await fresh.GetSiteAsync("S1"))!.ThemeId);
-        // the columns of step 8 (maintenance and texts) are back, empty on a row of before
+        // the columns of step 7 (maintenance and texts) are back, empty on a row of before
         Assert.Null((await fresh.GetSiteAsync("S1"))!.Maintenance);
         Assert.Empty((await fresh.GetSiteAsync("S1"))!.Texts);
         Assert.Empty((await fresh.ListThemesAsync(null, 0, 10)).Items);

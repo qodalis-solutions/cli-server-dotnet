@@ -33,9 +33,9 @@ public class SiteEntity
     public string? ThemeId { get; set; }
     public string? ThemeVersion { get; set; }
     public string? ThemeScheme { get; set; }
-    /// <summary>The site's own maintenance page as JSON <c>{"message":"..."}</c>; null: off (migration step 8 adds the column, nullable).</summary>
+    /// <summary>The site's own maintenance page as JSON <c>{"message":"..."}</c>; null: off (migration step 7 adds the column, nullable).</summary>
     public string? Maintenance { get; set; }
-    /// <summary>The site's named texts as a JSON object; null: none (migration step 8 adds the column, nullable).</summary>
+    /// <summary>The site's named texts as a JSON object; null: none (migration step 7 adds the column, nullable).</summary>
     public string? Texts { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
