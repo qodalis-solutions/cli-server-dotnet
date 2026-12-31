@@ -41,9 +41,9 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
                 Description = "Lists the accounts of this server (name, email, groups, disabled, last sign-in), filtered by text",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
-                    ["q"] = McpSchema.Property("string", "Text to look for in the name, email and groups"),
-                    ["page"] = McpSchema.Property("integer", "Page, from 1", 1),
-                    ["size"] = McpSchema.Property("integer", "Rows per page (1-100)", 20),
+                    ["q"] = McpSchema.Limited(McpSchema.Property("string", "Text to look for in the name, email and groups"), maxLength: 200),
+                    ["page"] = McpSchema.Limited(McpSchema.Property("integer", "Page, from 1", 1), minimum: 1),
+                    ["size"] = McpSchema.Limited(McpSchema.Property("integer", "Rows per page (1-100)", 20), minimum: 1, maximum: 100),
                 }),
                 RequiredPermissions = Read,
                 Annotations = McpToolAnnotations.ReadOnly,
@@ -62,7 +62,7 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
             {
                 Name = "users_get",
                 Description = "One account by its name or id: groups and the permissions they give",
-                InputSchema = McpSchema.Object(new JsonObject { ["user"] = McpSchema.Property("string", "The name or the id of the account") }, "user"),
+                InputSchema = McpSchema.Object(new JsonObject { ["user"] = McpSchema.Limited(McpSchema.Property("string", "The name or the id of the account"), maxLength: 200) }, "user"),
                 RequiredPermissions = Read,
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, _, _) =>

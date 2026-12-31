@@ -63,6 +63,26 @@ public class UsersMcpTests
     }
 
     [Fact]
+    public async Task The_schemas_carry_the_limits_and_a_value_outside_them_is_refused_not_clamped()
+    {
+        await using var h = await StartAsync();
+        var tools = h.Service<IQdTools>();
+        var list = (await tools.ListAsync(Reader)).Single(t => t.Name == "users_list").InputSchema["properties"]!.AsObject();
+        Assert.Equal(200, list["q"]!["maxLength"]!.GetValue<long>());
+        Assert.Equal(1, list["page"]!["minimum"]!.GetValue<long>());
+        Assert.Equal(1, list["size"]!["minimum"]!.GetValue<long>());
+        Assert.Equal(100, list["size"]!["maximum"]!.GetValue<long>());
+        Assert.Equal(200, (await tools.ListAsync(Reader)).Single(t => t.Name == "users_get").InputSchema["properties"]!["user"]!["maxLength"]!.GetValue<long>());
+        foreach (var bad in new JsonObject[] { new() { ["size"] = 0 }, new() { ["size"] = 500 }, new() { ["page"] = 0 }, new() { ["q"] = new string('x', 201) } })
+        {
+            var result = await tools.CallAsync(Reader, "users_list", bad);
+            Assert.True(result.IsError, bad.ToJsonString());
+        }
+        Assert.True((await tools.CallAsync(Reader, "users_get", new JsonObject { ["user"] = new string('x', 201) })).IsError);
+        Assert.False((await tools.CallAsync(Reader, "users_list", new JsonObject { ["size"] = 100, ["page"] = 1 })).IsError);
+    }
+
+    [Fact]
     public async Task Users_get_answers_one_account_with_its_permissions_by_name_or_id_and_user_not_found_otherwise()
     {
         await using var h = await StartAsync();

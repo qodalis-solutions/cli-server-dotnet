@@ -191,6 +191,15 @@ public static class McpSchema
         return prop;
     }
 
+    /// <summary>The property with the limits of a string (<c>maxLength</c>) or a number (<c>minimum</c>, <c>maximum</c>); <see cref="Validate"/> refuses a value outside them.</summary>
+    public static JsonObject Limited(JsonObject property, int? maxLength = null, long? minimum = null, long? maximum = null)
+    {
+        if (maxLength != null) property["maxLength"] = (long)maxLength;
+        if (minimum != null) property["minimum"] = minimum;
+        if (maximum != null) property["maximum"] = maximum;
+        return property;
+    }
+
     /// <summary>
     /// Validates <paramref name="args"/> against <paramref name="schema"/> (types <c>string</c>, <c>number</c>,
     /// <c>integer</c>, <c>boolean</c>, <c>array</c> (with <c>items.type</c>), <c>object</c>; unknown properties when
@@ -210,6 +219,14 @@ public static class McpSchema
             if (value == null) continue;
             var reason = CheckType(key, propSchema, value);
             if (reason != null) return reason;
+            if (value is JsonValue limited && limited.GetValueKind() == JsonValueKind.String && LimitOf(propSchema["maxLength"]) is { } maxLength && limited.GetValue<string>().Length > maxLength)
+                return $"argument '{key}' must be at most {maxLength} characters";
+            if (value is JsonValue number && number.GetValueKind() == JsonValueKind.Number)
+            {
+                var d = JsonSerializer.SerializeToElement(number).GetDouble();
+                if (LimitOf(propSchema["minimum"]) is { } lo && d < lo) return $"argument '{key}' must be at least {lo}";
+                if (LimitOf(propSchema["maximum"]) is { } hi && d > hi) return $"argument '{key}' must be at most {hi}";
+            }
             if (propSchema["enum"] is JsonArray allowed && value is JsonValue v && v.GetValueKind() == JsonValueKind.String
                 && !allowed.Any(a => a?.GetValue<string>() == v.GetValue<string>()))
                 return $"argument '{key}' must be one of: {string.Join(", ", allowed.Select(a => a?.GetValue<string>()))}";
@@ -224,6 +241,9 @@ public static class McpSchema
         }
         return null;
     }
+
+    private static double? LimitOf(JsonNode? node) =>
+        node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? JsonSerializer.SerializeToElement(v).GetDouble() : null;
 
     private static string? CheckType(string key, JsonObject propSchema, JsonNode value)
     {
