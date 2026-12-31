@@ -145,6 +145,65 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         Assert.Equal("harbor", (await H.Service.Store.GetSiteAsync(SiteApi.Id(site)))!.ThemeId);
     }
 
+
+    /// <summary>A server whose bundled install is held at its first store read (so the start is still running) until the returned gate is opened. With <paramref name="shared"/> it is a later start on that store.</summary>
+    private async Task<TaskCompletionSource> StartHeldAsync(string version = "3.1.1", ISiteStore? shared = null)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = 0;
+        if (Kind == SiteStoreKind.Sqlite) _dir ??= Directory.CreateTempSubdirectory("qd-site-bundled-").FullName;
+        await Start(o => o.BundledThemes = [PackOf("harbor", version)], spy: true, persistDir: _dir,
+            qd: c => { if (shared != null && Kind == SiteStoreKind.Memory) c.Services.AddSingleton<ISiteStore>(shared); },
+            spySetup: spy => spy.Before["GetThemeAsync"] = async _ => { if (Interlocked.Increment(ref first) == 1) await gate.Task; });
+        return gate;
+    }
+
+    private static async Task WithinAsync(Task task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(8000)) != task) throw new Xunit.Sdk.XunitException($"deadlock: {what} never finished");
+    }
+
+    [Fact]
+    public async Task RemovingATheme_WhileTheBundledInstallIsStillRunning_WaitsForItAndDoesNotDeadlock()
+    {
+        var gate = await StartHeldAsync();
+        var removing = H.Service.RemoveThemeAsync("harbor", SiteCaller.System);
+        await Task.Delay(300);
+        gate.SetResult();
+        await WithinAsync(removing, "remove");
+        var ex = await Assert.ThrowsAsync<SiteException>(() => removing);
+        Assert.Equal(409, ex.Status);
+    }
+
+    [Fact]
+    public async Task ApplyingATheme_WhileTheBundledInstallIsStillRunning_WaitsForItAndDoesNotDeadlock()
+    {
+        // a first start installs harbor 3.1.1 and a site is made; the next start brings 3.2.0, held at its first read of the store
+        var store = new InMemorySiteStore();
+        (await StartHeldAsync("3.1.1", store)).SetResult();
+        var id = SiteApi.Id(await A.Site());
+        await H.Service.StartBundledThemesAsync();
+        await H.DisposeAsync();
+        var gate = await StartHeldAsync("3.2.0", store);
+        var applying = A.Post($"/sites/{id}/theme", new { themeId = "harbor" });
+        await Task.Delay(300);
+        gate.SetResult();
+        await WithinAsync(applying, "apply");
+        Assert.Equal(200, (await applying).Status);
+        Assert.Equal("3.2.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ASiteHostWithTheDefaultBundledThemes_StartsAndDisposesWithinAFewSeconds()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Start(o => o.BundledThemes = null);
+        await H.DisposeAsync();
+        var took = watch.Elapsed;
+        await Start(o => o.BundledThemes = []); // so the base class has a live host to dispose
+        Assert.True(took < TimeSpan.FromSeconds(30), $"start and dispose took {took}");
+    }
+
     [Fact]
     public async Task TheTenEmbeddedThemes_AllInstallOnAFirstStart()
     {

@@ -177,7 +177,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         bool kestrel = false,
         bool files = true,
         Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null,
-        Action<Qodalis.Server.Plugin.FileSystem.FileSystemOptions>? fileSystem = null)
+        Action<Qodalis.Server.Plugin.FileSystem.FileSystemOptions>? fileSystem = null,
+        Action<SiteStoreSpy>? spySetup = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -224,6 +225,7 @@ public sealed class SiteTestHost : IAsyncDisposable
                             ISiteStore inner = descriptor.ImplementationInstance as ISiteStore
                                 ?? (descriptor.ImplementationFactory != null ? (ISiteStore)descriptor.ImplementationFactory(sp) : (ISiteStore)ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!));
                             var wrapped = SiteStoreSpy.Wrap(inner);
+                            spySetup?.Invoke(wrapped.Spy);
                             spyHolder[0] = wrapped.Spy;
                             return wrapped.Store;
                         });
@@ -657,9 +659,9 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null, Action<SiteStoreSpy>? spySetup = null)
     {
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage, spySetup: spySetup);
         return A = new SiteApi(H);
     }
 

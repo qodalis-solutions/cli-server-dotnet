@@ -575,6 +575,8 @@ public sealed partial class SiteService
     {
         Require(caller, SitePermissions.Themes);
         if (id == BaseThemeId) throw new SiteException("the built-in look cannot be removed", 409, null, "theme_builtin");
+        // Before the lock: the start installs the bundled themes under this lock, so waiting for it while holding it is a deadlock
+        await StartBundledThemesAsync();
         await LockedAsync($"theme:{id}", async () =>
         {
             var theme = await RequireThemeAsync(id);
