@@ -26,6 +26,9 @@ public sealed class AiService
 
     public bool Started => _store is not null;
 
+    /// <summary>Why the plugin could not start (an unknown or unavailable database); null when it did, or has not tried yet.</summary>
+    public string? StartProblem { get; internal set; }
+
     /// <summary>The turn runner (null until the plugin has started).</summary>
     public AiTurnRunner? Runner { get; private set; }
 
