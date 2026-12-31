@@ -53,10 +53,10 @@ public sealed class SiteHttpSmokeTests
         Assert.Equal(HttpStatusCode.NotModified, (await h.RawGetAsync("/demo", configure: r => r.Headers.TryAddWithoutValidation("If-None-Match", etag))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await h.RawGetAsync("/demo", configure: r => r.Headers.TryAddWithoutValidation("If-None-Match", "\"other\""))).StatusCode);
 
-        // the stylesheet is immutable, HEAD has no body
+        // the stylesheet of the hand-made build has no hash in its name: ordinary cache seconds (immutable only for a checked hash), HEAD has no body
         var css = await h.RawGetAsync("/demo/assets/site.css");
         Assert.Equal("text/css; charset=utf-8", css.Content.Headers.ContentType!.ToString());
-        Assert.Equal("public, max-age=31536000, immutable", css.Headers.CacheControl!.ToString());
+        Assert.Equal("public, max-age=60", css.Headers.CacheControl!.ToString());
         var head = await h.RawGetAsync("/demo/about", method: HttpMethod.Head);
         Assert.Equal(HttpStatusCode.OK, head.StatusCode);
         Assert.Equal("", await head.Content.ReadAsStringAsync());

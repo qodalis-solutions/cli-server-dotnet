@@ -398,7 +398,7 @@ public static partial class SiteServing
         }
         if (file != null)
         {
-            BaseHeaders(response, rel.StartsWith("/assets/", StringComparison.Ordinal) ? "public, max-age=31536000, immutable" : maxAge);
+            BaseHeaders(response, themeFile || SiteService.SiteStylesheet.IsMatch(rel) ? "public, max-age=31536000, immutable" : maxAge);
             // A file a theme or a plugin brought (an SVG above all) never runs anything, whatever the checks missed: sandboxed, nothing loadable, never sniffed
             if (isPage)
             {

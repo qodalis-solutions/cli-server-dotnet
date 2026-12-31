@@ -366,6 +366,12 @@ public sealed partial class SiteService
                 }
                 if (Hash20(content) != ThemeHash.Match(f.Path).Groups[1].Value) throw Bad($"the name of {f.Path} is not the hash of its content");
             }
+            else if (SiteStylesheet.Match(f.Path) is { Success: true } sheet)
+            {
+                // the engine's own stylesheet: the first 12 hex of the SHA-256 of its text
+                if (Hash20(f.Content)[..12] != sheet.Groups[1].Value) throw Bad($"the name of {f.Path} is not the hash of its content");
+            }
+            else if (HashedAssetName.IsMatch(f.Path)) throw Bad($"the name of {f.Path} carries a hash, but not one the engine makes for this kind of file");
             if (f.Encoding == "base64")
             {
                 if (!IsBinaryType(implied) || !Base64Text.IsMatch(f.Content) || f.Content.Length % 4 != 0) throw Bad($"the file {f.Path} cannot be sent as base64: only the pictures and fonts of a theme are binary");
@@ -421,6 +427,12 @@ public sealed partial class SiteService
         || content.Contains("w3.org/1999/xhtml", StringComparison.OrdinalIgnoreCase) || content.Contains("w3.org/2000/svg", StringComparison.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> EngineXmlFiles = new(StringComparer.Ordinal) { SitemapPath };
+
+    /// <summary>The engine's stylesheet (<c>site-engine</c> <c>site.ts</c>): <c>/assets/site.&lt;first 12 hex of the SHA-256 of the CSS&gt;.css</c>.</summary>
+    internal static readonly Regex SiteStylesheet = new(@"^/assets/site\.([0-9a-f]{12})\.css\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A name under <c>/assets/</c> that carries a hash (<c>name.&lt;8 or more hex&gt;.ext</c>): checked against the bytes at upload, or refused. Only files whose hash was checked are sent <c>immutable</c>.</summary>
+    private static readonly Regex HashedAssetName = new(@"^/assets/.*\.[0-9a-f]{8,}\.[A-Za-z0-9]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     private static readonly Regex BuiltScript = new(@"^/assets/(theme|pack\.[a-z0-9-]+|site)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ThemeScriptFile = new(@"^/assets/(theme|pack\.[a-z0-9-]+)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);

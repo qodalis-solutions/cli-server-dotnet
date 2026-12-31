@@ -52,7 +52,7 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
-    public async Task Serves_the_stylesheet_under_assets_as_immutable_and_as_text_css()
+    public async Task Serves_the_stylesheet_under_assets_as_text_css_with_the_ordinary_cache_when_its_name_holds_no_checked_hash()
     {
         await StartPublished();
         var html = (await A.Fetch("/demo")).Text;
@@ -60,7 +60,8 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
         var css = await A.Fetch(href);
         Assert.Equal(200, css.Status);
         Assert.StartsWith("text/css", css.Header("Content-Type"));
-        Assert.Equal("public, max-age=31536000, immutable", css.Header("Cache-Control"));
+        Assert.StartsWith("public, max-age=", css.Header("Cache-Control"));
+        Assert.DoesNotContain("immutable", css.Header("Cache-Control"));
         // a file that is not a page is sent sandboxed with nothing loadable
         Assert.Equal("sandbox; default-src 'none'", css.Header("Content-Security-Policy"));
     }
