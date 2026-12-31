@@ -30,7 +30,8 @@ public sealed class QdTools : IQdTools
     private readonly QdServerOptions _serverOptions;
     private readonly ILogger<QdTools> _logger;
     private readonly IServiceProvider _services;
-    private readonly IReadOnlyList<IMcpToolProvider> _providers;
+    private readonly Lazy<IReadOnlyList<IMcpToolProvider>> _providersLazy;
+    private IReadOnlyList<IMcpToolProvider> _providers => _providersLazy.Value;
     private readonly ConcurrentDictionary<string, byte> _warnedCollisions = new();
 
     /// <summary>Initializes a new instance of <see cref="QdTools"/>.</summary>
@@ -49,21 +50,26 @@ public sealed class QdTools : IQdTools
         _logger = logger;
         _services = services;
 
-        // Order = collision priority: built-in feature tools, then plugin providers (registration order), then command tools.
-        var list = new List<IMcpToolProvider>
+        // Built on first use, not here: the host creates the tool service at startup, and resolving the data explorer registry then would build it
+        // before the plugins' settings and connections are ready (their sources would be left out for good)
+        _providersLazy = new Lazy<IReadOnlyList<IMcpToolProvider>>(() =>
         {
-            new ServerInfoProvider(this),
-            new FileSystemMcpToolProvider(services.GetService<Qodalis.Server.FileSystem.FileService>(),
-                enabled: services.GetService<FileSystemOptions>() != null, logger),
-            new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
-                services.GetRequiredService<IDataExplorerExecutorService>(),
-                services.GetService<IDataExplorerWorkbench>(),
-                services.GetService<DataExplorerSavedQueryHost>(),
-                services.GetService<DataExplorerSchemaCache>()),
-        };
-        list.AddRange(providers);
-        list.Add(new CommandsMcpToolProvider(registry, executor, logger));
-        _providers = list;
+            // Order = collision priority: built-in feature tools, then plugin providers (registration order), then command tools.
+            var list = new List<IMcpToolProvider>
+            {
+                new ServerInfoProvider(this),
+                new FileSystemMcpToolProvider(services.GetService<Qodalis.Server.FileSystem.FileService>(),
+                    enabled: services.GetService<FileSystemOptions>() != null, logger),
+                new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
+                    services.GetRequiredService<IDataExplorerExecutorService>(),
+                    services.GetService<IDataExplorerWorkbench>(),
+                    services.GetService<DataExplorerSavedQueryHost>(),
+                    services.GetService<DataExplorerSchemaCache>()),
+            };
+            list.AddRange(providers);
+            list.Add(new CommandsMcpToolProvider(registry, executor, logger));
+            return list;
+        });
     }
 
     /// <summary>A tool with the name of the provider that supplies it.</summary>

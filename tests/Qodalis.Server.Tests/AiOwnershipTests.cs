@@ -227,7 +227,8 @@ public class AiOwnershipTests
         var fresh = AiTestHelpers.Conversation(x => { x.Status = "idle"; x.UpdatedAt = AiBudget.Iso(h.Clock.AddDays(-1)); });
         foreach (var c in new[] { old, oldRunning, fresh }) await h.Store.Conversations.CreateAsync(c);
         await h.Store.Events.AppendAsync(fresh.Id, "turn", new JsonObject());
-        h.Clock = h.Clock.AddDays(2);
+        // The store stamps an event with the wall clock, so the jump starts from the real now (a jump from the harness clock depends on today's date)
+        h.Clock = DateTimeOffset.UtcNow.AddDays(2);
         await lease.MaintainAsync();
         Assert.Null(await h.Store.Conversations.GetAsync(old.Id));
         Assert.NotNull(await h.Store.Conversations.GetAsync(oldRunning.Id));

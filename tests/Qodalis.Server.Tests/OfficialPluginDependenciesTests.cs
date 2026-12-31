@@ -103,6 +103,10 @@ public class OfficialPluginDependenciesTests
         const string source = "requires ; optional data-explorer=*; capabilities ; provides ";
         Assert.Equal(
         [
+            "ai: requires ; optional databases=*,users=*; capabilities ; provides ai",
+            "ai-anthropic: requires ai=*; optional ; capabilities ; provides ",
+            "ai-ollama: requires ai=*; optional ; capabilities ; provides ",
+            "ai-openai: requires ai=*; optional ; capabilities ; provides ",
             $"data-explorer-elasticsearch: {source}",
             $"data-explorer-mongo: {source}",
             $"data-explorer-mssql: {source}",
