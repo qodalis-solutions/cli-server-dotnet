@@ -191,7 +191,7 @@ public static class McpSchema
         return prop;
     }
 
-    /// <summary>The property with the limits of a string (<c>maxLength</c>) or a number (<c>minimum</c>, <c>maximum</c>); <see cref="Validate"/> refuses a value outside them.</summary>
+    /// <summary>The property with the limits of a string (<c>maxLength</c>) or a number (<c>minimum</c>, <c>maximum</c>); <see cref="Validate"/> does not enforce them (a tool such as <c>shell_run</c> clamps); a tool that refuses checks them itself, e.g. with <see cref="CheckLimits"/>.</summary>
     public static JsonObject Limited(JsonObject property, int? maxLength = null, long? minimum = null, long? maximum = null)
     {
         if (maxLength != null) property["maxLength"] = (long)maxLength;
@@ -199,6 +199,29 @@ public static class McpSchema
         if (maximum != null) property["maximum"] = maximum;
         return property;
     }
+
+    /// <summary>The reason (worded as <see cref="Validate"/> words its reasons, with the tool's prefix) when a string is longer than <c>maxLength</c> or a number is outside <c>minimum</c>/<c>maximum</c> in <paramref name="schema"/>; null when all are inside.</summary>
+    public static string? CheckLimits(string tool, JsonObject schema, JsonObject args)
+    {
+        foreach (var (key, value) in args)
+        {
+            if (value is not JsonValue v || schema["properties"]?[key] is not JsonObject prop) continue;
+            string? reason = null;
+            if (v.GetValueKind() == JsonValueKind.String && Num(prop["maxLength"]) is { } max && v.GetValue<string>().Length > max)
+                reason = $"argument '{key}' must be at most {max} characters";
+            else if (v.GetValueKind() == JsonValueKind.Number)
+            {
+                var d = JsonSerializer.SerializeToElement(v).GetDouble();
+                if (Num(prop["minimum"]) is { } lo && d < lo) reason = $"argument '{key}' must be at least {lo}";
+                else if (Num(prop["maximum"]) is { } hi && d > hi) reason = $"argument '{key}' must be at most {hi}";
+            }
+            if (reason != null) return $"Invalid arguments for tool {tool}: {reason}";
+        }
+        return null;
+    }
+
+    private static double? Num(JsonNode? node) =>
+        node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? JsonSerializer.SerializeToElement(v).GetDouble() : null;
 
     /// <summary>
     /// Validates <paramref name="args"/> against <paramref name="schema"/> (types <c>string</c>, <c>number</c>,
@@ -219,14 +242,6 @@ public static class McpSchema
             if (value == null) continue;
             var reason = CheckType(key, propSchema, value);
             if (reason != null) return reason;
-            if (value is JsonValue limited && limited.GetValueKind() == JsonValueKind.String && LimitOf(propSchema["maxLength"]) is { } maxLength && limited.GetValue<string>().Length > maxLength)
-                return $"argument '{key}' must be at most {maxLength} characters";
-            if (value is JsonValue number && number.GetValueKind() == JsonValueKind.Number)
-            {
-                var d = JsonSerializer.SerializeToElement(number).GetDouble();
-                if (LimitOf(propSchema["minimum"]) is { } lo && d < lo) return $"argument '{key}' must be at least {lo}";
-                if (LimitOf(propSchema["maximum"]) is { } hi && d > hi) return $"argument '{key}' must be at most {hi}";
-            }
             if (propSchema["enum"] is JsonArray allowed && value is JsonValue v && v.GetValueKind() == JsonValueKind.String
                 && !allowed.Any(a => a?.GetValue<string>() == v.GetValue<string>()))
                 return $"argument '{key}' must be one of: {string.Join(", ", allowed.Select(a => a?.GetValue<string>()))}";
@@ -241,9 +256,6 @@ public static class McpSchema
         }
         return null;
     }
-
-    private static double? LimitOf(JsonNode? node) =>
-        node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? JsonSerializer.SerializeToElement(v).GetDouble() : null;
 
     private static string? CheckType(string key, JsonObject propSchema, JsonNode value)
     {
