@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using Qodalis.Server.Abstractions.DataExplorer;
 using static Qodalis.Server.Services.DataExplorerPolicyParts.SqlLexer;
@@ -241,6 +242,35 @@ internal static class Checks
         DataExplorerLanguage.Shell or DataExplorerLanguage.Json => MongoPolicy.RestrictedError(query),
         _ => null,
     };
+
+    /// <summary>
+    /// Whether one statement cannot be undone, or cannot be told to (only meaningful for a statement that writes): SQL <c>DROP</c>, <c>TRUNCATE</c>,
+    /// <c>ALTER ... DROP</c>, <c>DELETE</c> and <c>UPDATE</c> with no condition (see <see cref="SqlStatements.SqlIrreversible"/>); Mongo <c>deleteMany</c> /
+    /// <c>updateMany</c> (and any <c>delete*</c> / <c>update*</c> but the <c>One</c> forms) with an empty or missing filter, and a text the Mongo reader
+    /// refuses. Other languages: false.
+    /// </summary>
+    internal static bool StatementIrreversible(DataExplorerLanguage language, string statement, DataExplorerDialect? dialect = null)
+    {
+        if (Limits.QueryTooLong(statement)) return true;
+        switch (language)
+        {
+            case DataExplorerLanguage.Sql:
+                return SqlStatements.SqlIrreversible(statement, dialect);
+            case DataExplorerLanguage.Shell:
+            case DataExplorerLanguage.Json:
+                {
+                    var parsed = MongoQueryParser.Parse(statement);
+                    if (parsed.IsError) return true;
+                    if (parsed.Query is not MongoCallQuery call) return false;
+                    var operation = call.Operation;
+                    if (!(operation.StartsWith("delete", StringComparison.Ordinal) || operation.StartsWith("update", StringComparison.Ordinal))
+                        || operation is "deleteOne" or "updateOne") return false;
+                    return !(call.Args.Count > 0 && call.Args[0] is JsonObject filter && filter.Count > 0);
+                }
+            default:
+                return false;
+        }
+    }
 
     /// <summary>
     /// What one statement does, by language. SQL: the first keyword after comments and a <c>WITH</c> prefix; a statement that reads

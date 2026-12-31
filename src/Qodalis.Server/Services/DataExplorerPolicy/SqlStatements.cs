@@ -285,6 +285,63 @@ internal static class SqlStatements
         return kind;
     }
 
+    /// <summary>
+    /// Whether one SQL statement cannot be undone, or cannot be told to: <c>DROP</c>, <c>TRUNCATE</c>, <c>ALTER</c> with a <c>DROP</c> clause, and
+    /// <c>DELETE</c> or <c>UPDATE</c> with no <c>WHERE</c> of its own at the top level (a <c>WHERE</c> inside parentheses is a subquery's). Read under every
+    /// reading (<see cref="Readings"/>) as the other checks are, after a <c>WITH</c> prefix: a reading that sees no condition, a character no database reads
+    /// the same way, or text that does not start with a statement word counts; so does a second statement start with no <c>;</c> before it where the dialect
+    /// allows it (SQL Server, unknown). <c>MERGE</c> and a MySQL executable comment (slash, star, bang) are not told apart: they count too.
+    /// </summary>
+    internal static bool SqlIrreversible(string statement, DataExplorerDialect? dialect = null)
+    {
+        if (statement.Contains("/*!", StringComparison.Ordinal) || statement.Contains("/*M!", StringComparison.Ordinal)) return true;
+        foreach (var reading in Readings)
+        {
+            var tokens = Tokenize(statement, reading);
+            if (tokens.Unclassified is not null) return true;
+            var parts = Parts(tokens);
+            if (parts.Count != 1) return true;
+            var part = parts[0];
+            var lead = SqlReadOnly.LeadingWordIndex(part);
+            var at = lead == 0 && IsWord(At(part, lead), "WITH") ? SkipCtes(part) : lead;
+            var first = at < 0 ? null : At(part, at);
+            if (first is null || first.Kind != SqlTokenKind.Word) return true;
+            if (first.Value is "DROP" or "TRUNCATE" or "MERGE") return true;
+            // SQL Server (and an unknown dialect) runs a statement that follows another with no `;`: a second statement start inside the text is several statements
+            if (SqlReadOnly.IsTransactSql(dialect) && IsTsqlTokens(part))
+            {
+                var nest = 0;
+                for (var i = at + 1; i < part.Count; i++)
+                {
+                    var t = part[i];
+                    if (IsPunct(t, "(")) nest++;
+                    else if (IsPunct(t, ")")) nest--;
+                    else if (nest == 0 && t.Kind == SqlTokenKind.Word && t.Value is not ("SELECT" or "WITH") && !(t.Value == "SET" && first.Value == "UPDATE")
+                             && SqlLists.SqlStatementStartWords.Contains(t.Value)
+                             && (!SqlReadOnly.IsNameUse(part, i, dialect) || SqlLists.SqlTsqlReservedWords.Contains(t.Value))) return true;
+                }
+            }
+            if (first.Value == "ALTER")
+            {
+                if (part.Any(t => IsWord(t, "DROP"))) return true;
+                continue;
+            }
+            if (first.Value is "DELETE" or "UPDATE")
+            {
+                var depth = 0;
+                var where = false;
+                for (var i = at + 1; i < part.Count; i++)
+                {
+                    if (IsPunct(part[i], "(")) depth++;
+                    else if (IsPunct(part[i], ")")) depth--;
+                    else if (depth == 0 && IsWord(part[i], "WHERE")) where = true;
+                }
+                if (!where || depth != 0) return true;
+            }
+        }
+        return false;
+    }
+
     internal static DataExplorerWriteEstimate? EstimateAs(string statement, SqlReading reading, DataExplorerDialect? dialect = null)
     {
         var tokens = Tokenize(statement, reading);
