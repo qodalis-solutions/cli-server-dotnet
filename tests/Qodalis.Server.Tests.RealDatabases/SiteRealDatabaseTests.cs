@@ -135,14 +135,14 @@ public static class SiteRealDb
     }
 
     /// <summary><c>table.column</c> → <c>type(length) collation null|not null</c> of every column of the tables (the length in characters for text), from the catalog.</summary>
-    public static async Task<SortedDictionary<string, string>> ColumnsAsync(SiteEngine e, string connection)
+    public static async Task<SortedDictionary<string, string>> ColumnsAsync(SiteEngine e, string connection, string prefix = "QdSite")
     {
         var sql = e switch
         {
             SiteEngine.SqlServer => "SELECT t.name, c.name, ty.name, CASE WHEN c.max_length = -1 THEN -1 WHEN ty.name LIKE 'n%' THEN c.max_length / 2 ELSE c.max_length END, c.collation_name, c.is_nullable " +
-                                    "FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.types ty ON ty.user_type_id = c.user_type_id WHERE t.name LIKE 'QdSite%'",
-            SiteEngine.MySql => "SELECT table_name, column_name, data_type, character_maximum_length, collation_name, CASE WHEN is_nullable = 'YES' THEN 1 ELSE 0 END FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name LIKE 'QdSite%'",
-            _ => "SELECT table_name, column_name, data_type, character_maximum_length, collation_name, CASE WHEN is_nullable = 'YES' THEN 1 ELSE 0 END FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'QdSite%'",
+                                    $"FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.types ty ON ty.user_type_id = c.user_type_id WHERE t.name LIKE '{prefix}%'",
+            SiteEngine.MySql => $"SELECT table_name, column_name, data_type, character_maximum_length, collation_name, CASE WHEN is_nullable = 'YES' THEN 1 ELSE 0 END FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name LIKE '{prefix}%'",
+            _ => $"SELECT table_name, column_name, data_type, character_maximum_length, collation_name, CASE WHEN is_nullable = 'YES' THEN 1 ELSE 0 END FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE '{prefix}%'",
         };
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var r in await RowsAsync(e, connection, sql))
@@ -151,13 +151,13 @@ public static class SiteRealDb
     }
 
     /// <summary>The index names (<c>table.index</c>) of the site tables.</summary>
-    public static async Task<List<string>> IndexesAsync(SiteEngine e, string connection)
+    public static async Task<List<string>> IndexesAsync(SiteEngine e, string connection, string prefix = "QdSite")
     {
         var sql = e switch
         {
-            SiteEngine.SqlServer => "SELECT DISTINCT t.name, i.name FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.name LIKE 'QdSite%' AND i.name IS NOT NULL",
-            SiteEngine.MySql => "SELECT DISTINCT table_name, index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name LIKE 'QdSite%'",
-            _ => "SELECT tablename, indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename LIKE 'QdSite%'",
+            SiteEngine.SqlServer => $"SELECT DISTINCT t.name, i.name FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.name LIKE '{prefix}%' AND i.name IS NOT NULL",
+            SiteEngine.MySql => $"SELECT DISTINCT table_name, index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name LIKE '{prefix}%'",
+            _ => $"SELECT tablename, indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename LIKE '{prefix}%'",
         };
         return (await RowsAsync(e, connection, sql)).Select(r => $"{r[0]}.{r[1]}").Order(StringComparer.Ordinal).ToList();
     }
@@ -414,6 +414,110 @@ public class SiteRealDatabaseTests
                 // and the new columns take values
                 await reopened.SaveSiteAsync(back with { ThemeId = "harbor", ThemeVersion = "1.0.0" }, false);
                 Assert.Equal("harbor", (await reopened.GetSiteAsync(site.Id))!.ThemeId);
+            }
+        }
+        finally { await drop(); }
+    }
+
+    /// <summary>The counters of the site and of its versions and the site-only host flag, from the table (a null stays null), as text: <c>site|version|isolate</c>.</summary>
+    private static async Task<string> CountersAsync(SiteEngine e, string connection, string siteId)
+    {
+        var sites = SiteRealDb.Q(e, "QdSiteSites");
+        var versions = SiteRealDb.Q(e, "QdSiteVersions");
+        var rows = await SiteRealDb.RowsAsync(e, connection, $"SELECT s.{SiteRealDb.Q(e, "SourceRevision")}, v.{SiteRealDb.Q(e, "SourceRevision")}, s.{SiteRealDb.Q(e, "IsolateHost")} FROM {sites} s JOIN {versions} v ON v.{SiteRealDb.Q(e, "SiteId")} = s.{SiteRealDb.Q(e, "Id")} WHERE s.{SiteRealDb.Q(e, "Id")} = '{siteId}'");
+        var r = Assert.Single(rows);
+        return string.Join("|", r.Select(x => x == null ? "null" : x is bool b ? (b ? "true" : "false") : Convert.ToString(x)));
+    }
+
+    [SkippableTheory]
+    [InlineData("postgres")]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    public async Task A_released_database_with_a_site_and_a_version_is_upgraded_to_seven_and_started_twice_counters_read_zero_a_feeding_change_raises_the_source_revision_and_rebuildNeeded_follows(string engine)
+    {
+        var e = SiteRealDb.Parse(engine);
+        var (cs, drop) = await SiteRealDb.NewDatabaseAsync(e);
+        try
+        {
+            // a site with a live version, as a server of the released schema left it: steps 1 to 6, the columns of step 7 gone
+            string siteId, versionId, home;
+            await using (var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs))))
+            {
+                var a = new SiteApi(host);
+                var site = await a.Site();
+                siteId = SiteApi.Id(site);
+                home = site["homePageId"]!.GetValue<string>();
+                versionId = (await PublishAsync(a, siteId, [home], "released")).Id!;
+                Assert.False((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
+            }
+            var (sp, runner) = await MigrationsAsync(e, cs);
+            await using (sp)
+            {
+                await UpToAsync(runner, "7");
+                var down = await runner.DownAsync(new QdMigrationRunOptions { To = "6" });
+                Assert.True(down.Status == "succeeded", $"down: {down.Error}");
+                var released = await SiteRealDb.ColumnsAsync(e, cs);
+                Assert.DoesNotContain(released.Keys, k => k == "QdSiteSites.SourceRevision" || k == "QdSiteVersions.SourceRevision" || k == "QdSiteSites.IsolateHost");
+                Assert.Equal(1, (await SiteRealDb.RowsAsync(e, cs, $"SELECT 1 FROM {SiteRealDb.Q(e, "QdSiteVersions")}")).Count);
+
+                // the upgrade, run twice (the second time on the tables that are there)
+                await UpToAsync(runner, "7");
+                Assert.Equal("0|0|null", await CountersAsync(e, cs, siteId));
+                await ForgetHistoryAsync(e, cs, "7");
+                await UpToAsync(runner, "7");
+                Assert.Equal("0|0|null", await CountersAsync(e, cs, siteId));
+                var upgraded = await SiteRealDb.ColumnsAsync(e, cs);
+                Assert.Contains("NULL", upgraded["QdSiteSites.SourceRevision"]);
+                Assert.DoesNotContain("NOT NULL", upgraded["QdSiteSites.SourceRevision"]);
+                Assert.DoesNotContain("NOT NULL", upgraded["QdSiteVersions.SourceRevision"]);
+                Assert.DoesNotContain("NOT NULL", upgraded["QdSiteSites.IsolateHost"]);
+            }
+
+            // the database is started a first and a second time: the counters read 0 and false, rebuildNeeded is false
+            for (var start = 1; start <= 2; start++)
+            {
+                await using var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs)));
+                var a = new SiteApi(host);
+                var read = (await a.Get($"/sites/{siteId}")).Body!;
+                Assert.False(read["rebuildNeeded"]!.GetValue<bool>(), $"start {start}");
+                Assert.False(read["isolateHost"]!.GetValue<bool>());
+                Assert.Equal(versionId, read["activeVersionId"]!.GetValue<string>());
+                var listed = (await a.Get("/sites")).Items.Single(x => SiteApi.Id(x!) == siteId)!;
+                Assert.False(listed["rebuildNeeded"]!.GetValue<bool>());
+                Assert.Equal(0, (await host.Service.Store.GetSiteAsync(siteId))!.SourceRevision);
+                Assert.Equal(0, (await host.Service.Store.GetVersionAsync(versionId))!.SourceRevision);
+                Assert.Equal("0|0|null", await CountersAsync(e, cs, siteId));
+            }
+
+            // routing and the site-only host are not feeds, a title is
+            await using (var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs))))
+            {
+                var a = new SiteApi(host);
+                // routing and the site-only host are not feeds: the counter stays
+                Assert.Equal(200, (await a.Put($"/sites/{siteId}", new { hosts = new[] { "kept.example" }, isolateHost = true })).Status);
+                Assert.Equal("0|0|true", await CountersAsync(e, cs, siteId));
+                Assert.False((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
+                Assert.Equal(200, (await a.Put($"/sites/{siteId}", new { isolateHost = false, hosts = Array.Empty<string>() })).Status);
+                // a feed: the title reaches the live pages
+                Assert.Equal(200, (await a.Put($"/sites/{siteId}", new { title = "Another title " + Emoji })).Status);
+                Assert.Equal("1|0|false", await CountersAsync(e, cs, siteId));
+                Assert.True((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
+            }
+
+            // after the change the next start still sees the revision: the live pages are out of date until a version is built for it
+            await using (var host = await SiteTestHost.StartAsync(qd: c => c.AddSiteEfCore(SiteRealDb.Use(e, cs))))
+            {
+                var a = new SiteApi(host);
+                Assert.Equal("1|0|false", await CountersAsync(e, cs, siteId));
+                Assert.True((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
+                Assert.True((await a.Get("/sites")).Items.Single(x => SiteApi.Id(x!) == siteId)!["rebuildNeeded"]!.GetValue<bool>());
+                var built = await PublishAsync(a, siteId, [home], "rebuilt");
+                Assert.Equal(201, built.Status);
+                Assert.False((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
+                Assert.Equal(1, (await host.Service.Store.GetVersionAsync(built.Id!))!.SourceRevision);
+                // a rollback to the old version makes the pages out of date again
+                Assert.Equal(200, (await a.Post($"/versions/{versionId}/activate")).Status);
+                Assert.True((await a.Get($"/sites/{siteId}")).Body!["rebuildNeeded"]!.GetValue<bool>());
             }
         }
         finally { await drop(); }
