@@ -31,6 +31,9 @@ public static class AiSentences
     public const string Timeout = "The model provider did not answer in time.";
     public const string NoEnd = "The model provider ended its answer without saying why.";
     public const string ProviderError = "The model provider reported an error.";
+    public const string NoAnswer = "The model returned no answer. Ask again or rephrase the request.";
+    public const string WriteAnswer = "Your last step had no answer and no tool call. Call the tool you need now, or write the answer for the person.";
+    public const string RepeatedCall = "You already made this exact call in this turn and it failed with: {error}. Change the arguments, use another tool, or tell the person what is missing.";
     public const string Refused = "The model declined to answer.";
     public const string Internal = "The assistant failed unexpectedly.";
     public const string NotConfigured = "The assistant is not configured.";

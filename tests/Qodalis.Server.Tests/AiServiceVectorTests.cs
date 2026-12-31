@@ -28,6 +28,8 @@ public sealed class AiServiceVectorTests
             Route = Str(context?["route"]),
             Page = page is null ? null : new AiPageContext { Plugin = Str(page["plugin"])!, Kind = Str(page["kind"]), Id = Str(page["id"]), Title = Str(page["title"]) },
             Extra = Str(input["extra"]) ?? "",
+            ToolAreas = Str(input["toolAreas"]),
+            Guide = input["guide"] is { } g ? (Str(g["topic"])!, Str(g["text"])!) : null,
         });
         Assert.Equal(c["text"]!.GetValue<string>(), text);
     }

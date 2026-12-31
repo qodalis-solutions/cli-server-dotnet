@@ -248,14 +248,17 @@ public sealed partial class AiTurnRunner
             await RefreshAsync(run);
             var used = await AiBudget.UsedTodayByAsync(Deps.Store, Now(), run.UserId);
             if (await BudgetProblemAsync(run.UserId, used) is { } blocked) { await FinishAsync(run, "error", blocked.Code, blocked.Message); return; }
+            if (run.Steps == 0) await PreloadToolsAsync(run);
             run.Steps++;
             var outcome = await ModelCallAsync(run, used);
+            run.Nudging = false;
             if (outcome.Kind == "halted" || Halted(run)) { await SuspendAsync(run); return; }
             switch (outcome.Kind)
             {
                 case "stopped": await FinishAsync(run, "stopped"); return;
                 case "error": await FinishAsync(run, "error", outcome.Code, outcome.Message); return;
                 case "answer": await FinishAsync(run, "completed"); return;
+                case "empty": run.Nudged = true; run.Nudging = true; continue;
             }
             await RunCallsAsync(run, outcome.Calls!);
             if (Halted(run)) { await SuspendAsync(run); return; }
@@ -428,6 +431,17 @@ public sealed partial class AiTurnRunner
             if (text.Length == 0) text = AiSentences.Refused;
             parts = [.. parts, new JsonObject { ["kind"] = "text", ["text"] = text }];
             await EmitAsync(run.ConversationId, "text", new JsonObject { ["messageId"] = state.MessageId, ["delta"] = text });
+        }
+        // The model stopped with nothing to say: once per turn it is asked again, then the person is told
+        if (end.Reason == "stop" && calls.Count == 0 && !parts.Any(p => Kind(p) == "text" && (p["text"]?.GetValue<string>() ?? "").Trim().Length > 0))
+        {
+            if (!run.Nudged)
+            {
+                if (parts.Count > 0) await StoreAssistantAsync(run, state.MessageId, parts, end.ProviderData, model);
+                return new("empty");
+            }
+            parts = [.. parts, new JsonObject { ["kind"] = "text", ["text"] = AiSentences.NoAnswer }];
+            await EmitAsync(run.ConversationId, "text", new JsonObject { ["messageId"] = state.MessageId, ["delta"] = AiSentences.NoAnswer });
         }
         // A second use of an id in one answer gets its own id, and so does an id an earlier step of the conversation used (providers that count calls from 0 repeat them)
         var seen = stored.SelectMany(m => m.Parts).Where(p => Kind(p) == "tool-call").Select(p => p["callId"]!.GetValue<string>()).ToHashSet();
@@ -644,7 +658,10 @@ public sealed partial class AiTurnRunner
         var context = lastUser?.Context as JsonObject;
         var page = context?["page"] as JsonObject;
         var pagePlugin = page?["plugin"] is JsonValue pv && pv.TryGetValue<string>(out var pp) ? pp : null;
-        var selected = AiToolList.Select(await VisibleToolsAsync(run), AiBuiltinTools.Tools, pagePlugin, conversation.LoadedTools);
+        var visible = await VisibleToolsAsync(run);
+        var selected = AiToolList.Select(visible, AiBuiltinTools.Tools, pagePlugin, conversation.LoadedTools);
+        var lastText = lastUser is null ? "" : string.Join(" ", lastUser.Parts.Select(p => Kind(p) == "text" ? p["text"]?.GetValue<string>() ?? "" : "")).Trim();
+        var topic = lastText.Length > 0 ? AiBuiltinTools.PickGuideTopic(lastText, Guide) : null;
         var tools = selected.Select(t => new AiToolDefinition { Name = t.Name, Description = t.Description, InputSchema = t.InputSchema }).ToList();
         AiServerInfo? server = null;
         if (Deps.ServerInfo is not null)
@@ -664,7 +681,8 @@ public sealed partial class AiTurnRunner
         {
             Server = server ?? AiServerInfo.None, PersonName = run.Caller.UserName, PersonLanguage = language,
             Page = page is not null && pagePlugin is not null ? new AiPageContext { Plugin = pagePlugin, Kind = Str(page["kind"]), Id = Str(page["id"]), Title = Str(page["title"]) } : null,
-            Route = Str(context?["route"]), Extra = settings.Instructions,
+            Route = Str(context?["route"]), Extra = settings.Instructions, ToolAreas = AiToolList.ToolAreas(visible),
+            Guide = topic is null ? null : (topic.Topic, topic.Text),
         });
         var capabilities = model.Capabilities;
         var request = new AiChatRequest
@@ -681,6 +699,8 @@ public sealed partial class AiTurnRunner
                 if (squeeze is not null) squeeze.Changed = fitted.SummaryUpTo != conversation.SummaryUpTo;
             }
         }
+        // The call after an empty answer: the note is only sent, never stored or shown
+        if (run.Nudging) request.Messages = [.. request.Messages, new AiMessage { Role = "user", Parts = [new JsonObject { ["kind"] = "text", ["text"] = AiSentences.WriteAnswer }] }];
         if (!string.IsNullOrEmpty(settings.Effort) && capabilities is { Reasoning: true }) request.Effort = settings.Effort;
         return request;
     }
@@ -700,6 +720,17 @@ public sealed partial class AiTurnRunner
         }
     }
 
+    /// <summary>The key of a call in the failures of a turn: the tool name and the canonical JSON of its arguments.</summary>
+    private static string CallKey(string name, JsonNode? args) => $"{name} {AiApprovals.CanonicalJson(args)}";
+
+    /// <summary>A call that ended in an error (its own, or a refusal of it: arguments, unknown tool) is remembered for the rest of the turn (the first 500 characters of the error).</summary>
+    private static void RememberFailure(AiRun run, string name, JsonNode? args, AiRawResult raw)
+    {
+        // A stop or a cancel is not the failure of the call
+        if (!raw.IsError || run.Stop.IsCancellationRequested) return;
+        run.Failed[CallKey(name, args)] = raw.Text.Length > 500 ? raw.Text[..500] : raw.Text;
+    }
+
     private static string TitleOf(string description)
     {
         var line = description.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
@@ -717,13 +748,17 @@ public sealed partial class AiTurnRunner
         var builtin = AiBuiltinTools.Names.Contains(name);
         var info = (builtin ? AiBuiltinTools.Tools : (IReadOnlyList<QdToolInfo>)visible).FirstOrDefault(t => t.Name == name);
 
-        async Task Refuse(string text, JsonNode? args)
+        // `own`: the refusal is the call's own failure (the same call fails the same way again), so the turn remembers it
+        async Task Refuse(string text, JsonNode? args, bool own = true)
         {
+            if (own) RememberFailure(run, name, args, new AiRawResult { Text = text, IsError = true });
             await EmitAsync(run.ConversationId, "tool-call", new JsonObject { ["callId"] = call.CallId, ["name"] = name, ["title"] = info is not null ? TitleOf(info.Description) : "", ["args"] = AiResults.RedactDeep(args), ["class"] = "read" });
             await AiResults.StoreAsync(this, run, call.CallId, new AiRawResult { Text = text, IsError = true });
         }
 
-        if (call.Duplicate) { await Refuse(AiSentences.Duplicate, call.Args); return; }
+        if (call.Duplicate) { await Refuse(AiSentences.Duplicate, call.Args, false); return; }
+        // The same call that failed earlier in this turn, whatever made it fail, is not run again (nor asked about)
+        if (run.Failed.TryGetValue(CallKey(name, call.Args), out var earlier)) { await Refuse(AiSentences.RepeatedCall.Replace("{error}", earlier, StringComparison.Ordinal), call.Args, false); return; }
         if (info is null) { await Refuse(AiSentences.UnknownTool, call.Args); return; }
         if (call.Args is not JsonObject args) { await Refuse(AiSentences.NotAnObject, call.Args); return; }
         if (AiGuard.TargetsOwnSettings(name, args)) { await Refuse(AiGuard.OwnSettingsMessage, args); return; }
@@ -749,6 +784,7 @@ public sealed partial class AiTurnRunner
         {
             var raw = await ExecuteAsync(run, name, args, visible);
             if (run.Abandoned) return;
+            RememberFailure(run, name, args, raw);
             await AiResults.StoreAsync(this, run, call.CallId, raw);
             return;
         }
@@ -804,6 +840,28 @@ public sealed partial class AiTurnRunner
         }
     }
 
+    /// <summary>
+    /// Before the first model step of a turn, on a server with more tools than are listed: the tools that fit the person's message best (score 3 or more: a word of the message is a segment of the tool's name or its plugin)
+    /// are loaded as a <c>tools_search</c> would. Nothing is shown and no event is written.
+    /// </summary>
+    private async Task PreloadToolsAsync(AiRun run)
+    {
+        try
+        {
+            var visible = await VisibleToolsAsync(run);
+            if (visible.Count <= AiToolList.MaxListedTools) return;
+            var last = (await Deps.Store.Messages.AllAsync(run.ConversationId)).LastOrDefault(m => m.Role == "user");
+            var text = last is null ? "" : string.Join(" ", last.Parts.Select(p => Kind(p) == "text" ? p["text"]?.GetValue<string>() ?? "" : "")).Trim();
+            if (text.Length == 0) return;
+            var found = AiBuiltinTools.RankTools(text, 8, visible).Where(r => r.Score >= 3).Select(r => r.Tool.Name).ToList();
+            if (found.Count > 0 && !await NotOursAsync(run)) await LoadToolsAsync(run.ConversationId, found);
+        }
+        catch (Exception e)
+        {
+            Debug($"ai: the tools for the request of conversation {run.ConversationId} were not loaded: {e.Message}");
+        }
+    }
+
     private async Task LoadToolsAsync(string conversationId, IReadOnlyList<string> found)
     {
         var conversation = await Deps.Store.Conversations.GetAsync(conversationId);
@@ -841,6 +899,7 @@ public sealed partial class AiTurnRunner
                 }
                 var raw = await RunApprovedAsync(run, approval);
                 if (run.Abandoned) return;
+                RememberFailure(run, approval.Tool, approval.Args, raw);
                 var original = part["args"] as JsonObject ?? [];
                 if (approval.ArgsHash != AiApprovals.ArgsHash(original))
                     raw = new AiRawResult { Text = $"[The person changed the arguments before approving. The call ran with: {approval.Args.ToJsonString(AiJson.Options)}]\n{raw.Text}", IsError = raw.IsError, Blocks = raw.Blocks, Structured = raw.Structured };

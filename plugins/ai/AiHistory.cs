@@ -52,7 +52,7 @@ public static class AiHistory
     };
 
     private static long CharsOf(AiStoredMessage m) =>
-        m.Role == "tool" ? Math.Min(m.Result?.Text.Length ?? 0, AiResults.ModelResultLimit) + 16 : m.Parts.Sum(SizeOf) + 16;
+        m.Role == "tool" ? Math.Min(m.Result is null ? 0 : AiResults.ModelText(m.Result).Length, AiResults.ModelResultLimit) + 16 : m.Parts.Sum(SizeOf) + 16;
 
     private static string Transcript(IEnumerable<AiStoredMessage> messages, string? summary)
     {
@@ -139,7 +139,7 @@ public static class AiHistory
                 });
             }
             else if (m.Result is { } r)
-                output.Add(new AiMessage { Role = "tool", CallId = r.CallId, Text = AiTruncate.Middle(r.Text, AiResults.ModelResultLimit).Text, IsError = r.IsError });
+                output.Add(new AiMessage { Role = "tool", CallId = r.CallId, Text = AiTruncate.Middle(AiResults.ModelText(r), AiResults.ModelResultLimit).Text, IsError = r.IsError });
         }
         return output;
     }

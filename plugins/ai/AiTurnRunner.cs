@@ -73,6 +73,15 @@ public sealed class AiRun
     /// <summary>Model calls made by this run.</summary>
     public int Steps { get; set; }
 
+    /// <summary>An empty answer was met once in this turn: the next one is not asked again.</summary>
+    public bool Nudged { get; set; }
+
+    /// <summary>The next model call is the one after an empty answer: its request ends with the note that asks for the answer.</summary>
+    public bool Nudging { get; set; }
+
+    /// <summary>The calls of this turn that returned an error (tool name and canonical JSON of the arguments) with the first 500 characters of the error.</summary>
+    public Dictionary<string, string> Failed { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The shutdown grace ran out on a tool call: its outcome is not stored (the next copy says it is unknown).</summary>
     public volatile bool Abandoned;
 

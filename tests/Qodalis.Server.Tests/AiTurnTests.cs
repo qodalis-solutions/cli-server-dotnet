@@ -491,6 +491,78 @@ public class AiTurnTests
     }
 
     [Fact]
+    public async Task With_more_than_40_tools_the_instructions_name_the_areas_between_the_server_and_the_person_lines()
+    {
+        await using var h = await AiHarness.StartAsync(script: [Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "go");
+        var system = h.Scripted.Requests[0].System;
+        Assert.Contains("Tools of this server by area (find and load them with tools_search): ", system);
+        Assert.True(system.IndexOf("Tools of this server by area", StringComparison.Ordinal) > system.IndexOf("The server is", StringComparison.Ordinal));
+        Assert.True(system.IndexOf("Tools of this server by area", StringComparison.Ordinal) < system.IndexOf("The person is", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_tools_that_fit_the_message_are_loaded_before_the_first_step_with_no_event_and_a_message_that_fits_none_loads_none()
+    {
+        await using var h = await AiHarness.StartAsync(script: [Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "Run the tool 30 for me");
+        Assert.Equal(["f_30"], (await h.Store.Conversations.GetAsync(c.Id))!.LoadedTools);
+        Assert.Contains(h.Scripted.Requests[0].Tools, t => t.Name == "f_30");
+        Assert.Equal(["turn", "text", "done"], (await h.EventsAsync(c.Id)).Select(e => e.Type));
+        await using var none = await AiHarness.StartAsync(script: [Say("ok")]);
+        var c2 = await none.ConversationAsync();
+        await none.SendAsync(c2.Id, "go");
+        Assert.Empty((await none.Store.Conversations.GetAsync(c2.Id))!.LoadedTools);
+    }
+
+    [Fact]
+    public async Task The_guide_topic_of_the_request_is_the_last_part_of_the_instructions_of_every_call_and_nothing_when_none_fits()
+    {
+        await using var h = await AiHarness.StartAsync(script: [Call("c1", "t_read", new JsonObject()), Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "Create a flow that runs every day");
+        foreach (var r in h.Scripted.Requests) Assert.Contains("Guide for this request (topic flows), follow it:", r.System);
+        Assert.True(h.Scripted.Requests[0].System.IndexOf("Guide for this request", StringComparison.Ordinal) > h.Scripted.Requests[0].System.IndexOf("The person is", StringComparison.Ordinal));
+        await using var none = await AiHarness.StartAsync(script: [Say("ok")]);
+        var c2 = await none.ConversationAsync();
+        await none.SendAsync(c2.Id, "hello there");
+        Assert.DoesNotContain("Guide for this request", none.Scripted.Requests[0].System);
+    }
+
+    [Fact]
+    public async Task A_call_that_failed_is_not_run_again_in_the_same_turn_but_may_run_in_the_next_and_a_successful_call_repeats_freely()
+    {
+        await using var h = await AiHarness.StartAsync(script:
+        [
+            Call("c1", "t_fail", new JsonObject { ["q"] = "x", ["nested"] = new JsonObject { ["a"] = 1, ["b"] = 2 } }),
+            new[] { AiChatEvent.ToolCall("c2", "t_fail", new JsonObject { ["nested"] = new JsonObject { ["b"] = 2, ["a"] = 1 }, ["q"] = "x" }), AiChatEvent.ToolCall("c3", "t_read", new JsonObject { ["q"] = "a" }), AiChatEvent.ToolCall("c4", "t_read", new JsonObject { ["q"] = "a" }), AiChatEvent.End("tool-calls") },
+            Say("ok"),
+            Call("c5", "t_fail", new JsonObject { ["q"] = "x", ["nested"] = new JsonObject { ["a"] = 1, ["b"] = 2 } }),
+            Say("ok"),
+        ]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "go");
+        await h.SendAsync(c.Id, "again");
+        var results = (await h.Store.Messages.AllAsync(c.Id)).Where(m => m.Result is not null).Select(m => m.Result!).ToList();
+        Assert.Equal(["c1:True", "c2:True", "c3:False", "c4:False", "c5:True"], results.Select(r => $"{r.CallId}:{r.IsError}"));
+        Assert.Equal("You already made this exact call in this turn and it failed with: failed:x. Change the arguments, use another tool, or tell the person what is missing.", results[1].Text);
+        Assert.Equal("failed:x", results[4].Text);
+        Assert.Equal(2, h.Calls.Count(x => x.Tool == "t_fail"));
+    }
+
+    [Fact]
+    public async Task A_denied_call_may_be_asked_again_in_the_same_turn()
+    {
+        await using var h = await AiHarness.StartAsync(script: [Call("c1", "t_change", new JsonObject { ["v"] = "1" }), Call("c2", "t_change", new JsonObject { ["v"] = "1" }), Say("ok")]);
+        var c = await h.ConversationAsync();
+        await h.SendAsync(c.Id, "go");
+        await h.DecideAsync(c.Id, "c1", false);
+        Assert.Equal("pending", (await h.ApprovalOfAsync(c.Id, "c2")).Status);
+    }
+
+    [Fact]
     public async Task Continue_needs_an_interrupted_conversation_and_decide_is_refused_while_shutting_down()
     {
         await using var h = await AiHarness.StartAsync(script: [Call("c1", "t_change", new JsonObject { ["v"] = "1" })]);
