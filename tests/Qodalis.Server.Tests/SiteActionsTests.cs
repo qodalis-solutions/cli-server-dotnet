@@ -748,6 +748,34 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(200, (await A.Put($"/sites/{_siteId}/actions/{id}/enabled", new { enabled = false })).Status);
         Assert.False((bool)(await A.Get($"/sites/{_siteId}/actions/{id}")).Body!["enabled"]!);
     }
+
+    /// <summary>A build whose page <c>/pricing</c> has a button written as a small form that posts to <paramref name="target"/> (the engine writes a button with an action that way).</summary>
+    private Task<Res> PublishWithButtonTo(string target) =>
+        A.TryPublish(_siteId, [_home, _page], change: (files, _) =>
+        {
+            var file = files.First(f => f!["path"]!.GetValue<string>() == "/pricing")!;
+            file["content"] = file["content"]!.GetValue<string>().Replace("</body>", $"<form method=\"post\" action=\"{target}\"><button>Request a callback</button></form></body>");
+        });
+
+    [Fact]
+    public async Task A_build_may_post_to_the_route_of_an_enabled_action_that_starts_a_flow_and_to_no_other_action()
+    {
+        await World();
+        var id = (string)(await Email()).Body!["action"]!["id"]!;
+        var route = $"{SiteTestHost.Public}/sites/{_siteId}/actions/{id}";
+        // an enabled action of this site: the engine writes the button that way, so the build is accepted
+        Assert.Equal(201, (await PublishWithButtonTo(route)).Status);
+        // an action that is switched off, one that does not exist, and the route of another site's actions are refused
+        Assert.Equal(200, (await A.Put($"/sites/{_siteId}/actions/{id}/enabled", new { enabled = false })).Status);
+        foreach (var target in new[] { route, $"{SiteTestHost.Public}/sites/{_siteId}/actions/nope", $"{SiteTestHost.Public}/sites/{Guid.NewGuid():N}/actions/{id}", "/somewhere" })
+        {
+            var refused = await PublishWithButtonTo(target);
+            Assert.True(refused.Status == 400 && refused.Text.Contains("A <form> may only post to a form or an action of this site", StringComparison.Ordinal), $"{target}: {refused.Status} {refused.Text}");
+        }
+        // switched on again it is accepted again
+        Assert.Equal(200, (await A.Put($"/sites/{_siteId}/actions/{id}/enabled", new { enabled = true })).Status);
+        Assert.Equal(201, (await PublishWithButtonTo(route)).Status);
+    }
 }
 
 public sealed class SiteActionsMemoryTests() : SiteActionsTests(SiteStoreKind.Memory);
