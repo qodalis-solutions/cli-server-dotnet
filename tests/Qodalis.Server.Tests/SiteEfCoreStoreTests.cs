@@ -69,7 +69,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             foreach (var sql in new[]
             {
                 "DROP INDEX IF EXISTS IX_QdSiteSites_ThemeId", "DROP TABLE QdSiteThemeFiles", "DROP TABLE QdSiteThemes",
-                "ALTER TABLE QdSiteSites DROP COLUMN ThemeId", "ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme",
+                "ALTER TABLE QdSiteSites DROP COLUMN ThemeId", "ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme", "ALTER TABLE QdSiteSites DROP COLUMN Maintenance", "ALTER TABLE QdSiteSites DROP COLUMN Texts",
                 "ALTER TABLE QdSiteVersions DROP COLUMN ThemeId", "ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision",
                 "ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding", "ALTER TABLE QdSiteForms DROP COLUMN Moderation", "ALTER TABLE QdSiteMedia DROP COLUMN Decorative",
             })
@@ -82,6 +82,9 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
         var fresh = new EfCoreSiteStore<SiteDbContext>(_services);
         await fresh.SaveSiteAsync(NewSite("S1") with { ThemeId = "harbor", ThemeVersion = "1.0.0", ThemeScheme = "pine" }, true);
         Assert.Equal("harbor", (await fresh.GetSiteAsync("S1"))!.ThemeId);
+        // the columns of step 8 (maintenance and texts) are back, empty on a row of before
+        Assert.Null((await fresh.GetSiteAsync("S1"))!.Maintenance);
+        Assert.Empty((await fresh.GetSiteAsync("S1"))!.Texts);
         Assert.Empty((await fresh.ListThemesAsync(null, 0, 10)).Items);
         await fresh.SaveFormAsync(new FormRecord { Id = "F1", SiteId = "S1", Name = "Contact", Moderation = false, UpdatedAt = At(0) }, true);
         Assert.False((await fresh.GetFormAsync("F1"))!.Moderation);
@@ -668,7 +671,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             ["QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteParts", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteThemeFiles", "QdSiteThemes", "QdSiteVersionFiles", "QdSiteVersions"],
             Names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
-            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
+            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "Maintenance", "Texts", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
              "HomePageId", "DataCollections", "Header", "Footer", "ThemeId", "ThemeVersion", "ThemeScheme", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
             Names("SELECT name FROM pragma_table_info('QdSiteSites')").Order().ToArray());
         Assert.Contains("IX_QdSitePages_SiteId_ParentId_Slug", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));

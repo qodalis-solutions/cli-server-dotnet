@@ -71,6 +71,12 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
     {
         Response.Headers.CacheControl = "no-store";
         var wantsJson = Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
+        // A site in maintenance takes no posts: 503 with Retry-After whatever the client accepts (a browser form is not sent back to the page), nothing stored
+        if (await site.Store.GetFormAsync(formId, ct) is { } known && await site.InMaintenanceAsync(known.SiteId, ct))
+        {
+            Response.Headers.RetryAfter = "300";
+            return SiteHttp.Json(new JsonObject { ["error"] = "the site is in maintenance; try again later", ["code"] = "maintenance" }, 503);
+        }
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         var body = await ReadFormAsync(ct);
         SiteFormResult outcome;

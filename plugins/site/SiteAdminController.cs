@@ -70,6 +70,25 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return disabledFlows > 0 ? Json(new JsonObject { ["disabledFlows"] = disabledFlows }) : NoContent();
     }
 
+    // ---------------------------------------------------------------- texts and maintenance
+
+    [HttpGet("sites/{id}/texts")]
+    public async Task<IActionResult> ListTexts(string id) => Json(await site.ListTextsAsync(id, Q, Caller));
+
+    [HttpPut("sites/{id}/texts/{name}")]
+    public async Task<IActionResult> SetText(string id, string name, CancellationToken ct) => Json(await site.SetTextAsync(id, name, await Body(ct), Caller));
+
+    [HttpDelete("sites/{id}/texts/{name}")]
+    public async Task<IActionResult> DeleteText(string id, string name)
+    {
+        var force = Request.Query.TryGetValue("force", out var f) && f.Count > 0 && f[0] is { } v && (v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase));
+        await site.DeleteTextAsync(id, name, Caller, force);
+        return NoContent();
+    }
+
+    [HttpPost("sites/{id}/maintenance")]
+    public async Task<IActionResult> SetMaintenance(string id, CancellationToken ct) => Json(await site.SetMaintenanceAsync(id, await Body(ct), Caller));
+
     // ---------------------------------------------------------------- pages and revisions
 
     [HttpGet("sites/{id}/pages")]

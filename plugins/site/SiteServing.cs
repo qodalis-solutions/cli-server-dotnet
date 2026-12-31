@@ -137,6 +137,13 @@ public static partial class SiteServing
         table.Where(s => (s.PathPrefix == "" || path == s.PathPrefix || path.StartsWith(s.PathPrefix + "/", StringComparison.Ordinal)) && (s.Hosts.Count == 0 || s.Hosts.Contains(host)))
             .OrderByDescending(s => s.Hosts.Count > 0).ThenByDescending(s => s.PathPrefix.Length).FirstOrDefault();
 
+    private static string EscapeText(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
+
+    /// <summary>The page of a site in maintenance: the message (escaped), or a default sentence when it is empty.</summary>
+    internal static string MaintenancePage(string message) =>
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Back soon</title></head><body><main style=\"font-family:system-ui,sans-serif;max-width:36rem;margin:20vh auto;padding:0 1rem\"><h1>Back soon</h1><p>"
+        + EscapeText(message == "" ? "This site is being updated. Please come back in a few minutes." : message) + "</p></main></body></html>";
+
     private static void BaseHeaders(HttpResponse response, string cacheControl)
     {
         response.Headers.ContentSecurityPolicy = Csp;
@@ -229,6 +236,14 @@ public static partial class SiteServing
         if (pages?.IsMaintenance == true)
         {
             await pages.RenderAsync(context, Qodalis.Server.ErrorPages.QdErrorPageStatus.Maintenance);
+            return;
+        }
+        // This site is in maintenance (a person or a flow set it): every address of it answers 503 with its message
+        if (site.Maintenance != null)
+        {
+            BaseHeaders(response, "no-store");
+            response.Headers.RetryAfter = "300";
+            await Write(response, StatusCodes.Status503ServiceUnavailable, "text/html; charset=utf-8", MaintenancePage(site.Maintenance), HttpMethods.IsHead(request.Method), ct);
             return;
         }
         var maxAge = $"public, max-age={service.CacheSeconds}";

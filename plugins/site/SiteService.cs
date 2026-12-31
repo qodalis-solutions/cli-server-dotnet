@@ -310,7 +310,8 @@ public sealed partial class SiteService
         ["description"] = s.Description, ["logoMediaId"] = s.LogoMediaId, ["faviconMediaId"] = s.FaviconMediaId, ["headerMenuId"] = s.HeaderMenuId, ["footerMenuId"] = s.FooterMenuId,
         ["footerText"] = s.FooterText, ["mediaFolder"] = s.MediaFolder, ["indexable"] = s.Indexable, ["theme"] = Clone(s.Theme), ["homePageId"] = s.HomePageId, ["header"] = s.Header, ["footer"] = s.Footer, ["dataCollections"] = Arr(s.DataCollections), ["activeVersionId"] = s.ActiveVersionId,
         ["revision"] = s.Revision, ["createdAt"] = s.CreatedAt, ["updatedAt"] = s.UpdatedAt,
-        ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme, ["pageCount"] = await Store.CountPagesAsync(s.Id),
+        ["themeId"] = s.ThemeId ?? BaseThemeId, ["themeVersion"] = s.ThemeVersion, ["themeScheme"] = s.ThemeScheme,
+        ["maintenance"] = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }, ["pageCount"] = await Store.CountPagesAsync(s.Id),
         ["url"] = s.BaseUrl != "" ? s.BaseUrl : s.PathPrefix != "" ? s.PathPrefix : "/",
     };
 

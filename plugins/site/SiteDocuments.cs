@@ -391,7 +391,7 @@ public static class SiteDocuments
         public List<SiteValidationError> Errors = [];
         public HashSet<string> Ids = new(StringComparer.Ordinal);
         public HashSet<string> Anchors = new(StringComparer.Ordinal);
-        public HashSet<string>? Media, Forms, Pages, Menus, Palette;
+        public HashSet<string>? Media, Forms, Pages, Menus, Palette, TextNames;
         public IReadOnlyDictionary<string, string>? Parts;
         public IReadOnlyDictionary<string, SiteRefCollection>? Collections;
         public IReadOnlyDictionary<string, string>? ItemPages;
@@ -421,6 +421,7 @@ public static class SiteDocuments
             ctx.Menus = refs.MenuIds == null ? null : new HashSet<string>(refs.MenuIds, StringComparer.Ordinal);
             ctx.Parts = refs.Parts;
             ctx.Palette = refs.PaletteIds == null ? null : new HashSet<string>(refs.PaletteIds, StringComparer.Ordinal);
+            ctx.TextNames = refs.TextNames == null ? null : new HashSet<string>(refs.TextNames, StringComparer.Ordinal);
         }
         if (page != null) ValidatePage(ctx, page);
         if (document is not JsonObject doc)
@@ -734,6 +735,12 @@ public static class SiteDocuments
         {
             case "string" or "text" or "markdown":
             {
+                // a binding to a named text of the site stands in for the text (checked when the site's texts are known)
+                if (SiteNamedTexts.Binding(value) is { } bound)
+                {
+                    if (ctx.TextNames != null && !ctx.TextNames.Contains(bound)) ctx.Add(path, "unknown_text", "The site has no text with this name.", blockId);
+                    return;
+                }
                 if (AsString(value) is not { } s) { ctx.Add(path, "invalid_type", $"{field.Label} must be text.", blockId); return; }
                 if (field.Type == "string" && s.AsSpan().IndexOfAny('\r', '\n') >= 0)
                 { ctx.Add(path, "invalid_type", $"{field.Label} must be one line.", blockId); return; }

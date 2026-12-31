@@ -57,7 +57,7 @@ public static class EfCoreSiteExtensions
     /// <see cref="AddSiteEfCore(QdBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreSiteStoreOptions}?)"/> too.
     /// </summary>
     public static QdDatabasesBuilder AddSiteSchema(this QdDatabasesBuilder builder, string database, Action<QdMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets, parts, themes and theme files tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), SiteRevisionUpgrade(), MediaOnFilesUpgrade(), ThemesUpgrade());
+        builder.AddEfCoreStore<SiteDbContext>(database, SiteModelBuilderExtensions.MigrationSource, "site sites, pages, revisions, menus, forms, submissions, media, versions, redirects, data sets, parts, themes and theme files tables", configure, DynamicDataUpgrade(), WidenCodePointColumns(), PartsUpgrade(), SiteRevisionUpgrade(), MediaOnFilesUpgrade(), ThemesUpgrade(), TextsAndMaintenanceUpgrade());
 
     /// <summary>
     /// Migration <c>2</c>, dynamic data: the columns <c>DataCollections</c> (sites), <c>Kind</c> and <c>ItemCollection</c> (pages) and <c>PublicFields</c> (forms), each added only when the
@@ -140,7 +140,7 @@ public static class EfCoreSiteExtensions
         Down = QdMigrationStep.FromCode(_ => Task.CompletedTask),
     };
 
-    /// <summary>Every column a later version added to a table of an earlier one (steps 2, 4, 5, 6 and 7), by entity: what a database made by an earlier version lacks.</summary>
+    /// <summary>Every column a later version added to a table of an earlier one (steps 2, 4, 5, 6, 7 and 8), by entity: what a database made by an earlier version lacks.</summary>
     private static IEnumerable<(Type Entity, string Column)> LaterColumns() =>
     [
         (typeof(SiteEntity), nameof(SiteEntity.DataCollections)), (typeof(SitePageEntity), nameof(SitePageEntity.Kind)), (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)),
@@ -149,6 +149,7 @@ public static class EfCoreSiteExtensions
         (typeof(SiteVersionEntity), nameof(SiteVersionEntity.SiteRevision)),
         (typeof(SiteEntity), nameof(SiteEntity.MediaFolder)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Path)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Etag)),
         .. Step7Columns,
+        .. Step8Columns,
     ];
 
     /// <summary>
@@ -331,6 +332,40 @@ public static class EfCoreSiteExtensions
             foreach (var entity in new[] { typeof(SiteThemeFileEntity), typeof(SiteThemeEntity) })
                 if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table && await QdSqlSchema.TableExistsAsync(session, table, type.GetSchema()))
                     await session.ExecuteAsync($"DROP TABLE {QdSqlSchema.QuoteTable(session.Dialect, table, type.GetSchema())}");
+        }),
+    };
+
+    /// <summary>The columns step 8 adds to the sites table, in the order they are added (and so dropped in reverse by <c>Down</c>), both nullable: a site of before is not in maintenance and has no texts.</summary>
+    private static readonly (Type Entity, string Column)[] Step8Columns =
+    [
+        (typeof(SiteEntity), nameof(SiteEntity.Maintenance)), (typeof(SiteEntity), nameof(SiteEntity.Texts)),
+    ];
+
+    /// <summary>
+    /// Migration <c>8</c>, site texts and per-site maintenance (the Node store has them in its step 7; here step 7 was already released, so they are a step of their own): the nullable columns
+    /// <c>Maintenance</c> (JSON <c>{"message"}</c>; null: off) and <c>Texts</c> (JSON object of named texts; null: none) on the sites table, each added only when the table lacks it. Re-runnable
+    /// after a failure part way. <c>Down</c> drops the two columns (in the reverse order); every other column and row stays.
+    /// </summary>
+    private static QdMigration TextsAndMaintenanceUpgrade() => new()
+    {
+        Id = "8",
+        Name = "site texts and per-site maintenance: the Maintenance and Texts columns of a site",
+        Transaction = false,
+        Up = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var db = lease.Context;
+            foreach (var (entity, column) in Step8Columns)
+                if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                    await QdEfStoreSchema.EnsureColumnsAsync(db, table, [column], session.CancellationToken);
+        }),
+        Down = QdMigrationStep.FromCode(async session =>
+        {
+            await using var lease = await QdEfCoreContexts.CreateAsync<SiteDbContext>(session);
+            var model = lease.Context.Model;
+            foreach (var (entity, column) in Step8Columns.Reverse())
+                if (model.FindEntityType(entity) is { } type && type.GetTableName() is { } table)
+                    await DropColumnAsync(session, table, type.GetSchema(), column);
         }),
     };
 

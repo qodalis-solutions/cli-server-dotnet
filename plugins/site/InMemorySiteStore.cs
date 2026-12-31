@@ -33,7 +33,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static JsonObject Clone(JsonObject o) => (JsonObject)o.DeepClone();
     private static JsonArray Clone(JsonArray a) => (JsonArray)a.DeepClone();
 
-    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList() };
+    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList(), Texts = new Dictionary<string, string>(s.Texts, StringComparer.Ordinal) };
     private static PageRecord Copy(PageRecord p) => p with { Document = Clone(p.Document) };
     private static PageSnapshot Copy(PageSnapshot s) => s with { Document = Clone(s.Document) };
     private static RevisionRecord Copy(RevisionRecord r) => r with { Snapshot = Copy(r.Snapshot) };
@@ -95,7 +95,7 @@ public sealed class InMemorySiteStore : ISiteStore
     {
         lock (_lock)
             return Done<IReadOnlyList<RoutingEntry>>(_sites.Values.Where(s => !string.IsNullOrEmpty(s.ActiveVersionId))
-                .Select(s => new RoutingEntry(s.Id, s.PathPrefix, s.Hosts.ToList(), s.ActiveVersionId!)).ToList());
+                .Select(s => new RoutingEntry(s.Id, s.PathPrefix, s.Hosts.ToList(), s.ActiveVersionId!, s.Maintenance?.Message)).ToList());
     }
 
     public Task<int> CountSitesAsync(CancellationToken ct = default)

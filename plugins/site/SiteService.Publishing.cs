@@ -192,6 +192,13 @@ public sealed partial class SiteService
             ["collections"] = BundleCollections(allowed),
         };
         if (bundleTheme != null) bundle["theme"] = BundleThemeJson(bundleTheme);
+        // the named texts of the site (blocks bind to them); absent when the site has none
+        if (site.Texts.Count > 0)
+        {
+            var texts = new JsonObject();
+            foreach (var (name, value) in site.Texts.OrderBy(t => t.Key, StringComparer.Ordinal)) texts[name] = value;
+            ((JsonObject)bundle["site"]!)["texts"] = texts;
+        }
         // an item page's own path (its name in the tree, which the bundle holds) is in no address: its route is <parent path>/[key]
         return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id),
             bundlePages.ToDictionary(p => p.Id, p => chosen[p.Id].Page.Kind == "item" ? ItemAddress(p.Path) : p.Path), bundleTheme);

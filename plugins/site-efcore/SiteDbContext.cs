@@ -146,6 +146,9 @@ public static class SiteModelBuilderExtensions
             e.Property(s => s.ThemeId).HasMaxLength(ThemeKey);
             e.Property(s => s.ThemeVersion).HasMaxLength(100);
             e.Property(s => s.ThemeScheme).HasMaxLength(ThemeKey);
+            // migration step 8: the site's maintenance page and named texts (unbounded text, JSON)
+            e.Property(s => s.Maintenance);
+            e.Property(s => s.Texts);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);

@@ -27,7 +27,7 @@ public abstract class SiteSitesTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(200, res.Status);
         Assert.Equal(3, res["total"].GetValue<int>());
         Assert.Single(res.Items);
-        Assert.Equal(new[] { "id", "name", "pathPrefix", "hosts", "baseUrl", "dataCollections", "language", "title", "description", "logoMediaId", "mediaFolder", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "header", "footer", "indexable", "theme", "homePageId", "activeVersionId", "revision", "createdAt", "updatedAt", "themeId", "themeVersion", "themeScheme", "pageCount", "url" }.Order(StringComparer.Ordinal), res.Items[0]!.SortedKeys());
+        Assert.Equal(new[] { "id", "name", "pathPrefix", "hosts", "baseUrl", "dataCollections", "language", "title", "description", "logoMediaId", "mediaFolder", "maintenance", "faviconMediaId", "headerMenuId", "footerMenuId", "footerText", "header", "footer", "indexable", "theme", "homePageId", "activeVersionId", "revision", "createdAt", "updatedAt", "themeId", "themeVersion", "themeScheme", "pageCount", "url" }.Order(StringComparer.Ordinal), res.Items[0]!.SortedKeys());
     }
 
     [Theory]

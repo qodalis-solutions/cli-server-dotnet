@@ -178,6 +178,10 @@ public sealed record SiteRecord
     public string? ThemeVersion { get; init; }
     /// <summary>The colour scheme of the theme the site picked; null: the theme's own tokens.</summary>
     public string? ThemeScheme { get; init; }
+    /// <summary>Maintenance of this site: while it is set every address of the site answers 503 with the message (the admin and API stay); null: off (migration step 8).</summary>
+    public SiteMaintenance? Maintenance { get; init; }
+    /// <summary>Named texts any text field can show (<c>{ "bind": { "text": "name" } }</c>), at most 100 of at most 2000 characters (migration step 8; a row of before reads none).</summary>
+    public IReadOnlyDictionary<string, string> Texts { get; init; } = new Dictionary<string, string>();
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>
@@ -444,7 +448,11 @@ public sealed record ThemeSiteRef(string Id, string Name);
 public sealed record RedirectRecord(string Id, string SiteId, string FromPath, string ToPath, bool Auto, string CreatedAt);
 
 /// <summary>The routing table's row: what the serving handler needs of a site that has an active version.</summary>
-public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId);
+/// <param name="Maintenance">The message of the site's maintenance page while it is in maintenance (may be empty); null: it is not.</param>
+public sealed record RoutingEntry(string SiteId, string PathPrefix, IReadOnlyList<string> Hosts, string ActiveVersionId, string? Maintenance = null);
+
+/// <summary>A site in maintenance: the message of its 503 page (up to 300 characters, may be empty).</summary>
+public sealed record SiteMaintenance(string Message);
 
 public sealed record SitePage<T>(IReadOnlyList<T> Items, int Total);
 
