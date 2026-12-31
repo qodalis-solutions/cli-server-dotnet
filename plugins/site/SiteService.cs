@@ -305,7 +305,7 @@ public sealed partial class SiteService
         for (var i = steps.Count - 1; i >= 0; i--)
         {
             try { await steps[i](); }
-            catch (Exception ex) { _logger?.LogWarning(ex, "site: taking back a change failed: {Message}", ex.Message); }
+            catch (Exception ex) { _logger?.LogWarning("site: taking back a change failed: {Error}", Qodalis.Server.Secrets.QdLogSafe.Failure(ex)); }
         }
     }
 

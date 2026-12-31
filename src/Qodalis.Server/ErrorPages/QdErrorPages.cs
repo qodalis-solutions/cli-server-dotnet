@@ -137,7 +137,7 @@ internal sealed class QdErrorPagesStartupFilter : IStartupFilter
             && ex is not Microsoft.AspNetCore.Http.BadHttpRequestException)
         {
             // The detail goes to the log once, never to the client
-            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Request").LogError(ex, "request failed");
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Server.Request").LogError("request failed: {Error}", Qodalis.Server.Secrets.QdLogSafe.Failure(ex));
             await AnswerErrorAsync(context, pages);
             return;
         }

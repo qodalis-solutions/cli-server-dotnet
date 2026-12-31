@@ -582,7 +582,7 @@ public sealed partial class SiteService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // a document that cannot be used (or cannot be read now) is listed by its id, as in the Node plugin; the cause is logged unless it is the package's own fault
-                if (ex is not (SiteException or System.Text.Json.JsonException or FormatException)) _logger?.LogWarning(ex, "site: reading {Folder}/{Name} of the theme {Id} failed: {Message}", folder, name, id, ex.Message);
+                if (ex is not (SiteException or System.Text.Json.JsonException or FormatException)) _logger?.LogWarning("site: reading {Folder}/{Name} of the theme {Id} failed: {Error}", folder, name, id, Qodalis.Server.Secrets.QdLogSafe.Failure(ex));
             }
             var title = json?["name"] is JsonValue t && t.TryGetValue<string>(out var n) ? n : name;
             if (folder == "pages")
