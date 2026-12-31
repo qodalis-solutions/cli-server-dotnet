@@ -11,7 +11,7 @@ dotnet add package Qodalis.Server.Plugin.Ai
 dotnet add package Qodalis.Server.Plugin.Ai.OpenAi
 ```
 
-Add it after the `ai` plugin (it loads by itself when installed from the Plugin store; in code `qd.AddPlugin<AiPluginEntry>(...)` then `qd.AddPlugin<OpenAiPluginEntry>()`). Then,
+Add it together with the `ai` plugin (the loader starts the core first; it loads by itself when installed from the Plugin store; in code `qd.AddPlugin<AiPluginEntry>(...)` and `qd.AddPlugin<OpenAiPluginEntry>()`). Then,
 in the Console, create a connection of type **OpenAI** (kind `ai`) and choose it, and a model, on the AI assistant's page. The connection's fields:
 
 | Field | |

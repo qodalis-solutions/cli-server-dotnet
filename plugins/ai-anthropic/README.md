@@ -10,7 +10,7 @@ dotnet add package Qodalis.Server.Plugin.Ai
 dotnet add package Qodalis.Server.Plugin.Ai.Anthropic
 ```
 
-Add it after the `ai` plugin (it loads by itself when installed from the Plugin store; in code `qd.AddPlugin<AiPluginEntry>(...)` then
+Add it together with the `ai` plugin (the loader starts the core first; it loads by itself when installed from the Plugin store; in code `qd.AddPlugin<AiPluginEntry>(...)` and
 `qd.AddPlugin<AnthropicPluginEntry>()`). Then, in the Console, create a connection of type **Anthropic** (kind `ai`) with your API key and choose it, and a model, on the AI
 assistant's page. The connection's fields:
 
