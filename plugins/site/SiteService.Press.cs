@@ -91,7 +91,7 @@ public sealed class SitePressLimiter
 public sealed partial class SiteService
 {
     private readonly SitePressLimiter _limiter = new();
-    private bool _warnedForwarded;
+    private int _warnedForwarded;
     private const int MinPressMs = 600;
     private const string DefaultSuccess = "Done.";
     private const string DefaultFailure = "That did not work. Please try again later.";
@@ -118,7 +118,16 @@ public sealed partial class SiteService
             r.At = at;
             flush = at - r.FlushedAt >= 1000;
         }
-        if (flush) await FlushRefusalsAsync(key);
+        if (!flush) return;
+        try
+        {
+            await FlushRefusalsAsync(key);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // a store that cannot take the counters must not turn a refusal into a 500: the count was put back in memory and is written at the next flush
+            _logger?.LogWarning("site: the refusals of an action could not be written yet: {Message}", ex.Message);
+        }
     }
 
     /// <summary>Writes the pending refusals of an action (or of all) to its counter row: at most once a second per action, and when the service stops.</summary>
@@ -210,9 +219,8 @@ public sealed partial class SiteService
         var okText = action["success"] is JsonObject s && SiteValidation.AsString(s["message"]) is { } m ? m : DefaultSuccess;
         var failText = SiteValidation.AsString(action["failure"]) ?? DefaultFailure;
         var ipHash = HashIp(SitePressLimiter.IpKey(req.Ip));
-        if (req.ForwardedUntrusted && !_warnedForwarded)
+        if (req.ForwardedUntrusted && Interlocked.Exchange(ref _warnedForwarded, 1) == 0)
         {
-            _warnedForwarded = true;
             _logger?.LogWarning("site: presses arrive with X-Forwarded-For but the server does not trust a proxy: every visitor shares one address and the per-visitor limit applies to all of them");
         }
         string One(string name) => SiteValidation.AsString(body[name]) ?? "";

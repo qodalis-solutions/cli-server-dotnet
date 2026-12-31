@@ -66,7 +66,7 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
 
     private FlowsService Flows => H.Host.Services.GetRequiredService<FlowsService>();
 
-    private async Task World(Action<SiteOptions>? options = null)
+    private async Task World(Action<SiteOptions>? options = null, bool spy = false)
     {
         var directory = new TestTasksDirectory();
         directory.Add("root", [], ["*"]);
@@ -76,7 +76,7 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
             qd.AddTasks(t => t.Background(false).SetDirectory(() => directory));
             qd.AddFlows(f => f.WorkerIntervalMs = 20);
             qd.Services.AddSingleton<ITasksMembers>(_members);
-        });
+        }, spy: spy);
         var site = await A.Site("""{ "name": "Shop", "pathPrefix": "/shop" }""");
         _siteId = Id(site);
         _home = Id(site, "homePageId");
@@ -313,6 +313,23 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(400, refused.Status);
         Assert.Contains("\"code\":\"refused\"", refused.Text);
         Assert.Equal(200, (await Press(id, new { n = "12" })).Status);
+    }
+
+    [Fact]
+    public async Task L10_AStoreThatCannotTakeTheRefusalCountersDoesNotTurnARefusedPressIntoA500_TheCountIsKeptAndWrittenLater()
+    {
+        await World(spy: true);
+        var id = (string)(await Email()).Body!["action"]!["id"]!;
+        var down = true;
+        H.Spy!.Before["AddRefusalsAsync"] = _ => down ? Task.FromException(new InvalidOperationException("database is down")) : Task.CompletedTask;
+        var refused = await Press(id, origin: "https://evil.example.org");
+        Assert.Equal(403, refused.Status);
+        Assert.Contains("\"code\":\"refused\"", refused.Text);
+        // the refusal is still counted (in memory), and written once the store answers
+        down = false;
+        await H.Service.FlushRefusalsAsync();
+        var stats = (await A.Get($"/sites/{_siteId}/actions/{id}")).Body!["stats"]!;
+        Assert.Equal((1, "origin"), ((int)stats["refused"]!, (string)stats["lastRefused"]!["reason"]!));
     }
 
     [Fact]
