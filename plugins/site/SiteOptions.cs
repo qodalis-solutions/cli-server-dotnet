@@ -27,6 +27,9 @@ public sealed class SiteOptions
     /// <summary>The packed themes installed at start when missing or older (<c>&lt;id&gt;-&lt;version&gt;.zip</c>). Null (default): the ten themes embedded in this package; an empty list: none.</summary>
     public IReadOnlyList<SiteBundledPack>? BundledThemes { get; set; }
 
+    /// <summary>The wait before a bundled theme whose install failed (the store or its migrations were not ready) is tried again, at most twice, in milliseconds (default 3000).</summary>
+    public int BundledRetryMs { get; set; } = 3000;
+
     /// <summary>An EXTRA list of first path segments a theme page or link may not use, added to what the server really mounts (the plugin service <c>server.mounts</c>, read on every check) and to <c>api</c>, <c>ws</c>, <c>qd</c>, <c>assets</c>.</summary>
     public Func<IReadOnlyList<string>>? ServerSegments { get; set; }
 

@@ -235,16 +235,24 @@ public sealed partial class SiteService
             }
             foreach (var (id, bundled) in _bundled.ToList())
             {
-                try
+                // The store may not be ready yet (the migrations run in the background of the start): a failed install is tried again, twice at most, after a wait
+                for (var attempt = 1; ; attempt++)
                 {
-                    var installed = await Store.GetThemeAsync(id);
-                    if (installed != null && CompareVersions(installed.Version, ThemeText(bundled.Manifest, "version")) >= 0) continue;
-                    await InstallThemeAsync(bundled.Manifest, bundled.Files, bundled.Bytes, SiteCaller.System, new ThemeInstallFlags { Source = ThemeSources.Bundled, Replace = true, Downgrade = true, Silent = true });
-                }
-                catch (Exception ex)
-                {
-                    // another copy of the server installed it at the same moment (409), or the store failed: the next start tries again
-                    if (ex is not SiteException { Status: 409 }) _logger?.LogWarning("site: installing the bundled theme {Id} failed: {Message}", id, ex.Message);
+                    try
+                    {
+                        var installed = await Store.GetThemeAsync(id);
+                        if (installed != null && CompareVersions(installed.Version, ThemeText(bundled.Manifest, "version")) >= 0) break;
+                        await InstallThemeAsync(bundled.Manifest, bundled.Files, bundled.Bytes, SiteCaller.System, new ThemeInstallFlags { Source = ThemeSources.Bundled, Replace = true, Downgrade = true, Silent = true });
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        // another copy of the server installed it at the same moment (409): nothing to do
+                        if (ex is SiteException { Status: 409 }) break;
+                        _logger?.LogWarning("site: installing the bundled theme {Id} failed{Again}: {Message}", id, attempt < 3 ? " (trying again)" : "", ex.Message);
+                        if (attempt >= 3) break;
+                        await Task.Delay(Math.Max(0, _options.BundledRetryMs) * attempt);
+                    }
                 }
             }
         }
@@ -326,6 +334,9 @@ public sealed partial class SiteService
         var lower = order < 0;
         if (flags.Source != ThemeSources.Bundled)
         {
+            // The server bundles this theme: nothing at or below the bundled version is installed over it, whoever installed the copy that is there now (an upload of a newer version first would otherwise let a package pin the bundled version)
+            if (_bundled.TryGetValue(id, out var bundled) && CompareVersions(version, ThemeText(bundled.Manifest, "version")) <= 0)
+                return (installed, Refuse($"the theme \"{installed.Id}\" is bundled with the server (version {ThemeText(bundled.Manifest, "version")}); only a newer version can replace it", "version", "theme_builtin"), false);
             // A package of the same id and version is the same package: the same bytes are a no-op, other bytes need a new version number
             if (order == 0 && installed.Integrity == integrity) return (installed, null, true);
             // Only a newer version replaces a bundled theme (and removing the upload brings the bundled copy back)
@@ -385,7 +396,7 @@ public sealed partial class SiteService
         {
             Id = id, Version = ThemeText(manifest, "version"), Name = ThemeText(manifest, "name"), Author = ThemeText(manifest, "author"), Description = ThemeText(manifest, "description"),
             Source = flags.Source, Package = flags.Package, Integrity = "sha512-" + Convert.ToBase64String(SHA512.HashData(packed)), Manifest = (JsonObject)manifest.DeepClone(),
-            HasScripts = manifest["js"] is JsonArray js && js.Count > 0, Size = packed.Length, InstalledAt = Iso(), InstalledBy = caller.Name,
+            HasScripts = manifest["js"] is JsonArray js && js.Count > 0, Size = packed.Length, InstalledAt = Iso(), InstalledBy = ActorName(caller),
         };
         async Task<(bool Created, ThemeRecord? Previous, bool Same)> Save()
         {

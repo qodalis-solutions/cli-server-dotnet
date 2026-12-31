@@ -69,7 +69,7 @@ internal sealed class QdServerHostsStartup(QdServerHosts hosts, QdPluginServices
 /// The plugin service <c>server.mounts</c> (<see cref="Name"/>): the first path segments this server really answers (Node: <c>server.mounts</c>). A plugin that gives the
 /// root of the host to content (the site plugin) refuses theme pages and links under them. Nothing is cached: the list is built on every call, because controllers and
 /// plugins register late. It holds the always-served prefixes (<c>api</c>, <c>ws</c>, <c>qd</c>, <c>assets</c>), the literal first segment of every action and endpoint route,
-/// the public routes of the plugins and what a plugin adds with <see cref="Add"/> (the admin plugin adds the Console's prefix).
+/// the public routes of the plugins, the prefixes of the Console modules and what a plugin adds with <see cref="Add"/> (the admin plugin adds the Console's prefix). Middleware that answers a path without a route (Swagger, health checks, <c>wwwroot</c>, a path base) is not seen: it must call <see cref="Add"/> itself.
 /// </summary>
 public sealed class QdServerMounts(IServiceProvider services)
 {
@@ -111,6 +111,8 @@ public sealed class QdServerMounts(IServiceProvider services)
     /// <summary>The first segment of a route template or path, when it is a literal (not a parameter or a catch-all).</summary>
     internal static string? FirstSegment(string? path)
     {
+        // "~/shop/x" is the route written from the root, past the controller's own prefix: its first segment is "shop"
+        if (path != null && path.StartsWith("~/", StringComparison.Ordinal)) path = path[1..];
         var first = path?.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Split('?')[0];
         if (string.IsNullOrEmpty(first) || first.StartsWith('{') || first.StartsWith('*') || first.StartsWith('~') || first.Contains('{')) return null;
         return first.ToLowerInvariant();

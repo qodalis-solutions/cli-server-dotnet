@@ -71,6 +71,15 @@ public abstract class SiteThemeInstallTests(SiteStoreKind kind) : SiteTestBase(k
     private static JsonObject ManifestOf(byte[] zip) => (JsonObject)JsonNode.Parse(TextOf(SiteThemeZip.Read(zip).ToList(), "theme.json"))!;
 
     [Fact]
+    public async Task TheNameOfWhoInstalledATheme_IsClippedToTheWidthOfTheColumn()
+    {
+        await Start();
+        var res = await Upload("/themes/upload", Pack("harbor"), new string('n', 300) + ";site:themes,site:read");
+        Assert.Equal(201, res.Status);
+        Assert.Equal(200, (await H.Service.Store.GetThemeAsync("harbor"))!.InstalledBy!.Length);
+    }
+
+    [Fact]
     public async Task UploadsAPackage_201WithTheItem_ListShowFilesAndDownloadAnswerFromWhatWasStored()
     {
         await Start();

@@ -41,7 +41,8 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
         Assert.Equal(["maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds", "themeScripts"], settings.Select(s => s.Key));
         string DefaultOf(string key) => (settings.First(s => s.Key == key).Default as JsonNode)?.ToJsonString() ?? settings.First(s => s.Key == key).Default?.ToString() ?? "";
         Assert.Equal(["10", "60", "10", "20"], new[] { "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(DefaultOf));
-        Assert.All(settings.Where(s => s.Key is "maxUploadMb"), s => Assert.True(s.RequiresRestart));
+        // every setting is read while the server starts (BootSettings): none is live, so none may say it is
+        Assert.All(settings, s => Assert.True(s.RequiresRestart, s.Key));
         Assert.Equal("\"allow\"", DefaultOf("themeScripts"));
         Assert.Equal(["allow", "official", "deny"], settings.First(s => s.Key == "themeScripts").Validation!.Options);
     }

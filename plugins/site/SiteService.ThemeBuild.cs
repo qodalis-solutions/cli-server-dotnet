@@ -135,7 +135,7 @@ public sealed partial class SiteService
     private readonly Dictionary<string, string?> _versionThemes = [];
 
     /// <summary>
-    /// The Content-Security-Policy of an HTML page of a version, decided when it is served (so a change of <c>themeScripts</c> is effective at once), or null for the plain site policy.
+    /// The Content-Security-Policy of an HTML page of a version, decided when it is served (from the themes as they are then; the mode <c>themeScripts</c> itself is read when the server starts), or null for the plain site policy.
     /// The scripts the page links are sorted: the engine's own files (forms) always run; a pack's too (server plugin code); a theme's only while its setting lets it run. A page that runs
     /// an untrusted theme's script (one that is not bundled or from the Plugin store) is sandboxed: see <see cref="SiteServing.ScriptPageCsp"/>; a trusted one gets <see cref="SiteServing.TrustedPageCsp"/>.
     /// </summary>

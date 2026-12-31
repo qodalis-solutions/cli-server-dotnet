@@ -30,6 +30,8 @@ public sealed class SiteServiceOptions
     public string ThemeScripts { get; init; } = "allow";
     /// <summary>The packed themes installed at start; null: the embedded ones, empty: none.</summary>
     public IReadOnlyList<SiteBundledPack>? BundledThemes { get; init; }
+    /// <summary>The wait before a failed install of a bundled theme is tried again (at most twice), in milliseconds.</summary>
+    public int BundledRetryMs { get; init; } = 3000;
     /// <summary>The first path segments the server answers itself besides the fixed ones (the plugin service <c>server.mounts</c> plus the host's extra list); looked up on use.</summary>
     public Func<IReadOnlyList<string>>? ServerSegments { get; init; }
     /// <summary>The sources other plugins share (<c>site.sources:&lt;id&gt;</c>), looked up when needed.</summary>

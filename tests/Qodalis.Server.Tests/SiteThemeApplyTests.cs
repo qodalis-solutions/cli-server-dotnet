@@ -323,6 +323,53 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
     }
 
     [Fact]
+    public async Task ARestoreHoldsTheThemeItPutsBack_ABodyWithBothThemeIdAndRestoreLocksTheRestoredOne()
+    {
+        await StartWithHarbor(spy: true);
+        Assert.Equal(201, (await UploadAsync(A, "/themes/upload", Pack("lumen"))).Status);
+        var site = await A.Site();
+        Assert.Equal(200, (await A.Post($"/sites/{Id(site)}/theme", new { themeId = "lumen" })).Status);
+        var undo = (await A.Post($"/sites/{Id(site)}/theme", new { themeId = "harbor" }))["undo"]!.DeepClone();
+        Task<Res>? removal = null;
+        var lateRemoval = false;
+        var reads = 0;
+        H.Spy!.Before["GetSiteAsync"] = _ =>
+        {
+            // the second read of the site is the one inside the locks
+            if (++reads == 2) removal = A.Delete("/themes/lumen");
+            return Task.CompletedTask;
+        };
+        H.Spy.Before["SaveSiteAsync"] = async _ =>
+        {
+            await Task.Delay(300);
+            lateRemoval = removal is { IsCompleted: false };
+        };
+        var restored = await A.Post($"/sites/{Id(site)}/theme", new { themeId = "harbor", restore = undo });
+        H.Spy.Before.Clear();
+        Assert.Equal(200, restored.Status);
+        Assert.True(lateRemoval, "the removal of the restored theme waited for the restore");
+        Assert.NotNull(removal);
+        Assert.Equal(409, (await removal!).Status);
+    }
+
+    [Fact]
+    public async Task ARestoreThatWouldDropAPaletteColourAPageUses_IsRefusedLikeAnEditOfTheTheme_409InUse()
+    {
+        await StartWithHarbor();
+        var site = await A.Site();
+        var tokens = JsonNode.Parse((await A.Get($"/sites/{Id(site)}")).Body!["theme"]!.ToJsonString())!.AsObject();
+        var withBrand = JsonNode.Parse(tokens.ToJsonString())!.AsObject();
+        withBrand["palette"] = JsonNode.Parse("""[{ "id": "brand", "name": "Brand", "light": "#aa2200", "dark": "#ff8866" }]""");
+        Assert.Equal(200, (await A.Put($"/sites/{Id(site)}", new JsonObject { ["theme"] = withBrand })).Status);
+        var doc = new JsonObject { ["version"] = 1, ["blocks"] = new JsonArray(new JsonObject { ["id"] = "d1", ["type"] = "divider", ["settings"] = new JsonObject(), ["style"] = new JsonObject { ["base"] = new JsonObject { ["background"] = "palette:brand" } } }) };
+        Assert.Equal(201, (await A.Post($"/sites/{Id(site)}/pages", new JsonObject { ["title"] = "S", ["slug"] = "s", ["document"] = doc })).Status);
+        var refused = await A.Post($"/sites/{Id(site)}/theme", new JsonObject { ["restore"] = new JsonObject { ["themeId"] = "base", ["tokens"] = tokens.DeepClone(), ["header"] = null, ["footer"] = null } });
+        Assert.Equal((409, "in_use"), (refused.Status, refused.Code));
+        Assert.Equal(["brand"], refused["usage"]!["palette"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal("brand", (await A.Get($"/sites/{Id(site)}")).Body!["theme"]!["palette"]![0]!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task ANewSiteThatFailsAfterItsPicturesAndFormWereMade_LeavesNoSiteNoFormNoMediaAndNoAuditEntry()
     {
         // a package with a PNG picture, so that a media row and a file exist when the second page write fails

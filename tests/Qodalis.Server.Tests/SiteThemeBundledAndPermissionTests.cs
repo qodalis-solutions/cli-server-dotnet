@@ -69,6 +69,17 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
     }
 
     [Fact]
+    public async Task ABundledThemeThatCannotBeInstalledAtFirst_BecauseTheStoreIsNotReady_IsTriedAgain()
+    {
+        var failures = 0;
+        await Start(o => { o.BundledThemes = [PackOf("harbor")]; o.BundledRetryMs = 10; }, qd: c => c.Services.AddLogging(l => l.AddProvider(_log)), spy: true,
+            spySetup: spy => spy.Before["SaveThemeAsync"] = _ => ++failures <= 2 ? throw new InvalidOperationException("the table is not there yet") : Task.CompletedTask);
+        await H.Service.StartBundledThemesAsync();
+        Assert.Equal(("harbor", "bundled"), ((await A.Get("/themes/harbor"))["id"].GetValue<string>(), (await A.Get("/themes/harbor"))["source"].GetValue<string>()));
+        Assert.Equal(3, failures);
+    }
+
+    [Fact]
     public async Task AStartWithABadPackStillWorks_TheBadOneIsLeftOutAndLogged()
     {
         await StartWith([PackOf("harbor"), new SiteBundledPack("broken-1.0.0.zip", System.Text.Encoding.UTF8.GetBytes("not a zip"))]);
@@ -104,6 +115,19 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         Assert.Equal((409, "theme_builtin"), (other.Status, other.Code));
         var shown = await A.Get("/themes/harbor");
         Assert.Equal(("bundled", "3.1.1"), (shown["source"].GetValue<string>(), shown["version"].GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task AnUploadCannotPinTheBundledVersionWithOtherContents_NotAfterAnotherUploadEither_TheBundledCopyComesBack()
+    {
+        await StartWith([PackOf("harbor")]);
+        Assert.Equal(200, (await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.2.0")))).Status);
+        // the installed copy is an upload now, but the server still bundles 3.1.1: an older package of that version is not accepted, with or without downgrade
+        var pinned = await UploadAsync(A, "/themes/upload?replace=1&downgrade=1", Pack("harbor", (files, _) => files.Add(ThemePackageFile.OfText("css/extra.css", "/* other */"))));
+        Assert.Equal((409, "theme_builtin"), (pinned.Status, pinned.Code));
+        var older = await UploadAsync(A, "/themes/upload?replace=1&downgrade=1", Pack("harbor", WithVersion("3.0.0")));
+        Assert.Equal((409, "theme_builtin"), (older.Status, older.Code));
+        Assert.Equal("3.2.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
     }
 
     [Fact]

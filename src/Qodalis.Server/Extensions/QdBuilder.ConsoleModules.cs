@@ -57,6 +57,9 @@ public partial class QdBuilder
     }
 
     private readonly Dictionary<string, (QdConsoleModule Module, IFileProvider Files)> _consoleModules = new(StringComparer.Ordinal);
+
+    /// <summary>The prefixes the registered Console modules serve their files at (the static-file middleware answers them, so they are mounts of the server: <c>server.mounts</c> lists them).</summary>
+    internal IReadOnlyList<string> ConsoleModulePrefixes() => _consoleModules.Values.Select(m => m.Module.ResolvedPrefix).ToList();
     private readonly Dictionary<string, IFileProvider?> _consoleModuleOverrides = new(StringComparer.Ordinal);
     // Every module a plugin added, with or without a build, so ConfigureConsoleModule can register one later
     private readonly Dictionary<string, QdConsoleModule> _consoleModuleDefinitions = new(StringComparer.Ordinal);

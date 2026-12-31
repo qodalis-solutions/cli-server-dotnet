@@ -67,10 +67,29 @@ public sealed class QdServerMountsTests : IAsyncLifetime
         Assert.DoesNotContain("console-a", after);
     }
 
+    [Fact]
+    public async Task AConsoleModuleWithItsOwnPrefix_IsListed_BecauseTheStaticFilesAnswerThere()
+    {
+        var dir = Directory.CreateTempSubdirectory("qd-mounts-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir, "extension.js"), "export default {};");
+            var files = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(dir);
+            var mounts = await Start(qd: c => c.AddConsoleModule(new Qodalis.Server.Models.QdConsoleModule { Id = "mounted-x", Title = "X", Prefix = "/my-module-x/files" }, files));
+            Assert.Contains("my-module-x", mounts.Segments());
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Theory]
     [InlineData("/qd/admin", "qd")]
     [InlineData("shop", "shop")]
     [InlineData("/Shop/a/b?x=1", "shop")]
+    [InlineData("~/Shop/a", "shop")]
+    [InlineData("~/{id}/x", null)]
     [InlineData("/{id}/x", null)]
     [InlineData("/*path", null)]
     [InlineData("/", null)]

@@ -43,31 +43,31 @@ public sealed class SitePluginEntry : IQdPluginEntry
         new()
         {
             Key = "cacheSeconds", Unit = "seconds", Label = "Cache seconds", Description = "Cache-Control max-age of the served pages", Type = QdConfigEntryTypes.Number, Default = 60,
-            Validation = new QdConfigValidation { Min = 0, Max = 86400 },
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 0, Max = 86400 },
         },
         new()
         {
             Key = "submissionsPerHour", Unit = "per hour", Label = "Submissions per hour", Description = "The most form posts per hour from one address to one form", Type = QdConfigEntryTypes.Number, Default = 10,
-            Validation = new QdConfigValidation { Min = 1, Max = 10000 },
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 10000 },
         },
         new()
         {
             Key = "keepVersions", Label = "Versions kept", Description = "The versions kept per site, newest first (the live one is never deleted)", Type = QdConfigEntryTypes.Number, Default = 20,
-            Validation = new QdConfigValidation { Min = 1, Max = 1000 },
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 1000 },
         },
         new()
         {
             Key = "dataMaxRows", Unit = "rows", Label = "Data rows", Description = "The most rows a site reads of one collection of dynamic data", Type = QdConfigEntryTypes.Number, Default = 1000,
-            Validation = new QdConfigValidation { Min = 1, Max = 5000 },
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 1, Max = 5000 },
         },
         new()
         {
             Key = "dataCacheSeconds", Unit = "seconds", Label = "Data cache seconds", Description = "How long the rows of dynamic data are kept per process (0: not at all)", Type = QdConfigEntryTypes.Number, Default = 30,
-            Validation = new QdConfigValidation { Min = 0, Max = 86400 },
+            RequiresRestart = true, Validation = new QdConfigValidation { Min = 0, Max = 86400 },
         },
         new()
         {
-            Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow",
+            Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow", RequiresRestart = true,
             Validation = new QdConfigValidation { Options = ["allow", "official", "deny"] },
         },
     ];
@@ -186,6 +186,7 @@ public static class QdBuilderSiteExtensions
             DataCacheSeconds = options.DataCacheSeconds,
             ThemeScripts = options.ThemeScripts,
             BundledThemes = options.BundledThemes,
+            BundledRetryMs = options.BundledRetryMs,
             ServerSegments = () => (sp.GetService<QdPluginServices>()?.Get<QdServerMounts>(QdServerMounts.Name)?.Segments() ?? []).Concat(options.ServerSegments?.Invoke() ?? []).ToList(),
             Sources = () =>
             {

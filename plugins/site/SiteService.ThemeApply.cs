@@ -228,7 +228,9 @@ public sealed partial class SiteService
         await RequireSiteAsync(siteId);
         // All or nothing: the parts it adds, the site and their audit entries go together (a failure takes the parts back and audits nothing).
         // The theme is held while the site takes it, so that removing it cannot slip in between (lock order: the site, then the theme)
-        var target = SiteValidation.AsString(body["themeId"]) ?? (body["restore"] is JsonObject r0 ? SiteValidation.AsString(r0["themeId"]) : null);
+        // A body with a restore is a restore (themeId is ignored): the theme it puts back is the one to hold
+        // A body with a restore is a restore (its themeId is ignored): the theme it puts back is the one to hold
+        var target = body.ContainsKey("restore") ? (body["restore"] is JsonObject r0 ? SiteValidation.AsString(r0["themeId"]) : null) : SiteValidation.AsString(body["themeId"]);
         var outcome = await StagedAsync(() => LockSiteAsync(siteId, () => WithThemeLockAsync(target, () => ApplyUnlockedAsync(siteId, body, caller))));
         var next = outcome.Next;
         await ThemeAppliedAsync(next, outcome.Restored ? "restore" : "apply", caller);
@@ -298,6 +300,8 @@ public sealed partial class SiteService
             }
             next = site with { ThemeId = restoreId == BaseThemeId ? null : restoreId, ThemeVersion = record?.Version, ThemeScheme = wanted, Theme = (JsonObject)tokens.DeepClone(), Header = header, Footer = footer };
             tokensChanged = SiteBundles.CanonicalJson(next.Theme) != SiteBundles.CanonicalJson(site.Theme);
+            // as an edit of the theme: a palette colour that pages added after the apply still use is not dropped silently
+            if (tokensChanged) await CheckPaletteRemovalAsync(site, next.Theme);
             chromeChanged = next.Header != site.Header || next.Footer != site.Footer;
         }
         else
