@@ -18,4 +18,11 @@ public interface IFlowsScopes
     /// </summary>
     Task<System.Text.Json.Nodes.JsonObject?> ListScopeAsync(string plugin, string id, string? userId, string? userName, Func<string, bool> can, int page, int size, CancellationToken cancellationToken = default) =>
         Task.FromResult<System.Text.Json.Nodes.JsonObject?>(null);
+
+    /// <summary>
+    /// What a flow belongs to, as <c>(plugin, id)</c>: a step of a plugin keeps a flow scoped to its thing inside it. With <paramref name="version"/> above 0 the scope is the one that published
+    /// version declares (the draft may have been changed since), else the flow's own. Null: the flow has no scope, is unknown, or this flows plugin cannot say (the default).
+    /// </summary>
+    Task<(string Plugin, string Id)?> ScopeOfAsync(string flowIdOrName, int version = 0, CancellationToken cancellationToken = default) =>
+        Task.FromResult<(string Plugin, string Id)?>(null);
 }

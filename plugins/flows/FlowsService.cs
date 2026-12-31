@@ -970,6 +970,15 @@ public sealed partial class FlowsService
         return flow.ToListRow() with { Enabled = enabled, UpdatedAt = now, UpdatedBy = Actor(caller) };
     }
 
+    /// <summary>What a flow belongs to, or null: the site plugin's steps keep a flow scoped to a site inside that site. A run of a published version is bound by the scope that version declares, not the draft's.</summary>
+    public async Task<FlowScope?> ScopeOfAsync(string idOrName, int version = 0, CancellationToken ct = default)
+    {
+        var flow = await _store.GetFlowAsync(idOrName, ct);
+        if (flow == null) return null;
+        if (version > 0 && await _store.GetVersionAsync(flow.Id, version, ct) is { } found) return ScopeOf(found.Definition);
+        return flow.Scope;
+    }
+
     /// <summary>
     /// Disables every enabled flow of a scope (what a plugin does when the thing the flows belong to is deleted); the flows stay, so they can be moved or read. A flow a
     /// definition source switches by its file (<c>EnabledBySource</c>) is left alone. Done by the plugin on its own account (<paramref name="by"/> names who asked); answers how many were disabled.
