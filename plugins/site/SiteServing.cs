@@ -210,8 +210,10 @@ public static partial class SiteServing
     /// The gate of a site-only host (<c>isolateHost</c>), first in the pipeline. A request whose host (as <see cref="ResolveHostAsync"/> resolves it, lower case, no port, no dot at the end) is a host of a site on a site-only host is
     /// answered only with that host's sites: the pages and built assets (GET and HEAD, handed on to <see cref="HandleAsync"/>), the anonymous public routes of the sites that list the host (an upload, a form, an action) and the public
     /// routes the enabled block packs declare (handed on to the routes), and the 404 of the site for everything else: the Console, the private API, the sockets (an upgrade is never reached), Swagger, other plugins' routes,
-    /// the public routes of other sites, every method but GET and HEAD. Nothing after this middleware runs for such a request unless it is one of the above.
+    /// the public routes of other sites, every method but GET and HEAD (those get a plain JSON 404). Nothing after this middleware runs for such a request unless it is one of the above.
     /// </summary>
+    private const string IsolatedHostItem = "qd.site.isolatedHost";
+
     public static async Task GateAsync(HttpContext context, Func<Task> next)
     {
         var service = context.RequestServices.GetService<SiteService>();
@@ -227,8 +229,11 @@ public static partial class SiteServing
             await next();
             return;
         }
-        var host = HostnameOf(await ResolveHostAsync(context));
-        if (!isolated.Any(e => e.Hosts.Contains(host)))
+        // the Host header, the first X-Forwarded-Host and the derived host (what the forwarded-headers options trust): a header can only add isolation, never take it away
+        var candidates = new[] { context.Request.Host.Value, context.Request.Headers["X-Forwarded-Host"].ToString().Split(',')[0], await ResolveHostAsync(context) }
+            .Select(HostnameOf).Where(h => h.Length > 0).Distinct().ToList();
+        var host = candidates.FirstOrDefault(h => isolated.Any(e => e.Hosts.Contains(h)));
+        if (host == null)
         {
             await next();
             return;
@@ -239,6 +244,8 @@ public static partial class SiteServing
             await next();
             return;
         }
+        // the page lookup that follows uses the same host as the gate
+        context.Items[IsolatedHostItem] = host;
         var sites = await service.SitesOfHostAsync(host, ct);
         var path = context.Request.Path.Value ?? "";
         if (await IsPublicRouteOfAsync(service, path, sites, ct))
@@ -281,6 +288,12 @@ public static partial class SiteServing
     {
         var notFound = site.ActiveVersionId == "" ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
         BaseHeaders(context.Response, "no-store");
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        {
+            // every other method: the plain JSON 404 (the page is for a visitor's GET)
+            await Write(context.Response, StatusCodes.Status404NotFound, "application/json; charset=utf-8", """{"error":"not found","code":"not_found"}""", false, context.RequestAborted);
+            return;
+        }
         if (notFound != null) await ApplyPagePolicyAsync(context, service, site, notFound.Content);
         await Write(context.Response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(context.Request.Method), context.RequestAborted);
     }
@@ -313,7 +326,7 @@ public static partial class SiteServing
             return;
         }
         var ct = context.RequestAborted;
-        var host = HostnameOf(await ResolveHostAsync(context));
+        var host = context.Items[IsolatedHostItem] as string ?? HostnameOf(await ResolveHostAsync(context));
         var site = PickSite(await service.RoutingTableAsync(ct), host, path);
         if (site == null)
         {

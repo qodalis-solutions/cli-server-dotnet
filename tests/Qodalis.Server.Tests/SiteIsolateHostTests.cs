@@ -49,6 +49,8 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
 
     private static bool IsSite404(Res res, string site = "Alpha") => res.Status == 404 && res.Text.Contains("<h1>Page not found</h1>", StringComparison.Ordinal) && res.Text.Contains($"&#183; {site}</title>", StringComparison.Ordinal);
 
+    private static bool IsPlain404(Res res) => res.Status == 404 && res.Text == """{"error":"not found","code":"not_found"}""";
+
     // ---------------------------------------------------------------- the gate
 
     public static IEnumerable<object[]> PrivateRoutes() =>
@@ -73,11 +75,13 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
     [InlineData("DELETE")]
     [InlineData("PATCH")]
     [InlineData("OPTIONS")]
-    public async Task An_isolated_host_answers_the_sites_404_to_a_write_of_the_private_API_too(string method)
+    public async Task An_isolated_host_answers_a_plain_404_JSON_to_every_method_but_GET_and_HEAD(string method)
     {
         await Begin(true);
         var res = await A.Fetch("/api/v1/qd/site/sites", AlphaHost, new HttpMethod(method), r => r.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
-        Assert.True(IsSite404(res), $"{method}: {res.Status} {res.Text}");
+        Assert.Equal(404, res.Status);
+        Assert.Equal("""{"error":"not found","code":"not_found"}""", res.Text);
+        Assert.DoesNotContain("reached:", res.Text);
         Assert.Empty((await A.Get("/sites")).Items.Where(s => s!["name"]!.GetValue<string>() == "Gamma"));
     }
 
@@ -142,15 +146,40 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         var res = await A.Fetch("/qd/admin", spelled);
         if (spelled.EndsWith('.')) Assert.True(res.Status == 403 && !res.Text.Contains("reached:"), res.Text);
         else Assert.True(IsSite404(res), res.Text);
-        // the forwarded headers are not trusted here: they never move a request to another host
+        // a header can only add isolation: other headers never move a request to another host (X-Forwarded-Host is the next test)
         foreach (var header in new[] { "X-Forwarded-Host", "X-Original-Host", "Forwarded", "X-Host" })
         {
             var forged = await A.Fetch("/qd/admin", AlphaHost, configure: r => r.Headers.TryAddWithoutValidation(header, header == "Forwarded" ? "host=b.example.com" : BetaHost));
             Assert.True(IsSite404(forged), $"{header}: {forged.Text}");
         }
-        // and a request made to Beta that claims Alpha's name in a header is Beta's request
+        // a request made to Beta that claims Alpha's name in X-Forwarded-Host is isolated (a header only adds isolation; Alpha's 404, never the Console)
         var other = await A.Fetch("/qd/admin", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", AlphaHost));
-        Assert.Equal("reached:/qd/admin", other.Text);
+        Assert.True(IsSite404(other), other.Text);
+        // the other headers do not count
+        var ignored = await A.Fetch("/qd/admin", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Original-Host", AlphaHost));
+        Assert.Equal("reached:/qd/admin", ignored.Text);
+    }
+
+    [Fact]
+    public async Task The_forwarded_host_alone_isolates_and_a_header_naming_another_host_never_removes_it()
+    {
+        await Begin(true);
+        // Host is Beta's (not isolated), the first X-Forwarded-Host is Alpha's, with a port and in capitals
+        var res = await A.Fetch("/api/v1/qd/site/sites", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", "A.Example.com:8080, b.example.com"));
+        Assert.True(IsSite404(res), res.Text);
+        // a page of Alpha is served on it
+        Assert.Contains("<title>Alpha</title>", (await A.Fetch("/", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", AlphaHost))).Text);
+        // Alpha's Host with a forwarded host of Beta stays isolated
+        Assert.True(IsSite404(await A.Fetch("/qd/admin", AlphaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", BetaHost))));
+    }
+
+    [Fact]
+    public async Task The_theme_preview_scripts_route_does_not_exist_on_this_server_and_the_public_prefix_stays_the_sites_404_on_an_isolated_host()
+    {
+        // this server does not render: a theme preview answers 409 render_on_client and there is no theme-scripts route; whatever such a path is, it is not served on an isolated host
+        await Begin(true);
+        Assert.True(IsSite404(await A.Fetch($"{SiteTestHost.Public}/theme-scripts/t/abc/app.js", AlphaHost)));
+        Assert.True(IsSite404(await A.Fetch($"{SiteTestHost.Public}/theme-scripts/t/abc/app.js", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", AlphaHost))));
     }
 
     [Fact]
@@ -265,10 +294,10 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         }
         Assert.Equal(201, (await Post(mine, AlphaHost)).Status);
         var foreign = await Post(theirs, AlphaHost);
-        Assert.True(IsSite404(foreign), foreign.Text);
+        Assert.True(IsPlain404(foreign), foreign.Text);
         Assert.Equal(201, (await Post(theirs, BetaHost)).Status);
         // site A's host never serves site B's form of the same shape under another spelling of the route
-        Assert.True(IsSite404(await Post(theirs + "/x", AlphaHost)));
+        Assert.True(IsPlain404(await Post(theirs + "/x", AlphaHost)));
     }
 
     [Fact]
@@ -279,7 +308,7 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         // the route is reached (the action is unknown), the answer is the route's own JSON
         Assert.Equal("application/json", mine.Response.Content.Headers.ContentType?.MediaType);
         var foreign = await A.Fetch($"{SiteTestHost.Public}/sites/{_beta}/actions/x", AlphaHost, HttpMethod.Post);
-        Assert.True(IsSite404(foreign), foreign.Text);
+        Assert.True(IsPlain404(foreign), foreign.Text);
     }
 
     // ---------------------------------------------------------------- the setting
@@ -290,12 +319,13 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         await Start(afterRouting: Others);
         var bare = await A.Site("""{ "name": "Bare", "pathPrefix": "/bare" }""");
         var set = await A.Put($"/sites/{Id(bare)}", """{ "isolateHost": true }""");
-        Assert.Equal((400, "isolateHost"), (set.Status, set.Field));
+        Assert.Equal((400, "isolateHost", "hosts_required"), (set.Status, set.Field, set.Code));
         var both = await A.Put($"/sites/{Id(bare)}", """{ "isolateHost": true, "hosts": [] }""");
         Assert.Equal((400, "isolateHost"), (both.Status, both.Field));
         Assert.Equal(200, (await A.Put($"/sites/{Id(bare)}", """{ "isolateHost": true, "hosts": ["a.example.com"] }""")).Status);
         var removed = await A.Put($"/sites/{Id(bare)}", """{ "hosts": [] }""");
-        Assert.Equal((400, "isolateHost"), (removed.Status, removed.Field));
+        Assert.Equal((400, "isolateHost", "hosts_required"), (removed.Status, removed.Field, removed.Code));
+        Assert.Equal(["a.example.com"], (await A.Get($"/sites/{Id(bare)}")).Body!["hosts"]!.AsArray().Select(h => h!.GetValue<string>()).ToArray());
         var notBoolean = await A.Put($"/sites/{Id(bare)}", """{ "isolateHost": "yes" }""");
         Assert.Equal((400, "isolateHost"), (notBoolean.Status, notBoolean.Field));
         // turning it off and taking the hosts away in one request is fine
@@ -335,6 +365,13 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         Assert.Equal(200, (await A.Put($"/sites/{_alpha}", """{ "isolateHost": true }""", "ann;site:read,site:admin")).Status);
         var entry = (await H.Audit.GetEntriesAsync(new Qodalis.Server.Abstractions.Audit.AuditQueryOptions { Limit = 1000 })).First(e => e.Event == "site.site.update");
         Assert.Contains("isolateHost", System.Text.Json.JsonSerializer.Serialize(entry));
+        var isolate = (await H.Audit.GetEntriesAsync(new Qodalis.Server.Abstractions.Audit.AuditQueryOptions { Limit = 1000 })).Single(e => e.Event == "site.isolate-host");
+        var json = System.Text.Json.JsonSerializer.Serialize(isolate);
+        Assert.Contains("now answer only the site", json);
+        Assert.Contains(_alpha, json);
+        // a save that leaves it alone is not audited again
+        Assert.Equal(200, (await A.Put($"/sites/{_alpha}", """{ "title": "Alpha two" }""")).Status);
+        Assert.Single((await H.Audit.GetEntriesAsync(new Qodalis.Server.Abstractions.Audit.AuditQueryOptions { Limit = 1000 })), e => e.Event == "site.isolate-host");
     }
 
     [Fact]

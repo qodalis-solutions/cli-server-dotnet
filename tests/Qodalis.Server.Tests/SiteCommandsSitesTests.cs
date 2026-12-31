@@ -121,6 +121,7 @@ public abstract class SiteCommandsSitesTests(SiteStoreKind kind) : SiteCommandsT
         (await Run("site sites show Demo --json", "root")).Json.AssertHolds("""{ "isolateHost": false, "sharesConsoleAddress": true }""");
         var entries = await H.Audit.GetEntriesAsync(new Qodalis.Server.Abstractions.Audit.AuditQueryOptions { Limit = 1000 });
         Assert.Equal(2, entries.Count(e => e.Event == "site.site.update" && System.Text.Json.JsonSerializer.Serialize(e).Contains("isolateHost")));
+        Assert.Equal(2, entries.Count(e => e.Event == "site.isolate-host"));
     }
 
     [Fact]

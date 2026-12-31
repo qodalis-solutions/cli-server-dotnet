@@ -586,7 +586,7 @@ public sealed partial class SiteService
     private static void CheckIsolation(bool isolate, IReadOnlyList<string> hosts, string? requestHost, bool changes)
     {
         if (!isolate) return;
-        if (hosts.Count == 0) throw new SiteException("isolateHost needs at least one host: the Console is kept off the hosts of the site", 400, "isolateHost", "needs_host");
+        if (hosts.Count == 0) throw new SiteException("isolateHost needs at least one host: the Console is kept off the hosts of the site", 400, "isolateHost", "hosts_required");
         if (changes && requestHost != null && hosts.Contains(requestHost))
             throw new SiteException($"this request is made to {requestHost}, a host of the site: the Console would be gone from under you; use another address, or turn it on with the server command", 409, "isolateHost", "would_lock_out");
     }
@@ -753,6 +753,8 @@ public sealed partial class SiteService
         });
         if (touched.Count == 0) return await SiteJsonAsync(site);
         await AuditAsync("site.site.update", caller, $"site:{site.Id}", $"Site \"{next.Name}\" changed: {string.Join(", ", touched)}", new() { ["siteId"] = site.Id, ["fields"] = touched.ToList() });
+        if (touched.Contains("isolateHost"))
+            await AuditAsync("site.isolate-host", caller, $"site:{site.Id}", $"The hosts of \"{next.Name}\" {(next.IsolateHost ? "now answer only the site (the Console is kept off them)" : "serve the Console again")}", new() { ["siteId"] = site.Id, ["isolateHost"] = next.IsolateHost, ["hosts"] = Arr(next.Hosts.Select(h => (JsonNode?)h)) });
         if (touched.Contains("scripts"))
             // the entries' names and kinds and a hash of what they run, never the code
             await AuditAsync("site.scripts.change", caller, $"site:{site.Id}", $"Scripts of \"{next.Name}\" changed ({next.Scripts.Count})", new() { ["siteId"] = site.Id, ["scripts"] = Arr(next.Scripts.OfType<JsonObject>().Select(s => (JsonNode?)SiteScripts.Summary(s))) });
