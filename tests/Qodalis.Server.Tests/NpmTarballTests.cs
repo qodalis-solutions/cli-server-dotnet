@@ -38,14 +38,29 @@ public class NpmTarballTests
     }
 
     [Fact]
-    public void The_corpus_has_cases() => Assert.True(((JsonArray)Corpus()["cases"]!).Count >= 189);
+    public void The_corpus_has_cases() => Assert.True(((JsonArray)Corpus()["cases"]!).Count >= 199);
 
     [Theory]
     [MemberData(nameof(Cases))]
     public void Corpus_case(int index, string name)
     {
         var c = (JsonObject)((JsonArray)Corpus()["cases"]!)[index]!;
-        var result = NpmTarball.Read(Convert.FromBase64String(c["gzipBase64"]!.GetValue<string>()));
+        NpmTarballLimits? options = null;
+        if (c["options"] is JsonObject o)
+        {
+            // a case's `options` are the limits a caller lowers (a missing one keeps the default); the reader ignores a raised one
+            var d = new NpmTarballLimits();
+            options = new NpmTarballLimits
+            {
+                MaxInflatedBytes = o["maxInflatedBytes"]?.GetValue<long>() ?? d.MaxInflatedBytes,
+                MaxTotalBytes = o["maxTotalBytes"]?.GetValue<long>() ?? d.MaxTotalBytes,
+                MaxFiles = o["maxFiles"] is { } mf ? (int)Math.Min(mf.GetValue<long>(), int.MaxValue) : d.MaxFiles,
+                MaxFileBytes = o["maxFileBytes"]?.GetValue<long>() ?? d.MaxFileBytes,
+                MaxNameBytes = o["maxNameBytes"] is { } mn ? (int)Math.Min(mn.GetValue<long>(), int.MaxValue) : d.MaxNameBytes,
+                MaxTrailingZeros = o["maxTrailingZeros"] is { } mt ? (int)Math.Min(mt.GetValue<long>(), int.MaxValue) : d.MaxTrailingZeros,
+            };
+        }
+        var result = NpmTarball.Read(Convert.FromBase64String(c["gzipBase64"]!.GetValue<string>()), options);
         var expect = (JsonObject)c["expect"]!;
         if (expect["refuse"] is { } refuse)
         {
