@@ -637,10 +637,12 @@ public abstract class SiteThemesFromStoreTests(SiteStoreKind kind) : SiteThemesF
         await Install(Name);
         Store.Start(Task.CompletedTask, TimeSpan.FromMilliseconds(30));
         net.PublishTheme(Name, "harbor", [V("1.0.0")], true, false);
-        for (var i = 0; i < 60 && await Trusted(); i++) await Task.Delay(50);
+        // waits for the tick, not for a time: a loaded machine delays it but cannot make it never come
+        for (var i = 0; i < 600 && await Trusted(); i++) await Task.Delay(50);
         Assert.False(await Trusted());
         Store.Stop();
-        await Task.Delay(100);
+        // a check that was already running when it stopped must end before the calls are counted; after that no tick may add one
+        await Store.SettleChecksAsync();
         var before = net.Calls.Count;
         await Task.Delay(200);
         Assert.Equal(before, net.Calls.Count);

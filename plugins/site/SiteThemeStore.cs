@@ -574,6 +574,14 @@ public sealed class SiteThemeStore : IDisposable
         if (Volatile.Read(ref _stopped) == 0) _ = CheckTrustAsync();
     }
 
+    /// <summary>Waits for a check that is running now (tests: after <see cref="Stop"/> no further check starts, and the one in flight must end before calls are counted).</summary>
+    internal Task SettleChecksAsync()
+    {
+        Task? running;
+        lock (_gate) running = _checking;
+        return running ?? Task.CompletedTask;
+    }
+
     internal void Stop()
     {
         Volatile.Write(ref _stopped, 1);
