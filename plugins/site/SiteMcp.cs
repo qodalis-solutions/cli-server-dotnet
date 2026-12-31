@@ -30,12 +30,17 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
 
     private static McpToolResult Json(JsonObject value, string? text = null) => McpToolResult.Ok(text ?? value.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), value);
 
-    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, SiteCaller, Task<McpToolResult>> fn) =>
+    private Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, SiteCaller, Task<McpToolResult>> fn) =>
         async (args, context, ct) =>
         {
             try
             {
                 return await fn(args, SiteHttp.CallerOf(context.Principal));
+            }
+            catch (SiteException ex) when (ex is { Status: 404, Message: "site not found" } && args["siteId"] is JsonValue id && id.TryGetValue<string>(out var given))
+            {
+                // an unknown site names the sites the caller may read, so a model that guessed an id can pick one
+                return McpToolResult.Error(await site.SiteNotFoundMessageAsync(given, SiteHttp.CallerOf(context.Principal)));
             }
             catch (Exception ex) when (ex is SiteException or ArgumentException or InvalidOperationException)
             {

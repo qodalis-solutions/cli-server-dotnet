@@ -220,7 +220,7 @@ internal sealed class SiteCtx
             if (tier.Count == 1) return tier[0];
             if (tier.Count > 1) throw new SiteException($"\"{reference}\" names more than one site: {Candidates(tier, s => $"{Str(s["name"])} ({Str(s["id"])})")}; use the id", 409, null, "ambiguous");
         }
-        throw new SiteException($"site not found: {reference}", 404);
+        throw new SiteException(SiteService.NotFoundWithList("site", reference, "sites", Caller.Can("site:read") ? [.. sites.Select(s => (Str(s["id"]), Str(s["name"])))] : []), 404);
     }
 
     private static List<string> Hosts(JsonObject site) => (site["hosts"] as JsonArray)?.Select(h => Str(h)).ToList() ?? [];
@@ -252,6 +252,7 @@ internal sealed class SiteCtx
         var matched = hits.Count > 0 ? hits : [.. items.Where(i => string.Equals(Str(i["name"]), name, StringComparison.OrdinalIgnoreCase))];
         if (matched.Count == 1) return await get(Str(matched[0]["id"]));
         if (matched.Count > 1) throw new SiteException($"\"{name}\" names more than one {what} of {Str(site["name"])}: {Candidates(matched, label)}; use the id", 409, null, "ambiguous");
+        if (what == "form" && items.Count > 0) throw new SiteException(SiteService.NotFoundWithList("form", name, $"forms of {Str(site["name"])}", [.. items.Select(i => (Str(i["id"]), Str(i["name"])))]), 404);
         throw new SiteException($"{what} not found: {name} in {Str(site["name"])}", 404);
     }
 
