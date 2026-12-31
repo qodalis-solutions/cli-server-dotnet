@@ -359,7 +359,7 @@ public abstract class SiteMcpTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Contains("site_publish", await ToolNames(tokens["publisher"]));
         Assert.Equal(["site_form_submissions_list", "site_submission_values_set"], await ToolNames(tokens["forms"]));
         // a caller without site:read learns no site name
-        Assert.Equal("site not found: nope; there are no sites", (await Call("site_page_create", new { siteId = "nope", title = "x" }, tokens["writer"])).Text);
+        Assert.Equal("site not found: nope", (await Call("site_page_create", new { siteId = "nope", title = "x" }, tokens["writer"])).Text);
         Assert.Matches(@"^site not found: nope; sites: Demo \(", (await Call("site_pages_list", new { siteId = "nope" }, tokens["reader"])).Text);
         var refused = await Call("site_page_update", new { id = _about, revision = 1, title = "x" }, tokens["reader"]);
         Assert.True(refused.IsError);

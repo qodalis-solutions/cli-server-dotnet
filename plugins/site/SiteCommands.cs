@@ -220,7 +220,7 @@ internal sealed class SiteCtx
             if (tier.Count == 1) return tier[0];
             if (tier.Count > 1) throw new SiteException($"\"{reference}\" names more than one site: {Candidates(tier, s => $"{Str(s["name"])} ({Str(s["id"])})")}; use the id", 409, null, "ambiguous");
         }
-        throw new SiteException(SiteService.NotFoundWithList("site", reference, "sites", Caller.Can("site:read") ? [.. sites.Select(s => (Str(s["id"]), Str(s["name"])))] : []), 404);
+        throw new SiteException(SiteService.NotFoundWithList("site", reference, "sites", Caller.Can("site:read") ? [.. sites.Select(s => (Str(s["id"]), Str(s["name"])))] : null), 404);
     }
 
     private static List<string> Hosts(JsonObject site) => (site["hosts"] as JsonArray)?.Select(h => Str(h)).ToList() ?? [];
