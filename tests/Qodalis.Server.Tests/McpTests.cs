@@ -657,6 +657,10 @@ public class McpProtocolTests : IAsyncLifetime
         Assert.Contains("commands", features);
         Assert.DoesNotContain("filesystem", features);
         Assert.Equal(System.Text.Json.JsonValueKind.Array, s.GetProperty("plugins").ValueKind);
+        // the plugins the host wired in code are named (the server itself is one), sorted, without duplicates
+        var plugins = s.GetProperty("plugins").EnumerateArray().Select(f => f.GetString()!).ToList();
+        Assert.Contains("Qodalis.Server", plugins);
+        Assert.Equal(plugins.Distinct().Order(StringComparer.Ordinal).ToList(), plugins);
         var commands = s.GetProperty("commands").EnumerateArray().Select(f => f.GetString()).ToList();
         Assert.Contains("echo", commands);
         Assert.Contains("calc", commands);

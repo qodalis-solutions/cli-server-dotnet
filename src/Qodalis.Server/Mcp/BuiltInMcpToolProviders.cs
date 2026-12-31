@@ -202,6 +202,7 @@ public sealed class FileSystemMcpToolProvider : IMcpToolProvider
                     ["overwrite"] = McpSchema.Property("boolean", "Replace what is at the destination", false),
                 }, "from", "to"),
                 RequiredPermissions = [QdRoutePolicy.FilesWrite],
+                ClassifyAsync = OverwriteClassAsync,
                 CallAsync = (args, _, ct) => RunAsync(async () => BatchResult(await Files.MoveAsync(StringList(args, "from"), McpSchema.GetString(args, "to")!, McpSchema.GetBoolean(args, "overwrite") ?? false, ct), "Moved")),
             },
             new()
@@ -215,11 +216,16 @@ public sealed class FileSystemMcpToolProvider : IMcpToolProvider
                     ["overwrite"] = McpSchema.Property("boolean", "Replace what is at the destination", false),
                 }, "from", "to"),
                 RequiredPermissions = [QdRoutePolicy.FilesWrite],
+                ClassifyAsync = OverwriteClassAsync,
                 CallAsync = (args, _, ct) => RunAsync(async () => BatchResult(await Files.CopyAsync(StringList(args, "from"), McpSchema.GetString(args, "to")!, McpSchema.GetBoolean(args, "overwrite") ?? false, ct), "Copied")),
             },
         ];
         return Task.FromResult(tools);
     }
+
+    /// <summary>A move or a copy that replaces what is at the destination destroys it: <c>destructive</c> (never covered by a conversation grant); otherwise <c>change</c>.</summary>
+    private static Task<Qodalis.Server.Tools.QdToolClass> OverwriteClassAsync(JsonObject args, McpToolContext _, CancellationToken __) =>
+        Task.FromResult(McpSchema.GetBoolean(args, "overwrite") == true ? Qodalis.Server.Tools.QdToolClass.Destructive : Qodalis.Server.Tools.QdToolClass.Change);
 
     private static List<string> StringList(JsonObject args, string key) =>
         args[key] is JsonArray array ? [.. array.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")] : [];

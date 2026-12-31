@@ -113,6 +113,23 @@ public class FsLinksAndMcpTests
     // ----- mcp-1
 
     [Fact]
+    public async Task Mcp1_MoveAndCopyAreDestructiveOnlyWhenTheyOverwrite_SoAConversationGrantNeverCoversAnOverwrite()
+    {
+        await using var h = await McpPlainHost.StartAsync(qd =>
+        {
+            qd.AddFileSystem(o => o.UseInMemory());
+            qd.AddMcp();
+        });
+        var tools = h.Host.Services.GetRequiredService<Qodalis.Server.Tools.IQdTools>();
+        foreach (var name in new[] { "fs_move", "fs_copy" })
+        {
+            Assert.Equal(Qodalis.Server.Tools.QdToolClass.Change, await tools.ClassifyAsync(null, name, new() { ["from"] = new System.Text.Json.Nodes.JsonArray("/a"), ["to"] = "/b" }));
+            Assert.Equal(Qodalis.Server.Tools.QdToolClass.Change, await tools.ClassifyAsync(null, name, new() { ["from"] = new System.Text.Json.Nodes.JsonArray("/a"), ["to"] = "/b", ["overwrite"] = false }));
+            Assert.Equal(Qodalis.Server.Tools.QdToolClass.Destructive, await tools.ClassifyAsync(null, name, new() { ["from"] = new System.Text.Json.Nodes.JsonArray("/a"), ["to"] = "/b", ["overwrite"] = true }));
+        }
+    }
+
+    [Fact]
     public async Task Mcp1_TheFsTools_ShareTheServiceOfTheRoutes()
     {
         await using var h = await McpPlainHost.StartAsync(qd =>

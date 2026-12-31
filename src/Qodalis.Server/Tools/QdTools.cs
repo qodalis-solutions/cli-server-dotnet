@@ -8,6 +8,7 @@ using Qodalis.Server.Abstractions;
 using Qodalis.Server.Abstractions.Helpers;
 using Qodalis.Server.FileSystem;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
 using Qodalis.Server.Plugins;
 using Qodalis.Server.Plugin.FileSystem;
 using Qodalis.Server.Secrets;
@@ -253,10 +254,13 @@ public sealed class QdTools : IQdTools
             ]);
     }
 
-    /// <summary>The ids of the server plugins that are loaded (code and installed ones; a plugin that waits for settings or dependencies is not), without duplicates, ordinal order.</summary>
+    /// <summary>The ids of the server plugins that are loaded (code, installed and wired-in ones; a plugin that waits for settings or dependencies is not), without duplicates, ordinal order.</summary>
     private IEnumerable<string> LoadedPlugins() =>
         (_services.GetService<QdServerPlugins>()?.States() ?? [])
-            .Where(s => s.Status == QdServerPluginStatuses.Loaded).Select(s => s.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            .Where(s => s.Status == QdServerPluginStatuses.Loaded).Select(s => s.Name)
+            // the plugins a host wires in code (the Add* extensions): installed packages that carry no server-plugin status
+            .Concat((_services.GetService<QdInstalledPlugins>()?.All ?? []).Where(p => string.IsNullOrEmpty(p.Status)).Select(p => p.Id))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
     private async Task<McpToolResult> ServerInfoAsync(JsonObject args, McpToolContext context, CancellationToken ct)
     {
