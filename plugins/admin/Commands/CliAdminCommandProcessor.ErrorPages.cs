@@ -60,6 +60,7 @@ public sealed partial class CliAdminCommandProcessor
     private sealed class MaintenanceStatusProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "status";
+        public override bool? ReadOnly { get; set; } = true;
         public override string Description { get; set; } = "Whether maintenance is on (every site and unmatched address answers 503 while it is)";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
@@ -111,6 +112,7 @@ public sealed partial class CliAdminCommandProcessor
     private sealed class ErrorPagesShowProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "show";
+        public override bool? ReadOnly { get; set; } = true;
         public override string Description { get; set; } = "Shows the pages the server answers itself: which are custom; with a page (404, 403, 500, 503) its HTML (admin error-pages show 404 [--default])";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = false;

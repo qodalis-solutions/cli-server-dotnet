@@ -15,6 +15,7 @@ using Qodalis.Server.Plugin.Messaging;
 using Qodalis.Server.Plugin.Portal;
 using Qodalis.Server.Plugin.PublicApi;
 using Qodalis.Server.Plugin.Reports;
+using Qodalis.Server.Plugin.Site;
 using Qodalis.Server.Plugin.Tasks;
 using Qodalis.Server.Plugin.Weather;
 using Qodalis.Server.Processors;
@@ -63,6 +64,7 @@ internal sealed class ToolClassesServer : IAsyncDisposable
             qd.AddFlows();
             qd.AddReports();
             qd.AddTasks();
+            qd.AddSite();
             qd.AddIdentity();
             qd.AddDocs(o => o.Name = "classes");
             qd.AddPortal();

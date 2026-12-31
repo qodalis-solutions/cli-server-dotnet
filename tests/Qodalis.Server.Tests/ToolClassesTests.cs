@@ -14,11 +14,22 @@ namespace Qodalis.Server.Tests;
 /// </summary>
 public class ToolClassesTests
 {
-    /// <summary>Names in the vectors that this server does not have. None: the nine plugin tools (<c>plugins_*</c>) of the admin plugin are here.</summary>
-    private static readonly string[] VectorsNotInDotnet = [];
+    /// <summary>
+    /// Names in the vectors that this server does not have: the bare groups <c>admin maintenance</c> and <c>admin error-pages</c> (in Node a bare group that runs its
+    /// <c>status</c> / <c>show</c> is a tool; here a parent command is a tool only when it has parameters or takes a value; their sub-commands are tools and in the vectors).
+    /// </summary>
+    private static readonly string[] VectorsNotInDotnet = ["admin_error-pages", "admin_maintenance"];
 
-    /// <summary>Tools of this server that are not in the vectors. None: a parent command is a tool here only when it has parameters or takes a value, and each of those 14 is in the vectors.</summary>
-    private static readonly string[] DotnetNotInVectors = [];
+    /// <summary>
+    /// Tools of this server that are not in the vectors: the site plugin's <c>site_block_set</c>, <c>site_menu_item_set</c> and <c>site_submission_values_set</c> (MCP tools) and the
+    /// commands <c>site</c> (the root), <c>site menus item [add|set|rm]</c>, <c>site pages|parts blocks [set]</c> and <c>site forms submission values</c>, which only this server has.
+    /// A parent command is a tool here only when it has parameters or takes a value.
+    /// </summary>
+    private static readonly string[] DotnetNotInVectors =
+    [
+        "site", "site_block_set", "site_forms_submission_values", "site_menu_item_set", "site_menus_item", "site_menus_item_add", "site_menus_item_rm", "site_menus_item_set",
+        "site_pages_blocks", "site_pages_blocks_set", "site_parts_blocks", "site_parts_blocks_set", "site_submission_values_set",
+    ];
 
     private static string Name(QdToolClass c) => c.ToString().ToLowerInvariant();
 
@@ -45,6 +56,24 @@ public class ToolClassesTests
             if (got != want) wrong.Add($"{t.Name}: {got}, the vectors say {want}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    [Fact]
+    public async Task OnTheSitePageTheSiteToolsAreListedUpFrontAndNoFlowsTool()
+    {
+        // the full server has well over 40 tools, so the list is cut to the page's plugin (provider "site") plus server_info
+        await using var s = await ToolClassesServer.StartAsync();
+        var visible = await s.Tools.ListAsync(ToolClassesServer.Administrator);
+        Assert.True(visible.Count > 40);
+        var siteTools = visible.Where(t => t.Provider == "site").Select(t => t.Name).Order().ToList();
+        Assert.Contains("site_pages_list", siteTools);
+        Assert.Contains("site_publish", siteTools);
+        var chosen = Qodalis.Server.Plugin.Ai.AiToolList.Select(visible, Qodalis.Server.Plugin.Ai.AiBuiltinTools.Tools, "site").Select(t => t.Name).ToHashSet();
+        Assert.All(siteTools, n => Assert.Contains(n, chosen));
+        Assert.Contains("server_info", chosen);
+        Assert.DoesNotContain(chosen, n => n.StartsWith("flows_", StringComparison.Ordinal));
+        var onFlows = Qodalis.Server.Plugin.Ai.AiToolList.Select(visible, Qodalis.Server.Plugin.Ai.AiBuiltinTools.Tools, "flows").Select(t => t.Name);
+        Assert.DoesNotContain(onFlows, n => n is "site_publish" or "site_pages_list");
     }
 
     [Fact]

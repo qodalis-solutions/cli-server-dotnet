@@ -35,6 +35,7 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
         [
             .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.ScriptsGroup(), b.MaintenanceCommand(), b.ThemeGroup(), b.ThemesGroup(), b.BlocksGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(), b.ActionsGroup(), b.AutomationsGroup(),
         ];
+        SiteCommandMarks.Apply(this);
     }
 
     public override string Command { get; set; } = "site";

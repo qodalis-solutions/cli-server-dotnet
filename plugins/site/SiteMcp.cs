@@ -361,6 +361,7 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
                     ["siteId"] = Str("The site id"),
                     ["script"] = new JsonObject { ["type"] = "object", ["description"] = "The script: { id, name, enabled, kind, preset?, values?, src?, attributes?, code?, placement: head|bodyEnd, pages: all|{only:[ids]}|{except:[ids]}, consent: none|analytics|marketing|preferences }" },
                 }, "siteId", "script"),
+                Annotations = McpToolAnnotations.Destructive,
                 RequiredPermissions = [SitePermissions.Scripts],
                 CallAsync = Guarded(async (args, caller) =>
                 {
@@ -414,6 +415,7 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
                     ["siteId"] = Str("The site id"), ["publish"] = Str("Page ids to publish at their current revision").With("type", "array"),
                     ["unpublish"] = Str("Page ids to take off the site").With("type", "array"), ["note"] = Str("A note kept with the version"),
                 }, "siteId"),
+                Annotations = McpToolAnnotations.Destructive,
                 RequiredPermissions = [SitePermissions.Publish],
                 CallAsync = Guarded(async (args, caller) =>
                 {
