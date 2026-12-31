@@ -53,10 +53,10 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, _, _) =>
                 {
-                    // These tools refuse a value outside their limits themselves: the shared validator does not enforce them (shell_run clamps)
-                    if (McpSchema.CheckLimits("users_list", ListSchema, args) is { } tooBig) return McpToolResult.Error(tooBig);
+                    // As the Node server: a page below 1 is page 1, a size below 1 is the default and one above 100 is 100 (the schema states the limits; nothing is refused)
                     var page = (int)Math.Clamp(Int(args, "page", 1), 1, int.MaxValue);
-                    var size = (int)Math.Clamp(Int(args, "size", 20), 1, 100);
+                    var asked = Int(args, "size", 20);
+                    var size = asked < 1 ? 20 : (int)Math.Min(100, asked);
                     var q = McpSchema.GetString(args, "q");
                     var all = (await users.ListUsersAsync(null, null, null))
                         .Where(u => QdListPage.Matches(q, [u.Name, u.Email, .. u.Groups])).OrderBy(u => QdListPage.Key(u.Name), StringComparer.Ordinal).ToList();
@@ -73,7 +73,6 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, _, _) =>
                 {
-                    if (McpSchema.CheckLimits("users_get", GetSchema, args) is { } tooBig) return McpToolResult.Error(tooBig);
                     var key = McpSchema.GetString(args, "user")?.Trim() ?? "";
                     if (key.Length == 0) return McpToolResult.Error("Invalid arguments for tool users_get: argument 'user' must be a non-empty string");
                     var user = await users.FindUserAsync(key);

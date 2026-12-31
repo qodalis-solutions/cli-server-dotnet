@@ -200,29 +200,6 @@ public static class McpSchema
         return property;
     }
 
-    /// <summary>The reason (worded as <see cref="Validate"/> words its reasons, with the tool's prefix) when a string is longer than <c>maxLength</c> or a number is outside <c>minimum</c>/<c>maximum</c> in <paramref name="schema"/>; null when all are inside.</summary>
-    public static string? CheckLimits(string tool, JsonObject schema, JsonObject args)
-    {
-        foreach (var (key, value) in args)
-        {
-            if (value is not JsonValue v || schema["properties"]?[key] is not JsonObject prop) continue;
-            string? reason = null;
-            if (v.GetValueKind() == JsonValueKind.String && Num(prop["maxLength"]) is { } max && v.GetValue<string>().Length > max)
-                reason = $"argument '{key}' must be at most {max} characters";
-            else if (v.GetValueKind() == JsonValueKind.Number)
-            {
-                var d = JsonSerializer.SerializeToElement(v).GetDouble();
-                if (Num(prop["minimum"]) is { } lo && d < lo) reason = $"argument '{key}' must be at least {lo}";
-                else if (Num(prop["maximum"]) is { } hi && d > hi) reason = $"argument '{key}' must be at most {hi}";
-            }
-            if (reason != null) return $"Invalid arguments for tool {tool}: {reason}";
-        }
-        return null;
-    }
-
-    private static double? Num(JsonNode? node) =>
-        node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? JsonSerializer.SerializeToElement(v).GetDouble() : null;
-
     /// <summary>
     /// Validates <paramref name="args"/> against <paramref name="schema"/> (types <c>string</c>, <c>number</c>,
     /// <c>integer</c>, <c>boolean</c>, <c>array</c> (with <c>items.type</c>), <c>object</c>; unknown properties when
