@@ -26,6 +26,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
     private readonly HttpClient _http;
     private readonly HashSet<string> _hosts;
     private readonly TimeSpan _timeout;
+    private readonly TimeSpan _downloadDeadline;
     private readonly bool _realNetwork;
     private readonly string _storeHost;
     private readonly Func<string, string?> _env;
@@ -46,6 +47,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
         _storeHost = new Uri(Url).Host.ToLowerInvariant();
         _hosts = new HashSet<string>(new[] { new Uri(Url).Authority, new Uri(registry).Authority }.Concat(options.DownloadHosts ?? []).Select(h => h.Trim().ToLowerInvariant()), StringComparer.Ordinal);
         _timeout = options.Timeout;
+        _downloadDeadline = options.DownloadTimeout ?? (options.Timeout > TimeSpan.FromMinutes(1) ? options.Timeout : TimeSpan.FromMinutes(1));
         _env = environment ?? Environment.GetEnvironmentVariable;
         _realNetwork = options.HttpHandler == null;
         var resolver = resolve ?? (async (host, ct) => await Dns.GetHostAddressesAsync(host, ct));
@@ -83,7 +85,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
             // a redirect (plain http above all) is an error: the store's answers decide what is trusted
             if (!response.IsSuccessStatusCode) throw Unreachable();
-            var bytes = await ReadAsync(response, MaxJsonBytes, timeout.Token);
+            var bytes = await ReadAsync(response, MaxJsonBytes, _timeout, timeout.Token);
             // a key that appears twice is refused here (the node would throw when a caller first reads it, far from this try)
             return JsonNode.Parse(bytes, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
@@ -105,6 +107,9 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
     {
         var extra = (extraHosts ?? []).Select(h => h.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         var current = url;
+        // one deadline for the whole download (every hop and the body): a server that sends a byte at a time cannot hold it open
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_downloadDeadline);
         for (var hop = 0; hop <= MaxHops; hop++)
         {
             if (!Uri.TryCreate(current, UriKind.Absolute, out var parsed)) throw Refused("not an address");
@@ -114,14 +119,12 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
                 throw Refused($"{Cut(parsed.Authority)} is not a host the plugin store's downloads may come from");
             var isStore = string.Equals(parsed.Host, _storeHost, StringComparison.OrdinalIgnoreCase);
             if (_realNetwork && !isStore && EnvProxyConfigured(_env)) throw Refused("an environment proxy is configured, so the address cannot be checked");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(_timeout > TimeSpan.FromMinutes(1) ? _timeout : TimeSpan.FromMinutes(1));
             HttpResponseMessage response;
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, parsed);
                 request.Headers.UserAgent.ParseAdd("qodalis-server");
-                response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             }
             catch (Exception ex)
             {
@@ -141,7 +144,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
                 if (!response.IsSuccessStatusCode) throw new QdPluginStoreException(QdPluginStoreFailure.Failed, "download failed: tarball");
                 try
                 {
-                    return await ReadAsync(response, maxBytes, timeout.Token);
+                    return await ReadAsync(response, maxBytes, _timeout, deadline.Token);
                 }
                 catch (QdPluginStoreException)
                 {
@@ -168,7 +171,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
     }
 
     /// <summary>The body, at most <paramref name="maxBytes"/>: refused by <c>Content-Length</c> before anything is read, and again while the body streams.</summary>
-    private static async Task<byte[]> ReadAsync(HttpResponseMessage response, long maxBytes, CancellationToken ct)
+    private static async Task<byte[]> ReadAsync(HttpResponseMessage response, long maxBytes, TimeSpan readTimeout, CancellationToken ct)
     {
         var length = response.Content.Headers.ContentLength;
         if (length > maxBytes) throw new QdPluginStoreException(QdPluginStoreFailure.TooLarge, "tarball too large");
@@ -177,7 +180,10 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
         var buffer = new byte[64 * 1024];
         while (true)
         {
-            var n = await stream.ReadAsync(buffer, ct);
+            // each read has its own timeout (a stalled server) inside the deadline of the whole download (a slow drip)
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            read.CancelAfter(readTimeout);
+            var n = await stream.ReadAsync(buffer, read.Token);
             if (n == 0) break;
             if (output.Length + n > maxBytes) throw new QdPluginStoreException(QdPluginStoreFailure.TooLarge, "tarball too large");
             output.Write(buffer, 0, n);

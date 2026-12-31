@@ -38,6 +38,73 @@ public class PluginStoreClientTests
         return ex.Failure;
     }
 
+    /// <summary>A body that sends one byte every <c>gap</c> (or nothing at all when <c>gap</c> is null), as long as the read is not cancelled.</summary>
+    private sealed class DripContent(TimeSpan? gap) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => Task.CompletedTask;
+        protected override bool TryComputeLength(out long length) { length = -1; return false; }
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new Drip(gap));
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) => Task.FromResult<Stream>(new Drip(gap));
+
+        private sealed class Drip(TimeSpan? gap) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(gap ?? System.Threading.Timeout.InfiniteTimeSpan, cancellationToken);
+                buffer.Span[0] = 1;
+                return 1;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_download_that_drips_a_byte_at_a_time_is_cut_off_by_the_one_deadline_of_the_whole_download_though_every_read_is_in_time()
+    {
+        var h = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new DripContent(TimeSpan.FromMilliseconds(40)) });
+        var c = new PluginStoreClient(new ConsoleMarketplaceOptions { Url = "https://store.test", HttpHandler = h, Timeout = TimeSpan.FromSeconds(30), DownloadTimeout = TimeSpan.FromMilliseconds(400) });
+        var started = DateTime.UtcNow;
+        Assert.Equal(QdPluginStoreFailure.Failed, await Fails(c.DownloadAsync("https://store.test/a.tgz", 10_000_000)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task The_deadline_counts_the_redirect_hops_too_not_each_hop_afresh()
+    {
+        var calls = 0;
+        var h = new Handler(_ =>
+        {
+            if (++calls == 1) { Thread.Sleep(300); return Redirect("https://store.test/b.tgz"); }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new DripContent(TimeSpan.FromMilliseconds(40)) };
+        });
+        var c = new PluginStoreClient(new ConsoleMarketplaceOptions { Url = "https://store.test", HttpHandler = h, Timeout = TimeSpan.FromSeconds(30), DownloadTimeout = TimeSpan.FromMilliseconds(500) });
+        var started = DateTime.UtcNow;
+        Assert.Equal(QdPluginStoreFailure.Failed, await Fails(c.DownloadAsync("https://store.test/a.tgz", 10_000_000)));
+        Assert.Equal(2, h.Calls.Count);
+        // the second hop alone would have dripped for 30 s: the first hop's 300 ms were already spent
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task A_body_that_stops_sending_is_cut_off_by_the_read_timeout_before_the_deadline()
+    {
+        var h = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new DripContent(null) });
+        var c = new PluginStoreClient(new ConsoleMarketplaceOptions { Url = "https://store.test", HttpHandler = h, Timeout = TimeSpan.FromMilliseconds(200), DownloadTimeout = TimeSpan.FromMinutes(5) });
+        var started = DateTime.UtcNow;
+        Assert.Equal(QdPluginStoreFailure.Failed, await Fails(c.DownloadAsync("https://store.test/a.tgz", 10_000_000)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
     [Fact]
     public async Task Json_with_a_duplicate_key_is_an_unreachable_store_at_once_not_an_exception_when_a_caller_reads_it()
     {

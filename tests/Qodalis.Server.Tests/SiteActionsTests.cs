@@ -231,6 +231,29 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
+    public async Task A_site_in_maintenance_asks_before_the_body_is_read_a_body_that_does_not_parse_or_is_too_large_is_still_503_and_outside_maintenance_it_is_not()
+    {
+        await World();
+        var made = (await Email()).Body!;
+        var id = (string)made["action"]!["id"]!;
+        var form = await A.Form(_siteId, name: "Guestbook");
+        var tooLarge = "{\"a\":\"" + new string('x', 70 * 1024) + "\"}";
+        Task<Res> Post(string url, string body) => A.SendAsync(HttpMethod.Post, url, body, configure: r => { r.Headers.TryAddWithoutValidation("Accept", "application/json"); r.Headers.TryAddWithoutValidation("Origin", "http://localhost"); });
+        var pressUrl = $"{SiteTestHost.Public}/sites/{_siteId}/actions/{id}";
+        var formUrl = $"{SiteTestHost.Public}/forms/{Id(form)}";
+        // the control: not in maintenance, the same bodies are the visitor's mistake
+        Assert.Equal([400, 400], [(await Post(pressUrl, "{not json")).Status, (await Post(formUrl, "{not json")).Status]);
+        Assert.Equal([413, 413], [(await Post(pressUrl, tooLarge)).Status, (await Post(formUrl, tooLarge)).Status]);
+        Assert.Equal(200, (await A.Post($"/sites/{_siteId}/maintenance", new { on = true, message = "Back soon" })).Status);
+        foreach (var url in new[] { pressUrl, formUrl })
+            foreach (var body in new[] { "{not json", tooLarge })
+            {
+                var answered = await Post(url, body);
+                Assert.Equal((503, "300", "maintenance"), (answered.Status, answered.Response.Headers.GetValues("Retry-After").Single(), answered.Code));
+            }
+    }
+
+    [Fact]
     public async Task Refusals_another_origin_a_filled_honeypot_too_fast_bad_fields_and_the_limits_per_visitor_all_counted_and_answered_alike()
     {
         await World();

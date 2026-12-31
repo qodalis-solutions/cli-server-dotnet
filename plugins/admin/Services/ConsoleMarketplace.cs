@@ -56,6 +56,12 @@ public class ConsoleMarketplaceOptions
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    /// The deadline of one whole download of the plugin store client, every redirect hop and the body together (default: the longer of <see cref="Timeout"/> and 60 seconds). Each read
+    /// of the body also has <see cref="Timeout"/>, so a server that sends a byte now and then is cut off by the deadline, one that stops sending by the read timeout.
+    /// </summary>
+    public TimeSpan? DownloadTimeout { get; set; }
+
+    /// <summary>
     /// The NuGet feed server plugins are downloaded from: its flat container (default
     /// <c>https://api.nuget.org/v3-flatcontainer</c>).
     /// </summary>
