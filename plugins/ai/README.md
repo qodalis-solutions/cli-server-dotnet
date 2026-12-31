@@ -19,7 +19,7 @@ dotnet add package Qodalis.Server.Plugin.Ai.Anthropic   # or .Ai.OpenAi, or .Ai.
 using Qodalis.Server.Plugin.Ai;
 using Qodalis.Server.Plugin.Ai.Anthropic;
 
-builder.Services.AddQd(qd =>
+builder.Services.AddControllers().AddQd(qd =>
 {
     qd.AddAi(settings: new { connection = "anthropic", model = "claude-sonnet-5-5" });
     qd.AddPlugin<AnthropicPluginEntry>();   // after AddAi; or OpenAiPluginEntry, or OllamaPluginEntry
@@ -30,8 +30,9 @@ builder.Services.AddQd(qd =>
 A host that does not load plugins in code can install both packages from the Plugin store instead.
 
 1. Add the core plugin and one provider plugin (the provider after the core one).
-2. In the Console, create a connection of the provider's type (kind `ai`) and, on the plugin's settings, choose it and a `model` that supports tools. Without a connection and a
-   model the plugin is `needs-configuration` and `GET /status` answers `configured: false`.
+2. In the Console, create a connection of the provider's type (kind `ai`) and, on the plugin's settings, choose it and a `model` that supports tools. Until both are set the plugin
+   is `needs-configuration` and serves nothing: every route of `/api/v1/qd/ai` answers 404. **Restart the server after saving them**; the plugin starts at the next start. When
+   both are set but no provider plugin serves the connection (its package is not added, or it is added before the core one), `GET /status` answers `configured: false`.
 3. Give the people who may use it the permission `ai:use`. The plugin has no preselected group.
 
 Add the databases plugin and set `database` to keep conversations in a SQL database (tables `QdAiConversations`, `QdAiMessages`, `QdAiApprovals`, `QdAiEvents` and `QdAiUsage`,
@@ -107,7 +108,7 @@ key-value, code, diff, callout) that the person sees in the approval card. A pre
 ## Tools the model gets
 
 The model gets what the person may use (`IQdTools.ListAsync` for the person), filtered by `tools` and `exclude`. Up to 40 tools are sent in full. With more, the model gets its
-built-in tools, the tools of the page the person is on and the ones it found with `tools_search` (the limit of one answer is 8).
+built-in tools, `server_info`, the tools of the page the person is on and the ones it found with `tools_search` (the limit of one answer is 8).
 
 Built-in tools (all `read`): `tools_search`, `guide_search` and `guide_read` (the operator guide bundled with the plugin).
 

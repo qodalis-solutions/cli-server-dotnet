@@ -472,7 +472,7 @@ claude mcp add qd -e QD_URL=http://localhost:8046 -e QD_TOKEN=<token> -- npx -y 
 
 Every tool has a **class**: `read` (changes nothing), `change` or `destructive` (deletes or cannot be undone). The class comes from the tool's own `ClassifyAsync` when it has one,
 else from the annotations: `DestructiveHint` is `destructive`, `ReadOnlyHint` is `read`, anything else is `change`. A command is `change` unless its processor sets `ReadOnly`
-(lists, gets, searches, status) or `Destructive` (a processor cannot set both; a sub-command inherits its parent's mark unless it sets its own). The commands tool provider turns
+(it only reads) or `Destructive` (a processor cannot set both; a sub-command inherits its parent's mark unless it sets its own). The commands tool provider turns
 the marks into `ReadOnlyHint` and `DestructiveHint`. The MCP endpoint does not use the class itself (it keeps the annotations and `McpOptions.ReadOnly`); the AI assistant uses it
 to decide what asks for the person's approval. A tool whose class depends on its arguments sets `ClassifyAsync`: `data_query` answers per statement (a read for a `SELECT` or a
 read-only source, `change` for a write, `destructive` for a `DROP`, a `DELETE` without a `WHERE` or several statements at once).

@@ -25,8 +25,8 @@ The connection's **Test** lists the models of the server.
 ## Models
 
 The list comes from `GET /api/tags`; for each model `POST /api/show` says what it can do (`tools`, `vision`, `thinking`, `completion`; embedding models are left out), its context
-length and how it takes `think`. A model whose `show` cannot be read is listed with `tools: false`. For an older server whose `show` lists no capabilities a small table of known
-families is used. A quarter of the context (at most 8192) is kept for the answer. There are no prices: usage is counted in tokens only.
+length and how it takes `think`. For an older server whose `show` lists no capabilities, or a model whose `show` cannot be read, a small table of known
+families is used (a model in no row has `tools: false`). A quarter of the context (at most 8192) is kept for the answer. There are no prices: usage is counted in tokens only.
 
 ### The context size
 

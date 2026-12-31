@@ -20,6 +20,7 @@ Every package shares one version with the Node and Python servers.
 
 ### Changed
 
+- **Command tools carry annotations.** A command whose processor sets `ReadOnly` is listed with `ReadOnlyHint` and one that sets `Destructive` with `DestructiveHint`; before, command tools had none. `McpOptions.ReadOnly` now lists and allows the read-only commands. A tool that changes something does not carry `ReadOnlyHint`.
 - **Tools marked `alwaysAsk` always ask for approval.** The assistant's setting `alwaysAsk` defaults to `plugins_install` and `plugins_update`: they ask every time; "don't ask again for this conversation" does not apply to them.
 - **Read-only and destructive marks:** a tool that deletes or cannot be undone carries `DestructiveHint`. For example `fs_write` (it overwrites a file), `docker_stop` and `docker_restart` are `DestructiveHint`. `McpOptions.ReadOnly` still lists only `ReadOnlyHint` tools.
 
