@@ -135,15 +135,16 @@ public class AiProviderHttpTests
     [Fact]
     public async Task Silence_Between_Chunks_Is_Bounded_But_A_Long_Stream_That_Keeps_Talking_Is_Not()
     {
-        // 6 chunks 60 ms apart (360 ms in all) with an idle limit of 200 ms: no total time
+        // 8 chunks 150 ms apart (1200 ms in all) with an idle limit of 1000 ms: each gap is far under the limit even on a loaded machine, and the stream as a whole
+        // is longer than the limit (no total time)
         var talking = new StepStream();
-        for (var i = 0; i < 6; i++) talking.Add($"l{i}\n", 60);
-        using (var http = Http(new FakeHandler(_ => Streamed(talking)), idleMs: 200))
+        for (var i = 0; i < 8; i++) talking.Add($"l{i}\n", 150);
+        using (var http = Http(new FakeHandler(_ => Streamed(talking)), idleMs: 1000))
         {
             using var response = await http.OpenAsync(HttpMethod.Get, "https://example.test/x", NoHeaders, null, default);
             var lines = new List<string>();
             await foreach (var line in http.ReadLinesAsync(response, default)) lines.Add(line);
-            Assert.Equal(6, lines.Count);
+            Assert.Equal(8, lines.Count);
         }
         var silent = new StepStream().Add("one\n").Stall();
         using (var http = Http(new FakeHandler(_ => Streamed(silent)), idleMs: 150))
