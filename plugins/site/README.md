@@ -141,6 +141,8 @@ GET    /forms/{id}/submissions[/export]    PATCH|DELETE /submissions/{id}     PU
 POST   /sites/{id}/forms/{formId}/submissions/status   { ids (1 to 200), status } -> { changed, failed: [{ id, code }] }
 GET|POST /sites/{id}/media (JSON link: path, alt?, width?, height? | multipart: file, alt, width?, height?)     GET|PUT|DELETE /media/{id}     GET /media/{id}/usage
 GET|POST /sites/{id}/redirects       DELETE /redirects/{id}
+GET    /sites/{id}/texts             PUT|DELETE /sites/{id}/texts/{name}   (DELETE ?force=1)
+POST   /sites/{id}/maintenance       { on, message? } -> { siteId, maintenance, message }
 ```
 
 Events (every one carries `siteId` and `siteName`; raised after the change is stored, an error in a subscriber never fails the request): `site:changed` (internal),
@@ -148,7 +150,7 @@ Events (every one carries `siteId` and `siteName`; raised after the change is st
 `site:page-saved` (`pageId`, `title`, `slug`, `revision`, `action`: `create`, `update` or `restore`), `site:form-submitted` (`formId`, `formName`, `submissionId`, `data`, `pagePath`; spam raises nothing),
 `site:submission-status-changed` (`site:forms` holders only; `formId`, `formName`, `submissionId`, `status`, `previousStatus`), `site:theme-applied` (`themeId`, `themeVersion`, `scheme`, `change`: `apply`, `restore`, `create` or `tokens`), `site:theme-installed` and `site:theme-removed` (`site:themes` holders only; `themeId`, `name`, `version`, `source`) and `site:address-changed` (`pathPrefix`, `hosts`, `previousPathPrefix`, `previousHosts`, `rebuilt`, always `false` here: this server does not
 render, so a live site is not rebuilt for the new address), all usable as flow triggers. Audit events: `site.site.*`, `site.page.*`, `site.publish`,
-`site.version.*`, `site.menu.*`, `site.form.*`, `site.submission.status|approve|unapprove|update|delete`, `site.media.*`, `site.redirect.*`.
+`site.version.*`, `site.menu.*`, `site.text.set|delete`, `site.site.maintenance`, `site.form.*`, `site.submission.status|approve|unapprove|update|delete`, `site.media.*`, `site.redirect.*`.
 
 ## Flows
 
@@ -203,6 +205,7 @@ The previews (`POST /sites/{id}/preview`, `POST /themes/{id}/preview`) answer 40
 | `site forms list <site>`, `show <form>` | forms | `site:read` |
 | `site forms create <site> <name> --json/--file`, `set <form> key=value`, `rm --yes` | `submit-label=`, `success-message=`, `error-message=`, `consent-label=`, `notify=`, `retention-days=`, `public-fields=`, fields by `--json` | `site:edit` |
 | `site forms submissions <form> [--status]`, `submission show <form> <id>`, `submission mark <status> <id>...`, `submission approve|reject <id>...`, `submission rm <id>... --yes`, `export <form>` | submissions and their CSV | `site:forms` |
+| `site texts list <site>` / `set <site> <name> <value...>` / `rm <site> <name> [force=1] --yes` | the named texts of a site | `site:read`; `site:edit` |
 | `site data collections <site>`, `site data rows <site> <collection> [--limit]` | what a site may show; sample rows | `site:read` |
 | `site data sets list`, `show <id>`, `create <id> name= source= query= key= --json fields`, `set`, `rm --yes`, `test source= query=` | data sets (need the data explorer) | `site:admin` |
 | `site theme show <site>`, `presets` | the theme as JSON; the engine's ready-made themes | `site:read` |
@@ -240,3 +243,24 @@ Submission statuses: `new`, `read`, `approved`, `rejected`, `spam`, `done`. A fo
 bundle's form, a visitor's value for it is dropped, and only `PUT /submissions/{id}/values` writes it (400 `not_flow_field` for any other field; the value is checked like a visitor's, a number or a
 boolean is sent as text, an empty text removes the value). A number field set by a flow is stored as text, so a list reads it as empty (as on Node). A status change audits `site.submission.status`
 (and `approve`/`unapprove` when it enters or leaves `approved`), raises `site:submission-status-changed` and refreshes the data cache when a list shows or hides the submission.
+
+## Site texts and maintenance
+
+**Texts** (`site.texts`, migration step 8): named, reusable texts a block field of type string, text or markdown can show with `{ "bind": { "text": "<name>" } }` instead of a text. A name is
+`[a-z][a-z0-9_]{0,39}`, a site has at most 100, each is at most 2,000 characters without control characters (new lines are fine, a lone surrogate is not); the checks are the engine's (`validateSiteTexts`,
+codes `invalid_type`, `too_many_texts`, `invalid_text_name`, `invalid_text_value`) and run against its shared vectors (`site-vectors/site-texts`). `GET /sites/{id}/texts` lists them by name, paged, each with
+`usedBy`: the pages (`pageId`, `pageTitle`) and then the parts (`partId`, `partName`) whose draft binds it. `PUT /sites/{id}/texts/{name}` `{ value }` (`site:edit`) sets one and bumps the site's revision; an
+unchanged value changes nothing. `DELETE` of a text that something binds is 409 `text_in_use` (with `usedBy`) unless `?force=1`, which first writes the text's last value into those pages (a new revision each)
+and parts as plain text. A document that binds a name the site does not have is valid (the build shows nothing there and warns), as on the Node server.
+
+**This server does not render, so a text change cannot rebuild the live site.** The change is saved and the next bundle (`POST /sites/{id}/bundle`) carries `site.texts`, so its stamp changes; the answer of
+`PUT`/`DELETE` for a site that has a live version is `{ rebuilt: false, live: false, reason: "render_on_client" }` (where Node answers the result of its own rebuild). To put the text on the live site the Console
+(or `site-engine publish`) makes the bundle again, builds it with the engine and uploads it with `POST /sites/{id}/versions`; until then visitors see the old text. A site with no live version, and a change
+that changed nothing, answer `{ rebuilt: false }` only.
+
+**Maintenance** (`maintenance` of the site JSON: `null`, or `{ message }`; migration step 8): `POST /sites/{id}/maintenance` `{ on, message? }` (`site:admin`; `on` must be a boolean, the message at most 300
+characters) puts one site in maintenance. Every address of that site then answers 503 with `Retry-After: 300`, `Cache-Control: no-store` and a small page with the escaped message (a default sentence when it is empty);
+the other sites, the Console, the API and the sockets are not affected, and the server-wide maintenance of the admin plugin stays what it is (it is checked first). A visitor's form post to such a site is 503
+`{ error, code: "maintenance" }` with `Retry-After` (whatever the client accepts: a browser form is not sent back to the page), nothing stored and no flow started. Audit: `site.site.maintenance`; the audit
+entry drops the routing table, so the change is seen at once. There is no `site maintenance` command and the flow step `site.maintenance.set` is not ported yet (neither is `site.setting.set`); the Node server
+has the step but no command.

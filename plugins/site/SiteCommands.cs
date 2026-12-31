@@ -27,18 +27,18 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
         Module = "site";
         Icon = "🌐";
         AcceptsRawInput = true;
-        Documentation = "Everything the Console does to a site, from the terminal: sites, pages, parts, menus, media, forms, data, theme, publishing, versions and redirects. The same permissions as the API: site:read, site:edit, site:publish, " +
+        Documentation = "Everything the Console does to a site, from the terminal: sites, pages, parts, menus, media, forms, data, texts, theme, publishing, versions and redirects. The same permissions as the API: site:read, site:edit, site:publish, " +
                         "site:design, site:forms, site:admin. A site is named by its id, name or address, a page by its id or <site>:<path>. Lists are paged (--page n --size n, or --skip n --take n) and print JSON with --json. " +
                         "This server does not render sites: publish from the Console or with `site-engine publish`.";
         Examples = [new CliCommandExample("site pages list shop", "A site is named by its id, name or address")];
         Processors =
         [
-            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
+            .. b.InfoCommands(), b.SitesGroup(), b.PagesGroup(), b.PartsGroup(), b.MenusGroup(), b.MediaGroup(), b.FormsGroup(), b.DataGroup(), b.TextsGroup(), b.ThemeGroup(), b.ThemesGroup(), b.PublishCommand(), b.VersionsGroup(), b.RedirectsGroup(), b.ExportCommand(), b.FlowsGroup(),
         ];
     }
 
     public override string Command { get; set; } = "site";
-    public override string Description { get; set; } = "Site builder: sites, pages, parts, menus, media, forms, data, theme, publishing, versions and redirects";
+    public override string Description { get; set; } = "Site builder: sites, pages, parts, menus, media, forms, data, texts, theme, publishing, versions and redirects";
 
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
