@@ -39,6 +39,15 @@ public class PluginStoreClientTests
     }
 
     [Fact]
+    public async Task Json_with_a_duplicate_key_is_an_unreachable_store_at_once_not_an_exception_when_a_caller_reads_it()
+    {
+        var h = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"a":1,"a":2}""", Encoding.UTF8, "application/json") });
+        Assert.Equal(QdPluginStoreFailure.Unreachable, await Fails(Client(h).JsonAsync("/resolve")));
+        var nested = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"theme":{"name":"x","name":"y"}}""", Encoding.UTF8, "application/json") });
+        Assert.Equal(QdPluginStoreFailure.Unreachable, await Fails(Client(nested).JsonAsync("/resolve")));
+    }
+
+    [Fact]
     public async Task Json_is_the_body_null_for_404_and_an_error_for_a_redirect_or_garbage()
     {
         var calls = 0;

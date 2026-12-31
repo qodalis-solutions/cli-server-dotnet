@@ -80,7 +80,8 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
             // a redirect (plain http above all) is an error: the store's answers decide what is trusted
             if (!response.IsSuccessStatusCode) throw Unreachable();
             var bytes = await ReadAsync(response, MaxJsonBytes, timeout.Token);
-            return JsonNode.Parse(bytes);
+            // a key that appears twice is refused here (the node would throw when a caller first reads it, far from this try)
+            return JsonNode.Parse(bytes, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
         catch (QdPluginStoreException)
         {
