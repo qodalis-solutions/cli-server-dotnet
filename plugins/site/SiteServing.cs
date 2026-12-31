@@ -216,6 +216,7 @@ public static partial class SiteServing
     /// the public routes of other sites, every method but GET and HEAD (those get a plain JSON 404). Nothing after this middleware runs for such a request unless it is one of the above.
     /// </summary>
     private const string IsolatedHostItem = "qd.site.isolatedHost";
+    private const string SnapshotItem = "qd.site.routingTable";
 
     public static async Task GateAsync(HttpContext context, Func<Task> next)
     {
@@ -226,7 +227,9 @@ public static partial class SiteServing
             return;
         }
         var ct = context.RequestAborted;
-        var isolated = await service.IsolatedSitesAsync(ct);
+        // one snapshot of the table for the whole request: a change made while it is on its way cannot make two reads disagree
+        var table = await service.FullRoutingTableAsync(ct);
+        var isolated = SiteService.IsolatedSitesOf(table);
         if (isolated.Count == 0)
         {
             await next();
@@ -250,7 +253,8 @@ public static partial class SiteServing
         }
         // the page lookup that follows uses the same host as the gate
         context.Items[IsolatedHostItem] = host;
-        var sites = await service.SitesOfHostAsync(host, ct);
+        context.Items[SnapshotItem] = table;
+        var sites = SiteService.SitesOfHost(table, host);
         var path = context.Request.Path.Value ?? "";
         if (await IsPublicRouteOfAsync(service, path, sites, ct))
         {
@@ -333,7 +337,9 @@ public static partial class SiteServing
         }
         var ct = context.RequestAborted;
         var host = context.Items[IsolatedHostItem] as string ?? HostnameOf(await ResolveHostAsync(context));
-        var site = PickSite(await service.RoutingTableAsync(ct), host, path);
+        // on a site-only host the page lookup uses the snapshot the gate decided from
+        var live = context.Items[SnapshotItem] is IReadOnlyList<RoutingEntry> snapshot ? snapshot.Where(e => e.ActiveVersionId != "").ToList() : await service.RoutingTableAsync(ct);
+        var site = PickSite(live, host, path);
         if (site == null)
         {
             await next();

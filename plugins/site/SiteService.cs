@@ -165,11 +165,14 @@ public sealed partial class SiteService
     /// <summary>The sites that have an active version, at most 5 seconds old.</summary>
     public async Task<IReadOnlyList<RoutingEntry>> RoutingTableAsync(CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Live;
 
-    /// <summary>The sites on a site-only host (<c>isolateHost</c>, with at least one host), published or not, at most 5 seconds old: what the gate in front of the pipeline reads on every request.</summary>
-    internal async Task<IReadOnlyList<RoutingEntry>> IsolatedSitesAsync(CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table.Where(e => e.IsolateHost && e.Hosts.Count > 0).ToList();
+    /// <summary>Every site, the live ones and the isolated ones without a live version, at most 5 seconds old: the one snapshot the gate in front of the pipeline decides a request from (it reads the table once).</summary>
+    internal async Task<IReadOnlyList<RoutingEntry>> FullRoutingTableAsync(CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table;
 
-    /// <summary>Every site that lists the host (the live ones and the isolated ones without a live version), for the gate of a site-only host.</summary>
-    internal async Task<IReadOnlyList<RoutingEntry>> SitesOfHostAsync(string host, CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table.Where(e => e.Hosts.Contains(host)).ToList();
+    /// <summary>The sites on a site-only host (<c>isolateHost</c>, with at least one host) of a snapshot.</summary>
+    internal static IReadOnlyList<RoutingEntry> IsolatedSitesOf(IReadOnlyList<RoutingEntry> table) => table.Where(e => e.IsolateHost && e.Hosts.Count > 0).ToList();
+
+    /// <summary>Every site of a snapshot that lists the host (the live ones and the isolated ones without a live version), for the gate of a site-only host.</summary>
+    internal static IReadOnlyList<RoutingEntry> SitesOfHost(IReadOnlyList<RoutingEntry> table, string host) => table.Where(e => e.Hosts.Contains(host)).ToList();
 
     private static readonly TimeSpan RoutingRetry = TimeSpan.FromSeconds(5);
 
