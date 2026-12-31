@@ -92,6 +92,16 @@ public sealed class SiteDataCacheTests
         Assert.Equal(2, source.RowsCalls);
     }
 
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "the fetch did not start");
+            await Task.Delay(5);
+        }
+    }
+
     [Fact]
     public async Task A_drop_while_rows_are_fetched_is_not_lost_the_old_fetch_stores_nothing_and_later_requests_do_not_join_it()
     {
@@ -101,12 +111,13 @@ public sealed class SiteDataCacheTests
         var data = Data();
         var site = Site("fake/items");
         var first = data.RowsAsync(site, "fake/items");
-        await Task.Delay(50);
+        // the fetch runs on the thread pool and the source reads its rows when it starts: wait for that, not for a time (a loaded machine starts it late)
+        await WaitUntil(() => source.RowsCalls == 1);
         // the rows change, the source says so, and a new request comes before the first fetch ends
         source.Rows = [FakeSiteSource.Row("new")];
         data.Invalidate("fake", "items");
         var second = data.RowsAsync(site, "fake/items");
-        await Task.Delay(50);
+        await WaitUntil(() => source.RowsCalls == 2);
         gate.SetResult();
         Assert.Equal("old", (string)(await first).Rows[0]["slug"]!);
         Assert.Equal("new", (string)(await second).Rows[0]["slug"]!);
