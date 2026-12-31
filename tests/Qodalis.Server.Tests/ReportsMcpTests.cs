@@ -14,8 +14,8 @@ namespace Qodalis.Server.Tests;
 /// <summary>The reports MCP tools: the read tools, the authoring tools (create, update, delete, preview, compile, sources, schema) and the schedule tools.</summary>
 public sealed class ReportsMcpTests
 {
-    private static readonly string[] ReadTools = ["reports_export", "reports_get", "reports_list", "reports_origins", "reports_providers", "reports_run", "reports_run_status", "reports_schema", "reports_sources"];
-    private static readonly string[] WriteTools = ["reports_compile", "reports_create", "reports_delete", "reports_preview", "reports_schedule_create", "reports_schedule_delete", "reports_schedule_update", "reports_update"];
+    private static readonly string[] ReadTools = ["reports_compile", "reports_export", "reports_get", "reports_list", "reports_origins", "reports_providers", "reports_run", "reports_run_status", "reports_schema", "reports_sources"];
+    private static readonly string[] WriteTools = ["reports_create", "reports_delete", "reports_preview", "reports_schedule_create", "reports_schedule_delete", "reports_schedule_update", "reports_update"];
 
     private sealed class FakeExplorer : IQdDataExplorerService
     {
@@ -107,7 +107,7 @@ public sealed class ReportsMcpTests
     }
 
     [Fact]
-    public async Task TheWriteTools_HaveNoReadOnlyHint_TheReadTools_Do()
+    public async Task TheWriteTools_HaveNoReadOnlyHint_TheReadTools_Do_ReportsCompileOnlyConvertsAModel()
     {
         await using var h = await StartAsync();
         var provider = h.Inner.Host.Services.GetServices<IMcpToolProvider>().OfType<ReportsMcpToolProvider>().Single();
@@ -222,7 +222,18 @@ public sealed class ReportsMcpTests
 
         var schema = await CallAsync(h, "reports_schema", new JsonObject { ["provider"] = "data-explorer", ["source"] = "main" });
         Assert.Equal("orders", schema.Structured!["tables"]![0]!["name"]!.GetValue<string>());
-        Assert.Equal("unknown_source", (await CallAsync(h, "reports_schema", new JsonObject { ["provider"] = "data-explorer", ["source"] = "ghost" })).Structured!["code"]!.GetValue<string>());
+        var ghost = await CallAsync(h, "reports_schema", new JsonObject { ["provider"] = "data-explorer", ["source"] = "ghost" });
+        Assert.Equal("unknown_source", ghost.Structured!["code"]!.GetValue<string>());
+        // the error names the sources the caller may use, and the providers when the provider is unknown
+        Assert.Contains("unknown source \"ghost\" of the provider \"data-explorer\"; sources: ", ghost.Text);
+        Assert.Contains("main", ghost.Text);
+        Assert.DoesNotContain("app.stats", (await CallAsync(h, "reports_schema", new JsonObject { ["provider"] = "data-explorer", ["source"] = "ghost" }, Writer)).Text);
+        var noProvider = await CallAsync(h, "reports_schema", new JsonObject { ["provider"] = "nope", ["source"] = "x" });
+        Assert.Contains("unknown data provider \"nope\"; providers: ", noProvider.Text);
+        Assert.Contains("data-explorer", noProvider.Text);
+        Assert.Equal("", ReportsService.ValidList("x", []));
+        Assert.Equal("; x: a, b", ReportsService.ValidList("x", ["b", "a"]));
+        Assert.EndsWith(", …", ReportsService.ValidList("x", [.. Enumerable.Range(0, 25).Select(i => $"v{i:00}")]));
     }
 
     [Fact]
