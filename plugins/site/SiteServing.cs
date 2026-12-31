@@ -229,8 +229,9 @@ public static partial class SiteServing
             await next();
             return;
         }
-        // the Host header, the first X-Forwarded-Host and the derived host (what the forwarded-headers options trust): a header can only add isolation, never take it away
-        var candidates = new[] { context.Request.Host.Value, context.Request.Headers["X-Forwarded-Host"].ToString().Split(',')[0], await ResolveHostAsync(context) }
+        // the Host header, every value of X-Forwarded-Host (a comma-separated list, and repeated header lines) and the derived host (what the forwarded-headers options trust): a header can only add isolation, never take it away
+        var forwarded = context.Request.Headers["X-Forwarded-Host"].SelectMany(v => (v ?? "").Split(','));
+        var candidates = new[] { context.Request.Host.Value }.Concat(forwarded).Append(await ResolveHostAsync(context))
             .Select(HostnameOf).Where(h => h.Length > 0).Distinct().ToList();
         var host = candidates.FirstOrDefault(h => isolated.Any(e => e.Hosts.Contains(h)));
         if (host == null)

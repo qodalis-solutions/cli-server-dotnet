@@ -174,6 +174,28 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
     }
 
     [Fact]
+    public async Task Every_value_of_the_forwarded_host_isolates_not_only_the_first_one_in_a_list_and_in_repeated_headers()
+    {
+        await Begin(true);
+        // Host is Beta's (not isolated); the isolated Alpha is the second entry of the list
+        var list = await A.Fetch("/api/v1/qd/site/sites", BetaHost, configure: r => r.Headers.TryAddWithoutValidation("X-Forwarded-Host", $"other.test, {AlphaHost}"));
+        Assert.True(IsSite404(list), list.Text);
+        // two header lines, Alpha in the second
+        var repeated = await A.Fetch("/api/v1/qd/site/sites", BetaHost, configure: r =>
+        {
+            r.Headers.TryAddWithoutValidation("X-Forwarded-Host", "other.test");
+            r.Headers.TryAddWithoutValidation("X-Forwarded-Host", AlphaHost);
+        });
+        Assert.True(IsSite404(repeated), repeated.Text);
+        // and the page of Alpha is the one served
+        Assert.Contains("<title>Alpha</title>", (await A.Fetch("/", BetaHost, configure: r =>
+        {
+            r.Headers.TryAddWithoutValidation("X-Forwarded-Host", "other.test");
+            r.Headers.TryAddWithoutValidation("X-Forwarded-Host", AlphaHost);
+        })).Text);
+    }
+
+    [Fact]
     public async Task The_theme_preview_scripts_route_does_not_exist_on_this_server_and_the_public_prefix_stays_the_sites_404_on_an_isolated_host()
     {
         // this server does not render: a theme preview answers 409 render_on_client and there is no theme-scripts route; whatever such a path is, it is not served on an isolated host
