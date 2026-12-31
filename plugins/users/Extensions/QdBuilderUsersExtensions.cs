@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Qodalis.Server.Abstractions.Audit;
 using Qodalis.Server.Extensions;
+using Qodalis.Server.Mcp;
 using Qodalis.Server.Models;
 using Qodalis.Server.Plugin.Audit.Extensions;
 using Qodalis.Server.Plugin.Users.Controllers;
@@ -83,6 +84,8 @@ public static class QdBuilderUsersExtensions
         services.AddSingleton<AuthService>();
         services.AddSingleton<IApiTokenManager, ApiTokenManager>();
         services.AddSingleton<UsersService>();
+        // The read-only tools users_list, users_get and users_groups (the MCP endpoint and the assistant)
+        services.AddMcpToolProvider<UsersMcpToolProvider>();
         // The setup wizard of the plugins from the Plugin store grants permissions to groups through this seam (the admin plugin does not reference this one)
         services.AddSingleton<Qodalis.Server.Abstractions.Security.IQdGroupDirectory>(sp => new UsersGroupDirectory(
             sp.GetRequiredService<UsersService>(), sp.GetRequiredService<IUserStore>(), sp.GetRequiredService<IGroupStore>(), sp.GetRequiredService<UsersModuleOptions>()));
