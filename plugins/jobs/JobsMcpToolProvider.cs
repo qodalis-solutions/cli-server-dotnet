@@ -60,12 +60,13 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
             new()
             {
                 Name = "jobs_history",
-                Description = "Show the most recent executions of a job",
+                Description = "Recent runs, newest first: of one job, or of every job when none is given; status filters them (for example failed)",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
-                    ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)"),
+                    ["id"] = McpSchema.Property("string", "Job id or unique job name; leave it out for the runs of every job"),
+                    ["status"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. RunStatuses.Select(x => (JsonNode)x)]), ["description"] = "Only runs with this status (for example failed)" },
                     ["limit"] = McpSchema.Property("integer", "Maximum number of executions (at most 100)", 20),
-                }, "id"),
+                }),
                 RequiredPermissions = [QdRoutePolicy.JobsRead],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Scoped(HistoryAsync),
@@ -260,15 +261,32 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         return McpToolResult.Ok(node.ToJsonString(Json), node);
     }
 
+    /// <summary>The statuses of a job run.</summary>
+    private static readonly string[] RunStatuses = ["running", "completed", "failed", "cancelled", "timed_out"];
+
     private static async Task<McpToolResult> HistoryAsync(IQdJobManager jobs, JsonObject args, CancellationToken ct)
     {
-        var (id, error) = await ResolveAsync(jobs, McpSchema.GetString(args, "id")!, ct);
-        if (error != null) return error;
+        var status = McpSchema.GetString(args, "status")?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(status)) status = null;
+        if (status is not null && !RunStatuses.Contains(status)) return McpToolResult.Error($"Invalid status \"{McpSchema.GetString(args, "status")}\"; statuses: {string.Join(", ", RunStatuses)}");
         var limit = (int)Math.Clamp(McpSchema.GetInt64(args, "limit") ?? 20, 1, 100);
-
-        var (items, total) = await jobs.GetExecutionsAsync(id!, limit, 0, null, ct);
+        var named = McpSchema.GetString(args, "id");
+        IReadOnlyList<JobExecution> items;
+        int total;
+        if (!string.IsNullOrEmpty(named))
+        {
+            var (id, error) = await ResolveAsync(jobs, named, ct);
+            if (error != null) return error;
+            (items, total) = await jobs.GetExecutionsAsync(id!, limit, 0, status, ct);
+        }
+        else
+        {
+            (items, total) = await jobs.QueryExecutionsAsync(new JobExecutionQuery { Status = status, Limit = limit }, ct);
+        }
         var executions = items.Select(e => new
         {
+            jobId = e.JobId,
+            jobName = e.JobName,
             id = e.Id,
             status = e.Status.ToWire(),
             startedAt = e.StartedAt,
@@ -281,7 +299,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         var text = executions.Count == 0
             ? "(no executions)"
             : string.Join('\n', executions.Select(e =>
-                $"{e.startedAt:O} | {e.status} | {e.duration?.ToString() ?? "-"} ms{(e.error != null ? $" | {e.error}" : "")}"));
+                $"{e.startedAt:O} | {(string.IsNullOrEmpty(named) ? e.jobName + " | " : "")}{e.status} | {e.duration?.ToString() ?? "-"} ms{(e.error != null ? $" | {e.error}" : "")}"));
         return McpToolResult.Ok(text, new JsonObject
         {
             ["items"] = JsonSerializer.SerializeToNode(executions, Json),

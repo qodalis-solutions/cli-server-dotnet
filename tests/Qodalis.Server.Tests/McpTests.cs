@@ -991,6 +991,15 @@ public class McpFeatureToolsTests
 
         var history = await Mcp.CallAsync(h.Client, "jobs_history", new { id, limit = 5 });
         Assert.False(history.GetProperty("isError").GetBoolean());
+        // without a job: the runs of every job, and a status filters them
+        var everyJob = await Mcp.CallAsync(h.Client, "jobs_history", new { limit = 5 });
+        Assert.False(everyJob.GetProperty("isError").GetBoolean());
+        Assert.Equal(System.Text.Json.JsonValueKind.Array, everyJob.GetProperty("structuredContent").GetProperty("items").ValueKind);
+        Assert.False((await Mcp.CallAsync(h.Client, "jobs_history", new { status = "failed" })).GetProperty("isError").GetBoolean());
+        var badStatus = await Mcp.CallAsync(h.Client, "jobs_history", new { status = "nope" });
+        Assert.True(badStatus.GetProperty("isError").GetBoolean());
+        Assert.Contains("statuses: running, completed, failed, cancelled, timed_out", Mcp.Text(badStatus));
+        Assert.False(tools.Single(t => t.GetProperty("name").GetString() == "jobs_history").GetProperty("inputSchema").TryGetProperty("required", out var required) && required.GetArrayLength() > 0);
 
         var missing = await Mcp.CallAsync(h.Client, "jobs_get", new { id = "nope" });
         Assert.True(missing.GetProperty("isError").GetBoolean());
