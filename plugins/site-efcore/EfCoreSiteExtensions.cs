@@ -140,6 +140,30 @@ public static class EfCoreSiteExtensions
         Down = QdMigrationStep.FromCode(_ => Task.CompletedTask),
     };
 
+    /// <summary>Every column a later version added to a table of an earlier one (steps 2, 4, 5, 6 and 7), by entity: what a database made by an earlier version lacks.</summary>
+    private static IEnumerable<(Type Entity, string Column)> LaterColumns() =>
+    [
+        (typeof(SiteEntity), nameof(SiteEntity.DataCollections)), (typeof(SitePageEntity), nameof(SitePageEntity.Kind)), (typeof(SitePageEntity), nameof(SitePageEntity.ItemCollection)),
+        (typeof(SiteFormEntity), nameof(SiteFormEntity.PublicFields)),
+        .. Step4Columns,
+        (typeof(SiteVersionEntity), nameof(SiteVersionEntity.SiteRevision)),
+        (typeof(SiteEntity), nameof(SiteEntity.MediaFolder)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Path)), (typeof(SiteMediaEntity), nameof(SiteMediaEntity.Etag)),
+        .. Step7Columns,
+    ];
+
+    /// <summary>
+    /// What the first use of the store does when the databases plugin did not run the migrations (as the flows and tasks stores do): after the missing tables are created, the columns of later versions are
+    /// added to tables of an earlier one, the rows of media of before step 6 get their placeholder path (as step 6 does, so that the unique index on the path can be made) and the missing indexes are created.
+    /// </summary>
+    internal static async Task EnsureLaterColumnsAsync(DbContext db, CancellationToken ct)
+    {
+        foreach (var (entity, column) in LaterColumns())
+            if (db.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                await QdEfStoreSchema.EnsureColumnsAsync(db, table, [column], ct);
+        await db.Set<SiteMediaEntity>().Where(m => m.Path == "").ExecuteUpdateAsync(s => s.SetProperty(m => m.Path, m => UnlinkedFolder + m.Id + "/" + m.FileName), ct);
+        await QdEfStoreSchema.EnsureIndexesAsync(db, ct);
+    }
+
     /// <summary>The columns step 4 adds to existing tables, in the order they are added (and so dropped in reverse by <c>Down</c>): nullable, a row of before reads <c>null</c> / <c>default</c> / no warnings.</summary>
     private static readonly (Type Entity, string Column)[] Step4Columns =
     [

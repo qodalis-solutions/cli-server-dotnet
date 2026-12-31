@@ -56,6 +56,37 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
     private static IReadOnlyList<VersionFileRecord> Files(string tag) =>
         [new VersionFileRecord("/index.html", "text/html; charset=utf-8", 200, "<p>" + tag + "</p>", "e1"), new VersionFileRecord("/a.js", "application/javascript; charset=utf-8", 200, "x=1", "e2")];
 
+    // ---- a database of an earlier version, used without the databases plugin
+
+    [Fact]
+    public async Task TheFirstUseAddsTheColumnsAndIndexesALaterVersionAdded_ToTablesOfAnEarlierOne()
+    {
+        // the store makes the tables; then the tables are put back as a version before the theme columns, the site revision and media on Files had them
+        await _store.GetSiteAsync("none");
+        await using (var connection = new SqliteConnection(ConnectionString))
+        {
+            await connection.OpenAsync();
+            foreach (var sql in new[]
+            {
+                "DROP INDEX IF EXISTS IX_QdSiteSites_ThemeId", "DROP TABLE QdSiteThemeFiles", "DROP TABLE QdSiteThemes",
+                "ALTER TABLE QdSiteSites DROP COLUMN ThemeId", "ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme",
+                "ALTER TABLE QdSiteVersions DROP COLUMN ThemeId", "ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision",
+                "ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding", "ALTER TABLE QdSiteForms DROP COLUMN Moderation", "ALTER TABLE QdSiteMedia DROP COLUMN Decorative",
+            })
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+        var fresh = new EfCoreSiteStore<SiteDbContext>(_services);
+        await fresh.SaveSiteAsync(NewSite("S1") with { ThemeId = "harbor", ThemeVersion = "1.0.0", ThemeScheme = "pine" }, true);
+        Assert.Equal("harbor", (await fresh.GetSiteAsync("S1"))!.ThemeId);
+        Assert.Empty((await fresh.ListThemesAsync(null, 0, 10)).Items);
+        await fresh.SaveFormAsync(new FormRecord { Id = "F1", SiteId = "S1", Name = "Contact", Moderation = false, UpdatedAt = At(0) }, true);
+        Assert.False((await fresh.GetFormAsync("F1"))!.Moderation);
+    }
+
     // ---- units of work
 
     [Fact]

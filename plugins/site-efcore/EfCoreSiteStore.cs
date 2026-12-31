@@ -78,6 +78,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
                     if (!_initialized)
                     {
                         await QdEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                        await EfCoreSiteExtensions.EnsureLaterColumnsAsync(lease.Db, ct);
                         _initialized = true;
                     }
                 }
