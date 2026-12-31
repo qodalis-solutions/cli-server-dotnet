@@ -5,6 +5,7 @@ path CHANGELOG.md                         # history: the 3.1.0 section maps old 
 path scripts/rename-qd/*                  # the codemod, its mapping, the 3.0.0 identifier snapshot and the frozen/kept/removed lists
 path scripts/check-names.py               # the forbidden words
 path scripts/check-names.allow            # this file
+path tests/Qodalis.Server.Tests/site-vectors/npm-tarballs.json   # the engine's tarball corpus: base64 blobs, "qcli" occurs in them by chance
 
 # --- the first start after the upgrade from 3.0.0
 path fixtures/upgrade/stored-names.json  # the names of 3.0.0 the upgrade rewrites and the values it must leave (identical in the three servers)
