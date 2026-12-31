@@ -18,13 +18,13 @@ public static class AiApprovals
 
     /// <summary>
     /// The six rules, in order: the shell tools ask; destructive asks; <c>alwaysAsk</c> asks; read runs; a granted change runs; otherwise ask. <c>CanGrant</c>: the person may approve it for
-    /// the rest of the conversation (only in rules 3 and 6).
+    /// the rest of the conversation (only in rule 6).
     /// </summary>
     public static AiApprovalDecision Decide(string tool, string cls, IEnumerable<string> alwaysAsk, IEnumerable<string> grants)
     {
         if (ShellAskTools.Contains(tool)) return new("ask", false);
         if (cls == "destructive") return new("ask", false);
-        if (AiToolList.Matches(tool, alwaysAsk)) return new("ask", true);
+        if (AiToolList.Matches(tool, alwaysAsk)) return new("ask", false);
         if (cls == "read") return new("run", false);
         if (cls == "change" && grants.Contains(tool)) return new("run", false);
         return new("ask", true);

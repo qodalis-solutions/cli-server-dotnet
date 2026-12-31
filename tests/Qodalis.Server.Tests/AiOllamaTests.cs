@@ -244,9 +244,9 @@ public class AiOllamaTests
         Assert.Equal((true, false, false), Of("llama3.1:8b"));
         Assert.Null(OllamaModels.Table("llama2:7b"));
         Assert.Equal((false, false, true), Of("molmo3:7b"));
-        // the rows as the Node server and the vectors have them (recorded open item: left as they are)
-        Assert.Equal((false, false, true), Of("gemma4:e2b"));
-        Assert.Equal((false, false, true), Of("qwen3.8-flash-next:1b"));
+        // tools, vision and thinking, as in Node and the vectors; qwen3.8-flash-next is matched whole, before qwen3.8
+        Assert.Equal((true, true, true), Of("gemma4:e2b"));
+        Assert.Equal((true, true, true), Of("qwen3.8-flash-next:1b"));
 
         static (bool Tools, bool Reasoning, bool Images)? Of(string name) => OllamaModels.Table(name) is { } t ? (t.Tools, t.Reasoning, t.Images) : null;
     }
