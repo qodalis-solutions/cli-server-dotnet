@@ -24,7 +24,7 @@ public sealed partial class SiteService
         if (type == "url")
         {
             var url = SiteValidation.AsString(link["url"]) is { } u ? SiteValidation.JsTrim(SiteValidation.StripNul(u)) : "";
-            var ok = AllowedUrl.IsMatch(url) || (url.StartsWith('/') && !url.StartsWith("//")) || url.StartsWith('#');
+            var ok = AllowedUrl.IsMatch(url) || (url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal)) || url.StartsWith('#');
             if (url == "" || url.Length > 2000 || !ok) throw new SiteException($"{field}: the URL must be http(s), mailto, tel, start with / or #", 400, field, "invalid_link");
             return new JsonObject { ["type"] = "url", ["url"] = url };
         }

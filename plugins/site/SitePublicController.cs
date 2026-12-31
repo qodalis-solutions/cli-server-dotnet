@@ -29,7 +29,8 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
     [AcceptVerbs("GET", "HEAD", Route = "media/{id}/{fileName}")]
     public async Task<IActionResult> Media(string id, string fileName, CancellationToken ct)
     {
-        var found = await site.OpenMediaAsync(id);
+        // the visitor going away ends the wait (the lookup itself takes no token)
+        var found = await site.OpenMediaAsync(id).WaitAsync(ct);
         if (found == null) return SiteHttp.Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
         var media = found.Media;
         var quoted = $"\"{media.Etag}\"";

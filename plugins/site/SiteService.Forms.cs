@@ -274,7 +274,7 @@ public sealed partial class SiteService
         var blockId = block != null && block != "" && BlockIdPattern.IsMatch(block) ? block : null;
         var page = One("_page") ?? "";
         // `_page` is stored when it looks like a path; it is only a redirect target when it is a path of the active version
-        var pagePath = page.StartsWith('/') && !page.StartsWith("//") && page.Length <= SiteLimits.MaxPathLength && BuildPath.IsMatch(page) ? page : "";
+        var pagePath = page.StartsWith('/') && !page.StartsWith("//", StringComparison.Ordinal) && page.Length <= SiteLimits.MaxPathLength && BuildPath.IsMatch(page) ? page : "";
         var ipHash = HashIp(ip);
         var spam = One("website") is { } website && SiteValidation.JsTrim(website) != "";
         var now = Now;
