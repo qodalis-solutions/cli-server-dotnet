@@ -297,7 +297,7 @@ public sealed partial class SiteService
         flow?["recipe"] is JsonObject r ? (canRead ? J(("id", r["recipe"]!.DeepClone()), ("params", r["params"]?.DeepClone())) : J(("id", r["recipe"]!.DeepClone()), ("params", new JsonObject()), ("masked", true))) : null;
 
     /// <summary>What a flow is called to someone who may not read flows: a sentence without any value (the title of a recipe flow holds the addresses it was given).</summary>
-    private static string MaskedTitle(JsonObject? flow) => flow?["recipe"] is JsonObject r ? SiteActionRecipes.Sentence(Str(r["recipe"]), (JsonObject)(r["params"] ?? new JsonObject()), true) : "run a flow";
+    private static string? MaskedTitle(JsonObject? flow) => flow?["recipe"] is JsonObject r ? SiteActionRecipes.Sentence(Str(r["recipe"]), (JsonObject)(r["params"] ?? new JsonObject()), true) : Str(flow?["title"]);
 
     private async Task<JsonObject> FlowStateAsync(IFlowsRecipes? flows, string? flowId, bool canRead)
     {
@@ -556,7 +556,9 @@ public sealed partial class SiteService
             if (flows != null) await SwitchBackAsync(flows, port, switchedOff);
             throw;
         }
-        await Store.DeletePressesAsync(siteId, actionId);
+        // counters: cleaning up only, a failure is logged
+        try { await Store.DeletePressesAsync(siteId, actionId); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _logger?.LogWarning("site: removing the counters of the action {Action} failed: {Message}", actionId, ex.Message); }
         // 3. the flows a recipe made go (they are off already: a failure here leaves a switched-off flow, never an enabled one)
         if (flows != null)
             foreach (var l in listening.Where(l => l.Recipe))
@@ -738,7 +740,7 @@ public sealed partial class SiteService
                 ("id", $"action:{Str(a["id"])}"), ("kind", "action"), ("enabled", SiteValidation.AsBool(a["enabled"]) == true && flow != null && SiteValidation.AsBool(flow["enabled"]) == true),
                 ("flow", flow != null ? J(("id", flow["id"]!.DeepClone()), ("name", flow["name"]!.DeepClone()), ("title", canRead ? flow["title"]!.DeepClone() : MaskedTitle(flow))) : J(("id", S(flowId.Length > 0 ? flowId : null)), ("name", null), ("title", null))),
                 ("recipe", recipe), ("when", when),
-                ("then", J(("text", flow?["recipe"] is JsonObject rc ? SiteActionRecipes.Sentence(Str(rc["recipe"]), (JsonObject)rc["params"]!, !canRead) : canRead ? SiteActionRecipes.PlainText(Str(flow?["title"]) is { Length: > 0 } t ? t : "a flow that is not there any more") : MaskedTitle(flow)))),
+                ("then", J(("text", flow?["recipe"] is JsonObject rc ? SiteActionRecipes.Sentence(Str(rc["recipe"]), (JsonObject)rc["params"]!, !canRead) : SiteActionRecipes.PlainText(Str(flow?["title"]) is { Length: > 0 } t ? t : "a flow that is not there any more")))),
                 ("usedBy", Arr(used.Select(u => (JsonNode?)UsedByRow(u)))),
                 ("stats", J(("last7Days", stats.Last7Days), ("lastAt", S(stats.LastAt)), ("lastRun", await LastRunAsync(flow)))),
                 ("editable", recipe != null ? "recipe" : "flow")));
@@ -767,7 +769,7 @@ public sealed partial class SiteService
                     ("id", $"flow:{Str(row["id"])}"), ("kind", kind), ("enabled", SiteValidation.AsBool(row["enabled"]) == true),
                     ("flow", J(("id", row["id"]!.DeepClone()), ("name", row["name"]!.DeepClone()), ("title", canRead ? row["title"]!.DeepClone() : MaskedTitle(row)))),
                     ("recipe", recipe), ("when", when),
-                    ("then", J(("text", row["recipe"] is JsonObject rc ? SiteActionRecipes.Sentence(Str(rc["recipe"]), (JsonObject)rc["params"]!, !canRead) : canRead ? SiteActionRecipes.PlainText(Str(row["title"])) : MaskedTitle(row)))),
+                    ("then", J(("text", row["recipe"] is JsonObject rc ? SiteActionRecipes.Sentence(Str(rc["recipe"]), (JsonObject)rc["params"]!, !canRead) : SiteActionRecipes.PlainText(Str(row["title"]))))),
                     ("usedBy", new JsonArray()),
                     ("stats", J(("last7Days", runs), ("lastAt", row["lastRun"]?["startedAt"]?.DeepClone()), ("lastRun", await LastRunAsync(row)))),
                     ("editable", recipe != null ? "recipe" : "flow")));

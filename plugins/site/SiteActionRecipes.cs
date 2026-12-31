@@ -248,7 +248,7 @@ public static class SiteActionRecipes
             "email-me" => masked ? "send an email" : $"email {P("to")}",
             "notify-me" => "notify me in the Console",
             "create-task" => masked ? "create a task" : $"create a task \"{P("title")}\" in {P("project")}",
-            "call-url" => masked ? "call a web address" : $"{(P("method") is { Length: > 0 } mt ? mt : "POST")} {P("url")}",
+            "call-url" => masked ? "call an address" : $"{(P("method") is { Length: > 0 } mt ? mt : "POST")} {P("url")}",
             "run-flow" => masked ? "run a flow" : $"run the flow {P("flow")}",
             _ => recipeId,
         };

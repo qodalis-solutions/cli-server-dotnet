@@ -565,6 +565,19 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
         await Assert.ThrowsAsync<FlowsException>(() => Flows.GetAsync(FlowsService.SystemCaller, flowId));
     }
 
+    [Theory]
+    [InlineData("email-me", "send an email")]
+    [InlineData("notify-me", "notify me in the Console")]
+    [InlineData("create-task", "create a task")]
+    [InlineData("call-url", "call an address")]
+    [InlineData("run-flow", "run a flow")]
+    public void Rule_1_the_masked_sentence_says_what_is_done_and_no_value(string recipe, string sentence)
+    {
+        var values = new JsonObject { ["to"] = "a@b.c", ["url"] = "https://secret.example/x", ["title"] = "T", ["project"] = "P", ["flow"] = "f" };
+        Assert.Equal(sentence, SiteActionRecipes.Sentence(recipe, values, true));
+        Assert.Equal(sentence, SiteActionRecipes.Sentence("page-not-found", new JsonObject { ["do"] = recipe }, true));
+    }
+
     [Fact]
     public async Task Rule_1_the_automations_list_shows_what_a_recipe_was_given_only_to_someone_who_may_read_flows_the_others_see_it_masked()
     {
@@ -584,7 +597,8 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(0, maskedRecipe["recipe"]!["params"]!.AsObject().Count);
         Assert.True((bool)maskedRecipe["recipe"]!["masked"]!);
         Assert.Equal(("send an email", "send an email"), ((string)maskedRecipe["then"]!["text"]!, (string)maskedRecipe["flow"]!["title"]!));
-        Assert.DoesNotContain("owner@example.com", plain.ToJsonString());
+        // a flow that is no recipe has no values to hide: its own title stays (as in Node)
+        Assert.Contains("Fails for owner@example.com", plain["items"]!.AsArray().Single(r => (string)r!["flow"]!["name"]! == "fails")!["flow"]!["title"]!.ToString());
         Assert.DoesNotContain("Secret subject", plain.ToJsonString());
         // the last error of a failed flow is shown only with flows:read
         var failedFor = (JsonNode? JsonNode) => JsonNode!["items"]!.AsArray().Single(r => (string)r!["flow"]!["name"]! == "fails")!["stats"]!["lastRun"]!;
