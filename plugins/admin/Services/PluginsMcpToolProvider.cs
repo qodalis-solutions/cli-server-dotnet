@@ -162,15 +162,50 @@ internal sealed class PluginsMcpToolProvider(IServiceProvider services) : IMcpTo
         Task<ServerPluginPlan> PlanOf(string action, JsonObject args, CancellationToken ct) =>
             market.PlanAsync(action, Str(args, "name"), action == "remove" ? null : Str(args, "version"), ct);
 
+        // The plan as the call will really carry it out: force turns the plugins an update or a removal breaks from a refusal into what will happen (named in a note,
+        // they wait for their dependencies); withDependencies false leaves the required plugins out, and the note says which
+        static List<string> AsCarriedOut(string action, JsonObject args, ServerPluginPlan plan)
+        {
+            if (action == "install" && McpSchema.GetBoolean(args, "withDependencies") == false)
+            {
+                var left = plan.Install.Concat(plan.Update).Select(i => $"{i.Name} {i.Version}")
+                    .Concat(plan.Conflicts.Where(c => c.Kind != "dependent").Select(c => c.Id)).Distinct().ToList();
+                plan.Ok = true;
+                plan.Install.Clear();
+                plan.Update.Clear();
+                plan.Satisfied.Clear();
+                plan.Capabilities.Clear();
+                plan.Optional.Clear();
+                plan.Conflicts.Clear();
+                plan.Dependents = [];
+                return [$"withDependencies is false: only {plan.Plugin.Name} is installed{(left.Count > 0 ? "; left out: " + string.Join(", ", left) : "")}. It shows needs-dependencies until the plugins it requires are there."];
+            }
+            if (action == "update" && McpSchema.GetBoolean(args, "force") == true)
+            {
+                var breaking = plan.Conflicts.Where(c => c.Reason == "breaks-dependent").ToList();
+                if (breaking.Count == 0) return [];
+                plan.Conflicts.RemoveAll(c => c.Reason == "breaks-dependent");
+                plan.Ok = plan.Conflicts.Count == 0;
+                return breaking.Select(c => $"force is true: {c.Message}; it is updated anyway and {c.Id} waits for its dependencies (needs-dependencies).").ToList();
+            }
+            if (action == "remove" && McpSchema.GetBoolean(args, "force") == true && plan.Dependents.Count > 0)
+            {
+                plan.Ok = true;
+                return plan.Dependents.Select(d => $"force is true: {d.Name} requires {plan.Plugin.Name} ({d.Range}); it is removed anyway and {d.Name} waits for its dependencies (needs-dependencies).").ToList();
+            }
+            return [];
+        }
+
         // A preview: the plan as blocks; a refusal of the store becomes a callout, nothing is installed
-        Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>> Preview(string action, Func<JsonObject, IEnumerable<string>>? notes = null) =>
+        Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>> Preview(string action) =>
             async (args, ctx, ct) =>
             {
                 if (Refusal(ctx, QdRoutePolicy.PluginsInstall) is { } refused) return new QdToolPreview([Callout("danger", refused, "Not allowed")]);
                 try
                 {
                     var plan = await PlanOf(action, args, ct);
-                    return new QdToolPreview(PlanBlocks(plan, action == "update" ? InstalledVersion(plan.Plugin.Name) : null, notes?.Invoke(args)));
+                    var notes = AsCarriedOut(action, args, plan);
+                    return new QdToolPreview(PlanBlocks(plan, action == "update" ? InstalledVersion(plan.Plugin.Name) : null, notes));
                 }
                 catch (ConsoleMarketplaceException ex)
                 {
@@ -297,9 +332,7 @@ internal sealed class PluginsMcpToolProvider(IServiceProvider services) : IMcpTo
                 }), "name"),
                 RequiredPermissions = Change,
                 Annotations = new McpToolAnnotations { ReadOnlyHint = false, DestructiveHint = false },
-                PreviewAsync = Preview("install", args => McpSchema.GetBoolean(args, "withDependencies") == false
-                    ? ["withDependencies is false: only this plugin is installed, it waits for the plugins it requires."]
-                    : []),
+                PreviewAsync = Preview("install"),
                 CallAsync = (args, ctx, ct) => Guarded(async () =>
                 {
                     if (Refusal(ctx, QdRoutePolicy.PluginsInstall) is { } refused) return Refused(refused);
