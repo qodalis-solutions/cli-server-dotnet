@@ -497,12 +497,13 @@ public class AiOllamaTests
     public async Task Silence_Between_Lines_Is_Bounded_While_A_Stream_Longer_Than_The_Limit_That_Keeps_Talking_Is_Not_Cut()
     {
         var talking = new StepStream();
-        foreach (var line in TextLines()) talking.Add(line + "\n", 40);
-        var (events, error) = await Run(Provider(Queue(() => ShowAnswer(), () => Streamed(talking)), t => t.IdleMs = 150), Req());
+        // 4 lines 400 ms apart (1600 ms in all) with a limit of 1500 ms: more than the limit in all, and 1100 ms of room on every gap, so a loaded machine does not trip it
+        foreach (var line in TextLines()) talking.Add(line + "\n", 400);
+        var (events, error) = await Run(Provider(Queue(() => ShowAnswer(), () => Streamed(talking)), t => t.IdleMs = 1500), Req());
         Assert.Null(error);
         AssertJson(TextEvents(), EventsJson(events));
         var silent = new StepStream().Add(TextLines()[0] + "\n").Stall();
-        var (_, cut) = await Run(Provider(Queue(() => ShowAnswer(), () => Streamed(silent)), t => t.IdleMs = 150), Req());
+        var (_, cut) = await Run(Provider(Queue(() => ShowAnswer(), () => Streamed(silent)), t => t.IdleMs = 1500), Req());
         Assert.Equal("unavailable", Assert.IsType<AiProviderError>(cut).Code);
     }
 
