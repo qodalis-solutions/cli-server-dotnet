@@ -447,14 +447,13 @@ public sealed partial class SiteService
 
     private async Task<List<JsonObject>> ActionUsedByAsync(SiteRecord site, string actionId)
     {
-        var needle = $"\"actionId\":{System.Text.Json.JsonSerializer.Serialize(actionId)}";
         var output = new List<JsonObject>();
         foreach (var p in await Store.ListPagesAsync(site.Id))
             foreach (var b in BlocksOf(p.Document["blocks"]))
-                if ((b["settings"]?.ToJsonString() ?? "{}").Contains(needle, StringComparison.Ordinal)) output.Add(J(("pageId", p.Id), ("pageTitle", p.Title), ("blockId", b["id"]?.DeepClone())));
+                if (SiteTree.TreeHas(b["settings"], o => SiteValidation.AsString(o["actionId"]) == actionId)) output.Add(J(("pageId", p.Id), ("pageTitle", p.Title), ("blockId", b["id"]?.DeepClone())));
         foreach (var part in await Store.ListPartsAsync(site.Id))
             foreach (var b in BlocksOf(part.Document["blocks"]))
-                if ((b["settings"]?.ToJsonString() ?? "{}").Contains(needle, StringComparison.Ordinal)) output.Add(J(("pageId", null), ("pageTitle", null), ("partId", part.Id), ("partName", part.Name), ("blockId", b["id"]?.DeepClone())));
+                if (SiteTree.TreeHas(b["settings"], o => SiteValidation.AsString(o["actionId"]) == actionId)) output.Add(J(("pageId", null), ("pageTitle", null), ("partId", part.Id), ("partName", part.Name), ("blockId", b["id"]?.DeepClone())));
         return output;
     }
 

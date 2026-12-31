@@ -145,13 +145,13 @@ public sealed class QdPluginContext
     private readonly Func<QdPluginSettingsOptions, QdStoredConfigProvider> _settings;
     private readonly IQdConfigStore? _settingsFile;
     private readonly Func<bool>? _share;
-    private readonly Action<string, object>? _provide;
+    private readonly Action<string, object, bool>? _provide;
     private readonly Func<string, QdPluginInfo?>? _plugin;
 
     internal QdPluginContext(string pluginId, string packageName, string version, QdBuilder builder, ILogger logger, string dataDir,
         string serverDataDir, IQdServerRestart restart, Func<QdPluginSettingsOptions, QdStoredConfigProvider> settings,
         string source = QdServerPluginSources.Marketplace, System.Text.Json.Nodes.JsonObject? options = null, IQdConfigStore? settingsFile = null,
-        Func<bool>? share = null, Action<string, object>? provide = null, Func<string, QdPluginInfo?>? plugin = null)
+        Func<bool>? share = null, Action<string, object, bool>? provide = null, Func<string, QdPluginInfo?>? plugin = null)
     {
         _settingsFile = settingsFile;
         _share = share;
@@ -284,12 +284,14 @@ public sealed class QdPluginContext
     /// Shares a service with the other plugins (<see cref="QdBuilder.PluginServices"/>, also in the server's services
     /// as <see cref="QdPluginServices"/>) remembering this plugin as its provider: a warning is logged when another
     /// plugin replaces it. By convention a capability's name is the name of the service its provider shares.
+    /// A service that already exists (the host's or another plugin's) is not replaced: the plugin fails to load, the error naming both. A plugin may replace
+    /// its own, and a service its first provider shared with <paramref name="replaceable"/> (an override point it designed; default false) may be replaced.
     /// </summary>
-    public void Provide(string name, object value)
+    public void Provide(string name, object value, bool replaceable = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
-        if (_provide != null) _provide(name, value);
+        if (_provide != null) _provide(name, value, replaceable);
         else Builder.PluginServices.Set(name, value);
     }
 

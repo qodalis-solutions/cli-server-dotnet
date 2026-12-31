@@ -55,30 +55,8 @@ public sealed partial class SiteService
         return found;
     }
 
-    /// <summary>The types of the blocks in documents, at any depth: the <c>blocks</c> and <c>children</c> lists of the trees. A text that merely contains <c>"type":"x"</c> is not a block, nor is a setting named type.</summary>
-    public static HashSet<string> BlockTypesOf(JsonNode? documents)
-    {
-        var found = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(JsonNode? node, int depth)
-        {
-            if (depth > 200 || node == null) return;
-            if (node is JsonArray list)
-            {
-                foreach (var item in list) Walk(item, depth + 1);
-                return;
-            }
-            if (node is not JsonObject obj) return;
-            foreach (var (key, value) in obj)
-            {
-                if (key is "blocks" or "children" && value is JsonArray blocks)
-                    foreach (var block in blocks.OfType<JsonObject>())
-                        if (SiteValidation.AsString(block["type"]) is { } type) found.Add(type);
-                Walk(value, depth + 1);
-            }
-        }
-        Walk(documents, 0);
-        return found;
-    }
+    /// <summary>The types of the blocks in documents, at any depth (<see cref="SiteTree"/>): a text that merely contains <c>"type":"x"</c> is not a block, nor is a setting named type.</summary>
+    public static HashSet<string> BlockTypesOf(JsonNode? documents) => SiteTree.BlockTypesOf(documents);
 
     /// <summary>The same as publish warnings (text), for a bundle about to become a version.</summary>
     private async Task<List<string>> PackOriginTextsAsync(JsonObject bundle)

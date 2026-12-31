@@ -1,0 +1,176 @@
+using System.Reflection;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Qodalis.Server.Abstractions.Plugins;
+using Qodalis.Server.Abstractions.Site;
+using Qodalis.Server.Extensions;
+using Qodalis.Server.Plugin.Site;
+using Qodalis.Server.Plugins;
+
+namespace Qodalis.Server.Tests;
+
+/// <summary>
+/// Addendum 19 of the Node plugin, ported: nothing a loaded plugin receives reaches the unbound pack registry (the whole site service is not shared, <c>site.blocks</c> is a closed facade acting as the plugin),
+/// a service already provided is not replaced unless its first provider said it may be, and documents are walked as trees, never searched as text.
+/// </summary>
+[Collection("ServerPlugins")]
+public class PluginBypassTests : IAsyncLifetime
+{
+    private readonly List<IHost> _hosts = [];
+    private readonly List<string> _dirs = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        foreach (var host in _hosts)
+        {
+            await host.StopAsync();
+            host.Dispose();
+        }
+        foreach (var dir in _dirs)
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { /* in use */ }
+        }
+    }
+
+    private async Task<IHost> StartAsync(Action<QdBuilder> configure)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"qd-bypass-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        _dirs.Add(dir);
+        var host = await new HostBuilder().ConfigureWebHost(web =>
+        {
+            web.UseTestServer();
+            web.ConfigureServices(s => s.AddControllers().AddQd(qd =>
+            {
+                qd.ConfigureServerPlugins(o => o.DataDir = dir);
+                configure(qd);
+            }));
+            web.Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEndpoints(e => e.MapControllers());
+                app.UseQd();
+            });
+        }).StartAsyncOrDispose();
+        _hosts.Add(host);
+        return host;
+    }
+
+    private sealed class Probe(Action<QdPluginContext> run, string[]? capabilities = null) : IQdPluginEntry
+    {
+        public IReadOnlyList<string>? Capabilities => capabilities;
+        public void Register(QdPluginContext context) => run(context);
+    }
+
+    private static JsonObject Pack(string id) => new()
+    {
+        ["id"] = id, ["name"] = id,
+        ["blocks"] = new JsonArray(new JsonObject { ["type"] = $"{id}:box", ["name"] = "Box", ["category"] = "content", ["template"] = "blocks/box.html", ["fields"] = new JsonArray(new JsonObject { ["name"] = "title", ["label"] = "Title", ["type"] = "string" }) }),
+        ["files"] = new JsonArray(new JsonObject { ["path"] = "blocks/box.html", ["content"] = "<div class=\"box\">{{title}}</div>" }),
+    };
+
+    private static string Try(Action run)
+    {
+        try { run(); return "allowed"; }
+        catch (Exception) { return "refused"; }
+    }
+
+    [Fact]
+    public async Task ALoadedPluginHasNoWayToTheUnboundRegistry_NoWholeSiteService_AClosedFacadeThatActsAsItself_NoReplacingAService()
+    {
+        var seen = new Dictionary<string, object?>();
+        var host = await StartAsync(qd =>
+        {
+            qd.AddSite();
+            qd.AddPlugin(new Probe(c =>
+            {
+                var blocks = c.Service<ISiteBlocks>(SiteBlocksConstants.Service)!;
+                seen["whole"] = c.Service<object>("site");
+                seen["wholeShared"] = c.Builder.PluginServices.Has("site");
+                seen["asRegistry"] = c.Service<SiteBlockPacks>(SiteBlocksConstants.Service);
+                seen["isRegistry"] = (object)blocks is SiteBlockPacks;
+                seen["asService"] = c.Service<SiteService>(SiteBlocksConstants.Service);
+                var type = blocks.GetType();
+                seen["writable"] = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite).Select(p => p.Name).ToArray();
+                seen["publicMembers"] = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly).Select(m => m.Name).Concat(type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly).Select(m => m.Name)).Order(StringComparer.Ordinal).ToArray();
+                seen["fields"] = type.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static).Length;
+                seen["registerAsOther"] = blocks.Register(Pack("other"), "other").Errors[0].Code;
+                seen["registerOwn"] = blocks.Register(Pack("probe"), "weather").Ok;
+                seen["replaceBlocks"] = Try(() => c.Provide(SiteBlocksConstants.Service, new object()));
+                seen["replaceWithOwnRegistry"] = Try(() => c.Provide(SiteBlocksConstants.Service, new SiteBlockPacks()));
+            }, ["site-blocks"]), id: "probe");
+        });
+        Assert.Null(seen["whole"]);
+        Assert.Equal(false, seen["wholeShared"]);
+        Assert.Null(seen["asRegistry"]);
+        Assert.Equal(false, seen["isRegistry"]);
+        Assert.Null(seen["asService"]);
+        Assert.Empty((string[])seen["writable"]!);
+        Assert.Equal(0, seen["fields"]);
+        // nothing beyond the abstraction: the four calls of ISiteBlocks
+        Assert.Equal(["Has", "OriginAllowedAsync", "Register", "Unregister"], (string[])seen["publicMembers"]!);
+        Assert.Equal("invalid_pack_id", seen["registerAsOther"]);
+        Assert.Equal(true, seen["registerOwn"]);
+        Assert.Equal(["refused", "refused"], [(string)seen["replaceBlocks"]!, (string)seen["replaceWithOwnRegistry"]!]);
+        var blocks = host.Services.GetRequiredService<SiteBlockPacks>();
+        Assert.False(blocks.Registered("other"));
+        Assert.Equal("probe", blocks.Get("probe").Plugin);
+        Assert.Same(blocks, host.Services.GetRequiredService<QdPluginServices>().Get<SiteBlockPacks>(SiteBlocksConstants.Service));
+        Assert.False(host.Services.GetRequiredService<QdPluginServices>().Has("site"));
+    }
+
+    [Fact]
+    public async Task APluginMayNotReplaceAServiceTheHostOrAnotherPluginProvided_ItFailsToLoadNamingBoth_ReplaceableAndItsOwnAreAllowed()
+    {
+        var host = await StartAsync(qd =>
+        {
+            qd.AddSite();
+            qd.AddPlugin(new Probe(c => { c.Provide("shared.fixed", "1"); c.Provide("shared.open", "1", replaceable: true); }), id: "first");
+            qd.AddPlugin(new Probe(c => c.Provide("shared.open", "2")), id: "second");
+            qd.AddPlugin(new Probe(c => c.Provide("shared.fixed", "3")), id: "third");
+            qd.AddPlugin(new Probe(c => { c.Provide("shared.own", "1"); c.Provide("shared.own", "2"); }), id: "fourth");
+            qd.AddPlugin(new Probe(c => c.Provide(SiteBlocksConstants.Service, new object())), id: "fifth");
+            // `second` replaced an open service without declaring it replaceable itself: a later plugin cannot replace it
+            qd.AddPlugin(new Probe(c => c.Provide("shared.open", "4")), id: "sixth");
+        });
+        var states = host.Services.GetRequiredService<QdServerPlugins>().States();
+        QdServerPluginState State(string name) => states.Single(s => s.Name == name);
+        Assert.Equal(["loaded", "loaded", "loaded"], new[] { "first", "second", "fourth" }.Select(n => State(n).Status));
+        var services = host.Services.GetRequiredService<QdPluginServices>();
+        Assert.Equal("2", services.Get<string>("shared.open"));
+        Assert.Equal("2", services.Get<string>("shared.own"));
+        Assert.Equal("1", services.Get<string>("shared.fixed"));
+        Assert.Equal(QdServerPluginStatuses.Failed, State("third").Status);
+        Assert.Contains("the plugin \"third\" cannot provide the service \"shared.fixed\": it is already provided by the plugin \"first\"", State("third").Error);
+        Assert.Equal(QdServerPluginStatuses.Failed, State("fifth").Status);
+        Assert.Contains("the service \"site.blocks\": it is already provided by the host", State("fifth").Error);
+        Assert.Equal(QdServerPluginStatuses.Failed, State("sixth").Status);
+        Assert.Contains("already provided by the plugin \"second\"", State("sixth").Error);
+    }
+
+    [Fact]
+    public void DocumentsAreWalkedAsTrees_ATextThatLooksLikeJsonIsNeverABlockABindingOrALink()
+    {
+        const string text = "\"type\":\"shop:grid\" and \"bind\":{\"text\":\"promo\"} and \"actionId\":\"a1\"";
+        JsonNode Doc(params JsonNode[] blocks) => new JsonObject { ["version"] = 1, ["blocks"] = new JsonArray(blocks) };
+        JsonNode Block(string type, JsonObject? settings = null, params JsonNode[] children) => new JsonObject { ["id"] = "b", ["type"] = type, ["settings"] = settings ?? [], ["children"] = new JsonArray(children) };
+        var decoy = Doc(Block("richText", new JsonObject { ["body"] = text, ["type"] = "shop:grid" }));
+        Assert.Empty(SiteTree.BlockTypesOf(decoy).Where(t => t.StartsWith("shop:", StringComparison.Ordinal)));
+        Assert.Equal(["columns", "shop:grid"], SiteTree.BlockTypesOf(Doc(Block("columns", null, Block("shop:grid")))).Order(StringComparer.Ordinal));
+        var seen = new List<string>();
+        SiteTree.ForEachBlock(Doc(Block("columns", null, Block("shop:grid"), Block("hero"))), b => seen.Add((string)b["type"]!));
+        Assert.Equal(["columns", "shop:grid", "hero"], seen);
+        Assert.False(SiteTree.HasTextBinding(new JsonArray(new JsonObject { ["settings"] = new JsonObject { ["body"] = text } }), "promo"));
+        Assert.True(SiteTree.HasTextBinding(new JsonArray(new JsonObject { ["settings"] = new JsonObject { ["title"] = new JsonObject { ["bind"] = new JsonObject { ["text"] = "promo" } } } }), "promo"));
+        Assert.False(SiteTree.HasTextBinding(new JsonObject { ["bind"] = new JsonObject { ["text"] = "other" } }, "promo"));
+        Assert.False(SiteTree.TreeHas(new JsonObject { ["settings"] = new JsonObject { ["x"] = text } }, o => (o["actionId"] as JsonValue)?.ToString() == "a1"));
+        Assert.True(SiteTree.TreeHas(new JsonObject { ["settings"] = new JsonObject { ["x"] = new JsonArray(new JsonObject { ["actionId"] = "a1" }) } }, o => (o["actionId"] as JsonValue)?.ToString() == "a1"));
+    }
+}

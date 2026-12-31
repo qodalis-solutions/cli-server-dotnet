@@ -299,7 +299,7 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
         int? answer = null;
         var host = await StartAsync(configure: qd => qd
             .AddInstalledPlugin(new QdInstalledPlugin { Id = "Qodalis.Server.Plugin.Contacts", Name = "Contacts", Version = "1.2.0" })
-            .AddPlugin(new DepsEntry(log, "search", c => c.Provide("search.index", new SearchIndex())) { Provides = ["search.index"] }, id: "search")
+            .AddPlugin(new DepsEntry(log, "search", c => c.Provide("search.index", new SearchIndex(), replaceable: true)) { Provides = ["search.index"] }, id: "search")
             .AddPlugin(new DepsEntry(log, "broken", _ => throw new InvalidOperationException("boom")), id: "broken")
             .AddPlugin(new DepsEntry(log, "store", c =>
             {

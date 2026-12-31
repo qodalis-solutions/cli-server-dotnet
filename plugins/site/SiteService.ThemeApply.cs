@@ -354,7 +354,7 @@ public sealed partial class SiteService
                     var count = 0;
                     foreach (var d in await DocumentsOfAsync(site.Id))
                         foreach (var doc in d.Documents)
-                            count += doc.ToJsonString().Split("\"type\":\"").Count(t => own.Any(o => t.StartsWith(o + "\"", StringComparison.Ordinal)));
+                            SiteTree.ForEachBlock(doc, b => { if (own.Contains(SiteValidation.AsString(b["type"]))) count++; });
                     if (count > 0)
                         warnings.Add(ThemeWarning.Of("blocks_unavailable", $"{count} block(s) of the earlier theme \"{site.ThemeId}\" are not in \"{themeId}\"; they show a placeholder and are left out of the built pages", ("count", count), ("from", site.ThemeId), ("to", themeId)));
                 }
