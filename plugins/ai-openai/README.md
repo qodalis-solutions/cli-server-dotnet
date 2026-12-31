@@ -28,7 +28,7 @@ The connection's **Test** lists the models with the key.
 The list comes from `GET {baseUrl}/models` (embeddings, speech, image, moderation and realtime models and shut down ones left out). A model the plugin knows gets its capabilities and
 prices from a built-in table (`contextWindow` is the documented maximum input); a model it does not know is listed with `tools: false` until an administrator adds it by hand on the
 AI assistant's page. Behind a gateway without a listing the table is offered. GPT-6 Sol and Luna take function calling only with the reasoning off: the provider sends
-`reasoning_effort: none` when the request has tools.
+`reasoning_effort: none` when the request has tools. The effort `off` is `none` on those models and `low` on the others.
 
 ## What is sent
 

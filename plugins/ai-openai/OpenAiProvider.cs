@@ -196,6 +196,7 @@ public sealed class OpenAiProvider : IQdAiProvider
         }
         // GPT-6 Sol and Luna take function calling in Chat Completions only with the reasoning off
         if (request.Tools.Count > 0 && OpenAiModels.NeedsNoReasoning(request.Model)) body["reasoning_effort"] = "none";
+        else if (request.Effort == "off") body["reasoning_effort"] = OpenAiModels.NeedsNoReasoning(request.Model) ? "none" : "low";
         else if (!string.IsNullOrEmpty(request.Effort)) body["reasoning_effort"] = request.Effort;
         if (request.ResponseSchema is not null)
             body["response_format"] = new JsonObject { ["type"] = "json_schema", ["json_schema"] = new JsonObject { ["name"] = "response", ["schema"] = request.ResponseSchema.DeepClone(), ["strict"] = IsStrictSchema(request.ResponseSchema) } };

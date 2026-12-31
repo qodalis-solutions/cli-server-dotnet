@@ -30,7 +30,7 @@ listing the table is offered.
 ## What is sent
 
 - Streaming, API version `2026-10-21`. `temperature`, `top_p` and `top_k` are never sent (the API refuses them).
-- With an effort, adaptive thinking (summarized) and `output_config.effort`; the signed thinking blocks of an answer come back to the API with the next request. When the API
+- With an effort other than `off`, adaptive thinking (summarized) and `output_config.effort`; the signed thinking blocks of an answer come back to the API with the next request. When the API
   rejects them (`The block is bound to a different conversation`) the request is sent once more without any thinking block.
 - Prompt caching marks (`cache_control`) on the messages the assistant asks for, at most four.
 - A response schema becomes `output_config.format`. Images and PDF or text files are sent as image and document blocks.

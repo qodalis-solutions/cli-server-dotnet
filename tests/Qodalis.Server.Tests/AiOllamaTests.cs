@@ -217,7 +217,7 @@ public class AiOllamaTests
         AssertJson(c["capabilities"], CapsJson(model.Info.Capabilities));
         Assert.Null(model.Info.Capabilities.Prices);
         AssertJson(c["thinking"], model.Thinking is null ? null : model.Thinking.ToJson());
-        foreach (var effort in new[] { "low", "medium", "high" }) AssertJson(c["think"]![effort], OllamaProvider.ThinkFor(effort, model));
+        foreach (var effort in new[] { "off", "low", "medium", "high" }) AssertJson(c["think"]![effort], OllamaProvider.ThinkFor(effort, model));
         Assert.Null(OllamaProvider.ThinkFor(null, model));
         Assert.NotNull(name);
     }

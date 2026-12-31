@@ -65,7 +65,7 @@ again before it goes on; when the session ended or the token was revoked, the co
 | `connection` | none | The model provider (connection kind `ai`). Required. |
 | `model` | none | The assistant's model. Required. A model known to lack tool calls is refused. |
 | `smallModel` | the model | The model for titles, summaries and short completions. |
-| `effort` | `medium` | `low`, `medium` or `high`, for a model that reasons. Refused for a model known not to reason, unless it is `medium`. |
+| `effort` | `medium` | `off` (no reasoning, fastest), `low`, `medium` or `high`, for a model that reasons. Refused for a model known not to reason, unless it is `medium` or `off`. |
 | `models` | `[]` | Models added or corrected by hand (id and capabilities). They win over the provider's table. |
 | `database` | the default SQL connection | The SQL connection (the databases plugin) that keeps conversations and usage. Unset: the default SQL connection when the databases plugin is loaded, else memory. Needs a restart. |
 | `instructions` | empty | Text added to the end of the assistant's instructions (at most 8000 characters). |

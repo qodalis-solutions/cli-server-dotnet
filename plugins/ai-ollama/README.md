@@ -39,7 +39,7 @@ descriptions; give the assistant at least 32768.
 ## What is sent
 
 - `stream: true`, `options.num_ctx` (unless the server's own configured size is the one reported) and `options.num_predict`; one `POST /api/show` per chat turn.
-- `think` from the effort: the level of that name when the model has levels, `true` for an on/off control, nothing for a model that does not think. The thinking of an answer goes back
+- `think` from the effort: the level of that name when the model has levels, `true` for an on/off control, nothing for a model that does not think; `off` is `think: false` (or the level `off`; nothing when the model has neither). The thinking of an answer goes back
   to the model with the next request.
 - A response schema becomes `format`. Images go in `images`; text files are put in the message; a PDF or another file type is refused (`capability_missing`, `files`).
 - Tool calls have no ids in Ollama: a result is a `tool` message that names the tool and follows the calls in their order.

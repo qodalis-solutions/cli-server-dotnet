@@ -73,9 +73,9 @@ public sealed class AiPluginEntry : IQdPluginEntry
             },
             new()
             {
-                Key = "effort", Group = "Model", Label = "Effort", Type = QdConfigEntryTypes.Enum, Default = "medium", Validation = new QdConfigValidation { Options = ["low", "medium", "high"] },
-                Description = "How much a reasoning model thinks (ignored by a model that does not reason)",
-                Validate = v => read is not null && read().Find(read().Current) is { Capabilities.Reasoning: false } && QdConfigValues.AsString(v) != "medium"
+                Key = "effort", Group = "Model", Label = "Effort", Type = QdConfigEntryTypes.Enum, Default = "medium", Validation = new QdConfigValidation { Options = ["off", "low", "medium", "high"] },
+                Description = "How much a reasoning model thinks: off (no reasoning, fastest), low, medium or high (ignored by a model that does not reason)",
+                Validate = v => read is not null && read().Find(read().Current) is { Capabilities.Reasoning: false } && QdConfigValues.AsString(v) is not ("medium" or "off")
                     ? $"{read().Current} has no reasoning capability, so effort does not apply to it" : null,
             },
             new()

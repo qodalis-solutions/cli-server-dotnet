@@ -49,7 +49,7 @@ public sealed class AiSettings
             Connection = p.Text("connection"),
             Model = p.Text("model"),
             SmallModel = p.Text("smallModel"),
-            Effort = effort is "low" or "medium" or "high" ? effort : "medium",
+            Effort = effort is "off" or "low" or "medium" or "high" ? effort : "medium",
             Models = ReadModels(p.GetValue("settings", "models")),
             Database = p.Text("database"),
             Instructions = p.Text("instructions"),
