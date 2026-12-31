@@ -38,7 +38,7 @@ A host that does not load plugins in code can install both packages from the Plu
 With the databases plugin loaded, conversations are kept in the server's default SQL connection (tables `QdAiConversations`, `QdAiMessages`, `QdAiApprovals`, `QdAiEvents` and
 `QdAiUsage`, with your `TablePrefix` in place of `Qd`; migration source `qd-ai`); set `database` to name another connection. Without the databases plugin (and `database` unset)
 they stay in memory: they are lost on a restart, and a notice on the Needs attention list says so. A `database` that names a connection that does not exist, or that is set while
-the databases plugin is not loaded, fails the plugin at start (its state says why); it never falls back to memory silently. The users plugin is optional.
+the databases plugin is not loaded, keeps the assistant from starting: every route answers 503 and the Needs attention list says why; it never falls back to memory silently. The users plugin is optional.
 On a server with no sign-in, the assistant belongs to the anonymous administrator: every conversation is that one person's, and a tool call holds every permission except the
 ones a caller who is not signed in is never given (`plugins:install`, `config:write` and the others the server's `AllowAnonymousAdmin` option governs). **A server without sign-in
 is as open as the rest of that server.**
