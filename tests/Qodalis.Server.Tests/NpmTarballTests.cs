@@ -35,10 +35,13 @@ public class NpmTarballTests
         Assert.Equal(limits["maxFileBytes"]!.GetValue<long>(), d.MaxFileBytes);
         Assert.Equal(limits["maxNameBytes"]!.GetValue<int>(), d.MaxNameBytes);
         Assert.Equal(limits["maxTrailingZeros"]!.GetValue<int>(), d.MaxTrailingZeros);
+        Assert.Equal(limits["maxEntries"]!.GetValue<int>(), d.MaxEntries);
+        Assert.Equal(limits["maxDepth"]!.GetValue<int>(), d.MaxDepth);
+        Assert.Equal(limits["maxGzipMembers"]!.GetValue<int>(), d.MaxGzipMembers);
     }
 
     [Fact]
-    public void The_corpus_has_cases() => Assert.True(((JsonArray)Corpus()["cases"]!).Count >= 199);
+    public void The_corpus_has_cases() => Assert.True(((JsonArray)Corpus()["cases"]!).Count >= 234);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -58,6 +61,9 @@ public class NpmTarballTests
                 MaxFileBytes = o["maxFileBytes"]?.GetValue<long>() ?? d.MaxFileBytes,
                 MaxNameBytes = o["maxNameBytes"] is { } mn ? (int)Math.Min(mn.GetValue<long>(), int.MaxValue) : d.MaxNameBytes,
                 MaxTrailingZeros = o["maxTrailingZeros"] is { } mt ? (int)Math.Min(mt.GetValue<long>(), int.MaxValue) : d.MaxTrailingZeros,
+                MaxEntries = o["maxEntries"] is { } me ? (int)Math.Min(me.GetValue<long>(), int.MaxValue) : d.MaxEntries,
+                MaxDepth = o["maxDepth"] is { } md ? (int)Math.Min(md.GetValue<long>(), int.MaxValue) : d.MaxDepth,
+                MaxGzipMembers = o["maxGzipMembers"] is { } mg ? (int)Math.Min(mg.GetValue<long>(), int.MaxValue) : d.MaxGzipMembers,
             };
         }
         var result = NpmTarball.Read(Convert.FromBase64String(c["gzipBase64"]!.GetValue<string>()), options);
@@ -236,5 +242,85 @@ public class NpmTarballTests
         var zip = Convert.FromBase64String("UEsDBBQAAAgAAAAAIQCDFtyMAQAAAAEAAAAPAAAA77u/c3R5bGVzL3guY3NzeFBLAQIeAxQAAAgAAAAAIQCDFtyMAQAAAAEAAAAPAAAAAAAAAAAAAACkgQAAAADvu79zdHlsZXMveC5jc3NQSwUGAAAAAAEAAQA9AAAALgAAAAAA");
         var e = Assert.Throws<Qodalis.Server.Plugin.Site.SiteThemeZipException>(() => Qodalis.Server.Plugin.Site.SiteThemeZip.Read(zip));
         Assert.Equal("invalid_path", e.Code);
+    }
+
+    // ---- the reviewer's input: tens of thousands of folder entries, each a hundred segments deep
+
+    /// <summary>A tar of <paramref name="count"/> folder entries <c>package/&lt;hex&gt;/b/b/.../b/</c> of 198 characters each (one header block per entry), gzipped.</summary>
+    private static byte[] ManyDeepFolders(int count, int segments)
+    {
+        using var tar = new MemoryStream();
+        for (var n = 0; n < count; n++)
+        {
+            var name = $"package/{n:x8}" + string.Concat(Enumerable.Repeat("/b", segments)) + "/";
+            var header = new byte[512];
+            var nameBytes = Encoding.ASCII.GetBytes(name);
+            if (nameBytes.Length > 100)
+            {
+                var split = name.LastIndexOf('/', 154, 155);
+                Encoding.ASCII.GetBytes(name[..split]).CopyTo(header, 345);
+                nameBytes = Encoding.ASCII.GetBytes(name[(split + 1)..]);
+            }
+            nameBytes.CopyTo(header, 0);
+            Encoding.ASCII.GetBytes("0000755\0").CopyTo(header, 100);
+            Encoding.ASCII.GetBytes("00000000000\0").CopyTo(header, 124);
+            header[156] = (byte)'5';
+            Encoding.ASCII.GetBytes("ustar\000").CopyTo(header, 257);
+            for (var i = 148; i < 156; i++) header[i] = 0x20;
+            var sum = header.Sum(b => (long)b);
+            Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ").CopyTo(header, 148);
+            tar.Write(header);
+        }
+        tar.Write(new byte[1024]);
+        using var gz = new MemoryStream();
+        using (var z = new GZipStream(gz, CompressionLevel.Optimal, true)) z.Write(tar.ToArray());
+        return gz.ToArray();
+    }
+
+    [Fact]
+    public void Eighty_thousand_deep_folders_are_refused_at_the_entry_limit_in_little_time_and_memory()
+    {
+        // 80,000 entries of 90 segments (198 characters): before the limits this was accepted and cost 5 GB of allocations
+        var tarball = ManyDeepFolders(80_000, 90);
+        Assert.True(tarball.Length < 2 * 1024 * 1024, $"the input is {tarball.Length} bytes");
+        GC.Collect();
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = NpmTarball.Read(tarball);
+        watch.Stop();
+        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        // the depth of 90 is over the limit of 32: the first entry is refused
+        Assert.Equal("too_deep", result.Code);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+        Assert.True(allocated < 400L * 1024 * 1024, $"allocated {allocated / 1024 / 1024} MB");
+    }
+
+    [Fact]
+    public void Eighty_thousand_folders_within_the_depth_limit_are_refused_at_the_entry_limit_with_bounded_work()
+    {
+        var tarball = ManyDeepFolders(80_000, 30);
+        GC.Collect();
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = NpmTarball.Read(tarball);
+        watch.Stop();
+        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        Assert.Equal("too_many_entries", result.Code);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+        // 1,600 entries x 30 ancestors x 100 bytes is 5 MB of strings plus the inflated tar (about 40 MB): far below the 5 GB of before
+        Assert.True(allocated < 400L * 1024 * 1024, $"allocated {allocated / 1024 / 1024} MB");
+    }
+
+    [Fact]
+    public void The_most_the_limits_allow_is_read_with_bounded_work()
+    {
+        // 1,600 folder entries, 30 segments deep: exactly the entry limit, every path a fresh chain of ancestors
+        var tarball = ManyDeepFolders(1_600, 30);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = NpmTarball.Read(tarball);
+        watch.Stop();
+        Assert.True(result.Ok, $"{result.Code}: {result.Message}");
+        Assert.Empty(result.Files!);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
     }
 }

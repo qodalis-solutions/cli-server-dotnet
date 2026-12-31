@@ -21,6 +21,15 @@ public sealed record NpmTarballLimits
 
     /// <summary>Zero bytes allowed after the last gzip member.</summary>
     public int MaxTrailingZeros { get; init; } = 1024;
+
+    /// <summary>Every tar entry: files, folder entries and pax headers (real <c>npm pack</c> output has files only).</summary>
+    public int MaxEntries { get; init; } = 1600;
+
+    /// <summary>Path segments below <c>package/</c>.</summary>
+    public int MaxDepth { get; init; } = 32;
+
+    /// <summary>Gzip members (real <c>npm pack</c> output has exactly one).</summary>
+    public int MaxGzipMembers { get; init; } = 4;
 }
 
 /// <summary>The answer of <see cref="NpmTarball.Read"/>: the files by path inside the package, or a refusal with a stable code.</summary>
@@ -73,6 +82,9 @@ public static class NpmTarball
             MaxFileBytes = Lower(options.MaxFileBytes, d.MaxFileBytes),
             MaxNameBytes = (int)Lower(options.MaxNameBytes, d.MaxNameBytes),
             MaxTrailingZeros = (int)Lower(options.MaxTrailingZeros, d.MaxTrailingZeros),
+            MaxEntries = (int)Lower(options.MaxEntries, d.MaxEntries),
+            MaxDepth = (int)Lower(options.MaxDepth, d.MaxDepth),
+            MaxGzipMembers = (int)Lower(options.MaxGzipMembers, d.MaxGzipMembers),
         };
         try
         {
@@ -111,6 +123,7 @@ public static class NpmTarball
         var output = new Output(limits.MaxInflatedBytes);
         var pos = 0;
         var first = true;
+        var members = 0;
         while (true)
         {
             if (!first)
@@ -124,6 +137,8 @@ public static class NpmTarball
                 }
             }
             first = false;
+            // rule 1f: checked when a member would start, before its header is read
+            if (++members > limits.MaxGzipMembers) throw Fail("too_many_members", $"the package has more than {limits.MaxGzipMembers} gzip members");
             pos = Member(src, pos, output);
         }
         return (output.Buffer, output.Length);
@@ -545,6 +560,7 @@ public static class NpmTarball
         var segments = name.Split('/');
         if (segments.Any(s => s is "" or "." or "..")) throw Fail("bad_path", "a name has an empty, `.` or `..` segment");
         if (segments[0] != "package") throw Fail("bad_root", "every entry must be under package/");
+        if (segments.Length - 1 > limits.MaxDepth) throw Fail("too_deep", $"a path is deeper than {limits.MaxDepth} folders");
         return string.Join('/', segments.Skip(1));
     }
 
@@ -563,20 +579,26 @@ public static class NpmTarball
         var parents = new HashSet<string>(StringComparer.Ordinal); // every folded path that has an entry below it
         long total = 0;
 
+        var seenAt = seen.GetAlternateLookup<ReadOnlySpan<char>>();
+        var parentsAt = parents.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        // The proper ancestors of a path are slices of that one string, at most MaxDepth of them (the depth and the entry limits are checked before a path is claimed), so everything held is
+        // at most MaxEntries x MaxDepth strings of at most MaxNameBytes: linear, never a join or a split per segment
         void Claim(string key, bool isFile)
         {
             if (seen.TryGetValue(key, out var same)) throw Fail(same == isFile ? "duplicate" : "conflict", $"{key} appears twice");
-            var parts = key.Split('/');
-            for (var i = 1; i < parts.Length; i++)
-                if (seen.TryGetValue(string.Join('/', parts.Take(i)), out var file) && file) throw Fail("conflict", $"{key} is inside a file");
             if (isFile && parents.Contains(key)) throw Fail("conflict", $"{key} is also a folder");
+            for (var slash = key.IndexOf('/'); slash >= 0; slash = key.IndexOf('/', slash + 1))
+                if (seenAt.TryGetValue(key.AsSpan(0, slash), out var file) && file) throw Fail("conflict", $"{key} is inside a file");
             seen[key] = isFile;
-            for (var i = 1; i < parts.Length; i++) parents.Add(string.Join('/', parts.Take(i)));
+            for (var slash = key.IndexOf('/'); slash >= 0; slash = key.IndexOf('/', slash + 1))
+                parentsAt.Add(key.AsSpan(0, slash));
         }
 
         var at = 0;
         var afterPax = false;
         var ended = false;
+        var entries = 0;
         while (at < length)
         {
             if (at + Block > length) throw Fail("truncated", "the archive ends inside a header");
@@ -589,6 +611,8 @@ public static class NpmTarball
                 ended = true;
                 break;
             }
+            // every entry counts (files, folders, pax headers, the ones refused later too), before any other check of its header
+            if (++entries > limits.MaxEntries) throw Fail("too_many_entries", $"the package has more than {limits.MaxEntries} tar entries");
             if (Octal(tar, at + 148, at + 156, "checksum", false) != ChecksumOf(tar, at)) throw Fail("bad_checksum", "a header checksum is wrong");
             var type = (char)tar[at + 156];
             var size = Octal(tar, at + 124, at + 136, "size", false);
