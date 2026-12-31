@@ -144,8 +144,8 @@ public sealed partial class SiteService
 
     private readonly Dictionary<string, BuiltWith> _versionThemes = [];
 
-    /// <summary>Whether a theme's scripts may run without the sandbox: it is bundled with the server or comes from the Plugin store.</summary>
-    internal static bool IsTrustedTheme(ThemeRecord record) => record.Source is ThemeSources.Bundled or ThemeSources.Store;
+    /// <summary>Whether a theme's scripts may run without the sandbox: it is bundled with the server, or its record is marked trusted (the Plugin store's word for exactly these scripts over https, or an administrator's decision).</summary>
+    internal static bool IsTrustedTheme(ThemeRecord record) => record.Source == ThemeSources.Bundled || record.Trust?.Trusted == true;
 
     private static string ScriptHash(string body) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..20];
 

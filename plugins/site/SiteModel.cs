@@ -470,6 +470,71 @@ public sealed record ThemeRecord
     public long Size { get; init; }
     public string InstalledAt { get; init; } = "";
     public string? InstalledBy { get; init; }
+    /// <summary>The decision about the scripts of the theme (a store install, or an administrator); null: not trusted (a bundled theme is always trusted, see <c>SiteService.IsTrustedTheme</c>).</summary>
+    public ThemeTrust? Trust { get; init; }
+}
+
+/// <summary>A script file of a package with its hash: what a trust is for. <see cref="Sha256"/> is 64 lowercase hex characters.</summary>
+public sealed record ThemeScriptHash(string Path, string Sha256);
+
+/// <summary>
+/// Where the scripts of a theme stand (Node: <c>ThemeTrust</c>): trusted themes run without the sandbox. <see cref="GivenBy"/> is <c>store</c> (the Plugin store's review of exactly these scripts, over https)
+/// or <c>admin</c>; an administrator's "no" stays until an administrator changes it, an administrator's "yes" holds only for identical script hashes. Stored as JSON text.
+/// </summary>
+public sealed record ThemeTrust
+{
+    public bool Trusted { get; init; }
+    public string? GivenBy { get; init; }
+    /// <summary>The scripts (path and hash) the decision is for.</summary>
+    public IReadOnlyList<ThemeScriptHash>? Scripts { get; init; }
+    public string? Publisher { get; init; }
+    public bool? Verified { get; init; }
+    /// <summary>What the Plugin store said about the review of exactly these scripts, recorded even over http; never the server's decision (<see cref="Trusted"/> is).</summary>
+    public bool? StoreReviewed { get; init; }
+    public string? By { get; init; }
+    public string? At { get; init; }
+    /// <summary>Store-given trust only: since when the store has answered nothing but "I do not know"; cleared by a definite answer.</summary>
+    public string? UnconfirmedSince { get; init; }
+    /// <summary>Set when the store withdrew its trust (a definite no, or 7 days unconfirmed); only a trust carrying it is audited as "given back", any other positive answer is "granted"; both clear it.</summary>
+    public string? WithdrawnAt { get; init; }
+
+    public JsonObject ToJson()
+    {
+        var o = new JsonObject { ["trusted"] = Trusted };
+        if (GivenBy != null) o["givenBy"] = GivenBy;
+        if (Scripts != null) o["scripts"] = new JsonArray(Scripts.Select(x => (JsonNode?)new JsonObject { ["path"] = x.Path, ["sha256"] = x.Sha256 }).ToArray());
+        if (Publisher != null) o["publisher"] = Publisher;
+        if (Verified != null) o["verified"] = Verified;
+        if (StoreReviewed != null) o["storeReviewed"] = StoreReviewed;
+        if (By != null) o["by"] = By;
+        if (At != null) o["at"] = At;
+        if (UnconfirmedSince != null) o["unconfirmedSince"] = UnconfirmedSince;
+        if (WithdrawnAt != null) o["withdrawnAt"] = WithdrawnAt;
+        return o;
+    }
+
+    public static ThemeTrust FromJson(JsonObject o)
+    {
+        string? S(string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        bool? B(string k) => o[k] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+        return new ThemeTrust
+        {
+            Trusted = B("trusted") == true, GivenBy = S("givenBy"), Publisher = S("publisher"), Verified = B("verified"), StoreReviewed = B("storeReviewed"), By = S("by"), At = S("at"), UnconfirmedSince = S("unconfirmedSince"), WithdrawnAt = S("withdrawnAt"),
+            Scripts = o["scripts"] is JsonArray a ? a.OfType<JsonObject>().Select(x => new ThemeScriptHash(S2(x, "path"), S2(x, "sha256"))).ToList() : null,
+        };
+    }
+
+    private static string S2(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+
+    /// <summary>The JSON text a store keeps; <c>FromText</c> reads it back (a text that is not an object is "not trusted").</summary>
+    public string ToText() => ToJson().ToJsonString();
+
+    public static ThemeTrust? FromText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try { return JsonNode.Parse(text) is JsonObject o ? FromJson(o) : new ThemeTrust(); }
+        catch (System.Text.Json.JsonException) { return new ThemeTrust(); }
+    }
 }
 
 /// <summary>A file of an installed theme. <see cref="Content"/> is the bytes as base64; <see cref="Hash"/> is the SHA-256 of the bytes, 64 lowercase hex characters.</summary>

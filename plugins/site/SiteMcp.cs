@@ -150,6 +150,22 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_themes_store_list",
+                Description = "Lists the themes of the Plugin store: package name, title, latest version, publisher (and whether it is verified), whether it brings scripts, the installed version and whether an update is there. Needs the store to be configured (otherwise `store_unavailable`)",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["q"] = Str("Text to search") }, Paging())),
+                RequiredPermissions = [SitePermissions.Themes],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "q") is { Length: > 0 } q) query["q"] = q;
+                    var result = await site.ThemeStore.ListAsync(query, caller);
+                    var text = string.Join("\n", Items(result).Select(x => $"{S(x["name"])} {S(x["version"])}{(x["installed"] is JsonObject have ? $" (installed {S(have["version"])}{(x["update"]?.GetValue<bool>() == true ? ", update" : "")})" : "")}"));
+                    return Json(result, text.Length == 0 ? "No themes in the store" : text);
+                }),
+            },
+            new()
+            {
                 Name = "site_theme_apply",
                 Description = "Puts an installed theme on a site: its colours and fonts and its header and footer (each can be kept as it is). Nothing is published: publish the site afterwards. The answer has `undo`, which restores the earlier look when sent as `restore`",
                 InputSchema = McpSchema.Object(new JsonObject

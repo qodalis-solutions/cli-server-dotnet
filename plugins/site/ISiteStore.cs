@@ -163,6 +163,8 @@ public interface ISiteStore
     /// two files with one path throw it as <c>theme file</c>.
     /// </summary>
     Task SaveThemeAsync(ThemeRecord theme, IReadOnlyList<ThemeFileRecord> files, bool replace, CancellationToken ct = default);
+    /// <summary>Sets the trust of an installed theme (null clears it); false when there is no such theme.</summary>
+    Task<bool> SetThemeTrustAsync(string id, ThemeTrust? trust, CancellationToken ct = default);
     /// <summary>Removes the theme and its files. With <paramref name="unlessUsed"/> nothing is removed (false) when a site uses it, decided in the same transaction as the delete.</summary>
     Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default);
     /// <summary>The sites that have this theme (id and name), by name, then id.</summary>

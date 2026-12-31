@@ -75,7 +75,7 @@ public class SiteColumnWidthsTests
         var expected = new[]
         {
             "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.Actions", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Consent", "SiteEntity.Maintenance", "SiteEntity.Scripts", "SiteEntity.Texts", "SiteEntity.Theme", "SiteFormEntity.Fields",
-            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteThemeEntity.Manifest",
+            "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteThemeEntity.Manifest", "SiteThemeEntity.Trust",
             "SiteThemeFileEntity.Content", "SiteVersionEntity.Meta", "SiteVersionEntity.Routes", "SiteVersionEntity.ScriptHosts", "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
         }.Order(StringComparer.Ordinal).ToList();
         Assert.Equal(expected, unbounded);

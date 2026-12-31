@@ -74,6 +74,10 @@ public sealed class SiteServiceOptions
     /// <summary>Where the block packs the administrator switched off are kept (the setting <c>disabledBlockPacks</c>); null: kept in memory.</summary>
     public Func<IReadOnlyList<string>>? DisabledBlockPacks { get; init; }
     public Func<IReadOnlyList<string>, Task>? SaveDisabledBlockPacks { get; init; }
+    /// <summary>The Plugin store client the admin plugin shares (<c>plugin-store</c>), read when needed; null: none (the store routes answer 503 <c>store_unavailable</c>).</summary>
+    public Func<Qodalis.Server.Plugins.IQdPluginStore?>? PluginStore { get; init; }
+    /// <summary>A clock that only goes forward (milliseconds), for how long an update answer is kept; a wall clock set back must not stop the refreshes (default: the system's monotonic timer).</summary>
+    public Func<long>? Monotonic { get; init; }
 }
 
 /// <summary>An upload of a file (multipart): the bytes and the name the client gave.</summary>

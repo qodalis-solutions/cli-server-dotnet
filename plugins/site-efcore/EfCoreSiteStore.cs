@@ -858,13 +858,13 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     private static ThemeRecord ToTheme(SiteThemeEntity e) => new()
     {
         Id = e.Id, Version = e.Version, Name = e.Name, Author = e.Author ?? "", Description = e.Description ?? "", Source = e.Source, Package = e.Package, Integrity = e.Integrity ?? "",
-        Manifest = Obj(e.Manifest), HasScripts = e.HasScripts, Size = e.Size, InstalledAt = D(e.InstalledAt), InstalledBy = e.InstalledBy,
+        Manifest = Obj(e.Manifest), HasScripts = e.HasScripts, Size = e.Size, InstalledAt = D(e.InstalledAt), InstalledBy = e.InstalledBy, Trust = ThemeTrust.FromText(e.Trust),
     };
 
     private static SiteThemeEntity Row(ThemeRecord t) => new()
     {
         Id = t.Id, Version = t.Version, Name = t.Name, Author = t.Author, Description = t.Description, Source = t.Source, Package = t.Package, Integrity = t.Integrity,
-        Manifest = t.Manifest.ToJsonString(), HasScripts = t.HasScripts, Size = t.Size, InstalledAt = t.InstalledAt, InstalledBy = t.InstalledBy,
+        Manifest = t.Manifest.ToJsonString(), HasScripts = t.HasScripts, Size = t.Size, InstalledAt = t.InstalledAt, InstalledBy = t.InstalledBy, Trust = t.Trust?.ToText(),
     };
 
     private static ThemeFileRecord ToThemeFile(SiteThemeFileEntity e) => new(e.Path, e.ContentType, e.Size, e.Hash, e.Content ?? "");
@@ -925,6 +925,12 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
             throw new SiteStoreConflictException("theme");
         }
     }
+
+    public Task<bool> SetThemeTrustAsync(string id, ThemeTrust? trust, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        var text = trust?.ToText();
+        return await db.Set<SiteThemeEntity>().Where(t => t.Id == id).ExecuteUpdateAsync(u => u.SetProperty(t => t.Trust, text), ct) > 0;
+    }, ct);
 
     public Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default) => TxAsync(async db =>
     {

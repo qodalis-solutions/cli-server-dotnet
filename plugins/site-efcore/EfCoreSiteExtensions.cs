@@ -296,6 +296,7 @@ public static class EfCoreSiteExtensions
         (typeof(SiteEntity), nameof(SiteEntity.Maintenance)), (typeof(SiteEntity), nameof(SiteEntity.Texts)),
         (typeof(SiteEntity), nameof(SiteEntity.Scripts)), (typeof(SiteEntity), nameof(SiteEntity.Consent)), (typeof(SiteEntity), nameof(SiteEntity.Actions)),
         (typeof(SiteVersionEntity), nameof(SiteVersionEntity.ScriptHosts)), (typeof(SiteVersionEntity), nameof(SiteVersionEntity.Meta)),
+        (typeof(SiteThemeEntity), nameof(SiteThemeEntity.Trust)),
     ];
 
     /// <summary>

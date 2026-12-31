@@ -67,15 +67,57 @@ internal sealed partial class SiteCommandBuilder
             var schemes = Objects(k["schemes"]).ToList();
             c.Out.Text($"Brings {Str(k["pages"])} page(s), {Str(k["sections"])} section(s), {Str(k["parts"])} part(s), {Str(k["blocks"])} block(s) and {schemes.Count} colour scheme(s){(schemes.Count > 0 ? $": {string.Join(", ", schemes.Select(s => Str(s["id"])))}" : "")}.");
         }, false, SiteParams.JsonOut);
-        var install = Act("install", "Installs a theme package (a zip of Files, needs files:read; needs site:themes). A bad package is refused with the reasons", "site themes install <file> [--replace] [--downgrade]", "site themes install /data/themes/harbor-3.1.1.zip", SitePermissions.Themes, async c =>
+        var install = Act("install", "Installs a theme package (a zip of Files, needs files:read; needs site:themes). A bad package is refused with the reasons",
+            "site themes install <file> [--replace] [--downgrade]  |  site themes install <name>[@version] --store [--replace] [--downgrade]", "site themes install /data/themes/harbor-3.1.1.zip", SitePermissions.Themes, async c =>
         {
+            if (c.Flag("store"))
+            {
+                var given = c.Need(0, "site themes install <name>[@version] --store");
+                var at = given.LastIndexOf('@');
+                var body = new JsonObject { ["name"] = at > 0 ? given[..at] : given };
+                if (at > 0 && at < given.Length - 1) body["version"] = given[(at + 1)..];
+                if (c.Flag("replace")) body["replace"] = true;
+                if (c.Flag("downgrade")) body["downgrade"] = true;
+                var (stored, madeNew) = await S.ThemeStore.InstallAsync(body, c.Caller);
+                var scriptNote = IsTrue(stored["trusted"]) ? "" : IsTrue(stored["hasScripts"]) ? "; its scripts run in the sandbox (site themes trust to change that)" : "";
+                c.Out.Success($"Theme \"{Str(stored["name"])}\" {Str(stored["version"])} {(madeNew ? "installed" : $"updated from {Str(stored["previousVersion"])}")} from the Plugin store{scriptNote}.");
+                NoteWarnings(c, stored["warnings"]);
+                return;
+            }
             var path = c.Need(0, "site themes install <file>");
             var bytes = await c.ReadFileBytes(path, SiteService.MaxThemeUploadBytes, "the filesystem plugin is not loaded: install reads the package from a file of Files");
             var (theme, created) = await S.UploadThemeAsync(new SiteUpload(bytes, Path.GetFileName(path)), c.Caller, c.Flag("replace"), c.Flag("downgrade"));
             c.Out.Success($"Theme \"{Str(theme["name"])}\" {Str(theme["version"])} {(created ? "installed" : $"updated from {Str(theme["previousVersion"])}")}.");
             NoteWarnings(c, theme["warnings"]);
             foreach (var n in theme["notes"] as JsonArray ?? []) c.Out.Info(Str(n));
-        }, false, Param("replace", "Replace the theme when its id is installed", CommandParameterType.Boolean), Param("downgrade", "With --replace: allow an older version", CommandParameterType.Boolean));
+        }, false, Param("store", "Install the theme with this package name from the Plugin store (the argument is the name, `name@version` for one version)", CommandParameterType.Boolean),
+            Param("replace", "Replace the theme when its id is installed", CommandParameterType.Boolean), Param("downgrade", "With --replace: allow an older version", CommandParameterType.Boolean));
+        var store = Cmd("store", "Lists the themes of the Plugin store (needs site:themes), with the installed version and whether an update is there", "site themes store [q] [--page <n>] [--size <n>]", "site themes store harbor", SitePermissions.Themes, async c =>
+        {
+            var q = c.Arg("q") ?? (c.Plain.Count > 0 && c.Plain[0] != "" ? c.Plain[0] : null);
+            var query = c.Paging().Query;
+            if (q != null) query["q"] = q;
+            return c.List(await S.ThemeStore.ListAsync(query, c.Caller), "The Plugin store has no themes.", [Col.Code("Name"), Col.Text("Title"), Col.Text("Latest"), Col.Text("Publisher"), Col.Text("Installed"), Col.Text("Update")],
+                t => [Str(t["name"]), Str(t["title"]), Str(t["version"]), (t["publisher"] as JsonObject)?["name"] is { } pn ? Str(pn) : "-", t["installed"] is JsonObject have ? Str(have["version"]) : "-", IsTrue(t["update"]) ? "yes" : "-"],
+                r => $"site themes install {r[0]} --store");
+        }, false, [SiteParams.JsonOut, SiteParams.Q("the name, title or description"), .. SiteParams.Paging]);
+        var update = Act("update", "Updates an installed Plugin store theme to the newest version (needs site:themes)", "site themes update <theme>", "site themes update harbor", SitePermissions.Themes, async c =>
+        {
+            var id = c.Need(0, "site themes update <theme>");
+            var done = await S.ThemeStore.UpdateAsync(id, c.Caller);
+            if (IsTrue(done["updated"])) c.Out.Success($"Theme \"{id}\" updated from {Str(done["previousVersion"])} to {Str(done["version"])}.");
+            else c.Out.Info($"Theme \"{id}\" is up to date ({Str(done["version"])}).");
+        });
+        var trust = Act("trust", "Lets the scripts of an installed theme run without the sandbox (on) or puts them back in it (off); needs site:admin. New builds of a site follow it", "site themes trust <theme> on|off", "site themes trust harbor on", SitePermissions.Admin, async c =>
+        {
+            const string usage = "site themes trust <theme> on|off";
+            var id = c.Need(0, usage);
+            var mode = c.Need(1, usage);
+            if (mode is not ("on" or "off")) throw new SiteException(usage, 400, null, "usage");
+            var seen = await S.GetThemeAsync(id);
+            await S.SetThemeTrustAsync(id, new JsonObject { ["trusted"] = mode == "on", ["version"] = Str(seen["version"]), ["integrity"] = Str(seen["integrity"]) }, c.Caller);
+            c.Out.Success($"Scripts of the theme \"{id}\" {(mode == "on" ? "are trusted: new builds run them without the sandbox" : "are no longer trusted")}.");
+        });
         var download = Act("download", "Prints the address that downloads the package of a theme as a zip (needs site:themes)", "site themes download <theme>", "site themes download harbor", SitePermissions.Themes, async c =>
         {
             var id = c.Need(0, "site themes download <theme>");
@@ -158,6 +200,6 @@ internal sealed partial class SiteCommandBuilder
             Param("name", "The name of the theme"), Param("version", "Its version (default 1.0.0)"), Param("author", "The author (default: you)"), Param("description", "A short description"),
             Param("pages", "Pages to include (ids or paths such as /about), separated by commas"), Param("sections", "Shared parts to include as sections (ids or names), separated by commas"),
             Param("replace", "Replace an installed theme with this id", CommandParameterType.Boolean));
-        return Group("themes", "Installed themes (the looks of sites): list, show, install, download, rm, apply, add, preview, export", [list, show, install, download, rm, apply, add, preview, export], list, "site themes list");
+        return Group("themes", "Installed themes (the looks of sites): list, show, install, store, update, trust, download, rm, apply, add, preview, export", [list, show, install, store, update, trust, download, rm, apply, add, preview, export], list, "site themes list");
     }
 }

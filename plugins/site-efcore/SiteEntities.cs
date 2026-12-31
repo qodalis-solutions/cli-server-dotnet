@@ -275,6 +275,8 @@ public class SiteThemeEntity
     public long Size { get; set; }
     public string InstalledAt { get; set; } = "";
     public string? InstalledBy { get; set; }
+    /// <summary>The trust of the theme's scripts as JSON text (<c>trusted</c>, <c>givenBy</c>, <c>scripts</c>, ...); null: none.</summary>
+    public string? Trust { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteThemeFiles</c> (key: theme, path). <see cref="Content"/> is the bytes as base64.</summary>

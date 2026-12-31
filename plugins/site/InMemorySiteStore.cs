@@ -584,6 +584,16 @@ public sealed class InMemorySiteStore : ISiteStore
         return Task.CompletedTask;
     }
 
+    public Task<bool> SetThemeTrustAsync(string id, ThemeTrust? trust, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_themes.TryGetValue(id, out var theme)) return Done(false);
+            _themes[id] = theme with { Trust = trust };
+            return Done(true);
+        }
+    }
+
     public Task<bool> DeleteThemeAsync(string id, bool unlessUsed = false, CancellationToken ct = default)
     {
         lock (_lock)

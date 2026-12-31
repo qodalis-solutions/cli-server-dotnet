@@ -56,6 +56,8 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
             return Task.CompletedTask;
         });
         if (!options.Background) return Task.CompletedTask;
+        // The trust the Plugin store gave is checked again at start and every 10 minutes (a copy that does not run the background work leaves it to the one that does)
+        service.ThemeStore.Start(service.StartBundledThemesAsync());
         if (services.GetService<IQdJobRegistry>() is { } registry)
         {
             try
@@ -84,6 +86,7 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         _subscription?.Dispose();
         _dataSubscription?.Dispose();
         _fileUsage?.Dispose();
+        service.ThemeStore.Stop();
         // the refusals counted in the last second are written (best effort)
         try { await service.FlushRefusalsAsync(); } catch (Exception) { }
         try

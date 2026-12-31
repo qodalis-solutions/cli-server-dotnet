@@ -211,6 +211,8 @@ public static class QdBuilderSiteExtensions
             SaveDisabledBlockPacks = options.SaveDisabledBlockPacks,
             BundledThemes = options.BundledThemes,
             BundledRetryMs = options.BundledRetryMs,
+            // the Plugin store client the admin plugin shares; read when needed, so the order the plugins load in does not matter
+            PluginStore = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.Plugins.IQdPluginStore>(Qodalis.Server.Plugins.IQdPluginStore.Name),
             ServerSegments = () => (sp.GetService<QdPluginServices>()?.Get<QdServerMounts>(QdServerMounts.Name)?.Segments() ?? []).Concat(options.ServerSegments?.Invoke() ?? []).ToList(),
             Sources = () =>
             {

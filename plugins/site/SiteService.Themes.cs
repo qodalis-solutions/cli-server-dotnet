@@ -21,6 +21,11 @@ public sealed record ThemeInstallFlags
     public string? Package { get; init; }
     /// <summary>The caller already holds the lock of this theme id (the reinstall of a bundled theme inside <see cref="SiteService.RemoveThemeAsync"/>).</summary>
     public bool Held { get; init; }
+    /// <summary>
+    /// Decides the trust of a store install from the record it replaces (read under the lock of the theme id) and the scripts it installs; the note is audited (<c>site.theme.trust</c>) when a decision was dropped.
+    /// Only the Plugin store install sets it.
+    /// </summary>
+    public Func<ThemeRecord?, IReadOnlyList<ThemeScriptHash>, (ThemeTrust Trust, string? Note)>? TrustFor { get; init; }
 }
 
 /// <summary>Themes: install, check, list, show, files, download and remove (Node: <c>themes.ts</c>; the rules are in "Themes rules" of its <c>CHOICES.md</c>). The engine does the format and the checks (<see cref="SiteThemePackage"/>); the service stores the files and never runs anything of a package.</summary>
@@ -40,6 +45,9 @@ public sealed partial class SiteService
     public const int MaxThemeUploadBytes = SiteThemePackage.PackedBytes;
     /// <summary>The first path segments the server always answers under (the API, the sockets, the Console, the plugin's assets); the server's own mounts are added (<see cref="SiteServiceOptions.ServerSegments"/>).</summary>
     public static readonly string[] ReservedAddressSegments = ["api", "ws", "qd", "assets"];
+
+    /// <summary>Ids the server's own routes use under <c>/themes</c> (<c>store</c>, <c>check</c>, <c>upload</c>): no theme has one.</summary>
+    public static readonly IReadOnlySet<string> ReservedThemeIds = new HashSet<string>(StringComparer.Ordinal) { "store", "check", "upload" };
 
     private static readonly Regex ThemeIdPattern = new(@"^[a-z][a-z0-9-]{1,39}\z", RegexOptions.Compiled);
     private static readonly Regex ThemeCoverPattern = new(@"^screenshots/cover\.(png|jpg|webp)\z", RegexOptions.Compiled);
@@ -206,7 +214,7 @@ public sealed partial class SiteService
     {
         if (!theme.HasScripts) return false;
         var mode = _options.ThemeScripts;
-        return mode == "allow" || (mode == "official" && theme.Source is ThemeSources.Bundled or ThemeSources.Store);
+        return mode == "allow" || (mode == "official" && IsTrustedTheme(theme));
     }
 
     private string? ScriptsNote(ThemeRecord theme) =>
@@ -330,7 +338,10 @@ public sealed partial class SiteService
             return new ThemeEvaluation([], null, [new SiteThemeIssue("", ex.Code, ex.Message)], []);
         }
         var result = SiteThemePackage.Read(files, packedSize);
-        var errors = result.Errors.Count > 0 ? result.Errors : ReservedProblems(files);
+        var reservedId = result.Manifest != null && ReservedThemeIds.Contains(ThemeText(result.Manifest, "id"))
+            ? new List<SiteThemeIssue> { new("theme.json", "reserved_id", $"The id \"{ThemeText(result.Manifest, "id")}\" is reserved by the server (a route of /themes has it)", "id") }
+            : [];
+        var errors = (result.Errors.Count > 0 ? result.Errors : ReservedProblems(files)).Concat(reservedId).ToList();
         return new ThemeEvaluation(files, result.Manifest, errors, result.Warnings);
     }
 
@@ -425,6 +436,7 @@ public sealed partial class SiteService
     {
         warnings ??= [];
         var id = ThemeText(manifest, "id");
+        if (ReservedThemeIds.Contains(id)) throw new SiteException($"the id \"{id}\" is reserved by the server", 400, "id", "reserved_id");
         // a pack and a theme never share an id: their block types share the prefix
         if (Blocks.Registered(id)) throw new SiteException($"the id \"{id}\" is taken by a block pack of a plugin: a theme cannot have it", 409, null, "pack_id");
         var stored = files.Select(f =>
@@ -432,6 +444,8 @@ public sealed partial class SiteService
             var data = BytesOf(f);
             return new ThemeFileRecord(f.Path, ThemeContentType(f.Path), data.Length, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant(), Convert.ToBase64String(data));
         }).ToList();
+        var scripts = ThemeScripts(manifest["js"] as JsonArray, stored);
+        string? trustNote = null;
         var record = new ThemeRecord
         {
             Id = id, Version = ThemeText(manifest, "version"), Name = ThemeText(manifest, "name"), Author = ThemeText(manifest, "author"), Description = ThemeText(manifest, "description"),
@@ -442,7 +456,26 @@ public sealed partial class SiteService
         {
             var (installed, refusal, same) = await ThemeConflictAsync(manifest, flags, record.Integrity);
             if (refusal != null) throw refusal;
-            if (same) return (false, installed, true);
+            if (flags.TrustFor != null)
+            {
+                var decided = flags.TrustFor(installed, scripts);
+                record = record with { Trust = decided.Trust };
+                trustNote = decided.Note;
+            }
+            if (same)
+            {
+                // Store trust is only for a record that came from the store: the same bytes installed some other way (an upload of the downloaded zip) stay what they are
+                if (flags.TrustFor != null && installed != null && installed.Source != ThemeSources.Store)
+                    throw new SiteException($"the theme \"{installed.Id}\" {installed.Version} is installed from {(installed.Source == ThemeSources.Bundled ? "the server" : "an upload")}, not from the Plugin store: remove it to install it from the store", 409, "id", "theme_exists");
+                // The same bytes again: the trust is still refreshed from what the store said now
+                if (flags.TrustFor != null && installed != null && installed.Trust?.ToText() != record.Trust?.ToText())
+                {
+                    await Store.SetThemeTrustAsync(installed.Id, record.Trust);
+                    installed = installed with { Trust = record.Trust };
+                    ForgetBuiltTheme(installed.Id);
+                }
+                return (false, installed, true);
+            }
             try
             {
                 await Store.SaveThemeAsync(record, stored, installed != null);
@@ -455,6 +488,7 @@ public sealed partial class SiteService
             return (installed == null, installed, false);
         }
         var (created, previous, isSame) = flags.Held ? await Save() : await LockedAsync($"theme:{id}", Save);
+        if (trustNote != null) await AuditAsync("site.theme.trust", caller, $"theme:{record.Id}", trustNote, new() { ["themeId"] = record.Id, ["trusted"] = record.Trust?.Trusted == true });
         // The same package again changes nothing
         if (isSame)
         {
@@ -476,9 +510,11 @@ public sealed partial class SiteService
     private async Task ThemeInstalledAsync(ThemeRecord record, ThemeRecord? previous, bool created, SiteCaller caller)
     {
         var properties = new Dictionary<string, object?> { ["themeId"] = record.Id, ["version"] = record.Version, ["source"] = record.Source };
+        if (record.Package != null) properties["package"] = record.Package;
+        if (record.Trust != null) { properties["trusted"] = record.Trust.Trusted; if (record.Trust.Verified != null) properties["verified"] = record.Trust.Verified; }
         if (previous != null) properties["previousVersion"] = previous.Version;
         await AuditAsync(created ? "site.theme.install" : "site.theme.update", caller, $"theme:{record.Id}",
-            created ? $"Theme \"{record.Name}\" {record.Version} installed" : $"Theme \"{record.Name}\" updated from {previous!.Version} to {record.Version}", properties);
+            created ? $"Theme \"{record.Name}\" {record.Version} installed{(record.Package != null ? $" from the Plugin store ({record.Package})" : "")}" : $"Theme \"{record.Name}\" updated from {previous!.Version} to {record.Version}", properties);
         var data = new JsonObject { ["themeId"] = record.Id, ["name"] = record.Name, ["version"] = record.Version, ["source"] = record.Source, ["updated"] = !created };
         if (previous != null) data["previousVersion"] = previous.Version;
         await EmitServerAsync(SiteConstants.ThemeInstalledEvent, data);
@@ -585,12 +621,19 @@ public sealed partial class SiteService
             if ((scheme["tokens"] as JsonObject)?["colors"] is JsonObject own) foreach (var (k, v) in own) colors[k] = v?.DeepClone();
             schemes.Add(new JsonObject { ["id"] = Clone(scheme["id"]), ["name"] = Clone(scheme["name"]), ["primary"] = Clone(colors["primary"]), ["background"] = Clone(colors["background"]) });
         }
-        return new JsonObject
+        var item = new JsonObject
         {
             ["id"] = theme.Id, ["name"] = theme.Name, ["version"] = theme.Version, ["author"] = theme.Author, ["description"] = theme.Description, ["source"] = theme.Source,
-            ["builtin"] = theme.Source == ThemeSources.Bundled, ["schemes"] = schemes, ["hasScripts"] = theme.HasScripts, ["scriptsActive"] = ThemeScriptsActive(theme),
-            ["cover"] = cover != null ? ThemeFileUrl(theme.Id, cover.Path) : null, ["usedBy"] = usedBy, ["update"] = null, ["size"] = theme.Size, ["installedAt"] = theme.InstalledAt,
+            ["builtin"] = theme.Source == ThemeSources.Bundled, ["schemes"] = schemes, ["hasScripts"] = theme.HasScripts, ["integrity"] = theme.Integrity, ["scriptsActive"] = ThemeScriptsActive(theme),
+            ["cover"] = cover != null ? ThemeFileUrl(theme.Id, cover.Path) : null, ["usedBy"] = usedBy, ["update"] = UpdateOf(theme), ["trusted"] = IsTrustedTheme(theme), ["size"] = theme.Size, ["installedAt"] = theme.InstalledAt,
         };
+        if (theme.Package != null) item["package"] = theme.Package;
+        if (theme.Trust is { } t)
+            item["trust"] = new JsonObject
+            {
+                ["givenBy"] = t.GivenBy, ["unconfirmedSince"] = t.UnconfirmedSince, ["publisher"] = t.Publisher, ["verified"] = t.Verified, ["storeReviewed"] = t.StoreReviewed, ["withdrawnAt"] = t.WithdrawnAt, ["by"] = t.By, ["at"] = t.At,
+            };
+        return item;
     }
 
     private static string ThemeFileUrl(string id, string path) => $"{SiteConstants.AdminPrefix}/themes/{id}/files/{path}";

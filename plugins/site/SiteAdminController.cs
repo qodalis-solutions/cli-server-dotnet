@@ -442,6 +442,40 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return Json(theme, created ? 201 : 200);
     }
 
+    // ---------------------------------------------------------------- themes from the Plugin store (site:themes; the trust call needs site:admin; the service checks)
+
+    [HttpGet("themes/store")]
+    public async Task<IActionResult> ListStoreThemes() => Json(await site.ThemeStore.ListAsync(Q, Caller));
+
+    /// <summary>A picture of a store theme, fetched by the server from the address the store lists: sniffed (never SVG), sandboxed, never sniffed by the browser, kept by this person's browser only.</summary>
+    [HttpGet("themes/store/pictures")]
+    public async Task<IActionResult> StoreThemePicture()
+    {
+        var (bytes, type) = await site.ThemeStore.PictureAsync(Q, Caller);
+        Response.Headers.CacheControl = "private, max-age=3600";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+        return File(bytes, type);
+    }
+
+    [HttpPost("themes/store/install")]
+    public async Task<IActionResult> InstallStoreTheme(CancellationToken ct)
+    {
+        site.Require(Caller, ThemesPermission);
+        var (theme, created) = await site.ThemeStore.InstallAsync(await Body(ct) as JsonObject, Caller);
+        return Json(theme, created ? 201 : 200);
+    }
+
+    [HttpPost("themes/{id}/update")]
+    public async Task<IActionResult> UpdateStoreTheme(string id) => Json(await site.ThemeStore.UpdateAsync(id, Caller));
+
+    [HttpPost("themes/{id}/trust")]
+    public async Task<IActionResult> SetThemeTrust(string id, CancellationToken ct)
+    {
+        site.Require(Caller, SitePermissions.Admin);
+        return Json(await site.SetThemeTrustAsync(id, await Body(ct) as JsonObject, Caller));
+    }
+
     [HttpGet("themes/{id}/sites")]
     public async Task<IActionResult> ListThemeSites(string id) => Json(await site.ListThemeSitesAsync(id, Q));
 
