@@ -153,7 +153,13 @@ public sealed partial class SiteService
     /// <summary>Forgets the routing table (every write, and the event of another copy).</summary>
     public void InvalidateRouting()
     {
-        lock (_routingLock) _routing = null;
+        lock (_routingLock)
+        {
+            _routing = null;
+            _routingGeneration++;
+            // a write went through: the store is there, no need to wait before reading again
+            _routingRetryAt = default;
+        }
     }
 
     /// <summary>The sites that have an active version, at most 5 seconds old.</summary>
@@ -165,15 +171,92 @@ public sealed partial class SiteService
     /// <summary>Every site that lists the host (the live ones and the isolated ones without a live version), for the gate of a site-only host.</summary>
     internal async Task<IReadOnlyList<RoutingEntry>> SitesOfHostAsync(string host, CancellationToken ct = default) => (await RoutingTablesAsync(ct)).Table.Where(e => e.Hosts.Contains(host)).ToList();
 
+    private static readonly TimeSpan RoutingRetry = TimeSpan.FromSeconds(5);
+
+    private (IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)? _routingGood;
+    private Task<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)>? _routingLoad;
+    private DateTimeOffset _routingRetryAt;
+    private int _routingGeneration;
+    private bool _routingFailing;
+
+    /// <summary>
+    /// The routing table (at most 5 seconds old), read by one request at a time. The gate in front of the pipeline asks for it on every request, so a store that is down must not take the server down: the last good table
+    /// is kept (a host known to be isolated stays isolated, any other request is served as before), the store is asked again no faster than every few seconds, the failure is one log line per window and the failing
+    /// <c>site</c> entry of the health list, and when no table was ever read the answer is an empty one (everything passes).
+    /// </summary>
     private async Task<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)> RoutingTablesAsync(CancellationToken ct)
     {
+        Task<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)> load;
+        TaskCompletionSource<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)>? mine = null;
+        int generation;
         lock (_routingLock)
+        {
             if (_routing is { } cached && Now - cached.At < RoutingTtl) return (cached.Table, cached.Live);
-        var table = await Store.RoutingTableAsync(ct);
-        // a site that is isolated but has no live version is in the table for its hosts only; it serves nothing
-        var live = table.Where(e => e.ActiveVersionId != "").ToList();
-        lock (_routingLock) _routing = (Now, table, live);
-        return (table, live);
+            if (_routingLoad == null)
+            {
+                if (Now < _routingRetryAt) return _routingGood ?? ([], []);
+                mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _routingLoad = mine.Task;
+            }
+            load = _routingLoad;
+            generation = _routingGeneration;
+        }
+        // the request that found no read under way makes it (outside the lock); the others wait for its answer
+        if (mine != null) mine.SetResult(await LoadRoutingAsync(generation));
+        return await load.WaitAsync(ct);
+    }
+
+    private async Task<(IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live)> LoadRoutingAsync(int generation)
+    {
+        try
+        {
+            // the read belongs to every request waiting for it: one of them going away does not cancel it
+            var table = await Store.RoutingTableAsync(CancellationToken.None);
+            // a site that is isolated but has no live version is in the table for its hosts only; it serves nothing
+            var live = table.Where(e => e.ActiveVersionId != "").ToList();
+            bool recovered;
+            lock (_routingLock)
+            {
+                if (generation == _routingGeneration) _routing = (Now, table, live);
+                _routingGood = (table, live);
+                _routingRetryAt = default;
+                _routingLoad = null;
+                recovered = _routingFailing;
+                _routingFailing = false;
+            }
+            if (recovered) ReportRoutingHealth(null);
+            return (table, live);
+        }
+        catch (Exception ex)
+        {
+            (IReadOnlyList<RoutingEntry> Table, IReadOnlyList<RoutingEntry> Live) good;
+            lock (_routingLock)
+            {
+                _routingRetryAt = Now + RoutingRetry;
+                _routingLoad = null;
+                _routingFailing = true;
+                good = _routingGood ?? ([], []);
+            }
+            _logger?.LogWarning("site: the routing table could not be read ({Message}); the last one is kept", ex.Message);
+            ReportRoutingHealth(ex.Message);
+            return good;
+        }
+    }
+
+    /// <summary>The <c>site</c> entry of the health list: failing while the routing table cannot be read, ok again when it can (only after this failure: the entry also holds a bundled theme's failure).</summary>
+    private void ReportRoutingHealth(string? error)
+    {
+        try
+        {
+            var health = _options.Health?.Invoke();
+            health?.Register("site", "Site builder", "Sites, pages and themes");
+            if (error == null) health?.ReportOk("site");
+            else health?.ReportFailure("site", $"the site store cannot be read: {error}");
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("site: the health list could not be told: {Message}", ex.Message);
+        }
     }
 
     private sealed class Stage
