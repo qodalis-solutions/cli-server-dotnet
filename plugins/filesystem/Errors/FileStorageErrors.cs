@@ -114,3 +114,17 @@ public class FileStorageWriteConflictError : Exception
         Etag = etag;
     }
 }
+
+/// <summary>
+/// Thrown when the underlying storage refuses a name as too long (an OS file system keeps its own limit, 255 bytes on Linux, even though the API
+/// allows 255 code points). The API answers 400 <c>invalid_name</c>.
+/// </summary>
+public class FileStorageNameTooLongError : Exception
+{
+    /// <summary>Gets the path whose name is too long.</summary>
+    public string Path { get; }
+
+    /// <summary>Initializes a new instance with the path whose name the storage does not take.</summary>
+    /// <param name="path">The path with the too long name.</param>
+    public FileStorageNameTooLongError(string path) : base("Invalid name: the storage does not take a name this long") { Path = path; }
+}

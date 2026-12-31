@@ -43,6 +43,7 @@ public readonly record struct FsErrorInfo(int Status, string Code, string Messag
         FileStoragePermissionError => new(403, "forbidden", error.Message, None, error.Message),
         FileStorageNotADirectoryError => new(400, "not_a_directory", error.Message, None, error.Message),
         FileStorageIsADirectoryError => new(400, "is_a_directory", error.Message, None, error.Message),
+        FileStorageNameTooLongError => new(400, "invalid_name", error.Message, None, error.Message),
         FileStorageExistsError => new(409, "exists", error.Message, None, error.Message),
         FileStorageWriteConflictError conflict => new(412, "conflict", error.Message, new Dictionary<string, object?> { ["etag"] = conflict.Etag }, error.Message),
         _ => new(500, "internal", "Internal server error", None, error.Message),

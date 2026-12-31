@@ -83,7 +83,7 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageIsADirectoryError(path);
         EnsureNotLink(resolved, path);
 
-        await ReplaceAsync(resolved, output => output.WriteAsync(new System.Text.UTF8Encoding(false).GetBytes(content), ct).AsTask(), ct);
+        await ReplaceAsync(path, resolved, output => output.WriteAsync(new System.Text.UTF8Encoding(false).GetBytes(content), ct).AsTask(), ct);
     }
 
     /// <inheritdoc />
@@ -98,7 +98,7 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageIsADirectoryError(path);
         EnsureNotLink(resolved, path);
 
-        await ReplaceAsync(resolved, output => output.WriteAsync(content, ct).AsTask(), ct);
+        await ReplaceAsync(path, resolved, output => output.WriteAsync(content, ct).AsTask(), ct);
     }
 
     /// <inheritdoc />
@@ -148,14 +148,14 @@ public class OsFileStorageProvider : IFileStorageProvider
 
         if (recursive)
         {
-            Directory.CreateDirectory(resolved);
+            NameGuard(path, () => Directory.CreateDirectory(resolved));
         }
         else
         {
             var parent = Path.GetDirectoryName(resolved);
             if (parent != null && !Directory.Exists(parent))
                 throw new FileStorageNotFoundError(path);
-            Directory.CreateDirectory(resolved);
+            NameGuard(path, () => Directory.CreateDirectory(resolved));
         }
 
         return Task.CompletedTask;
@@ -194,14 +194,14 @@ public class OsFileStorageProvider : IFileStorageProvider
 
         if (Directory.Exists(resolvedSrc))
         {
-            CopyDirectory(new DirectoryInfo(resolvedSrc), resolvedDest);
+            NameGuard(dest, () => CopyDirectory(new DirectoryInfo(resolvedSrc), resolvedDest));
             return Task.CompletedTask;
         }
 
         if (!File.Exists(resolvedSrc))
             throw new FileStorageNotFoundError(src);
 
-        File.Copy(resolvedSrc, resolvedDest, overwrite: true);
+        NameGuard(dest, () => File.Copy(resolvedSrc, resolvedDest, overwrite: true));
         return Task.CompletedTask;
     }
 
@@ -214,13 +214,13 @@ public class OsFileStorageProvider : IFileStorageProvider
 
         if (File.Exists(resolvedSrc))
         {
-            File.Move(resolvedSrc, resolvedDest, overwrite: true);
+            NameGuard(dest, () => File.Move(resolvedSrc, resolvedDest, overwrite: true));
             return Task.CompletedTask;
         }
 
         if (Directory.Exists(resolvedSrc))
         {
-            Directory.Move(resolvedSrc, resolvedDest);
+            NameGuard(dest, () => Directory.Move(resolvedSrc, resolvedDest));
             return Task.CompletedTask;
         }
 
@@ -332,16 +332,17 @@ public class OsFileStorageProvider : IFileStorageProvider
             throw new FileStorageNotFoundError(Path.GetDirectoryName(path) ?? path);
         if (Directory.Exists(resolved))
             throw new FileStorageIsADirectoryError(path);
-        await ReplaceAsync(resolved, output => content.CopyToAsync(output, ct), ct);
+        await ReplaceAsync(path, resolved, output => content.CopyToAsync(output, ct), ct);
     }
 
     /// <summary>
     /// Writes a new file beside <paramref name="resolved"/> (same device, so the rename is atomic) and renames it over the target: a reader never sees half a file, a failed or aborted write leaves nothing
     /// behind, and a link that appeared at the path since it was checked is replaced, never followed (the old file keeps its permissions on Unix).
     /// </summary>
-    private static async Task ReplaceAsync(string resolved, Func<FileStream, Task> write, CancellationToken ct)
+    private static async Task ReplaceAsync(string path, string resolved, Func<FileStream, Task> write, CancellationToken ct)
     {
-        var temp = $"{resolved}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()}.qdtmp";
+        // a short name beside the target: a target name of 255 bytes leaves no room for a suffix on it
+        var temp = Path.Combine(Path.GetDirectoryName(resolved) ?? "", $".{Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()}.qdtmp");
         try
         {
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -354,12 +355,35 @@ public class OsFileStorageProvider : IFileStorageProvider
             }
             File.Move(temp, resolved, overwrite: true);
         }
+        catch (Exception error) when (IsNameTooLong(error))
+        {
+            try { File.Delete(temp); } catch (IOException) { }
+            throw new FileStorageNameTooLongError(path);
+        }
         catch
         {
             try { File.Delete(temp); } catch (IOException) { }
             throw;
         }
     }
+
+    /// <summary>
+    /// True when the file system refused a name as too long: .NET raises <see cref="PathTooLongException"/> for ENAMETOOLONG, and an
+    /// <see cref="IOException"/> with that errno (36 on Linux, 63 on macOS) or the text "File name too long" for the same refusal elsewhere.
+    /// The API allows 255 code points, an OS file system 255 bytes (or its own limit).
+    /// </summary>
+    internal static bool IsNameTooLong(Exception error) =>
+        error is PathTooLongException
+        || (error is IOException io && (io.HResult is 36 or 63 || io.Message.Contains("File name too long", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Runs a call that creates a name; a refusal as too long becomes <see cref="FileStorageNameTooLongError"/> (the API answers 400, never 500).</summary>
+    private static T NameGuard<T>(string path, Func<T> call)
+    {
+        try { return call(); }
+        catch (Exception error) when (IsNameTooLong(error)) { throw new FileStorageNameTooLongError(path); }
+    }
+
+    private static void NameGuard(string path, Action call) => NameGuard<object?>(path, () => { call(); return null; });
 
     private List<FileEntry> TowardRoots(string path)
     {
