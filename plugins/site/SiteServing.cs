@@ -292,6 +292,8 @@ public static partial class SiteServing
     {
         var notFound = site.ActiveVersionId == "" ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
         BaseHeaders(context.Response, "no-store");
+        // the answer depends on which host the request was for (the Host header and every forwarded one): a cache in front must not keep it for another
+        context.Response.Headers.Append("Vary", "Host, X-Forwarded-Host");
         if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
         {
             // every other method: the plain JSON 404 (the page is for a visitor's GET)

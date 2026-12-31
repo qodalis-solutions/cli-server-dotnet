@@ -85,6 +85,20 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         Assert.Empty((await A.Get("/sites")).Items.Where(s => s!["name"]!.GetValue<string>() == "Gamma"));
     }
 
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    public async Task Every_answer_the_gate_itself_makes_is_never_cached_and_varies_on_Host_and_X_Forwarded_Host(string method)
+    {
+        await Begin(true);
+        var res = await A.Fetch("/api/v1/qd/site/sites", AlphaHost, new HttpMethod(method));
+        Assert.Equal(404, res.Status);
+        Assert.Equal("no-store", res.Header("Cache-Control"));
+        var vary = (res.Header("Vary") ?? "").Split(',').Select(v => v.Trim()).ToList();
+        Assert.Contains("Host", vary, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("X-Forwarded-Host", vary, StringComparer.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task An_isolated_host_still_serves_its_pages_its_built_assets_and_its_own_404()
     {
