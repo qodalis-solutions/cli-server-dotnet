@@ -700,6 +700,15 @@ public sealed class QdConfigUpdateResponse
 /// </summary>
 public interface IQdConfigService
 {
+    /// <summary>
+    /// What <see cref="UpdateAsync"/> asks of the caller before anything else: <c>config:write</c> (throws <see cref="QdConfigException"/> 403). A preview of a change asks the
+    /// same, so it never shows a change the call refuses for who is asking.
+    /// </summary>
+    void CheckWrite(QdConfigContext context)
+    {
+        if (!context.HasPermission(QdConfigPermissions.Write)) throw new QdConfigException(403, $"forbidden: missing permission {QdConfigPermissions.Write}");
+    }
+
     /// <summary>The providers the caller may see, sorted. Throws <see cref="QdConfigException"/> 403 without <c>config:read</c>.</summary>
     Task<IReadOnlyList<QdConfigProviderView>> ListAsync(QdConfigContext context, CancellationToken cancellationToken = default);
 

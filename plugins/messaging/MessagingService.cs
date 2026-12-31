@@ -534,10 +534,17 @@ public sealed partial class MessagingService : IQdMessaging, IDisposable
         return result;
     }
 
-    public async Task<SendResult> SendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
+    /// <summary>A send after every check: what would be queued, before the suppression and the rate limit are looked at.</summary>
+    private sealed record Prepared(string Channel, string Category, string Priority, List<string> Tags, string Language, DateTimeOffset Now, List<string> All, string? Subject, string? Text,
+        string? Html, List<MessageAttachment> Attachments, List<AttachmentInfo> AttachmentInfo);
+
+    /// <summary>
+    /// Every check of a send, the one place both <see cref="SendAsync(SendInput, MessagingCaller?, CancellationToken)"/> and <see cref="CheckSendAsync"/> get them from: the shape
+    /// of the message, the category, priority, tags, idempotency key, provider and language, a key already used within 24 hours (the answer is the first message), the
+    /// recipients, the content with the template rendered and the attachments with the providers that take them. Writes nothing.
+    /// </summary>
+    private async Task<(SendResult? Repeat, Prepared? Prepared)> PrepareAsync(SendInput input, CancellationToken ct)
     {
-        var caller = callerOrNull ?? MessagingCaller.System;
-        Require(caller, MessagingPermissions.Send);
         var channel = CheckChannel(input.Channel);
         var category = input.Category ?? MessageCategories.Transactional;
         if (!MessageCategories.All.Contains(category)) throw new MessagingException($"category must be one of: {string.Join(", ", MessageCategories.All)}", 400, "category");
@@ -552,7 +559,7 @@ public sealed partial class MessagingService : IQdMessaging, IDisposable
         var now = Now;
 
         // The same idempotency key within 24 hours: the first message
-        if (input.IdempotencyKey != null && await RepeatAsync(input.IdempotencyKey, now, ct) is { } repeat) return repeat;
+        if (input.IdempotencyKey != null && await RepeatAsync(input.IdempotencyKey, now, ct) is { } repeat) return (repeat, null);
 
         // Recipients: the given ones, else what the host resolves for the user
         IReadOnlyList<string> recipients = input.To ?? [];
@@ -584,8 +591,12 @@ public sealed partial class MessagingService : IQdMessaging, IDisposable
         if (attachments.Count > 0 && !SupportsAttachments(channel, input.Provider) && ProvidersFor(channel, input.Provider).Count > 0)
             throw new MessagingException($"no {channel} provider{(input.Provider != null ? $" named {input.Provider}" : "")} supports attachments", 400, "attachments", code: "attachments_unsupported");
         var attachmentInfo = attachments.Select(a => new AttachmentInfo(a.Name, a.ContentType, a.Size)).ToList();
+        return (null, new Prepared(channel, category, priority, tags, language, now, all, subject, text, html, attachments, attachmentInfo));
+    }
 
-        // Suppression and the rate limit, per recipient
+    /// <summary>Suppression and the rate limit, per recipient: who the message reaches and who it is dropped for (with the reason, the address masked).</summary>
+    private async Task<(List<string> Kept, List<string> Dropped, bool SuppressedAny)> ScreenAsync(string channel, List<string> all, string category, string priority, DateTimeOffset now, CancellationToken ct)
+    {
         var dropped = new List<string>();
         var kept = new List<string>();
         var suppressedAny = false;
@@ -607,6 +618,36 @@ public sealed partial class MessagingService : IQdMessaging, IDisposable
             }
             kept.Add(address);
         }
+        return (kept, dropped, suppressedAny);
+    }
+
+    /// <summary>A send as it would go out (<see cref="CheckSendAsync"/>).</summary>
+    public sealed record SendCheck(string Channel, IReadOnlyList<string> To, IReadOnlyList<string> Dropped, string? Subject, string? Text, string? Html, string? Template, string Priority,
+        DateTimeOffset? SendAt, string? DuplicateOf, IReadOnlyList<string> Attachments);
+
+    /// <summary>
+    /// What <see cref="SendAsync(SendInput, MessagingCaller?, CancellationToken)"/> checks before it writes (the permission, then <see cref="PrepareAsync"/> and the screening), and the message as it
+    /// would go out. A repeated idempotency key answers <c>DuplicateOf</c> with the id of the first message. Queues nothing and calls no provider.
+    /// </summary>
+    public async Task<SendCheck> CheckSendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
+    {
+        var caller = callerOrNull ?? MessagingCaller.System;
+        Require(caller, MessagingPermissions.Send);
+        var (repeat, p) = await PrepareAsync(input, ct);
+        if (repeat != null) return new SendCheck(CheckChannel(input.Channel), [], [], null, null, null, null, MessagePriorities.Normal, null, repeat.Id, []);
+        var (_, dropped, _) = await ScreenAsync(p!.Channel, p.All, p.Category, p.Priority, p.Now, ct);
+        return new SendCheck(p.Channel, p.All, dropped, p.Subject, p.Text, p.Html, string.IsNullOrEmpty(input.Template) ? null : input.Template, p.Priority, input.SendAt?.ToUniversalTime(), null,
+            p.AttachmentInfo.Select(a => a.Name).ToList());
+    }
+
+    public async Task<SendResult> SendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
+    {
+        var caller = callerOrNull ?? MessagingCaller.System;
+        Require(caller, MessagingPermissions.Send);
+        var (repeat, prepared) = await PrepareAsync(input, ct);
+        if (repeat != null) return repeat;
+        var (channel, category, priority, tags, language, now, all, subject, text, html, attachments, attachmentInfo) = prepared!;
+        var (kept, dropped, suppressedAny) = await ScreenAsync(channel, all, category, priority, now, ct);
 
         var message = new MessageRecord
         {

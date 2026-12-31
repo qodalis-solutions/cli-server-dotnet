@@ -572,12 +572,43 @@ public sealed class JobDefinitionsService : IDisposable
         return record;
     }
 
+    /// <summary>What a save checks of the definition: its errors (throws), its warnings (returned), and that the saver may do what the job does. Writes nothing.</summary>
+    private async Task<List<JobIssue>> CheckDefinitionAsync(QdPrincipal caller, JsonObject definition, CancellationToken ct, JsonObject? before = null)
+    {
+        var warnings = Check(definition);
+        await CheckEscalationAsync(caller, definition, ct, before);
+        return warnings;
+    }
+
+    /// <summary>
+    /// What <see cref="CreateAsync"/> or <see cref="UpdateAsync"/> checks before it writes, for the job of this definition as it is saved now (a new one, or the stored
+    /// one of that name, which <paramref name="expectedRevision"/> must match when given): the definition, its warnings, and the stored definition (null for a new
+    /// job). A job of code is refused. Writes nothing.
+    /// </summary>
+    public async Task<(JsonObject Definition, List<JobIssue> Warnings, JsonObject? Current)> CheckSaveAsync(QdPrincipal caller, JsonNode? definitionNode, int? expectedRevision = null,
+        CancellationToken ct = default)
+    {
+        Require(caller, JobsPermissions.Edit);
+        var definition = DefinitionOf(definitionNode);
+        (JobDefinitionView View, JobDefinitionRecord? Record)? found = null;
+        try
+        {
+            found = await FindAsync(Text(definition["name"]), ct);
+        }
+        catch (JobDefinitionException ex) when (ex.Code == "not_found")
+        {
+        }
+        if (found == null) return (definition, await CheckDefinitionAsync(caller, definition, ct), null);
+        var record = found.Value.Record ?? throw JobDefinitionException.CodeJob();
+        if (expectedRevision != null && record.Revision != expectedRevision) throw JobDefinitionException.Conflict(record.Revision);
+        return (definition, await CheckDefinitionAsync(caller, definition, ct, record.Definition), record.Definition);
+    }
+
     public async Task<JobDefinitionView> CreateAsync(QdPrincipal caller, JsonNode? definitionNode, CancellationToken ct = default)
     {
         Require(caller, JobsPermissions.Edit);
         var definition = DefinitionOf(definitionNode);
-        Check(definition);
-        await CheckEscalationAsync(caller, definition, ct);
+        await CheckDefinitionAsync(caller, definition, ct);
         var name = Text(definition["name"]);
         lock (_lock)
             if (_runtimes.TryGetValue(name, out var taken) && taken.Origin == JobOrigins.File) throw JobDefinitionException.NameTaken(name);
@@ -597,8 +628,7 @@ public sealed class JobDefinitionsService : IDisposable
         var definition = DefinitionOf(definitionNode);
         if (Text(definition["name"]) != record.Name) throw JobDefinitionException.InvalidField("name", "a job cannot be renamed: duplicate it under the new name");
         if (record.Revision != (int)expected) throw JobDefinitionException.Conflict(record.Revision);
-        Check(definition);
-        await CheckEscalationAsync(caller, definition, ct, record.Definition);
+        await CheckDefinitionAsync(caller, definition, ct, record.Definition);
         var saved = await SaveAsync(caller, definition, record, null, ct);
         await AuditAsync("jobs.definition.update", caller, saved.Name, $"Updated job {saved.Name} (version {saved.Version})", new() { ["version"] = saved.Version }, ct);
         await PublishAsync("job:updated", new() { ["jobId"] = view.Id, ["name"] = saved.Name, ["version"] = saved.Version }, ct);

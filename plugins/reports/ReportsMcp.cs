@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Qodalis.Server.Abstractions.Output;
 using Qodalis.Server.Mcp;
+using Qodalis.Server.Models;
 using Qodalis.Server.Tools;
 
 namespace Qodalis.Server.Plugin.Reports;
@@ -54,6 +56,38 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
         });
         return Result(new { id = run.Id, status = run.Status, startedAt = run.StartedAt, @params = run.Params, stats = run.Stats, texts = run.Texts, datasets });
     }
+
+    // -- previews: the check of the save and the definition as it would be saved; no dataset is run, nothing is saved ---------------------------------------
+
+    private static readonly string[] Stamps = ["version", "createdAt", "updatedAt", "updatedBy", "origin", "originSource", "originTitle", "originDetail"];
+
+    /// <summary>A definition as the text the diffs compare: its JSON without what the server stamps.</summary>
+    private static string DefinitionText(ReportDefinition def)
+    {
+        var node = JsonSerializer.SerializeToNode(def, ReportsJson.Options) as JsonObject ?? [];
+        foreach (var key in Stamps) node.Remove(key);
+        return node.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    private static CalloutOutput Valid(ReportDefinition def) =>
+        new() { Tone = "success", Value = $"The definition of \"{def.Id}\" is valid: {def.Parameters.Count} parameter(s), {def.Datasets.Count} dataset(s), {def.Blocks.Count} block(s)" };
+
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<QdToolPreview>> Previewed(Func<JsonObject, ReportsCaller, CancellationToken, Task<List<CliServerOutput>>> fn) =>
+        async (args, context, ct) =>
+        {
+            try
+            {
+                return new QdToolPreview(await fn(args, ReportsCaller.Of(context.Principal), ct));
+            }
+            catch (ReportException ex)
+            {
+                return new QdToolPreview([new CalloutOutput { Tone = "danger", Value = ReportsProcessor.ErrorOf(ex) }]);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return new QdToolPreview([new CalloutOutput { Tone = "danger", Value = ex.Message }]);
+            }
+        };
 
     /// <summary>A copy of the arguments without the keys the tool took for itself.</summary>
     private static JsonObject Body(JsonObject args, params string[] without)
@@ -308,6 +342,12 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                 Description = "Creates a report from a full definition (id, title, parameters, datasets, blocks). The definition is validated: an error names the path of the fault and a code. Needs reports:write; a dataset on a code source needs reports:admin. " + AuthoringGuide,
                 InputSchema = DefinitionSchema(false),
                 RequiredPermissions = [ReportsPermissions.Write],
+                PreviewAsync = Previewed(async (args, caller, ct) =>
+                {
+                    // The checks of the save (permission, definition, sources, free id); the datasets are not run
+                    var def = await service.CheckCreateAsync(Body(args), caller, ct);
+                    return [Valid(def), DiffBlock.Of("", DefinitionText(def), "json")];
+                }),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await service.CreateReportAsync(Body(args), caller, ct))),
             },
             new()
@@ -316,6 +356,11 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                 Description = "Replaces the definition of a saved report (not a code report). Send the full definition and the version you read with reports_get: a stale version is refused (code stale_version), read the report again and apply the change again. " + AuthoringGuide,
                 InputSchema = DefinitionSchema(true),
                 RequiredPermissions = [ReportsPermissions.Write],
+                PreviewAsync = Previewed(async (args, caller, ct) =>
+                {
+                    var (def, current) = await service.CheckUpdateAsync(McpSchema.GetString(args, "id") ?? "", Body(args), caller, ct);
+                    return [Valid(def), DiffBlock.Of(DefinitionText(current), DefinitionText(def), "json")];
+                }),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await service.UpdateReportAsync(McpSchema.GetString(args, "id") ?? "", Body(args), caller, ct))),
             },
             new()
