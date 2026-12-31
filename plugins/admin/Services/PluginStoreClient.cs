@@ -30,6 +30,15 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
     private readonly Func<string, string?> _env;
 
     public PluginStoreClient(ConsoleMarketplaceOptions options, Func<string, string?>? environment = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
+        : this(options, environment, resolve, null)
+    {
+    }
+
+    /// <summary>
+    /// <paramref name="testCertificateValidation"/> is a test seam for a real-socket test: it replaces the certificate validation of the TLS handshake (the test decides what to trust and still checks the host name itself).
+    /// Never set in production.
+    /// </summary>
+    internal PluginStoreClient(ConsoleMarketplaceOptions options, Func<string, string?>? environment, Func<string, CancellationToken, Task<IPAddress[]>>? resolve, System.Net.Security.RemoteCertificateValidationCallback? testCertificateValidation)
     {
         Url = (options.Url ?? ConsoleMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
         var registry = (options.NpmRegistry ?? DefaultNpmRegistry).Trim().TrimEnd('/');
@@ -45,6 +54,7 @@ public sealed class PluginStoreClient : IQdPluginStore, IDisposable
             UseProxy = false,
             UseCookies = false,
             ConnectCallback = (context, ct) => ConnectAsync(context, resolver, _storeHost, ct),
+            SslOptions = testCertificateValidation == null ? new System.Net.Security.SslClientAuthenticationOptions() : new System.Net.Security.SslClientAuthenticationOptions { RemoteCertificateValidationCallback = testCertificateValidation },
         };
         _http = new HttpClient(handler, disposeHandler: options.HttpHandler == null) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
     }
