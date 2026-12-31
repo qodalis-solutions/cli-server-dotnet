@@ -213,8 +213,8 @@ public sealed class SiteHttpSmokeTests
         Assert.Equal(HttpStatusCode.NotModified, (await h.Client.SendAsync(again)).StatusCode);
 
         var svg = await h.Client.PostAsync(url, Upload(Encoding.UTF8.GetBytes("<svg/>"), "a.svg", "x"));
-        Assert.Equal(HttpStatusCode.UnsupportedMediaType, svg.StatusCode);
-        Assert.Equal("unsupported_type", JsonNode.Parse(await svg.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.BadRequest, svg.StatusCode);
+        Assert.Equal("unsafe_svg", JsonNode.Parse(await svg.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
         var noAlt = await h.Client.PostAsync(url, Upload(SiteTestHost.Png, "a.png", null));
         Assert.Equal("alt", JsonNode.Parse(await noAlt.Content.ReadAsStringAsync())!["field"]!.GetValue<string>());
         var bigBytes = SiteTestHost.Png.Concat(new byte[1024 * 1024 + 10]).ToArray();

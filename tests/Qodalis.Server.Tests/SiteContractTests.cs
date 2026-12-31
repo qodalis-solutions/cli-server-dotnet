@@ -118,7 +118,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         Assert.Equal(Sorted("id", "items", "name", "siteId", "updatedAt"), Keys(menu));
         Assert.Equal(Sorted("consentLabel", "errorMessage", "fields", "id", "name", "newCount", "notify", "publicFields", "retentionDays", "siteId", "submissionCount", "submitLabel", "successMessage", "updatedAt"), Keys(form));
         Assert.Equal(Sorted("createdAt", "data", "formId", "id", "pagePath", "status"), Keys(submission));
-        Assert.Equal(Sorted("alt", "createdAt", "createdBy", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width"), Keys(media));
+        Assert.Equal(Sorted("alt", "createdAt", "createdBy", "decorative", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width"), Keys(media));
         Assert.Equal(Sorted("auto", "createdAt", "fromPath", "id", "siteId", "toPath"), Keys(redirect));
         foreach (var id in new[] { siteId, home, Id(page), Id(menu), Id(form), Id(media), Id(redirect), Id(version), Id(submission) }) Assert.Matches(Ulid, id);
         foreach (var t in new[] { Id(site, "createdAt"), Id(page, "updatedAt"), Id(version, "createdAt"), Id(media, "createdAt"), Id(redirect, "createdAt"), Id(submission, "createdAt") }) Assert.Matches(Iso, t);
@@ -364,8 +364,11 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var siteId = Id(site);
         var png = await A.Upload(siteId, SiteTestHost.Png, "x.bin", new() { ["alt"] = "ok" });
         Assert.Equal((201, "image/png", "x.png"), (png.Status, png.Body!["mime"]!.GetValue<string>(), png.Body["name"]!.GetValue<string>()));
+        // an SVG is a media type now, checked by the engine's svgProblem: a bare <svg/> has no namespace, a hostile one has a script
         var svg = await A.Upload(siteId, System.Text.Encoding.UTF8.GetBytes("<svg/>"), "a.svg", new() { ["alt"] = "x" });
-        Assert.Equal((415, "unsupported_type"), (svg.Status, svg.Code));
+        Assert.Equal((400, "unsafe_svg"), (svg.Status, svg.Code));
+        var html = await A.Upload(siteId, System.Text.Encoding.UTF8.GetBytes("<html></html>"), "a.png", new() { ["alt"] = "x" });
+        Assert.Equal((415, "unsupported_type"), (html.Status, html.Code));
         var noAlt = await A.Upload(siteId, SiteTestHost.Png, "a.png", new());
         Assert.Equal((400, "alt"), (noAlt.Status, noAlt.Field));
         var file = await A.Fetch(png.Body["url"]!.GetValue<string>());
@@ -543,7 +546,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
             Assert.Equal((label, 400, "invalid_build"), (label, res.Status, res.Code));
         }
         // the video hosts, text that merely names these things, and the engine's own files are fine
-        var fine = WithHome("<iframe src=\"https://www.youtube-nocookie.com/embed/x\"></iframe><iframe src=\"https://player.vimeo.com/video/1\"></iframe><p>about &lt;script&gt; and javascript: in text</p>");
+        var fine = WithHome("<iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ\"></iframe><iframe src=\"https://player.vimeo.com/video/1\"></iframe><p>about &lt;script&gt; and javascript: in text</p>");
         Assert.Equal(201, (await Upload(fine)).Status);
     }
 

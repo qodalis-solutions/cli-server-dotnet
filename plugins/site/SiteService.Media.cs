@@ -63,13 +63,21 @@ public sealed partial class SiteService
     private JsonObject MediaJson(MediaRecord m, string status) => new()
     {
         ["id"] = m.Id, ["siteId"] = m.SiteId, ["path"] = m.Path, ["name"] = m.FileName, ["mime"] = m.ContentType, ["size"] = m.Size, ["width"] = m.Width, ["height"] = m.Height,
-        ["alt"] = m.Alt, ["etag"] = m.Etag, ["status"] = status, ["url"] = MediaUrl(m), ["createdAt"] = m.CreatedAt, ["createdBy"] = m.CreatedBy,
+        ["alt"] = m.Alt, ["decorative"] = m.Decorative, ["etag"] = m.Etag, ["status"] = status, ["url"] = MediaUrl(m), ["createdAt"] = m.CreatedAt, ["createdBy"] = m.CreatedBy,
     };
 
     private sealed record CheckedFile(SiteMediaType Type, long Size, string Etag);
 
-    /// <summary>The file at <paramref name="path"/> as a site accepts it (type by its first bytes, size limits); throws a site error otherwise.</summary>
-    private async Task<CheckedFile> CheckFileAsync(string path)
+    /// <summary>An SVG with a script, an event handler, an external address or a <c>foreignObject</c> (the engine's <c>svgProblem</c>, <see cref="SiteSvgCheck"/>) is 400 <c>unsafe_svg</c> with the engine's message.</summary>
+    private static void CheckSvg(byte[] bytes, string field)
+    {
+        if (SiteSvgCheck.Problem(System.Text.Encoding.UTF8.GetString(bytes)) is { } problem) throw new SiteException(problem, 400, field, "unsafe_svg");
+    }
+
+    private static readonly Regex TextStart = new(@"^(\u00ef\u00bb\u00bf)?\s*<", RegexOptions.Compiled);
+
+    /// <summary>The file at <paramref name="path"/> as a site accepts it (type by its content, size limits); throws a site error otherwise. <paramref name="strictSvg"/> false: an SVG that fails the check is not refused (a link refreshed after the file was replaced).</summary>
+    private async Task<CheckedFile> CheckFileAsync(string path, bool strictSvg = true)
     {
         var files = FileApi();
         try
@@ -77,7 +85,11 @@ public sealed partial class SiteService
             var stat = await files.StatAsync(path);
             if (stat.Type != "file") throw new SiteException("the path is a folder", 400, "path", "not_a_file");
             if (stat.Size > MaxUploadBytes) throw new SiteException($"the file is larger than {_options.MaxUploadMb.ToString(CultureInfo.InvariantCulture)} MB", 413, "path", "too_large");
-            var type = SiteMediaType.Sniff(await files.ReadBytesAsync(path, 512)) ?? throw new SiteException($"the file is not one of: {string.Join(", ", SiteMediaType.All)}", 415, "path", "unsupported_type");
+            var head = await files.ReadBytesAsync(path, 512);
+            // An SVG is decided by its root element, which a long comment or doctype can push past the first bytes: a file that starts like text is read whole (it is at most the upload limit)
+            var bytes = TextStart.IsMatch(System.Text.Encoding.Latin1.GetString(head)) && stat.Size > head.Length ? await files.ReadBytesAsync(path, stat.Size) : head;
+            var type = SiteMediaType.Sniff(bytes) ?? throw new SiteException($"the file is not one of: {string.Join(", ", SiteMediaType.All)}", 415, "path", "unsupported_type");
+            if (strictSvg && type == SiteMediaType.Svg) CheckSvg(bytes, "path");
             if (type == SiteMediaType.Woff2 && stat.Size > SiteMediaType.MaxFontBytes) throw new SiteException("a font is at most 2 MB", 413, "path", "too_large");
             return new CheckedFile(type, stat.Size, stat.Etag ?? "");
         }
@@ -102,7 +114,8 @@ public sealed partial class SiteService
             var stat = await files.StatAsync(m.Path);
             if (stat.Type != "file") return (m, "missing");
             if ((stat.Etag ?? "") == m.Etag) return (m, "ok");
-            var file = await CheckFileAsync(m.Path);
+            // A file whose content changed is not refused when it is an SVG that no longer passes the check: it reads `changed`, and is served only sandboxed
+            var file = await CheckFileAsync(m.Path, false);
             var same = file.Size == m.Size && file.Type.ContentType == m.ContentType;
             var patch = new MediaPatch { Etag = file.Etag, Size = file.Size, ContentType = file.Type.ContentType, SetDimensions = true, Width = same ? m.Width : null, Height = same ? m.Height : null };
             await Store.PatchMediaAsync(m.Id, patch);
@@ -153,6 +166,19 @@ public sealed partial class SiteService
         if (SiteValidation.CodePoints(alt) > 500) throw new SiteException("alt is longer than 500 characters", 400, "alt");
         return alt;
     }
+
+    /// <summary><c>decorative: true</c> marks a picture the page needs no description for: its alt text must be empty (<c>decorative_with_alt</c> otherwise). Absent: null (an update leaves it as it is). A multipart upload sends the text "true" or "false".</summary>
+    private static bool? ReadDecorative(JsonObject fields, string alt)
+    {
+        if (!fields.ContainsKey("decorative")) return null;
+        var raw = fields["decorative"];
+        bool? value = raw is JsonValue v && v.TryGetValue<bool>(out var b) ? b : SiteValidation.AsString(raw) switch { "true" => true, "false" => false, _ => null };
+        if (value == null) throw new SiteException("decorative must be true or false", 400, "decorative");
+        if (value == true && alt != "") throw new SiteException("a decorative picture has no alt text: send an empty alt or leave it out", 400, "alt", "decorative_with_alt");
+        return value;
+    }
+
+    private const string AltRequired = "alt is required for images (or mark the picture decorative)";
 
     private static int? ReadDimension(JsonObject fields, string name, SiteMediaType type)
     {
@@ -217,6 +243,7 @@ public sealed partial class SiteService
         if (path.Length > SiteLimits.MaxMediaPathLength) throw new SiteException($"path is longer than {SiteLimits.MaxMediaPathLength} characters", 400, "path");
         var altGiven = body.ContainsKey("alt");
         var alt = ReadAlt(body);
+        var decorative = ReadDecorative(body, alt);
         return await LockSiteAsync(siteId, async () =>
         {
             var file = await CheckFileAsync(path);
@@ -224,20 +251,21 @@ public sealed partial class SiteService
             if (existing != null)
             {
                 var media = (await RefreshLinkAsync(existing)).Media;
-                if (altGiven && alt != media.Alt)
+                if ((altGiven && alt != media.Alt) || (decorative != null && decorative != media.Decorative))
                 {
-                    if (file.Type.Image && alt == "") throw new SiteException("alt is required for images", 400, "alt");
-                    media = media with { Alt = alt };
+                    var nowDecorative = decorative ?? (alt != "" ? false : media.Decorative);
+                    if (file.Type.Image && alt == "" && !nowDecorative) throw new SiteException(AltRequired, 400, "alt");
+                    media = media with { Alt = alt, Decorative = nowDecorative };
                     await Store.SaveMediaAsync(media, false);
                     await AuditAsync("site.media.update", caller, $"media:{media.Id}", $"File \"{media.FileName}\" changed", new() { ["siteId"] = siteId });
                 }
                 return (MediaJson(media, "ok"), false);
             }
-            if (file.Type.Image && alt == "") throw new SiteException("alt is required for images", 400, "alt");
+            if (file.Type.Image && alt == "" && decorative != true) throw new SiteException(AltRequired, 400, "alt");
             var created = new MediaRecord
             {
                 Id = NewId(), SiteId = siteId, Path = path, FileName = BaseName(path), ContentType = file.Type.ContentType, Etag = file.Etag, Size = file.Size,
-                Width = ReadDimension(body, "width", file.Type), Height = ReadDimension(body, "height", file.Type), Alt = alt, CreatedAt = Iso(), CreatedBy = ActorName(caller),
+                Width = ReadDimension(body, "width", file.Type), Height = ReadDimension(body, "height", file.Type), Alt = alt, Decorative = decorative == true, CreatedAt = Iso(), CreatedBy = ActorName(caller),
             };
             await Store.SaveMediaAsync(created, true);
             await AuditAsync("site.media.link", caller, $"media:{created.Id}", $"File \"{path}\" linked", new() { ["siteId"] = siteId });
@@ -250,7 +278,7 @@ public sealed partial class SiteService
     /// and linked. The type is the one the first bytes say (the declared type and the extension are ignored). Needs <c>site:edit</c> (not <c>files:write</c>: the folder is the site's own, set by a site admin).
     /// An upload onto a path the site already links refreshes that link (<c>Created</c> false, the same id).
     /// </summary>
-    public async Task<(JsonObject Item, bool Created)> UploadMediaAsync(string siteId, SiteUpload? file, JsonObject? fields, SiteCaller caller, string? subfolder = null, bool decorative = false)
+    public async Task<(JsonObject Item, bool Created)> UploadMediaAsync(string siteId, SiteUpload? file, JsonObject? fields, SiteCaller caller, string? subfolder = null)
     {
         fields ??= new JsonObject();
         Require(caller, SitePermissions.Edit);
@@ -258,10 +286,11 @@ public sealed partial class SiteService
         if (file == null) throw new SiteException("send the file as multipart/form-data in the field \"file\"", 400, "file");
         if (file.Bytes.Length > MaxUploadBytes) throw new SiteException($"the file is larger than {_options.MaxUploadMb.ToString(CultureInfo.InvariantCulture)} MB", 413, "file", "too_large");
         var type = SiteMediaType.Sniff(file.Bytes) ?? throw new SiteException($"the file is not one of: {string.Join(", ", SiteMediaType.All)}", 415, "file", "unsupported_type");
+        if (type == SiteMediaType.Svg) CheckSvg(file.Bytes, "file");
         if (type == SiteMediaType.Woff2 && file.Bytes.Length > SiteMediaType.MaxFontBytes) throw new SiteException("a font is at most 2 MB", 413, "file", "too_large");
         var alt = ReadAlt(fields);
-        // `decorative` is only set by the import of a theme's picture whose package marks it so (an empty alt on purpose); the request fields of a person do not carry it here
-        if (type.Image && alt == "" && !decorative) throw new SiteException("alt is required for images", 400, "alt");
+        var decorative = ReadDecorative(fields, alt);
+        if (type.Image && alt == "" && decorative != true) throw new SiteException(AltRequired, 400, "alt");
         var width = ReadDimension(fields, "width", type);
         var height = ReadDimension(fields, "height", type);
         var name = SiteMediaType.SafeFileName(string.IsNullOrEmpty(file.FileName) ? "file" : file.FileName, type);
@@ -299,7 +328,8 @@ public sealed partial class SiteService
             var existing = await Store.GetMediaByPathAsync(siteId, path);
             if (existing != null)
             {
-                var refreshed = existing with { ContentType = type.ContentType, Etag = etag, Size = file.Bytes.Length, Width = width, Height = height, Alt = fields["alt"] is { } a && SiteValidation.AsString(a) != null ? alt : existing.Alt };
+                var refreshed = existing with { ContentType = type.ContentType, Etag = etag, Size = file.Bytes.Length, Width = width, Height = height, Alt = fields["alt"] is { } a && SiteValidation.AsString(a) != null || decorative != null ? alt : existing.Alt,
+                    Decorative = decorative ?? (fields["alt"] is { } a2 && SiteValidation.AsString(a2) != null && alt != "" ? false : existing.Decorative) };
                 await Store.SaveMediaAsync(refreshed, false);
                 await AuditAsync("site.media.upload", caller, $"media:{refreshed.Id}", $"File \"{refreshed.FileName}\" uploaded over its link", new() { ["siteId"] = siteId });
                 return (MediaJson(refreshed, "ok"), false);
@@ -307,7 +337,7 @@ public sealed partial class SiteService
             var media = new MediaRecord
             {
                 Id = NewId(), SiteId = siteId, Path = path, FileName = BaseName(path), ContentType = type.ContentType, Etag = etag, Size = file.Bytes.Length, Width = width, Height = height,
-                Alt = alt, Decorative = decorative, CreatedAt = Iso(), CreatedBy = ActorName(caller),
+                Alt = alt, Decorative = decorative == true, CreatedAt = Iso(), CreatedBy = ActorName(caller),
             };
             await Store.SaveMediaAsync(media, true);
             OnUndo(async () =>
@@ -325,14 +355,17 @@ public sealed partial class SiteService
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Edit);
         var media = await RequireMediaAsync(id);
-        var alt = SiteValidation.Text(body, "alt", 500);
-        if (!body.ContainsKey("alt"))
+        var alt = body.ContainsKey("alt") ? SiteValidation.Text(body, "alt", 500) ?? "" : null;
+        var decorative = ReadDecorative(body, alt ?? "");
+        if (alt == null && decorative == null)
         {
             var current = await RefreshLinkAsync(media);
             return MediaJson(current.Media, current.Status);
         }
-        if (media.ContentType.StartsWith("image/", StringComparison.Ordinal) && string.IsNullOrEmpty(alt)) throw new SiteException("alt is required for images", 400, "alt");
-        var next = media with { Alt = alt ?? "" };
+        var nowDecorative = decorative ?? (!string.IsNullOrEmpty(alt) ? false : media.Decorative);
+        var nextAlt = nowDecorative ? "" : alt ?? media.Alt;
+        if (media.ContentType.StartsWith("image/", StringComparison.Ordinal) && nextAlt == "" && !nowDecorative) throw new SiteException(AltRequired, 400, "alt");
+        var next = media with { Alt = nextAlt, Decorative = nowDecorative };
         await Store.SaveMediaAsync(next, false);
         await AuditAsync("site.media.update", caller, $"media:{id}", $"File \"{media.FileName}\" changed", new() { ["siteId"] = media.SiteId });
         var refreshed = await RefreshLinkAsync(next);

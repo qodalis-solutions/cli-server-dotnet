@@ -36,8 +36,12 @@ public sealed partial class SiteService
     }
 
     /// <summary>Runs <paramref name="fn"/> holding the lock of a theme id (nothing for the built-in look): the lock a removal takes.</summary>
-    private Task<T> WithThemeLockAsync<T>(string? themeId, Func<Task<T>> fn) =>
-        themeId is { Length: > 0 and <= 40 } && themeId != BaseThemeId ? LockedAsync($"theme:{themeId}", fn) : fn();
+    private async Task<T> WithThemeLockAsync<T>(string? themeId, Func<Task<T>> fn)
+    {
+        // The start installs the bundled themes, each under its own theme lock: waiting for it while holding one (every read of a theme waits for it) would deadlock, so it is waited for first
+        await StartBundledThemesAsync();
+        return themeId is { Length: > 0 and <= 40 } && themeId != BaseThemeId ? await LockedAsync($"theme:{themeId}", fn) : await fn();
+    }
 
     /// <summary>The catalogue a site on this theme is validated with: the engine's blocks and the own blocks of the theme. 409 <c>theme_missing</c> when the theme is not installed.</summary>
     internal async Task<SiteCatalog> CatalogOfThemeAsync(string themeId)
@@ -386,7 +390,8 @@ public sealed partial class SiteService
             try
             {
                 var fields = new JsonObject { ["alt"] = alt ?? name };
-                var stored = await UploadMediaAsync(siteId, new SiteUpload(bytes, name), fields, everyone, $"theme/{themeId}", alt == "");
+                if (alt == "") fields["decorative"] = true;
+                var stored = await UploadMediaAsync(siteId, new SiteUpload(bytes, name), fields, everyone, $"theme/{themeId}");
                 media[path] = stored.Item["id"]!.GetValue<string>();
             }
             catch (SiteException ex) when (ex.Status < 500)

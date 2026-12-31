@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Qodalis.Server.Plugin.Site;
@@ -16,6 +17,7 @@ namespace Qodalis.Server.Plugin.Site;
 [Route(Prefix)]
 [SiteErrors]
 [SiteRawBody]
+[SitePublicCors]
 public sealed class SitePublicController(SiteService site) : ControllerBase
 {
     public const string Prefix = SiteConstants.PublicPrefix;
@@ -37,7 +39,8 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
         Response.Headers.AcceptRanges = "bytes";
         Response.Headers.CacheControl = current ? "public, max-age=31536000, immutable" : "public, max-age=300";
         Response.Headers.XContentTypeOptions = "nosniff";
-        Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+        // An SVG is a document that can hold scripts and styles: it is shown only in an image, and as a page of its own it is sandboxed and empty (what the file holds now may differ from what was checked)
+        Response.Headers.ContentSecurityPolicy = media.ContentType == "image/svg+xml" ? "sandbox; default-src 'none'; style-src 'unsafe-inline'" : "default-src 'none'; sandbox";
         Response.Headers.ETag = quoted;
         if (Qodalis.Server.FileSystem.FsHttp.EtagMatches(Request.Headers.IfNoneMatch.FirstOrDefault(), media.Etag)) return StatusCode(StatusCodes.Status304NotModified);
         // If-Range: the range applies only while the file is the one the caller has
@@ -126,4 +129,11 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
 
     [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", Route = "{**rest}")]
     public IActionResult NotFoundRoute() => SiteHttp.Json(new JsonObject { ["error"] = "not found", ["code"] = "not_found" }, 404);
+}
+
+/// <summary>The anonymous routes carry no credentials, so a sandboxed page of a site (no origin of its own) may read them: <c>Access-Control-Allow-Origin: *</c>.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class SitePublicCorsAttribute : ActionFilterAttribute
+{
+    public override void OnActionExecuting(ActionExecutingContext context) => context.HttpContext.Response.Headers.AccessControlAllowOrigin = "*";
 }

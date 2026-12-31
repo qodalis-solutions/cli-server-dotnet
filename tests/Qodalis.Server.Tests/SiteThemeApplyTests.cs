@@ -65,7 +65,7 @@ public sealed class SiteThemeApplyRulesTests
 /// <summary>
 /// Putting a theme on a site, on every store (port of <c>site-themes-apply.test.ts</c>: apply, scheme, tokens keep, undo, restore checks, all or nothing, the menus of the chrome, a new site from a theme, add from a theme, decorative
 /// pictures). The packages are the engine's own themes. Not ported, with the reason: the cases that publish with a theme, check a build, serve a page or its headers, and the previews and the preview scripts (this server does not render:
-/// previews answer 409 <c>render_on_client</c>, tested here), the SVG pictures (site media do not take SVG yet: every SVG of a package is skipped with <c>media_skipped</c>), the audit and event entries of an apply (sub-step f).
+/// previews answer 409 <c>render_on_client</c>, tested here), the audit and event entries of an apply (sub-step f).
 /// </summary>
 public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kind)
 {
@@ -362,28 +362,22 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         Assert.Contains(res["warnings"]!.AsArray(), w => w!["code"]!.GetValue<string>() == "form_created");
     }
 
-    private static void SvgTheme(List<ThemePackageFile> files, JsonObject manifest)
-    {
-        files.Add(ThemePackageFile.OfText("assets/mark.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>"));
-        SetText(files, "pages/marks.json", """
-            { "name": "Marks", "description": "", "slug": "marks", "seo": { "title": "", "description": "" },
-              "document": { "version": 1, "blocks": [ { "id": "h1", "type": "hero", "settings": { "title": "Hello", "image": "assets/mark.svg", "imageAlt": "A mark" } } ] } }
-            """);
-        ((JsonArray)manifest["pages"]!).Add("marks");
-    }
-
     [Fact]
-    public async Task APictureTheSiteMediaDoNotTake_AnSvg_IsLeftEmptyWithMediaSkipped_AndTheSiteIsStillMade()
+    public async Task PicturesOfATheme_SvgToo_BecomeMediaOfTheSiteWithTheAltTextThePackageDeclares_AndTheServedFileIsSandboxed()
     {
-        await StartWithHarbor(package: Pack("harbor", SvgTheme));
-        var res = await A.Post("/sites", new { name = "Pics", pathPrefix = "/pics", themeId = "harbor", pages = new[] { "marks" } });
+        await StartWithHarbor();
+        var res = await A.Post("/sites", new { name = "Pics", pathPrefix = "/pics", themeId = "harbor", pages = new[] { "home", "about" } });
         Assert.Equal((201, null), (res.Status, res.Code));
-        var skipped = res["warnings"]!.AsArray().Single(w => w!["code"]!.GetValue<string>() == "media_skipped")!;
-        Assert.Equal(1, skipped["params"]!["count"]!.GetValue<int>());
-        Assert.Equal(["assets/mark.svg"], skipped["params"]!["files"]!.AsArray().Select(f => f!.GetValue<string>()));
-        Assert.Empty((await A.Get($"/sites/{Id(res.Body!)}/media?size=100")).Items);
-        var page = (await A.Get($"/sites/{Id(res.Body!)}/pages?size=100")).Items.Single(p => p!["title"]!.GetValue<string>() == "Marks")!;
-        Assert.Equal("", (await A.Get($"/pages/{Id(page)}")).Body!["document"]!["blocks"]![0]!["settings"]!["image"]!.GetValue<string>());
+        Assert.DoesNotContain(res["warnings"]!.AsArray(), w => w!["code"]!.GetValue<string>() == "media_skipped");
+        var media = (await A.Get($"/sites/{Id(res.Body!)}/media?size=100")).Items;
+        Assert.True(media.Count > 3);
+        Assert.All(media, m => Assert.True(m!["mime"]!.GetValue<string>() == "image/svg+xml" && m["path"]!.GetValue<string>().Contains("/theme/harbor/", StringComparison.Ordinal)));
+        // the alt text of the package, not the file name
+        Assert.Contains(media, m => m!["alt"]!.GetValue<string>().StartsWith("Abstract harbour front: a row of quay houses", StringComparison.Ordinal));
+        Assert.DoesNotContain(media, m => m!["alt"]!.GetValue<string>() == m["name"]!.GetValue<string>());
+        // and the served file is sandboxed
+        var served = await A.Fetch(media[0]!["url"]!.GetValue<string>());
+        Assert.Equal((200, "image/svg+xml", "sandbox; default-src 'none'; style-src 'unsafe-inline'"), (served.Status, served.Header("Content-Type"), served.Header("Content-Security-Policy")));
     }
 
     private static void DotsTheme(List<ThemePackageFile> files, JsonObject manifest)
@@ -409,7 +403,7 @@ public abstract class SiteThemeApplyTests(SiteStoreKind kind) : SiteTestBase(kin
         var media = (await A.Get($"/sites/{Id(site)}/media?size=100")).Items;
         Assert.Equal(2, media.Count);
         Assert.All(media, m => Assert.Contains("/theme/harbor/", m!["path"]!.GetValue<string>()));
-        // (the media JSON does not carry `decorative` yet: sub-step e; the record does)
+        Assert.Equal(1, media.Count(m => m!["decorative"]!.GetValue<bool>()));
         var stored = await H.Service.Store.AllMediaAsync(Id(site));
         var dot = stored.Single(m => m.FileName.StartsWith("dot", StringComparison.Ordinal));
         Assert.Equal(("", true), (dot.Alt, dot.Decorative));

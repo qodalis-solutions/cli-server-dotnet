@@ -17,7 +17,6 @@ public abstract class SiteMediaTests(SiteStoreKind kind) : SiteTestBase(kind)
     private static readonly byte[] Gif = [.. Encoding.ASCII.GetBytes("GIF89a"), .. new byte[20]];
     private static readonly byte[] Webp = [.. Encoding.ASCII.GetBytes("RIFF"), 0, 0, 0, 0, .. Encoding.ASCII.GetBytes("WEBPVP8 "), .. new byte[20]];
     private static readonly byte[] Avif = [0, 0, 0, 24, .. Encoding.ASCII.GetBytes("ftypavif"), 0, 0, 0, 0, .. Encoding.ASCII.GetBytes("mif1avif")];
-    private static readonly byte[] Svg = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
     private static readonly byte[] Png = SiteTestHost.Png;
     private const string Fs = "/api/qd/fs";
 
@@ -48,7 +47,7 @@ public abstract class SiteMediaTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.Equal(201, res.Status);
         res.Body.AssertHolds($$"""{ "siteId": "{{_siteId}}", "path": "/site-media/demo/My-Photo-1.png", "name": "My-Photo-1.png", "mime": "image/png", "size": {{Png.Length}}, "width": 1, "height": 1, "alt": "A photo", "status": "ok" }""");
         Assert.Equal($"/api/qd/site/public/media/{res.Id}/My-Photo-1.png", res["url"].GetValue<string>());
-        Assert.Equal(new[] { "alt", "createdAt", "createdBy", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width" }, res.Body!.SortedKeys());
+        Assert.Equal(new[] { "alt", "createdAt", "createdBy", "decorative", "etag", "height", "id", "mime", "name", "path", "siteId", "size", "status", "url", "width" }, res.Body!.SortedKeys());
         // the bytes are in Files, with the etag Files gives them
         var stat = await H.Files.StatAsync(res["path"].GetValue<string>());
         Assert.Equal((Png.Length, res["etag"].GetValue<string>()), (stat.Size, stat.Etag));
@@ -88,10 +87,10 @@ public abstract class SiteMediaTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
-    public async Task Refuses_SVG_HTML_text_and_an_empty_file_with_415_unsupported_type_whatever_the_declared_type_nothing_is_stored()
+    public async Task Refuses_HTML_text_and_an_empty_file_with_415_unsupported_type_whatever_the_declared_type_nothing_is_stored()
     {
         await StartSite();
-        foreach (var (bytes, name) in new[] { (Svg, "a.svg"), (Encoding.UTF8.GetBytes("<html></html>"), "a.png"), (Encoding.UTF8.GetBytes("hello"), "a.pdf"), ([], "a.png") })
+        foreach (var (bytes, name) in new[] { (Encoding.UTF8.GetBytes("<html></html>"), "a.png"), (Encoding.UTF8.GetBytes("hello"), "a.pdf"), ([], "a.png") })
         {
             var res = await A.Upload(_siteId, bytes, name, Alt("x"), contentType: "image/png");
             Assert.Equal((name, 415, "unsupported_type"), (name, res.Status, res.Code));
