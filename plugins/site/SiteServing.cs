@@ -200,6 +200,17 @@ public static partial class SiteServing
         return (copy.Request.Scheme, copy.Request.Host.Value);
     }
 
+    /// <summary>
+    /// Every host the request counts as being made to, the set the gate isolates on: the <c>Host</c> header, every value of <c>X-Forwarded-Host</c> (a comma-separated list, and repeated header lines) and the derived host
+    /// (what the forwarded-headers options trust), as plain lower-case names without a port. A header can only add isolation, never take it away; <c>would_lock_out</c> asks the same set.
+    /// </summary>
+    internal static async Task<List<string>> RequestHostsAsync(HttpContext context)
+    {
+        var forwarded = context.Request.Headers["X-Forwarded-Host"].SelectMany(v => (v ?? "").Split(','));
+        return new[] { context.Request.Host.Value }.Concat(forwarded).Append(await ResolveHostAsync(context))
+            .Select(HostnameOf).Where(h => h.Length > 0).Distinct().ToList();
+    }
+
     [GeneratedRegex(@"^/api/qd/site/public/media/([A-Za-z0-9_-]{1,64})/[^/]+\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PublicMedia();
 
@@ -236,9 +247,7 @@ public static partial class SiteServing
             return;
         }
         // the Host header, every value of X-Forwarded-Host (a comma-separated list, and repeated header lines) and the derived host (what the forwarded-headers options trust): a header can only add isolation, never take it away
-        var forwarded = context.Request.Headers["X-Forwarded-Host"].SelectMany(v => (v ?? "").Split(','));
-        var candidates = new[] { context.Request.Host.Value }.Concat(forwarded).Append(await ResolveHostAsync(context))
-            .Select(HostnameOf).Where(h => h.Length > 0).Distinct().ToList();
+        var candidates = await RequestHostsAsync(context);
         var host = candidates.FirstOrDefault(h => isolated.Any(e => e.Hosts.Contains(h)));
         if (host == null)
         {

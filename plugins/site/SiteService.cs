@@ -608,7 +608,7 @@ public sealed partial class SiteService
         return result;
     }
 
-    public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller, string? requestHost = null)
+    public async Task<JsonObject> CreateSiteAsync(JsonNode? bodyNode, SiteCaller caller, IReadOnlyList<string>? requestHosts = null)
     {
         var body = Body(bodyNode);
         Require(caller, SitePermissions.Admin);
@@ -622,7 +622,7 @@ public sealed partial class SiteService
         var description = SiteValidation.Text(body, "description", 500) ?? "";
         var indexable = SiteValidation.Boolean(body, "indexable") ?? true;
         var isolateHost = SiteValidation.Boolean(body, "isolateHost") ?? false;
-        CheckIsolation(isolateHost, hosts, requestHost, true);
+        CheckIsolation(isolateHost, hosts, requestHosts, true);
         var fromTheme = await ReadNewSiteThemeAsync(body);
         var theme = await ReadThemeAsync(body) is { } t ? (JsonObject)t.DeepClone()
             : fromTheme != null ? SiteThemeApply.KeepSiteOwn(SiteThemeApply.TokensOf(fromTheme.Manifest, fromTheme.Scheme), SiteTheme.DefaultTheme(), new HashSet<string>()).Tokens
@@ -667,13 +667,13 @@ public sealed partial class SiteService
 
     /// <summary>
     /// A site on a site-only host needs a host (400, field <c>isolateHost</c>), and the request that makes it so, or adds its own host to one that is, is refused (409 <c>would_lock_out</c>): nobody takes the Console away from under
-    /// themselves. <paramref name="requestHost"/> is the host the request was made to as the serving resolves it (a plain lower-case name, no port); null (a terminal command, a flow): no request, nothing to lock out of.
+    /// themselves. <paramref name="requestHosts"/> are the hosts the request counts as made to, the set the gate isolates on (plain lower-case names, no port); null (a terminal command, a flow): no request, nothing to lock out of.
     /// </summary>
-    private static void CheckIsolation(bool isolate, IReadOnlyList<string> hosts, string? requestHost, bool changes)
+    private static void CheckIsolation(bool isolate, IReadOnlyList<string> hosts, IReadOnlyList<string>? requestHosts, bool changes)
     {
         if (!isolate) return;
         if (hosts.Count == 0) throw new SiteException("isolateHost needs at least one host: the Console is kept off the hosts of the site", 400, "isolateHost", "hosts_required");
-        if (changes && requestHost != null && hosts.Contains(requestHost))
+        if (changes && requestHosts?.FirstOrDefault(hosts.Contains) is { } requestHost)
             throw new SiteException($"this request is made to {requestHost}, a host of the site: the Console would be gone from under you; use another address, or turn it on with the server command", 409, "isolateHost", "would_lock_out");
     }
 
@@ -704,7 +704,7 @@ public sealed partial class SiteService
     };
 
     /// <summary>What a change of the address bakes into a live site's files: only the server that renders rebuilds; this one answers <c>rebuildNeeded</c> and keeps serving the old version.</summary>
-    public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller, string? requestHost = null)
+    public async Task<JsonObject> UpdateSiteAsync(string id, JsonNode? bodyNode, SiteCaller caller, IReadOnlyList<string>? requestHosts = null)
     {
         var body = Body(bodyNode);
         var first = await RequireSiteAsync(id);
@@ -749,7 +749,7 @@ public sealed partial class SiteService
             if (indexable != null) { if (indexable != site.Indexable) Touch("indexable"); next = next with { Indexable = indexable.Value }; }
             var isolateHost = SiteValidation.Boolean(body, "isolateHost");
             if (isolateHost != null) { if (isolateHost != site.IsolateHost) Touch("isolateHost"); next = next with { IsolateHost = isolateHost.Value }; }
-            CheckIsolation(next.IsolateHost, next.Hosts, requestHost, touched.Contains("isolateHost") || touched.Contains("hosts"));
+            CheckIsolation(next.IsolateHost, next.Hosts, requestHosts, touched.Contains("isolateHost") || touched.Contains("hosts"));
             var theme = await ReadThemeAsync(body, site.Id);
             if (theme != null)
             {

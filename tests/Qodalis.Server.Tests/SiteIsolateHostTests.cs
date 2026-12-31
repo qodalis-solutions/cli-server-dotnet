@@ -384,6 +384,18 @@ public abstract class SiteIsolateHostTests(SiteStoreKind kind) : SiteTestBase(ki
         Assert.True((await A.Get($"/sites/{_alpha}")).Body!["isolateHost"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData("a.example.com")]
+    [InlineData("c.example.com, A.Example.com")]
+    public async Task It_is_refused_409_would_lock_out_when_any_forwarded_host_of_the_request_is_one_of_the_hosts_as_the_gate_would_isolate_it(string forwarded)
+    {
+        await Begin(false);
+        // the host application does not trust X-Forwarded-Host (no forwarded-headers options), so the resolved host is Beta's: the gate still isolates on every forwarded value
+        var res = await A.SendAsync(HttpMethod.Put, $"{SiteTestHost.Admin}/sites/{_alpha}", """{ "isolateHost": true }""", null, r => { r.Headers.Host = BetaHost; r.Headers.TryAddWithoutValidation("X-Forwarded-Host", forwarded); });
+        Assert.Equal((409, "would_lock_out"), (res.Status, res.Code));
+        Assert.False((await A.Get($"/sites/{_alpha}")).Body!["isolateHost"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task Adding_the_hosts_of_the_request_to_a_site_that_is_isolated_is_refused_the_same_way()
     {
