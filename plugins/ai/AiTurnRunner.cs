@@ -753,8 +753,13 @@ public static class AiEvents
     /// <summary>An approval was decided on one copy: the copy that owns the turn goes on with it.</summary>
     public const string Decided = "ai:decided";
 
-    /// <summary>Declares both for the event catalog: internal (no client sees them), no history and no triggers.</summary>
+    /// <summary>A conversation of the assistant was created, renamed, deleted or changed state: the Console's history list and the other open tabs of its owner refresh. Sent to the owner alone.</summary>
+    public const string ConversationUpdated = "ai:conversation-updated";
+
+    /// <summary>Declares the events of the plugin for the event catalog: the two internal ones (no client sees them, no history, no triggers) and the one the Console's socket carries to the conversation's owner alone.</summary>
     public static void Declare(Qodalis.Server.Events.QdEventCatalogBuilder e) => e
+        .Add(ConversationUpdated, "A conversation of the assistant was created, renamed, deleted or changed state; sent to its owner only", "AI assistant",
+            schema: Qodalis.Server.Abstractions.Events.QdEventPolicy.Fields("conversationId"), sample: new JsonObject { ["conversationId"] = "c1" }, audience: Qodalis.Server.Abstractions.Events.QdEventAudienceSpec.UserOnly)
         .Add(Stop, "A person stopped a conversation of the assistant on a copy of the server that does not run its turn: the copy that runs it stops the turn", "AI assistant",
             schema: Qodalis.Server.Abstractions.Events.QdEventPolicy.Fields("conversationId"), sample: new JsonObject { ["conversationId"] = "c1" }, audience: Qodalis.Server.Abstractions.Events.QdEventAudienceSpec.Internal, triggers: false, history: false)
         .Add(Decided, "An approval of the assistant was decided: the copies of the server see whether the conversation that waited for it can go on", "AI assistant",

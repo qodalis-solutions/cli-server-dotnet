@@ -1,8 +1,11 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Qodalis.Server.Abstractions.Audit;
 using Qodalis.Server.Abstractions.Config;
+using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Abstractions.Health;
 using Qodalis.Server.Plugin.Ai;
 using Qodalis.Server.Plugin.Databases;
@@ -157,9 +160,26 @@ public sealed class AiPluginEntry : IQdPluginEntry
             else if (settings.Connection.Length == 0 && settings.Model.Length == 0) context.NeedsConfiguration("model");
             return;
         }
+        // What the host gave in code (`AddAi`), else the defaults
+        var options = context.Services.LastOrDefault(d => d.ServiceType == typeof(AiOptions))?.ImplementationInstance as AiOptions ?? new AiOptions();
+        context.Services.TryAddSingleton(options);
+        service.Connection = () => context.Connections.ForSetting("connection");
+        service.Clock = options.Now ?? (() => DateTimeOffset.UtcNow);
+        var completion = new AiCompletion(() => service.Store, providers, () => service.Settings, service.Connection, options.Now, options.RetryDelayMs, context.Logger);
+        service.Bind(completion);
+        var hub = new AiEventHub();
+        var streams = new AiStreams(() => service.Store, hub, options.Stream, context.Logger);
         context.Services.AddSingleton(service);
+        context.Services.AddSingleton(hub);
+        context.Services.AddSingleton(streams);
         context.Services.AddSingleton<IQdAttentionProvider>(sp => new AiAttentionProvider(service));
-        context.Services.AddSingleton<IHostedService>(sp => new AiHost(service, sp, context.Connections, context.Logger));
+        context.Services.AddSingleton<IHostedService>(sp => new AiHost(service, sp, context.Connections, context.Logger, options, hub, streams, completion));
+        // The API: any signed-in caller with ai:use reaches it; the routes check ai:admin and ai:audit themselves
+        var assembly = typeof(AiPluginEntry).Assembly;
+        context.Builder.AddRoutePermission(AiConstants.Prefix, "ai:use", "ai:use");
+        context.Builder.AddApplicationPart(assembly);
+        // The Console's assistant, when the package carries its build (the module may not be built yet)
+        context.Builder.AddConsoleModule(AiConsolePage.Module, assembly);
     }
 }
 
@@ -198,14 +218,24 @@ internal sealed class AiAttentionProvider(AiService service) : IQdAttentionProvi
     }
 }
 
-/// <summary>Starts the plugin with the host: chooses the store (the database the setting names, else memory) and prepares it.</summary>
-internal sealed class AiHost(AiService service, IServiceProvider services, Qodalis.Server.Connections.QdPluginConnections connections, ILogger logger) : IHostedService
+/// <summary>Starts the plugin with the host: chooses the store (the one the host gave, else the database the setting names, else memory) and prepares it; on stop it ends the turns and the streams first.</summary>
+internal sealed class AiHost(AiService service, IServiceProvider services, Qodalis.Server.Connections.QdPluginConnections connections, ILogger logger, AiOptions options, AiEventHub hub, AiStreams streams, AiCompletion completion) : IHostedService
 {
+    /// <summary>What changes the list of a person's conversations: a turn starts or ends, an approval is asked, a title is made.</summary>
+    private static readonly HashSet<string> Listed = ["turn", "done", "title", "approval"];
+
+    private AiLease? _lease;
+    private IDisposable? _cleanup;
+    private IDisposable? _stopping;
+    private IQdEventBus? _events;
+    private Task? _shutdown;
+    private readonly object _sync = new();
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var settings = service.Settings;
-        IAiStore store = new AiMemoryStore();
-        if (settings.Database.Length > 0)
+        IAiStore store = options.Store ?? new AiMemoryStore();
+        if (options.Store is null && settings.Database.Length > 0)
         {
             var runner = services.GetService<QdDatabases>()?.Database(settings.Database);
             if (runner is null) logger.LogWarning("ai: the database {Database} is not available: the conversations are kept in memory", settings.Database);
@@ -218,6 +248,17 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         }
         await store.ReadyAsync();
         service.SetStore(store);
+        var bus = services.GetService<IQdEventBus>();
+        _events = bus is null ? null : Qodalis.Server.Abstractions.Events.QdEventBusSourceExtensions.ForSource(bus, "ai");
+        var identity = new AiIdentity(
+            AiCaller.AnonymousAdministrator, service.Clock, () => services.GetService<Qodalis.Server.Security.IQdAuthBridge>(),
+            // Whether the server protects its routes is the setting of the server (the users plugin's ProtectServer), not whether the users plugin is there
+            () => services.GetService<Qodalis.Server.Security.QdServerOptions>()?.RequireAuthentication ?? false);
+        service.Identity = identity;
+        service.Announce = Announce;
+        service.WriteAudit = entry => WriteAudit(entry);
+        // A shutdown begins here, with the host's first step, not after the web server has drained its connections: the streams of the turns that run get `restarting` at once
+        _stopping = services.GetService<IHostApplicationLifetime>()?.ApplicationStopping.Register(() => _ = ShutdownAsync());
         // The tool service exists from the start of the host (not while the plugin registers)
         var tools = services.GetService<Qodalis.Server.Tools.IQdTools>();
         if (tools is null)
@@ -225,15 +266,14 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
             logger.LogWarning("ai: the tool service is not available: the assistant cannot run turns");
             return;
         }
-        var bus = services.GetService<Qodalis.Server.Abstractions.Events.IQdEventBus>();
         var shellRunner = services.GetService<Qodalis.Server.Services.QdShellRunner>();
-        var lease = new AiLease(store, () => DateTimeOffset.UtcNow, null, () => service.Settings.RetentionDays, logger);
+        var lease = new AiLease(store, service.Clock, null, () => service.Settings.RetentionDays, logger);
         var turns = new AiTurnRunner(new AiTurnDeps
         {
-            Store = store, Tools = tools, Providers = service.Providers, Settings = () => service.Settings, Connection = () => connections.ForSetting("connection"), Logger = logger,
-            Bus = bus, Lease = lease, Shell = shellRunner is null ? null : new AiShellAdapter(shellRunner), Identity = new AiIdentity(
-                () => new AiCaller { UserId = "anonymous", UserName = "Anonymous", Permissions = ["*"] }, () => DateTimeOffset.UtcNow, () => services.GetService<Qodalis.Server.Security.IQdAuthBridge>(),
-                () => services.GetService<Qodalis.Server.Security.IQdAuthBridge>() is not null || (services.GetService<Qodalis.Server.Security.QdServerOptions>()?.RequireAuthentication ?? false)),
+            Store = store, Tools = tools, Providers = service.Providers, Settings = () => service.Settings, Connection = service.Connection, Logger = logger, Now = service.Clock,
+            Bus = bus, Lease = lease, Shell = shellRunner is null ? null : new AiShellAdapter(shellRunner), Identity = identity, Completion = completion,
+            IdleTimeoutMs = options.IdleTimeoutMs, ShutdownGraceMs = options.ShutdownGraceMs, ForceMs = options.ForceMs, RetryDelayMs = options.RetryDelayMs,
+            OnEvent = OnEvent, Audit = AuditApproval, ServerInfo = caller => ServerInfoAsync(tools, caller),
         });
         service.SetRunner(turns);
         _lease = lease;
@@ -241,14 +281,100 @@ internal sealed class AiHost(AiService service, IServiceProvider services, Qodal
         lease.Start();
     }
 
-    private AiLease? _lease;
-    private IDisposable? _cleanup;
+    private void OnEvent(string conversationId, string type)
+    {
+        hub.Wake(conversationId);
+        if (!Listed.Contains(type)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (await service.Store.Conversations.GetAsync(conversationId) is { } c) Announce(c.UserId, c.Id);
+            }
+            catch (Exception)
+            {
+                // the list refreshes on the next change
+            }
+        });
+    }
+
+    /// <summary>Tells the Console's socket (the owner's only) that a conversation of the person changed.</summary>
+    private void Announce(string userId, string conversationId)
+    {
+        if (_events is null) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _events.PublishAsync(AiEvents.ConversationUpdated, new Dictionary<string, object?> { ["conversationId"] = conversationId }, QdEventAudience.User(userId));
+            }
+            catch (Exception)
+            {
+                // an event nobody receives is no failure of the turn
+            }
+        });
+    }
+
+    private void AuditApproval(AiAuditEntry a) => WriteAudit(new AuditEntry
+    {
+        Event = a.Action, Username = a.UserName, Actor = a.UserName, ActorId = a.UserId, Target = a.ConversationId,
+        Properties = new Dictionary<string, object?> { ["tool"] = a.Tool, ["argsHash"] = a.ArgsHash, ["class"] = a.Class },
+    });
+
+    private void WriteAudit(AuditEntry entry)
+    {
+        var store = services.GetService<IAuditStore>();
+        if (store is null) return;
+        entry.Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await store.LogAsync(entry);
+            }
+            catch (Exception e)
+            {
+                logger.LogError("ai: the audit of {Event} failed: {Message}", entry.Event, AiResults.RedactText(e.Message));
+            }
+        });
+    }
+
+    /// <summary>What the instructions say of the server: from the tool <c>server_info</c> (name, version and the features that are on).</summary>
+    private static async Task<AiServerInfo?> ServerInfoAsync(Qodalis.Server.Tools.IQdTools tools, AiCaller caller)
+    {
+        var result = await tools.CallAsync(caller.ToPrincipal(), "server_info", new JsonObject());
+        var info = result.Structured ?? JsonNode.Parse(result.Text) as JsonObject;
+        if (info is null) return null;
+        static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        return new AiServerInfo(Str(info["name"]) is { Length: > 0 } name ? name : AiServerInfo.None.Name, Str(info["version"]) ?? "",
+            info["features"] is JsonArray features ? [.. features.Select(Str).OfType<string>()] : []);
+    }
+
+    /// <summary>The streams of the turns that run get <c>restarting</c> and end, the turns stop their provider calls, give the tool calls the grace and leave <c>restarting</c>; then nothing of the plugin runs. Once.</summary>
+    public Task ShutdownAsync()
+    {
+        lock (_sync) return _shutdown ??= RunShutdownAsync();
+    }
+
+    private async Task RunShutdownAsync()
+    {
+        _cleanup?.Dispose();
+        try
+        {
+            // The lease halts the runner (the turns become restarting for the next copy, each writing its restarting event)
+            if (_lease is not null) await _lease.ShutdownAsync();
+        }
+        finally
+        {
+            // Then the streams read once more and end: they carry restarting to their clients, and no open stream keeps the host from stopping
+            streams.CloseAll();
+            if (service.Runner is { } runner) await runner.DisposeAsync();
+        }
+    }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        _cleanup?.Dispose();
-        // The lease halts the runner (the turns become restarting for the next copy), then nothing of it runs
-        if (_lease is not null) await _lease.ShutdownAsync();
-        if (service.Runner is { } runner) await runner.DisposeAsync();
+        _stopping?.Dispose();
+        await ShutdownAsync();
     }
 }
