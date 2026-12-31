@@ -435,13 +435,14 @@ public class AiOpenAiTests
     [Fact]
     public async Task Silence_Between_Chunks_Is_Bounded_While_A_Stream_Longer_Than_The_Limit_That_Keeps_Talking_Is_Not_Cut()
     {
+        // 12 lines 110 ms apart (1320 ms in all) with a limit of 1000 ms: more than the limit in all, each gap a ninth of it, so a loaded machine does not trip it
         var talking = new StepStream();
-        foreach (var line in FirstStream()) talking.Add(line + "\n", 30);
-        var (events, error) = await Run(Provider(new FakeHandler(_ => Streamed(talking)), t => t.IdleMs = 150), Req());
+        foreach (var line in FirstStream()) talking.Add(line + "\n", 110);
+        var (events, error) = await Run(Provider(new FakeHandler(_ => Streamed(talking)), t => t.IdleMs = 1000), Req());
         Assert.Null(error);
         AssertJson(FirstEvents(), EventsJson(events));
         var silent = new StepStream().Add(string.Join("\n", FirstStream().Take(3)) + "\n").Stall();
-        var (_, cut) = await Run(Provider(new FakeHandler(_ => Streamed(silent)), t => t.IdleMs = 150), Req());
+        var (_, cut) = await Run(Provider(new FakeHandler(_ => Streamed(silent)), t => t.IdleMs = 1000), Req());
         Assert.Equal("unavailable", Assert.IsType<AiProviderError>(cut).Code);
     }
 
