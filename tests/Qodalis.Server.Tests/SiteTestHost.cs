@@ -172,11 +172,7 @@ public sealed class SiteTestHost : IAsyncDisposable
     {
         get
         {
-            var service = Host.Services.GetRequiredService<SiteService>();
-            // tests read Service from many tasks at once: the owner set is not a concurrent collection
-            lock (service.Blocks.HostOwners)
-                foreach (var owner in new[] { "shop", "shopa", "shopb", "shopc", "harbor", "lumen", "other", "weather", "shop-a", "shop-extra", "someone-else" }) service.Blocks.HostOwners.Add(owner);
-            return service;
+            return Host.Services.GetRequiredService<SiteService>();
         }
     }
     /// <summary>The file service of the server (the one the routes use): files are put in and read back through it.</summary>
@@ -300,7 +296,9 @@ public sealed class SiteTestHost : IAsyncDisposable
             });
         }).StartAsyncOrDispose();
         // the spy exists once the service was built
-        _ = host.Services.GetRequiredService<SiteService>();
+        // the owners the block pack tests register as are named as the host's own once, here: a test reads Service from many tasks at once and the set is not a concurrent collection
+        var siteService = host.Services.GetRequiredService<SiteService>();
+        foreach (var owner in new[] { "shop", "shopa", "shopb", "shopc", "harbor", "lumen", "other", "weather", "shop-a", "shop-extra", "someone-else" }) siteService.Blocks.HostOwners.Add(owner);
         return new SiteTestHost(host, time, notes, spyHolder[0], cleanup) { DbFile = store == SiteStoreKind.Sqlite ? dbFile : null, _dropDatabase = dropReal };
     }
 
