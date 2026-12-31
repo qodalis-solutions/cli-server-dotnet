@@ -16,6 +16,15 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
 
     public string? Feature => "users";
 
+    private static readonly JsonObject ListSchema = McpSchema.Object(new JsonObject
+    {
+        ["q"] = McpSchema.Limited(McpSchema.Property("string", "Text to look for in the name, email and groups"), maxLength: 200),
+        ["page"] = McpSchema.Limited(McpSchema.Property("integer", "Page, from 1", 1), minimum: 1),
+        ["size"] = McpSchema.Limited(McpSchema.Property("integer", "Rows per page (1-100)", 20), minimum: 1, maximum: 100),
+    });
+
+    private static readonly JsonObject GetSchema = McpSchema.Object(new JsonObject { ["user"] = McpSchema.Limited(McpSchema.Property("string", "The name or the id of the account"), maxLength: 200) }, "user");
+
     /// <summary>An account as the tools show it.</summary>
     private static JsonObject AccountOf(User u)
     {
@@ -39,16 +48,13 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
             {
                 Name = "users_list",
                 Description = "Lists the accounts of this server (name, email, groups, disabled, last sign-in), filtered by text",
-                InputSchema = McpSchema.Object(new JsonObject
-                {
-                    ["q"] = McpSchema.Limited(McpSchema.Property("string", "Text to look for in the name, email and groups"), maxLength: 200),
-                    ["page"] = McpSchema.Limited(McpSchema.Property("integer", "Page, from 1", 1), minimum: 1),
-                    ["size"] = McpSchema.Limited(McpSchema.Property("integer", "Rows per page (1-100)", 20), minimum: 1, maximum: 100),
-                }),
+                InputSchema = ListSchema,
                 RequiredPermissions = Read,
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, _, _) =>
                 {
+                    // These tools refuse a value outside their limits themselves: the shared validator does not enforce them (shell_run clamps)
+                    if (McpSchema.CheckLimits("users_list", ListSchema, args) is { } tooBig) return McpToolResult.Error(tooBig);
                     var page = (int)Math.Clamp(Int(args, "page", 1), 1, int.MaxValue);
                     var size = (int)Math.Clamp(Int(args, "size", 20), 1, 100);
                     var q = McpSchema.GetString(args, "q");
@@ -62,11 +68,12 @@ public sealed class UsersMcpToolProvider(UsersService users) : IMcpToolProvider
             {
                 Name = "users_get",
                 Description = "One account by its name or id: groups and the permissions they give",
-                InputSchema = McpSchema.Object(new JsonObject { ["user"] = McpSchema.Limited(McpSchema.Property("string", "The name or the id of the account"), maxLength: 200) }, "user"),
+                InputSchema = GetSchema,
                 RequiredPermissions = Read,
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = async (args, _, _) =>
                 {
+                    if (McpSchema.CheckLimits("users_get", GetSchema, args) is { } tooBig) return McpToolResult.Error(tooBig);
                     var key = McpSchema.GetString(args, "user")?.Trim() ?? "";
                     if (key.Length == 0) return McpToolResult.Error("Invalid arguments for tool users_get: argument 'user' must be a non-empty string");
                     var user = await users.FindUserAsync(key);
