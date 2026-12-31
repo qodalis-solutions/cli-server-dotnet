@@ -10,10 +10,11 @@ internal static class SiteHtmlChecks
     private static readonly string[] VideoFrameSources = ["https://www.youtube-nocookie.com/", "https://player.vimeo.com/"];
 
     /// <summary>What was found (the text the error names), or null.</summary>
-    public static string? UnsafeHtml(string html)
+    public static string? UnsafeHtml(string html, bool scriptsChecked = false)
     {
         var all = StringComparison.OrdinalIgnoreCase;
-        // 1. <script followed by white space, > or / or the end of the page
+        // 1. <script followed by white space, > or / or the end of the page (not when the built-page scan has judged the scripts)
+        if (!scriptsChecked)
         for (var at = html.IndexOf("<script", all); at >= 0; at = html.IndexOf("<script", at + 1, all))
         {
             var next = at + 7;

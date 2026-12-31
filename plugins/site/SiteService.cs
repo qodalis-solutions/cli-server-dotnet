@@ -269,6 +269,9 @@ public sealed partial class SiteService
     /// <summary><c>GET /catalog</c>: the engine's block catalogue.</summary>
     public JsonNode Catalog() => CatalogJson.Value.DeepClone();
 
+    /// <summary>The catalogue as the engine wrote it (not a copy): the block definitions, the script presets and <c>engineScripts</c>.</summary>
+    internal static JsonNode CatalogNode() => CatalogJson.Value;
+
     /// <summary>Counts for the overview and the sidebar badge.</summary>
     public async Task<JsonObject> StatsAsync(CancellationToken ct = default)
     {

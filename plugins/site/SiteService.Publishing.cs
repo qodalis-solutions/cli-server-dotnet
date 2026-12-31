@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -8,13 +9,13 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed partial class SiteService
 {
     private static readonly Regex BuildPath = new(@"^/[A-Za-z0-9._~/-]*\z", RegexOptions.Compiled);
-    private static readonly string[] BuildTypes = ["text/html", "text/css", "application/xml", "text/plain"];
+    private static readonly string[] BuildTypes = ["text/html", "text/css", "application/xml", "text/plain", "text/javascript", "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/svg+xml", "font/woff2"];
 
-    private sealed record BundleResult(JsonObject Bundle, HashSet<string> PageIds, Dictionary<string, int> Revisions, Dictionary<string, PageRecord> Pages, Dictionary<string, string> PagePaths);
+    private sealed record BundleResult(JsonObject Bundle, HashSet<string> PageIds, Dictionary<string, int> Revisions, Dictionary<string, PageRecord> Pages, Dictionary<string, string> PagePaths, SiteBundleTheme? Theme = null);
 
     private sealed record Chosen(PageRecord Page, PageSnapshot Snapshot, string UpdatedAt, int Revision);
 
-    private sealed record BuildFile(string Path, string ContentType, string Content, JsonNode? Status);
+    private sealed record BuildFile(string Path, string ContentType, string Content, JsonNode? Status, string? Encoding = null);
 
     private static List<string> ReadIdList(JsonObject body, string field)
     {
@@ -93,7 +94,9 @@ public sealed partial class SiteService
         var allowed = await Data.AllowedAsync(site);
         var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages),
             menus.Select(m => m.Id).ToList(), partKinds, SiteTheme.PaletteIds(site.Theme));
-        var catalog = SiteCatalog.Load();
+        // The look the site builds with: its theme's styles, scripts, own blocks and pictures; the catalogue then has the theme's own blocks
+        var bundleTheme = site.ThemeId != null ? (await BundleThemeAsync(site.ThemeId))?.Theme : null;
+        var catalog = await CatalogOfAsync(site);
         var errors = new JsonArray();
         var usedMedia = new HashSet<string>(new[] { site.LogoMediaId, site.FaviconMediaId }.Where(x => !string.IsNullOrEmpty(x))!);
         // The parts the build reaches: the site's header and footer, the header and footer pages choose and the `shared` blocks of those pages and parts
@@ -188,9 +191,10 @@ public sealed partial class SiteService
             ["media"] = bundleMedia,
             ["collections"] = BundleCollections(allowed),
         };
+        if (bundleTheme != null) bundle["theme"] = BundleThemeJson(bundleTheme);
         // an item page's own path (its name in the tree, which the bundle holds) is in no address: its route is <parent path>/[key]
         return new BundleResult(bundle, chosenIds, chosen.ToDictionary(c => c.Key, c => c.Value.Revision), pages.ToDictionary(p => p.Id),
-            bundlePages.ToDictionary(p => p.Id, p => chosen[p.Id].Page.Kind == "item" ? ItemAddress(p.Path) : p.Path));
+            bundlePages.ToDictionary(p => p.Id, p => chosen[p.Id].Page.Kind == "item" ? ItemAddress(p.Path) : p.Path), bundleTheme);
     }
 
     /// <summary><c>POST /sites/{id}/bundle</c>: the bundle a client renders (with its stamp), or with <c>draft</c> the whole site at the current revisions (no stamp).</summary>
@@ -245,7 +249,9 @@ public sealed partial class SiteService
         {
             if (node is not JsonObject f || SiteValidation.AsString(f["path"]) is not { } path || SiteValidation.AsString(f["contentType"]) is not { } type || SiteValidation.AsString(f["content"]) is not { } content)
                 throw new SiteException("every file needs a path, contentType and content (text)", 400, "files", "invalid_build");
-            return new BuildFile(path, type, content, f["status"]);
+            var encoding = f["encoding"] == null ? null : SiteValidation.AsString(f["encoding"]);
+            if (f["encoding"] != null && encoding != "base64") throw new SiteException("the encoding of a file is absent or base64", 400, "files", "invalid_build");
+            return new BuildFile(path, type, content, f["status"], encoding);
         }).ToList();
     }
 
@@ -263,6 +269,8 @@ public sealed partial class SiteService
     /// <summary>The content type a build file path implies: <c>.css</c>, <c>.xml</c> and <c>.txt</c> files by extension, any path without an extension is a page (HTML); another extension has none (null).</summary>
     private static string? ImpliedContentType(string path)
     {
+        var asset = ThemeAsset.Match(path);
+        if (asset.Success) return AssetTypes[asset.Groups[1].Success ? asset.Groups[1].Value : asset.Groups[2].Value];
         var last = path[(path.LastIndexOf('/') + 1)..];
         var dot = last.LastIndexOf('.');
         if (dot < 0) return "text/html";
@@ -270,16 +278,26 @@ public sealed partial class SiteService
     }
 
     /// <summary>What is stored and served as a build file's content type: the one its path implies with <c>; charset=utf-8</c> (every file of a site is text read as UTF-8); the parameters of the claimed type are ignored (rule 14c).</summary>
-    internal static string StoredContentType(string path, string claimed) =>
-        $"{ImpliedContentType(path) ?? SiteValidation.JsTrim(claimed.Split(';')[0]).ToLowerInvariant()}; charset=utf-8";
+    internal static string StoredContentType(string path, string claimed)
+    {
+        var type = ImpliedContentType(path) ?? SiteValidation.JsTrim(claimed.Split(';')[0]).ToLowerInvariant();
+        // a picture, a font and an SVG are no text: no charset
+        return IsBinaryType(type) || type == "image/svg+xml" ? type : $"{type}; charset=utf-8";
+    }
 
-    /// <summary>The checks of a build ("Publishing" in the spec): files, paths, types, content of HTML, statuses, routes.</summary>
+    /// <summary>
+    /// The checks of a build ("Publishing" in the spec): files, paths, types, content of HTML, statuses, routes. Every build is a client's, so every script and built asset is checked against what the server knows:
+    /// a script must be one it knows byte for byte (<see cref="KnownSiteScripts"/>), a built picture, font or stylesheet carries the hash of its bytes in its name, and every page goes through the engine's
+    /// built-page scan with the plan the bundle makes for it.
+    /// </summary>
     private static void CheckBuild(IReadOnlyList<BuildFile> files, IReadOnlyList<SiteRoute> routes, BundleResult bundle)
     {
         static SiteException Bad(string message, string field = "files") => new(message, 400, field, "invalid_build");
         if (files.Count > SiteLimits.MaxBuildFiles) throw Bad($"a build has at most {SiteLimits.MaxBuildFiles} files");
         long bytes = 0;
         var paths = new HashSet<string>(StringComparer.Ordinal);
+        var known = KnownSiteScripts(bundle.Bundle);
+        var builtScripts = files.Any(f => BuiltScript.IsMatch(f.Path));
         foreach (var f in files)
         {
             // an item page's file ends in the segment [key] (and only that segment may hold brackets)
@@ -289,13 +307,50 @@ public sealed partial class SiteService
             var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]).ToLowerInvariant();
             if (!BuildTypes.Contains(type)) throw Bad($"the content type of {f.Path} must be one of: {string.Join(", ", BuildTypes)}");
             var implied = ImpliedContentType(f.Path);
-            if (implied == null) throw Bad($"the file {f.Path} has an extension a site build does not use (.css, .xml and .txt only)");
+            if (implied == null) throw Bad($"the file {f.Path} is not a kind of file a site has (a page, /404, .css, .xml or .txt)");
             if (type != implied) throw Bad($"the content type of {f.Path} must be {implied}");
+            if (ScriptFile.IsMatch(f.Path))
+            {
+                // a client may upload only a script this server knows, byte for byte, under the hash of its body
+                if (!known.TryGetValue(f.Path, out var body) || body != f.Content)
+                    throw new SiteException($"the script {f.Path} is not one this server knows for the site (a script of its theme, under the hash of its body)", 400, "files", "script_unknown", new Dictionary<string, JsonNode?> { ["path"] = f.Path });
+            }
+            else if (ThemeAsset.IsMatch(f.Path))
+            {
+                // a built picture, font or stylesheet: the name holds the hash of the bytes
+                byte[] content;
+                try
+                {
+                    content = f.Encoding == "base64" ? Convert.FromBase64String(f.Content) : Encoding.UTF8.GetBytes(f.Content);
+                }
+                catch (FormatException)
+                {
+                    throw Bad($"the file {f.Path} cannot be sent as base64: it is not base64");
+                }
+                if (Hash20(content) != ThemeHash.Match(f.Path).Groups[1].Value) throw Bad($"the name of {f.Path} is not the hash of its content");
+            }
+            if (f.Encoding == "base64")
+            {
+                if (!IsBinaryType(implied) || !Base64Text.IsMatch(f.Content) || f.Content.Length % 4 != 0) throw Bad($"the file {f.Path} cannot be sent as base64: only the pictures and fonts of a theme are binary");
+            }
+            else if (IsBinaryType(implied)) throw Bad($"the file {f.Path} holds bytes: send it with encoding base64");
             if (f.Status != null && (SiteValidation.AsNumber(f.Status) != 404 || f.Path != "/404")) throw Bad($"status is only allowed as 404 on /404 ({f.Path})");
-            if (type == "text/html") CheckHtml(f);
-            bytes += SiteValidation.Utf8Length(f.Content);
+            if (type == "text/html") CheckHtml(f, builtScripts);
+            // a binary file counts by its bytes, not by the length of its base64 text (a theme may hold up to 40 MB, a build at most 20)
+            bytes += f.Encoding == "base64" ? f.Content.Length * 3L / 4 : SiteValidation.Utf8Length(f.Content);
         }
         if (bytes > SiteLimits.MaxBuildBytes) throw Bad("a build is at most 20 MB");
+        // The one script form a page may have: <script src="<built theme or pack script>" defer></script>, and the engine's own tags as the plan of the page says; anything else (an inline script,
+        // an event attribute, javascript:, a form that posts elsewhere, ...) fails the build
+        var allowed = files.Where(f => ThemeScriptFile.IsMatch(f.Path) && known.ContainsKey(f.Path)).Select(f => $"{SiteValidation.AsString(bundle.Bundle["site"]?["basePath"]) ?? ""}{f.Path}").ToList();
+        var plan = BuiltPlanOf(bundle.Bundle);
+        foreach (var f in files)
+        {
+            if (ImpliedContentType(f.Path) != "text/html") continue;
+            var checkedPage = SiteBuiltChecks.CheckBuiltScripts(f.Content, allowed, plan);
+            if (!checkedPage.Ok)
+                throw new SiteException($"the page {f.Path} is not allowed: {checkedPage.Message ?? checkedPage.Code}", 400, "files", "invalid_build", new Dictionary<string, JsonNode?> { ["finding"] = checkedPage.Code ?? "script_not_allowed", ["path"] = f.Path });
+        }
         var routePages = new HashSet<string>(StringComparer.Ordinal);
         var routePaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in routes)
@@ -306,10 +361,17 @@ public sealed partial class SiteService
         }
     }
 
+    private static readonly Regex BuiltScript = new(@"^/assets/(theme|pack\.[a-z0-9-]+|site)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex ThemeScriptFile = new(@"^/assets/(theme|pack\.[a-z0-9-]+)\.[0-9a-f]+\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex ScriptFile = new(@"\.(m?js|cjs)\z", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ThemeHash = new(@"\.([0-9a-f]{20})\.[a-z0-9]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Base64Text = new(@"^[A-Za-z0-9+/]*={0,2}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     /// <summary>A page of a site holds no script, meta refresh, base tag or javascript: link, and no frame beyond the two video hosts of the CSP (linear time, see <see cref="SiteHtmlChecks"/>).</summary>
-    private static void CheckHtml(BuildFile f)
+    private static void CheckHtml(BuildFile f, bool scriptsChecked)
     {
-        var problem = SiteHtmlChecks.UnsafeHtml(f.Content);
+        // With theme or pack scripts in the build, the pages are checked by the built-page scan instead (the one script form there is), which is stricter than this pattern
+        var problem = SiteHtmlChecks.UnsafeHtml(f.Content, scriptsChecked);
         if (problem != null) throw new SiteException($"the page {f.Path} contains {problem}, which a site never has", 400, "files", "invalid_build");
         if (f.Content.Contains("<!--qs:", StringComparison.Ordinal))
         {
@@ -360,6 +422,7 @@ public sealed partial class SiteService
             {
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
                 Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings), SiteRevision = site.Revision,
+                ThemeId = made.Theme?.Id, ThemeVersion = made.Theme?.Version,
             };
             var saved = toSave.Values.ToList();
             try
@@ -368,7 +431,7 @@ public sealed partial class SiteService
                 {
                     SiteId = siteId,
                     Version = version,
-                    Files = files.Select(f => new VersionFileRecord(f.Path, StoredContentType(f.Path, f.ContentType), f.Status != null ? 404 : 200, f.Content, $"\"{SiteBundles.Sha256(f.Content)[..32]}\"")).ToList(),
+                    Files = files.Select(f => new VersionFileRecord(f.Path, StoredContentType(f.Path, f.ContentType), f.Status != null ? 404 : 200, f.Content, $"\"{SiteBundles.Sha256(f.Content)[..32]}\"", f.Encoding)).ToList(),
                     // The revision a page is published at is the one its bundle held, never a later read of the page
                     Publish = publish.Where(id => made.PageIds.Contains(id) && made.Pages[id].PublishedRevision != made.Revisions[id])
                         .Select(id => new PublishPageChange(id, made.Revisions[id], now)).ToList(),
@@ -407,6 +470,7 @@ public sealed partial class SiteService
         };
         // a version of before the field has no value: the key is left out
         if (v.SiteRevision is { } revision) json["siteRevision"] = revision;
+        if (v.ThemeId != null) { json["themeId"] = v.ThemeId; json["themeVersion"] = v.ThemeVersion ?? ""; }
         return json;
     }
 
@@ -469,7 +533,8 @@ public sealed partial class SiteService
         {
             var type = SiteValidation.JsTrim(f.ContentType.Split(';')[0]);
             var name = f.Path == "/" ? "index.html" : f.Path == "/404" ? "404.html" : type == "text/html" ? $"{f.Path[1..]}/index.html" : f.Path[1..];
-            entries.Add(new SiteZipEntry(name, System.Text.Encoding.UTF8.GetBytes(f.Content)));
+            entries.Add(new SiteZipEntry(name, f.Encoding == "base64" ? Convert.FromBase64String(f.Content) : System.Text.Encoding.UTF8.GetBytes(f.Content)));
+            if (f.Encoding != "base64")
             foreach (Match m in MediaInFile.Matches(f.Content))
                 if (!used.Contains(m.Groups[1].Value)) used.Add(m.Groups[1].Value);
         }

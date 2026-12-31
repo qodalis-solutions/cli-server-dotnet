@@ -37,8 +37,9 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     [HttpGet("info")]
     public IActionResult Info() => Json(site.Info());
 
+    /// <summary><c>GET /catalog</c>: the engine's catalogue; with <c>?site=</c> the one of that site's theme (its block styles and own blocks).</summary>
     [HttpGet("catalog")]
-    public IActionResult Catalog() => Json(site.Catalog());
+    public async Task<IActionResult> Catalog() => Json(Request.Query.TryGetValue("site", out var siteId) && siteId.Count == 1 && !string.IsNullOrEmpty(siteId[0]) ? await site.CatalogOfSiteAsync(siteId[0]!) : site.Catalog());
 
     [HttpGet("stats")]
     public async Task<IActionResult> Stats(CancellationToken ct) => Json(await site.StatsAsync(ct));

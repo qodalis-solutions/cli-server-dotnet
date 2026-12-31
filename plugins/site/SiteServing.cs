@@ -22,6 +22,49 @@ public static partial class SiteServing
     public const string Csp =
         "default-src 'none'; img-src 'self' data: https:; font-src 'self'; style-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
 
+    /// <summary>What every file of a theme or a block pack is sent with (spec "How the servers send theme and pack files").</summary>
+    public const string ThemeFileCsp = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+    /// <summary>
+    /// The policy of a page that runs theme or pack scripts (spec "Safety of theme scripts"): the scripts only from their exact addresses, the page in a sandbox without <c>allow-same-origin</c> (so it has an origin of its
+    /// own, and cannot read the Console's storage or cookies). Origins are written out because <c>'self'</c> is unreliable in a sandboxed page.
+    /// </summary>
+    public static string ScriptPageCsp(string origin, string prefix, IEnumerable<string> scripts)
+    {
+        var assets = $"{origin}{prefix}/assets/";
+        return string.Join("; ", [
+            "default-src 'none'",
+            $"script-src {string.Join(' ', scripts.Select(a => origin + a))}",
+            $"style-src {assets}",
+            "img-src 'self' data: https:",
+            $"font-src {origin}",
+            $"connect-src {origin}/api/qd/site/public/",
+            "media-src 'self' https:",
+            "form-action 'self'",
+            "frame-ancestors 'self'",
+            "base-uri 'none'",
+            "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation",
+        ]);
+    }
+
+    /// <summary>The policy of a page that runs only trusted scripts (the engine's forms file, a pack's, a bundled theme's): no sandbox, the scripts only from their exact addresses and the outside hosts named.</summary>
+    public static string TrustedPageCsp(IEnumerable<string> scripts, IReadOnlyList<string> hosts)
+    {
+        var outside = hosts.Select(h => $"https://{h}").ToList();
+        return string.Join("; ", [
+            "default-src 'none'",
+            $"script-src {string.Join(' ', scripts.Concat(outside))}",
+            "style-src 'self'",
+            $"img-src 'self' data: https: {string.Join(' ', outside)}".Trim(),
+            "font-src 'self'",
+            $"connect-src 'self' {string.Join(' ', outside)}".Trim(),
+            "frame-src https://www.youtube-nocookie.com https://player.vimeo.com",
+            "form-action 'self'",
+            "base-uri 'none'",
+            "frame-ancestors 'self'",
+        ]);
+    }
+
     [GeneratedRegex(@"^/(api|ws|qd)(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Reserved();
 
@@ -125,12 +168,15 @@ public static partial class SiteServing
     /// the framework's own forwarded-headers middleware is run on a copy of the request (known proxies, forward limit and all), so a forged <c>X-Forwarded-Host</c> from an
     /// untrusted client, or on a host that did not enable it, is ignored exactly as there. The request itself is not changed.
     /// </summary>
-    internal static async Task<string?> ResolveHostAsync(HttpContext context)
+    internal static async Task<string?> ResolveHostAsync(HttpContext context) => (await ResolveOriginAsync(context)).Host;
+
+    /// <summary>The scheme and host the request was made to, resolved as <see cref="ResolveHostAsync"/> does (a forged <c>X-Forwarded-*</c> is ignored).</summary>
+    internal static async Task<(string Scheme, string? Host)> ResolveOriginAsync(HttpContext context)
     {
         var request = context.Request;
         var options = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<ForwardedHeadersOptions>>();
         if (options == null || !options.Value.ForwardedHeaders.HasFlag(Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost) || !request.Headers.ContainsKey("X-Forwarded-Host"))
-            return request.Host.Value;
+            return (request.Scheme, request.Host.Value);
         var copy = new DefaultHttpContext();
         copy.Request.Host = request.Host;
         copy.Request.Scheme = request.Scheme;
@@ -139,7 +185,7 @@ public static partial class SiteServing
             if (request.Headers.TryGetValue(name, out var values)) copy.Request.Headers[name] = values;
         var loggers = context.RequestServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance;
         await new Microsoft.AspNetCore.HttpOverrides.ForwardedHeadersMiddleware(_ => Task.CompletedTask, loggers, options).Invoke(copy);
-        return copy.Request.Host.Value;
+        return (copy.Request.Scheme, copy.Request.Host.Value);
     }
 
     /// <summary>The middleware: serves the request, or calls <paramref name="next"/> for what is not a site's.</summary>
@@ -202,7 +248,8 @@ public static partial class SiteServing
         if (rel.Length == 0) rel = "/";
         // an item page's own file (<parent path>/[key]) is a template: it is never sent as it is
         var file = unsafePath || rel.EndsWith("/[key]", StringComparison.Ordinal) ? null : await service.Store.GetVersionFileAsync(site.ActiveVersionId, rel, ct);
-        if (file != null && RegionCollections(file) is { } fileCollections)
+        var themeFile = file != null && SiteService.ThemeAsset.IsMatch(rel);
+        if (file != null && file.Encoding != "base64" && !themeFile && RegionCollections(file) is { } fileCollections)
         {
             await SendFilledAsync(context, service, site, file, fileCollections, null, path + search, maxAge);
             return;
@@ -210,13 +257,24 @@ public static partial class SiteServing
         if (file != null)
         {
             BaseHeaders(response, rel.StartsWith("/assets/", StringComparison.Ordinal) ? "public, max-age=31536000, immutable" : maxAge);
+            // A file a theme or a plugin brought (an SVG above all) never runs anything, whatever the checks missed: sandboxed, nothing loadable, never sniffed
+            if (themeFile) response.Headers.ContentSecurityPolicy = ThemeFileCsp;
+            if (file.ContentType.StartsWith("text/html", StringComparison.Ordinal))
+            {
+                // the policy of a page is decided now, from the scripts it links and the current settings (a change of themeScripts needs no new publish)
+                var (scheme, originHost) = await ResolveOriginAsync(context);
+                if (await service.PagePolicyAsync(site, site.ActiveVersionId, file.Content, $"{scheme}://{originHost}") is { } policy) response.Headers.ContentSecurityPolicy = policy;
+            }
             response.Headers.ETag = file.Etag;
             if (request.Headers.IfNoneMatch.ToString() == file.Etag && file.Status == 200)
             {
                 response.StatusCode = StatusCodes.Status304NotModified;
                 return;
             }
-            await Write(response, file.Status == 0 ? 200 : file.Status, TypeOf(file), file.Content, HttpMethods.IsHead(request.Method), ct);
+            // fonts, pictures and scripts of a theme are read by a sandboxed page, which has no origin: they carry no credentials
+            if (themeFile) response.Headers.AccessControlAllowOrigin = "*";
+            if (file.Encoding == "base64") await WriteBytes(response, file.Status == 0 ? 200 : file.Status, TypeOf(file), Convert.FromBase64String(file.Content), HttpMethods.IsHead(request.Method), ct);
+            else await Write(response, file.Status == 0 ? 200 : file.Status, TypeOf(file), file.Content, HttpMethods.IsHead(request.Method), ct);
             return;
         }
         var redirect = unsafePath ? null : await service.Store.FindRedirectAsync(site.SiteId, rel, ct);
@@ -287,9 +345,11 @@ public static partial class SiteServing
         response.Headers.Location = SiteLocation.Encode(location);
     }
 
-    private static async Task Write(HttpResponse response, int status, string contentType, string content, bool head, CancellationToken ct)
+    private static Task Write(HttpResponse response, int status, string contentType, string content, bool head, CancellationToken ct) =>
+        WriteBytes(response, status, contentType, Encoding.UTF8.GetBytes(content), head, ct);
+
+    private static async Task WriteBytes(HttpResponse response, int status, string contentType, byte[] bytes, bool head, CancellationToken ct)
     {
-        var bytes = Encoding.UTF8.GetBytes(content);
         response.StatusCode = status;
         response.ContentType = contentType;
         response.ContentLength = bytes.Length;

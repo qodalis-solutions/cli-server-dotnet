@@ -183,4 +183,80 @@ public static class SiteThemeBlocks
             if (OwnDefinition(b, themeId) is { } d && seen.Add(d.Type) && own.Count < 512) own.Add(d);
         return own.Count == 0 ? SiteCatalog.Load() : SiteCatalog.Load().Extended(own);
     }
+
+    // ---------------------------------------------------------------- the catalogue as JSON (GET /catalog?site=)
+
+    /// <summary>The block styles of a block (the engine's <c>sanitizeStyles</c>): a list of <c>{ id, name, className }</c>, at most 12; entries that are not valid are dropped.</summary>
+    public static JsonArray SanitizeStylesJson(JsonNode? raw)
+    {
+        var output = new JsonArray();
+        if (raw is not JsonArray list) return output;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in list)
+            if (node is JsonObject s && Str(s["id"]) is { } id && StyleId.IsMatch(id) && Str(s["name"]) is { Length: > 0 } name && SiteValidation.CodePoints(name) <= 40 && ValidClassName(s["className"]) && output.Count < MaxStylesPerBlock && ids.Add(id))
+                output.Add(new JsonObject { ["id"] = id, ["name"] = name, ["className"] = Str(s["className"]) });
+        return output;
+    }
+
+    /// <summary>One field of an own block as JSON, key by key from the raw field that <see cref="SanitizeField"/> accepted (nothing else survives).</summary>
+    private static JsonObject FieldJson(JsonObject raw)
+    {
+        var f = new JsonObject { ["name"] = Str(raw["name"]), ["label"] = Str(raw["label"]), ["type"] = Str(raw["type"]) };
+        foreach (var key in new[] { "required", "maxLength", "maxItems", "min", "max", "tokens", "deprecated", "table", "itemLabel" })
+            if (raw.ContainsKey(key)) f[key] = raw[key]!.DeepClone();
+        if (Str(raw["type"]) == "select" && raw["options"] is JsonArray options)
+            f["options"] = new JsonArray(options.Select(o => (JsonNode?)new JsonObject { ["value"] = Str(o!["value"]), ["label"] = Str(o["label"]) }).ToArray());
+        if (raw.ContainsKey("default")) f["default"] = raw["default"]!.DeepClone();
+        if (Str(raw["type"]) == "list" && raw["itemFields"] is JsonArray items)
+            f["itemFields"] = new JsonArray(items.Select(i => (JsonNode?)FieldJson((JsonObject)i!)).ToArray());
+        return f;
+    }
+
+    /// <summary>The definition of an own block as the engine's catalogue JSON (<c>ownDefinition</c>), or null when the block is unusable.</summary>
+    public static JsonObject? OwnDefinitionJson(JsonNode? block, string ownerId, JsonArray variants)
+    {
+        if (OwnDefinition(block, ownerId) is not { } def || block is not JsonObject b) return null;
+        var category = Str(b["category"]) is { Length: > 0 } c ? c : "Other";
+        var json = new JsonObject
+        {
+            ["type"] = def.Type, ["title"] = def.Title, ["category"] = Categories.Contains(category) ? category : "content",
+            ["fields"] = new JsonArray(((b["fields"] as JsonArray) ?? []).Select(f => (JsonNode?)FieldJson((JsonObject)f!)).ToArray()),
+            ["styles"] = new JsonArray(def.Styles.Select(x => (JsonNode?)x).ToArray()),
+            ["source"] = new JsonObject { ["kind"] = "theme", ["id"] = ownerId }, ["group"] = category,
+        };
+        if (def.Container) json["container"] = true;
+        if (Str(b["icon"]) is { } icon) json["icon"] = icon;
+        if (Str(b["description"]) is { } description) json["description"] = description;
+        if (b["needsStorage"] is JsonValue ns && ns.GetValueKind() == System.Text.Json.JsonValueKind.True) json["needsStorage"] = true;
+        if (variants.Count > 0) json["variants"] = variants;
+        return json;
+    }
+
+    /// <summary>
+    /// The catalogue of a site on a theme as JSON (the engine's <c>catalogFor</c>): the engine's blocks with the theme's block styles as <c>variants</c>, followed by the own blocks of the theme
+    /// (at most 512); the engine's catalogue itself when the theme has neither.
+    /// </summary>
+    public static JsonNode CatalogJsonFor(string themeId, JsonNode engineCatalog, JsonArray? blocks, JsonObject? blockStyles)
+    {
+        var root = (JsonObject)engineCatalog.DeepClone();
+        var engineBlocks = (JsonArray)root["blocks"]!;
+        var own = new List<JsonObject>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        JsonArray StylesOf(string type) => blockStyles != null && blockStyles.ContainsKey(type) ? SanitizeStylesJson(blockStyles[type]) : [];
+        foreach (var b in (blocks ?? []).Take(MaxBlocksPerPackage))
+            if (b is JsonObject bo && Str(bo["type"]) is { } type && OwnDefinitionJson(b, themeId, StylesOf(type)) is { } def && own.Count < 512 && seen.Add(type)) own.Add(def);
+        var engineTypes = engineBlocks.Select(x => Str(x!["type"])).ToHashSet();
+        var styled = blockStyles == null ? new HashSet<string>() : blockStyles.Select(p => p.Key).Where(t => engineTypes.Contains(t) && StylesOf(t).Count > 0).ToHashSet();
+        if (own.Count == 0 && styled.Count == 0) return root;
+        var output = new JsonArray();
+        foreach (var e in engineBlocks)
+        {
+            var copy = (JsonObject)e!.DeepClone();
+            if (Str(copy["type"]) is { } t && styled.Contains(t)) copy["variants"] = StylesOf(t);
+            output.Add(copy);
+        }
+        foreach (var d in own) output.Add(d);
+        root["blocks"] = output;
+        return root;
+    }
 }
