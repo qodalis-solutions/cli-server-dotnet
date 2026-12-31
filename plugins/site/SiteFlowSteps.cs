@@ -14,14 +14,39 @@ namespace Qodalis.Server.Plugin.Site;
 /// a version is built by the Console or <c>site-engine publish</c> and uploaded. A flow that must publish on this server calls the upload with an <c>http</c> step, or runs on a server that renders.
 /// </para>
 /// </summary>
-public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
+public sealed partial class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
 {
     /// <summary>The code of a step that would build a version.</summary>
     public const string RenderOnClient = "render_on_client";
 
     public string PluginId => "site";
 
-    public IEnumerable<FlowStepType> Steps => [Publish, Unpublish, ApplyTheme, Rebuild, MarkSubmission];
+    public IEnumerable<FlowStepType> Steps => [.. AllSteps.Select(WithFlow)];
+
+    private IEnumerable<FlowStepType> AllSteps => [Publish, Unpublish, ApplyTheme, Rebuild, MarkSubmission, .. SubmissionSteps, .. PageSteps, .. ContentSteps];
+
+    /// <summary>What a step raises goes one hop deeper than its run, with the run's correlation id (the flows plugin's loop guard).</summary>
+    private FlowStepType WithFlow(FlowStepType step) => step with
+    {
+        Execute = (ctx, ct) => service().WithFlowAsync(ctx.Context.Run.Hops, ctx.Context.Run.CorrelationId, () =>
+        {
+            // what the step lists is checked before anything is looked up (403 before 404: a flow that may not do it learns nothing about what exists)
+            foreach (var permission in step.RequiredPermissions)
+                if (!ctx.Caller.Can(permission)) throw new FlowStepException("step_error", $"forbidden: missing permission {permission}");
+            return step.Execute!(ctx, ct);
+        }),
+    };
+
+    /// <summary>
+    /// A flow scoped to a site (<c>scope: { plugin: "site", id }</c>) works on that site only: a step naming something of another site fails (<c>out_of_scope</c>). The scope is the one the running
+    /// version declares; it is a guard against mistakes, not a permission (site permissions are global).
+    /// </summary>
+    private async Task InScope(FlowStepContext ctx, string siteId)
+    {
+        if (service().OpenFlowScopes() is not { } scopes) return;
+        if (await scopes.ScopeOfAsync(ctx.Flow.Id, ctx.Flow.Version) is { Plugin: "site" } scope && scope.Id != siteId)
+            throw new FlowStepException("out_of_scope", "this flow belongs to another site");
+    }
 
     private static SiteCaller CallerOf(FlowStepContext ctx) => new() { Name = ctx.Caller.UserName, UserId = ctx.Caller.UserId, SignedIn = true, Can = ctx.Caller.Can };
 
@@ -103,6 +128,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
         Execute = async (ctx, _) =>
         {
             var site = await SiteOf(ctx);
+            await InScope(ctx, site.Id);
             var wanted = ctx.Config["pages"] is JsonArray list ? list.Select(Text).Where(p => p != "").ToList() : [];
             var ids = new List<string>();
             foreach (var reference in wanted) ids.Add(await PageOf(ctx, site, reference));
@@ -132,6 +158,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
         Execute = async (ctx, _) =>
         {
             var site = await SiteOf(ctx);
+            await InScope(ctx, site.Id);
             var reference = Text(ctx.Config["page"]).Trim();
             var page = reference == "" ? null : await service().FindPageAsync(site.Id, reference);
             if (page == null) throw new FlowStepException("config_error", $"unknown page: {reference}");
@@ -173,6 +200,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
         Execute = async (ctx, _) =>
         {
             var site = await SiteOf(ctx);
+            await InScope(ctx, site.Id);
             var theme = Text(ctx.Config["theme"]).Trim();
             if (theme == "") throw new FlowStepException("config_error", "the theme is required");
             return await Run(async () =>
@@ -210,6 +238,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
         Execute = async (ctx, _) =>
         {
             var site = await SiteOf(ctx);
+            await InScope(ctx, site.Id);
             var note = Text(ctx.Config["note"]) is { Length: > 0 } text ? (text.Length > 500 ? text[..500] : text) : "Rebuilt";
             return await BuildAsync(ctx, site, new JsonObject { ["publish"] = new JsonArray(), ["unpublish"] = new JsonArray(), ["note"] = note });
         },
@@ -243,6 +272,7 @@ public sealed class SiteFlowSteps(Func<SiteService> service) : IFlowStepProvider
             if (status is not ("read" or "spam" or "approved")) throw new FlowStepException("config_error", "status must be read, spam or approved");
             return await Run(async () =>
             {
+                await InScope(ctx, await service().SubmissionSiteIdAsync(id));
                 await service().UpdateSubmissionAsync(id, new JsonObject { ["status"] = status }, CallerOf(ctx));
                 return FlowStepResult.Next("out", new JsonObject { ["submissionId"] = id, ["status"] = status });
             });

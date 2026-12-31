@@ -195,6 +195,13 @@ public sealed partial class SiteService
     /// <summary>What to do to remove a file the staged change wrote when it fails (always: a transaction does not hold files).</summary>
     private void OnUndoFile(Func<Task> undo) => _stage.Value?.UndoFiles.Add(undo);
 
+    /// <summary>Runs <paramref name="work"/> (an event) after the staged change committed, with its audits; outside a staged change at once, not awaited (a subscriber cannot hold the site's lock).</summary>
+    private void AfterCommit(Func<Task> work)
+    {
+        if (_stage.Value is { } stage) stage.Audits.Add(work);
+        else _ = work();
+    }
+
     private Task AuditAsync(string evt, SiteCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
     {
         if (_stage.Value is { } stage)

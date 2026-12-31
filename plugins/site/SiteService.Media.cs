@@ -269,6 +269,7 @@ public sealed partial class SiteService
             };
             await Store.SaveMediaAsync(created, true);
             await AuditAsync("site.media.link", caller, $"media:{created.Id}", $"File \"{path}\" linked", new() { ["siteId"] = siteId });
+            AfterCommit(() => EmitMediaAddedAsync(siteId, created, "link"));
             return (MediaJson(created, "ok"), true);
         });
     }
@@ -344,8 +345,16 @@ public sealed partial class SiteService
             OnUndo(() => Store.DeleteMediaAsync(media.Id));
             OnUndoFile(async () => await FileApi().Provider.RemoveAsync(media.Path));
             await AuditAsync("site.media.upload", caller, $"media:{media.Id}", $"File \"{media.FileName}\" uploaded", new() { ["siteId"] = siteId });
+            AfterCommit(() => EmitMediaAddedAsync(siteId, media, "upload"));
             return (MediaJson(media, "ok"), true);
         });
+    }
+
+    /// <summary><c>site:media-added</c> for a file that was linked or uploaded (<paramref name="how"/>).</summary>
+    private async Task EmitMediaAddedAsync(string siteId, MediaRecord media, string how)
+    {
+        var site = await Store.GetSiteAsync(siteId);
+        if (site != null) await EmitAsync(SiteConstants.MediaAddedEvent, site, new JsonObject { ["mediaId"] = media.Id, ["path"] = media.Path, ["name"] = media.FileName, ["contentType"] = media.ContentType, ["how"] = how });
     }
 
     public async Task<JsonObject> UpdateMediaAsync(string id, JsonNode? bodyNode, SiteCaller caller)

@@ -391,12 +391,29 @@ public sealed partial class SiteService
         }
     }
 
+    /// <summary>A build or a commit that did not work raises <c>site:publish-failed</c> (a refused request, a 403 or a bad body, is not a failed publish) and the error goes on.</summary>
+    private async Task<T> WithPublishFailureAsync<T>(string siteId, Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !(ex is SiteException { Status: 403 } or SiteException { Code: "invalid_body" }))
+        {
+            SiteRecord? site = null;
+            try { site = ValidId(siteId) ? await Store.GetSiteAsync(siteId) : null; }
+            catch (Exception) { /* the original error is the one to report */ }
+            if (site != null) await EmitAsync(SiteConstants.PublishFailedEvent, site, new JsonObject { ["error"] = ex.Message, ["code"] = ex is SiteException se ? se.Code : "error" });
+            throw;
+        }
+    }
+
     private async Task<JsonObject> PublishWithAsync(string siteId, JsonObject body, SiteCaller caller, Func<JsonObject, (List<BuildFile> Files, List<SiteRoute> Routes, List<string> Warnings)> produce)
     {
         var publish = ReadIdList(body, "publish");
         var unpublish = ReadIdList(body, "unpublish");
         var note = SiteValidation.Text(body, "note", 500) ?? "";
-        var (site, version, published) = await LockedAsync($"publish:{siteId}", async () =>
+        var (site, version, published, unpublished) = await WithPublishFailureAsync(siteId, () => LockedAsync($"publish:{siteId}", async () =>
         {
             var site = await RequireSiteAsync(siteId);
             var made = await MakeBundleAsync(site, publish, unpublish, false);
@@ -461,13 +478,17 @@ public sealed partial class SiteService
             var pathOf = routes.GroupBy(r => r.PageId).ToDictionary(g => g.Key, g => g.First().Path);
             var published = publish.Where(id => made.PageIds.Contains(id) && made.Pages[id].PublishedRevision != made.Revisions[id])
                 .Select(id => (PageId: id, made.Pages[id].Title, Path: pathOf.GetValueOrDefault(id), Revision: made.Revisions[id])).ToList();
-            return (site, version, published);
-        });
+            var unpublished = unpublish.Where(id => made.Pages.TryGetValue(id, out var p) && p.Status == "published")
+                .Select(id => (PageId: id, made.Pages[id].Title, Path: oldPath.GetValueOrDefault(id))).ToList();
+            return (site, version, published, unpublished);
+        }));
         await AuditAsync("site.publish", caller, $"site:{siteId}", $"Site \"{site.Name}\" published as version {version.Number}",
             new() { ["siteId"] = siteId, ["versionId"] = version.Id, ["number"] = version.Number });
-        await EmitAsync(SiteConstants.PublishedEvent, site, new JsonObject { ["versionId"] = version.Id, ["number"] = version.Number, ["note"] = version.Note });
+        await EmitAsync(SiteConstants.PublishedEvent, site, new JsonObject { ["versionId"] = version.Id, ["number"] = version.Number, ["note"] = version.Note, ["cause"] = CauseNow() });
         foreach (var page in published)
             await EmitAsync(SiteConstants.PagePublishedEvent, site, new JsonObject { ["pageId"] = page.PageId, ["title"] = page.Title, ["path"] = page.Path, ["revision"] = page.Revision, ["versionId"] = version.Id });
+        foreach (var page in unpublished)
+            await EmitAsync(SiteConstants.PageUnpublishedEvent, site, new JsonObject { ["pageId"] = page.PageId, ["title"] = page.Title, ["path"] = page.Path, ["versionId"] = version.Id });
         return VersionJson(version, version.Id);
     }
 

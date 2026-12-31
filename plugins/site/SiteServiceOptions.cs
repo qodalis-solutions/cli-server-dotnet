@@ -44,6 +44,8 @@ public sealed class SiteServiceOptions
     public Func<string, IReadOnlyDictionary<string, object?>?, Task>? Changed { get; init; }
     /// <summary>Publishes the site events (<c>site:published</c>, <c>site:form-submitted</c>, <c>site:page-saved</c>, ...).</summary>
     public Func<string, JsonObject, Task>? PublishEvent { get; init; }
+    /// <summary>Publishes an event that a step of a flow caused, one hop deeper than the run with its correlation id; null: <see cref="PublishEvent"/> is used and the depth is lost.</summary>
+    public Func<string, JsonObject, SiteEventChain, Task>? PublishChainedEvent { get; init; }
     /// <summary>The flows plugin's scopes service (<c>IFlowsScopes</c>), looked up on every use; null: the flows plugin is not there. Deleting a site disables the flows scoped to it.</summary>
     public Func<Qodalis.Server.Abstractions.Flows.IFlowsScopes?>? FlowScopes { get; init; }
     /// <summary>The notifications of the server (null: none).</summary>

@@ -223,6 +223,10 @@ public static class QdBuilderSiteExtensions
             {
                 if (Bus() is { } bus) await bus.PublishAsync(type, data.ToDictionary(p => p.Key, p => ValueOf(p.Value)));
             },
+            PublishChainedEvent = async (type, data, chain) =>
+            {
+                if (Bus() is { } bus) await bus.PublishAsync(type, data.ToDictionary(p => p.Key, p => ValueOf(p.Value)), null, new QdEventPublishOptions(CorrelationId: chain.CorrelationId, Hops: chain.Hops));
+            },
         });
     }
 

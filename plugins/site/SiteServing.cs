@@ -335,6 +335,8 @@ public static partial class SiteServing
     private static async Task SendNotFoundAsync(HttpContext context, SiteService service, RoutingEntry site, string cacheControl)
     {
         var notFound = await service.Store.GetVersionFileAsync(site.ActiveVersionId, "/404", context.RequestAborted);
+        // sampled, never awaited by the visitor: the event is for "tell me about broken links"
+        if (HttpMethods.IsGet(context.Request.Method)) _ = service.ReportNotFoundAsync(site.SiteId, context.Request.Path.Value ?? "", context.Request.Headers.Referer.ToString());
         BaseHeaders(context.Response, cacheControl);
         if (notFound != null) await ApplyPagePolicyAsync(context, service, site, notFound.Content);
         await Write(context.Response, StatusCodes.Status404NotFound, "text/html; charset=utf-8", notFound?.Content ?? "Not found", HttpMethods.IsHead(context.Request.Method), context.RequestAborted);

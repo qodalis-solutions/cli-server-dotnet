@@ -74,6 +74,10 @@ public static class SiteConstants
     public const string FormSubmittedEvent = "site:form-submitted";
     public const string PageSavedEvent = "site:page-saved";
     public const string PagePublishedEvent = "site:page-published";
+    public const string PageUnpublishedEvent = "site:page-unpublished";
+    public const string PublishFailedEvent = "site:publish-failed";
+    public const string MediaAddedEvent = "site:media-added";
+    public const string PageNotFoundEvent = "site:page-not-found";
     public const string ThemeAppliedEvent = "site:theme-applied";
     public const string ThemeInstalledEvent = "site:theme-installed";
     public const string ThemeRemovedEvent = "site:theme-removed";

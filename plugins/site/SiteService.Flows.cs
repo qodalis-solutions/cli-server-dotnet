@@ -13,7 +13,12 @@ public sealed partial class SiteService
         if (_options.PublishEvent == null) return;
         var payload = new JsonObject { ["siteId"] = site.Id, ["siteName"] = site.Name };
         if (data != null) foreach (var (key, value) in data) payload[key] = value?.DeepClone();
-        try { await _options.PublishEvent(type, payload); }
+        try
+        {
+            // what a step of a flow caused goes one hop deeper than its run, with the run's correlation id: the flows plugin's loop guard
+            if (ChainNow() is { } chain && _options.PublishChainedEvent != null) await _options.PublishChainedEvent(type, payload, chain);
+            else await _options.PublishEvent(type, payload);
+        }
         catch (Exception ex) { _logger?.LogWarning("site: publishing the event {Type} failed: {Message}", type, ex.Message); }
     }
 
@@ -61,4 +66,39 @@ public sealed partial class SiteService
     /// <summary>The pages "Publish the site" takes: those that are not live as they are now (drafts and changed pages), in tree order.</summary>
     public async Task<IReadOnlyList<string>> PagesToPublishAsync(string siteId) =>
         [.. TreeOrder(await Store.ListPagesAsync(siteId)).Where(p => p.State() != "published").Select(p => p.Id)];
+
+    private readonly Dictionary<string, long> _notFoundSeen = [];
+
+    /// <summary>
+    /// A visitor asked a live site for an address it does not have: raises <c>site:page-not-found</c> <c>{ path, referrer }</c>, sampled (the same address at most once a minute, the site at most ten a minute,
+    /// nothing for files with an extension: pictures and scripts are not "pages") so that a crawler cannot flood the bus. Never throws.
+    /// </summary>
+    public async Task ReportNotFoundAsync(string siteId, string path, string referrer)
+    {
+        try
+        {
+            if (path.Length > 300 || System.Text.RegularExpressions.Regex.IsMatch(path, @"\.[A-Za-z0-9]{1,6}\z")) return;
+            var now = Now.ToUnixTimeMilliseconds();
+            var key = $"{siteId}\n{path}";
+            lock (_notFoundSeen)
+            {
+                // a real window of the last minute: what was raised longer ago counts for nothing (and is forgotten)
+                foreach (var old in _notFoundSeen.Where(p => p.Value <= now - 60_000).Select(p => p.Key).ToList()) _notFoundSeen.Remove(old);
+                if (_notFoundSeen.ContainsKey(key)) return;
+                if (_notFoundSeen.Keys.Count(k => k.StartsWith($"{siteId}\n", StringComparison.Ordinal)) >= 10) return;
+                if (_notFoundSeen.Count > 2000) _notFoundSeen.Clear();
+                _notFoundSeen[key] = now;
+            }
+            var site = ValidId(siteId) ? await Store.GetSiteAsync(siteId) : null;
+            if (site != null)
+                await EmitAsync(SiteConstants.PageNotFoundEvent, site, new JsonObject
+                {
+                    ["path"] = path.Length > 300 ? path[..300] : path, ["referrer"] = referrer.Length > 300 ? referrer[..300] : referrer,
+                });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning("site: reporting a missing page failed: {Message}", ex.Message);
+        }
+    }
 }
