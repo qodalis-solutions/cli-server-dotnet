@@ -32,6 +32,21 @@ public sealed class AiService
     /// <summary>The model calls of the plugin (null while the plugin is not configured).</summary>
     public AiCompletion? Completion { get; private set; }
 
+    /// <summary>Who a turn runs as (set when the plugin starts); the API stores its callers' identity through it.</summary>
+    internal AiIdentity? Identity { get; set; }
+
+    /// <summary>Tells the Console's socket (the owner's only) that a conversation of the person changed.</summary>
+    internal Action<string, string> Announce { get; set; } = (_, _) => { };
+
+    /// <summary>Writes an entry of the audit log (a failure never reaches the caller).</summary>
+    internal Action<Qodalis.Server.Abstractions.Audit.AuditEntry> WriteAudit { get; set; } = _ => { };
+
+    /// <summary>The connection of the setting <c>connection</c>, resolved now; null when none is chosen.</summary>
+    internal Func<Qodalis.Server.Abstractions.Connections.QdResolvedConnection?> Connection { get; set; } = () => null;
+
+    /// <summary>The clock of the plugin.</summary>
+    internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+
     internal void SetStore(IAiStore store) => _store = store;
 
     /// <summary>Gives the service the model calls of the plugin (called once the plugin is configured).</summary>

@@ -18,6 +18,9 @@ public sealed class AiCaller
     public bool? ServerAccess { get; init; }
     public bool Open { get; init; }
 
+    /// <summary>The caller of a request on a server that protects nothing: the anonymous administrator, with no person behind it.</summary>
+    public static AiCaller AnonymousAdministrator() => new() { UserId = "anonymous", UserName = "Anonymous administrator", Permissions = ["*"], Open = true };
+
     /// <summary>Server access held whatever the permissions say (a member of the group <c>admin</c>): what the tools and the shell check beside the permission.</summary>
     public bool ServerAccessGranted { get; init; }
 
