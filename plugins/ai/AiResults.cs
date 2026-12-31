@@ -56,6 +56,20 @@ public static class AiResults
         _ => value.DeepClone(),
     };
 
+    /// <summary>
+    /// The arguments the person sent back, with every value that is exactly the redacted form of the original value at the same path put back to the original
+    /// (the approval view showed the mask, and posting it back must not run the tool with the mask). What the person really changed stays.
+    /// </summary>
+    public static JsonNode? RestoreMasked(JsonNode? edited, JsonNode? original)
+    {
+        if (original is not null && edited is not null && AiApprovals.CanonicalJson(RedactDeep(original)) == AiApprovals.CanonicalJson(edited)) return original.DeepClone();
+        if (edited is JsonArray ea && original is JsonArray oa)
+            return new JsonArray([.. ea.Select((v, i) => i < oa.Count ? RestoreMasked(v, oa[i]) : v?.DeepClone())]);
+        if (edited is JsonObject eo && original is JsonObject oo)
+            return new JsonObject(eo.Select(p => KeyValuePair.Create(p.Key, oo.ContainsKey(p.Key) ? RestoreMasked(p.Value, oo[p.Key]) : p.Value?.DeepClone())));
+        return edited?.DeepClone();
+    }
+
     public static string RedactText(string text) => QdSecretRedaction.Redact(text) ?? "";
 
     public static JsonObject RedactDeep(JsonObject value) => (JsonObject)RedactDeep((JsonNode)value)!;

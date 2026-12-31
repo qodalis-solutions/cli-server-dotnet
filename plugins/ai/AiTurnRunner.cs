@@ -436,7 +436,9 @@ public sealed partial class AiTurnRunner : IAiLeaseHandlers
         AiEdited? edited = null;
         if (approving && d.HasArgs)
         {
-            if (d.Args is not JsonObject args) throw new AiError("bad_request", AiSentences.NotAnObject, 400);
+            if (d.Args is not JsonObject sent) throw new AiError("bad_request", AiSentences.NotAnObject, 400);
+            // The view showed the arguments redacted: a value sent back as it was shown is the original again
+            var args = (JsonObject)AiResults.RestoreMasked(sent, approval.Args)!;
             if (AiGuard.TargetsOwnSettings(approval.Tool, args)) throw new AiError("bad_request", AiGuard.OwnSettingsMessage, 400);
             var builtin = AiBuiltinTools.Names.Contains(approval.Tool);
             string? invalid = null;

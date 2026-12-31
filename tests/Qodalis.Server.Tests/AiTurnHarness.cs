@@ -73,7 +73,7 @@ internal sealed class AiHarness : IAsyncDisposable
         var list = new List<McpToolDefinition>
         {
             Def("t_read", Props(("q", "string")), [], (a, _, _) => Task.FromResult(McpToolResult.Ok($"read:{Q(a, "q")}")), read),
-            Def("t_change", Props(("v", "string")), ["v"], (a, _, _) => Task.FromResult(McpToolResult.Ok($"changed:{Q(a, "v")}")),
+            Def("t_change", Props(("v", "string"), ("note", "string"), ("nested", "object")), ["v"], (a, _, _) => Task.FromResult(McpToolResult.Ok($"changed:{Q(a, "v")}")),
                 preview: (a, _, _) => PreviewFails ? throw new InvalidOperationException("no preview for " + SecretValue) : Task.FromResult(new QdToolPreview([new TextOutput { Value = $"Will set {Q(a, "v")}" }]))),
             Def("t_flex", Props(("mode", "string")), [], (a, _, _) => Task.FromResult(McpToolResult.Ok("flexed")),
                 classify: (a, _, _) => Task.FromResult(Q(a, "mode") == "delete" ? QdToolClass.Destructive : QdToolClass.Change)),
