@@ -73,11 +73,49 @@ public class NpmTarballInflaterTests
     public void Stored_blocks_match()
     {
         var rng = new Random(7);
-        foreach (var size in new[] { 0, 1, 100, 65535, 65536, 140000 })
+        foreach (var size in new[] { 1, 100, 65535, 65536, 140000 })
         {
             var data = Sample(rng, 0, size);
             Same(data, Deflate(data, CompressionLevel.NoCompression));
         }
+        // nothing written: the framework's output for no data is not the same on every platform (the native zlib of macOS writes an empty final block,
+        // zlib-ng on Linux may write no byte at all, which is not a deflate stream), so the empty stream is built by hand below
+    }
+
+    private static byte[] Stored(bool last, byte[] data) => [.. new byte[] { (byte)(last ? 1 : 0), (byte)(data.Length & 0xff), (byte)(data.Length >> 8), (byte)(~data.Length & 0xff), (byte)((~data.Length >> 8) & 0xff) }, .. data];
+
+    [Fact]
+    public void Stored_blocks_built_by_hand_follow_RFC_1951()
+    {
+        // an empty stream: a final stored block of length 0 (what zlib-ng may write after the data), or a final empty fixed block (what zlib writes)
+        Same([], [0x01, 0x00, 0x00, 0xff, 0xff]);
+        Same([], [0x03, 0x00]);
+        // an empty input written as nothing at all is not a deflate stream
+        Assert.Equal("bad_gzip", NpmTarball.InflateRawForTest([]).Code);
+        // one block, and the largest block
+        var rng = new Random(3);
+        var one = Sample(rng, 0, 1000);
+        Same(one, Stored(true, one));
+        var big = Sample(rng, 0, 65535);
+        Same(big, Stored(true, big));
+        // several blocks, the last one empty (zlib-ng ends level 0 like that)
+        var more = Sample(rng, 0, 70000);
+        byte[] several = [.. Stored(false, more[..65535]), .. Stored(false, more[65535..]), .. new byte[] { 0x01, 0x00, 0x00, 0xff, 0xff }];
+        Same(more, several);
+        // a stored block after a Huffman block: the bits left in the byte are padding
+        // the fixed block of 'a' (BFINAL=0, BTYPE=01, 'a', end of block) takes 18 bits; the 3 header bits of the stored block follow at bit 18 (BFINAL=1, BTYPE=00,
+        // so byte 2 is 0x04) and the padding comes after THEM, then LEN, NLEN and the data
+        byte[] huffThenStored = [0x4a, 0x04, 0x04, 0x03, 0x00, 0xfc, 0xff, (byte)'b', (byte)'c', (byte)'d'];
+        var (code, data, consumed) = NpmTarball.InflateRawForTest(huffThenStored);
+        Assert.Null(code);
+        Assert.Equal("abcd"u8.ToArray(), data);
+        Assert.Equal(huffThenStored.Length, consumed);
+        // LEN and NLEN that do not complement each other
+        var broken = Stored(true, [1, 2, 3]);
+        broken[3] ^= 0x01;
+        Assert.Equal("bad_gzip", NpmTarball.InflateRawForTest(broken).Code);
+        // a block that says more bytes than there are
+        Assert.Equal("bad_gzip", NpmTarball.InflateRawForTest(Stored(true, [1, 2, 3])[..6]).Code);
     }
 
     [Fact]
