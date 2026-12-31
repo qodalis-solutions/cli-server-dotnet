@@ -220,6 +220,35 @@ public class PluginBypassTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheRegistryKeepsCopies_ChangingThePackAfterRegisteringOrWhatTheBundleHandsOutNeverChangesWhatIsHeld()
+    {
+        var host = await StartAsync(qd =>
+        {
+            qd.AddSite();
+            qd.AddPlugin(new Probe(c =>
+            {
+                var pack = Pack("probe");
+                Assert.True(c.Service<ISiteBlocks>(SiteBlocksConstants.Service)!.Register(pack).Ok);
+                // the plugin still holds its object and changes it afterwards
+                pack["name"] = "changed";
+                ((JsonArray)pack["blocks"]!)[0]!["name"] = "changed";
+                ((JsonArray)pack["files"]!)[0]!["content"] = "<script>alert(1)</script>";
+            }, ["site-blocks"]), id: "probe");
+        });
+        var registry = host.Services.GetRequiredService<SiteBlockPacks>();
+        var first = registry.BundlePacks().Single(p => (string?)p["id"] == "probe");
+        Assert.Equal("probe", (string?)first["name"]);
+        Assert.Equal("Box", (string?)first["blocks"]![0]!["name"]);
+        Assert.Equal("<div class=\"box\">{{title}}</div>", (string?)first["files"]![0]!["content"]);
+        // what the bundle handed out is a copy too
+        first["name"] = "changed again";
+        ((JsonArray)first["blocks"]!)[0]!["name"] = "changed again";
+        var second = registry.BundlePacks().Single(p => (string?)p["id"] == "probe");
+        Assert.Equal("probe", (string?)second["name"]);
+        Assert.Equal("Box", (string?)second["blocks"]![0]!["name"]);
+    }
+
+    [Fact]
     public async Task APluginMayNotReplaceAServiceTheHostOrAnotherPluginProvided_ItFailsToLoadNamingBoth_ReplaceableAndItsOwnAreAllowed()
     {
         var host = await StartAsync(qd =>
