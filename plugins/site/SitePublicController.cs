@@ -66,6 +66,43 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
         return new EmptyResult();
     }
 
+    /// <summary>
+    /// A press of a button that starts a flow: a browser form gets 303 back (the message in a short-lived cookie), a script gets JSON <c>{ ok, message, redirect }</c>; a refusal that is not the visitor's mistake
+    /// is the one generic body <c>{ ok: false, message, redirect: null, code: "refused" }</c>. A site in maintenance answers 503 with <c>Retry-After</c>.
+    /// </summary>
+    [HttpPost("sites/{siteId}/actions/{actionId}")]
+    public async Task<IActionResult> PressAction(string siteId, string actionId, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await site.InMaintenanceAsync(siteId, ct))
+        {
+            Response.Headers.RetryAfter = "300";
+            return SiteHttp.Json(new JsonObject { ["error"] = "the site is in maintenance; try again later", ["code"] = "maintenance" }, 503);
+        }
+        var body = await ReadFormAsync(ct);
+        var outcome = await site.PressAsync(siteId, actionId, body, new PressRequest
+        {
+            Ip = HttpContext.Connection.RemoteIpAddress?.ToString(),
+            Origin = Request.Headers.Origin.ToString(),
+            Referer = Request.Headers.Referer.ToString(),
+            Host = Request.Host.Value,
+            Scheme = Request.Scheme,
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            Language = Request.Headers.AcceptLanguage.ToString(),
+            ForwardedUntrusted = Request.Headers.ContainsKey("X-Forwarded-For") && !SiteHttp.TrustsProxy(HttpContext),
+        }, ct);
+        if (Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            var json = new JsonObject { ["ok"] = outcome.Ok, ["message"] = outcome.Message, ["redirect"] = outcome.Redirect };
+            if (!outcome.Ok) json["code"] = outcome.Code;
+            return SiteHttp.Json(json, outcome.Status);
+        }
+        // without a script the message travels in a cookie the page may show (30 seconds, the site's own path)
+        Response.Headers.Append("Set-Cookie", $"qs_action={(outcome.Ok ? "ok" : "fail")}:{Uri.EscapeDataString(outcome.Message)}; Path={(outcome.Site.PathPrefix.Length > 0 ? outcome.Site.PathPrefix : "/")}; Max-Age=30; SameSite=Lax{(Request.IsHttps ? "; Secure" : "")}");
+        // the browser goes to a page of this site the live version has (or the front page), never anywhere else
+        return See(outcome.Ok && outcome.Redirect != null ? outcome.Redirect : SiteService.BackTo(outcome));
+    }
+
     [HttpPost("forms/{formId}")]
     public async Task<IActionResult> SubmitForm(string formId, CancellationToken ct)
     {

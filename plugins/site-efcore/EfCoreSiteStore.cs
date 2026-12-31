@@ -332,7 +332,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
     {
         Id = e.Id, Name = e.Name, PathPrefix = e.PathPrefix, Hosts = Strings(e.Hosts), BaseUrl = e.BaseUrl, Language = e.Language, Title = e.Title, Description = e.Description,
         LogoMediaId = e.LogoMediaId, FaviconMediaId = e.FaviconMediaId, HeaderMenuId = e.HeaderMenuId, FooterMenuId = e.FooterMenuId, FooterText = e.FooterText, MediaFolder = e.MediaFolder ?? "", Indexable = e.Indexable,
-        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
+        Theme = Obj(e.Theme), HomePageId = e.HomePageId, DataCollections = Strings(e.DataCollections), Header = Blank(e.Header), Footer = Blank(e.Footer), ThemeId = Blank(e.ThemeId), ThemeVersion = e.ThemeVersion, ThemeScheme = Blank(e.ThemeScheme), Maintenance = MaintenanceOf(e.Maintenance), Texts = TextsOf(e.Texts), Scripts = Parse(e.Scripts) as JsonArray ?? [], Consent = Parse(e.Consent) as JsonObject ?? new JsonObject(), Actions = Parse(e.Actions) as JsonArray ?? [], ActiveVersionId = e.ActiveVersionId, Revision = e.Revision, CreatedAt = D(e.CreatedAt), UpdatedAt = D(e.UpdatedAt),
     };
 
     private static SiteEntity Row(SiteRecord s) => new()
@@ -340,7 +340,7 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         Id = s.Id, Name = s.Name, PathPrefix = s.PathPrefix, Hosts = Hosts(s.Hosts), BaseUrl = s.BaseUrl, Language = s.Language, Title = s.Title, Description = s.Description,
         LogoMediaId = s.LogoMediaId, FaviconMediaId = s.FaviconMediaId, HeaderMenuId = s.HeaderMenuId, FooterMenuId = s.FooterMenuId, FooterText = s.FooterText, MediaFolder = s.MediaFolder == "" ? null : s.MediaFolder, Indexable = s.Indexable,
         Theme = s.Theme.ToJsonString(), HomePageId = s.HomePageId, DataCollections = Hosts(s.DataCollections), Header = Blank(s.Header), Footer = Blank(s.Footer), ThemeId = Blank(s.ThemeId), ThemeVersion = Blank(s.ThemeId) == null ? null : s.ThemeVersion, ThemeScheme = Blank(s.ThemeScheme), Maintenance = s.Maintenance == null ? null : new JsonObject { ["message"] = s.Maintenance.Message }.ToJsonString(),
-        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
+        Texts = s.Texts.Count == 0 ? null : new JsonObject(s.Texts.Select(t => KeyValuePair.Create(t.Key, (JsonNode?)JsonValue.Create(t.Value)))).ToJsonString(), Scripts = s.Scripts.Count == 0 ? null : s.Scripts.ToJsonString(), Consent = s.Consent.Count == 0 ? null : s.Consent.ToJsonString(), Actions = s.Actions.Count == 0 ? null : s.Actions.ToJsonString(), ActiveVersionId = s.ActiveVersionId, Revision = s.Revision, CreatedAt = s.CreatedAt, UpdatedAt = s.UpdatedAt,
     };
 
     private static PageRecord ToPage(SitePageEntity e) => new()
@@ -476,6 +476,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         await db.Set<SiteRevisionEntity>().Where(r => pageIds.Contains(r.PageId)).ExecuteDeleteAsync(ct);
         await db.Set<SiteVersionFileEntity>().Where(f => versionIds.Contains(f.VersionId)).ExecuteDeleteAsync(ct);
         await db.Set<SiteSubmissionEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
+        await db.Set<SiteActionPressEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
+        await db.Set<SiteActionCounterEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteRedirectEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteVersionEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
         await db.Set<SiteMediaEntity>().Where(x => x.SiteId == id).ExecuteDeleteAsync(ct);
@@ -723,6 +725,59 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
 
     public Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<SubmissionRecord>>(async db =>
         (await db.Set<SiteSubmissionEntity>().Where(s => s.FormId == formId).OrderBy(s => s.CreatedAt).ThenBy(s => s.Id).ToListAsync(ct)).Select(ToSubmission).ToList(), ct);
+
+    public async Task AddPressAsync(ActionPressRecord press, CancellationToken ct = default)
+    {
+        await TxAsync(db => { db.Set<SiteActionPressEntity>().Add(new SiteActionPressEntity { Id = press.Id, SiteId = press.SiteId, ActionId = press.ActionId, At = press.At, IpHash = press.IpHash }); return db.SaveChangesAsync(ct); }, ct);
+        await BumpAsync(press.SiteId, press.ActionId, 1, 0, press.At, null, null, ct);
+    }
+
+    public Task AddRefusalsAsync(string siteId, string actionId, int count, string at, string reason, CancellationToken ct = default) =>
+        BumpAsync(siteId, actionId, 0, count, null, at, reason, ct);
+
+    /// <summary>The counter row of an action moved in place (made when it is not there; a second writer that made it first is retried as an update).</summary>
+    private async Task BumpAsync(string siteId, string actionId, int pressed, int refused, string? pressedAt, string? refusedAt, string? reason, CancellationToken ct)
+    {
+        async Task<bool> UpdateAsync() => await TxAsync(async db =>
+        {
+            var q = db.Set<SiteActionCounterEntity>().Where(c => c.SiteId == siteId && c.ActionId == actionId);
+            var n = await q.ExecuteUpdateAsync(s => s.SetProperty(c => c.Pressed, c => c.Pressed + pressed).SetProperty(c => c.Refused, c => c.Refused + refused), ct);
+            if (n == 0) return false;
+            if (pressedAt != null) await q.ExecuteUpdateAsync(s => s.SetProperty(c => c.LastPressedAt, pressedAt), ct);
+            if (refusedAt != null) await q.ExecuteUpdateAsync(s => s.SetProperty(c => c.LastRefusedAt, refusedAt).SetProperty(c => c.LastRefusedReason, reason ?? "refused"), ct);
+            return true;
+        }, ct);
+        if (await UpdateAsync()) return;
+        try
+        {
+            await TxAsync(db =>
+            {
+                db.Set<SiteActionCounterEntity>().Add(new SiteActionCounterEntity { SiteId = siteId, ActionId = actionId, Pressed = pressed, Refused = refused, LastPressedAt = pressedAt, LastRefusedAt = refusedAt, LastRefusedReason = refusedAt == null ? null : reason ?? "refused" });
+                return db.SaveChangesAsync(ct);
+            }, ct);
+        }
+        catch (Exception ex) when (IsUniqueViolation(ex))
+        {
+            // two writers made the first row at once: the loser adds to it
+            if (!await UpdateAsync()) throw;
+        }
+    }
+
+    public Task<ActionStats> PressStatsAsync(string siteId, string actionId, string since7Days, CancellationToken ct = default) => ReadAsync(async db =>
+    {
+        var row = await db.Set<SiteActionCounterEntity>().Where(c => c.SiteId == siteId && c.ActionId == actionId).FirstOrDefaultAsync(ct);
+        var recent = await db.Set<SiteActionPressEntity>().CountAsync(p => p.SiteId == siteId && p.ActionId == actionId && string.Compare(p.At, since7Days) >= 0, ct);
+        return new ActionStats(row?.Pressed ?? 0, recent, row?.LastPressedAt, row?.Refused ?? 0, row?.LastRefusedAt == null ? null : new ActionRefusal(row.LastRefusedAt, row.LastRefusedReason ?? "refused"));
+    }, ct);
+
+    public Task DeletePressesAsync(string siteId, string? actionId = null, CancellationToken ct = default) => TxAsync(async db =>
+    {
+        await db.Set<SiteActionPressEntity>().Where(p => p.SiteId == siteId && (actionId == null || p.ActionId == actionId)).ExecuteDeleteAsync(ct);
+        await db.Set<SiteActionCounterEntity>().Where(c => c.SiteId == siteId && (actionId == null || c.ActionId == actionId)).ExecuteDeleteAsync(ct);
+    }, ct);
+
+    public Task PurgePressesAsync(string before, CancellationToken ct = default) =>
+        TxAsync(db => db.Set<SiteActionPressEntity>().Where(p => string.Compare(p.At, before) < 0).ExecuteDeleteAsync(ct), ct);
 
     public Task<int> CountSubmissionsByIpAsync(string formId, string ipHash, string since, CancellationToken ct = default) =>
         ReadAsync(db => db.Set<SiteSubmissionEntity>().CountAsync(s => s.FormId == formId && s.IpHash == ipHash && string.Compare(s.CreatedAt, since) >= 0, ct), ct);

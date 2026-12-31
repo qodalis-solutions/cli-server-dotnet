@@ -263,6 +263,36 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             },
             new()
             {
+                Name = "site_actions_list",
+                Description = "The actions of a site (what its buttons start): the flow each runs, whether it is on, how often it was pressed and the last refusal",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["siteId"] = Str("The site id") }, Paging()), "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var result = await site.ListActionsAsync(McpSchema.GetString(args, "siteId") ?? "", Paged(args), caller);
+                    var text = string.Join("\n", Items(result).Select(a => $"{S(a["id"])} {S(a["name"])} ({(a["enabled"]?.GetValue<bool>() == true ? "on" : "off")}, flow {(S(a["flow"]?["name"]).Length > 0 ? S(a["flow"]?["name"]) : S(a["flow"]?["state"]))}, {S(a["stats"]?["total"])} presses)"));
+                    return Json(result, text.Length == 0 ? "No actions" : text);
+                }),
+            },
+            new()
+            {
+                Name = "site_automations_list",
+                Description = "What a site does by itself (buttons, forms, events, schedules) and the flow behind each, in plain words; what a flow was given is shown only to someone who may read flows",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["siteId"] = Str("The site id"), ["kind"] = Str("action, form, event or schedule") }, Paging()), "siteId"),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var query = Paged(args);
+                    if (McpSchema.GetString(args, "kind") is { Length: > 0 } kind) query["kind"] = kind;
+                    var result = await site.AutomationsAsync(McpSchema.GetString(args, "siteId") ?? "", query, caller);
+                    var text = string.Join("\n", Items(result).Select(r => $"{S(r["id"])} {S(r["when"]?["label"])} -> {S(r["then"]?["text"])} ({(r["enabled"]?.GetValue<bool>() == true ? "on" : "off")})"));
+                    return Json(result, text.Length == 0 ? "Nothing yet" : text);
+                }),
+            },
+            new()
+            {
                 Name = "site_scripts_list",
                 Description = "The owner's own scripts of a site (analytics presets, external scripts, own code), the consent banner texts and whether the theme's script runs. Nothing runs until the site is published",
                 InputSchema = McpSchema.Object(new JsonObject { ["siteId"] = Str("The site id") }, "siteId"),

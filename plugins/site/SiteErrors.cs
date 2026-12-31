@@ -54,6 +54,11 @@ internal static class SiteHttp
     public static SiteCaller CallerOf(QdPrincipal? principal) =>
         principal == null ? SiteCaller.System : new SiteCaller { Name = principal.UserName, UserId = principal.UserId, SignedIn = true, Can = principal.Can, Explorer = SiteCaller.ExplorerOf(principal.UserId, principal.UserName, principal.Can, null) };
 
+    /// <summary>Whether the server trusts a proxy's <c>X-Forwarded-*</c> headers (forwarded-header processing set the connection's address from them).</summary>
+    public static bool TrustsProxy(Microsoft.AspNetCore.Http.HttpContext http) =>
+        http.RequestServices.GetService(typeof(Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>)) is Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions> o
+        && o.Value.KnownProxies.Count + o.Value.KnownNetworks.Count > 0 && (o.Value.ForwardedHeaders & Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor) != 0;
+
     public static ContentResult Json(System.Text.Json.Nodes.JsonNode? node, int status = 200) =>
         new() { Content = node?.ToJsonString(Out) ?? "null", ContentType = "application/json; charset=utf-8", StatusCode = status };
 

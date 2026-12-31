@@ -36,6 +36,9 @@ public interface IFlowsRecipes
     /// <summary>The flows of a scope, a page of them as <c>{ items, total }</c>, as the system (the caller of the plugin decides what to show of them).</summary>
     Task<JsonObject> ListScopeRowsAsync(string plugin, string id, int page, int size, CancellationToken cancellationToken = default);
 
+    /// <summary>The enabled flows, of any scope, that start on an event type, as rows (the flows of a thing that goes away: nothing enabled may be left pointing at it). Read as the system.</summary>
+    Task<JsonObject> ListEnabledOnEventAsync(string eventType, CancellationToken cancellationToken = default);
+
     /// <summary>Makes a flow from a definition with the marker of the recipe it was made from; needs <c>flows:edit</c>. Answers the flow.</summary>
     Task<JsonObject> CreateAsync(FlowsPortCaller caller, string name, string title, string description, JsonObject definition, string recipe, JsonObject recipeParams, CancellationToken cancellationToken = default);
 

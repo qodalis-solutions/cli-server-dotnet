@@ -41,6 +41,8 @@ public class SiteEntity
     public string? Scripts { get; set; }
     /// <summary>The consent banner texts as a JSON object; null: none (migration step 7 adds the column, nullable).</summary>
     public string? Consent { get; set; }
+    /// <summary>The actions buttons start as a JSON array; null: none (migration step 7 adds the column, nullable).</summary>
+    public string? Actions { get; set; }
     public string? ActiveVersionId { get; set; }
     public int Revision { get; set; }
     public string CreatedAt { get; set; } = "";
@@ -160,6 +162,28 @@ public class SiteSubmissionEntity
     public string PagePath { get; set; } = "";
     public string IpHash { get; set; } = "";
     public string Status { get; set; } = "";
+}
+
+/// <summary>A row of <c>QdSiteActionPresses</c> (migration step 7): one accepted press of an action button; the last seven days are counted from these.</summary>
+public class SiteActionPressEntity
+{
+    public string Id { get; set; } = "";
+    public string SiteId { get; set; } = "";
+    public string ActionId { get; set; } = "";
+    public string At { get; set; } = "";
+    public string? IpHash { get; set; }
+}
+
+/// <summary>A row of <c>QdSiteActionCounters</c> (migration step 7, key: site, action): the counters of an action, moved in place; refused presses are only counted here, never stored one by one.</summary>
+public class SiteActionCounterEntity
+{
+    public string SiteId { get; set; } = "";
+    public string ActionId { get; set; } = "";
+    public int Pressed { get; set; }
+    public int Refused { get; set; }
+    public string? LastPressedAt { get; set; }
+    public string? LastRefusedAt { get; set; }
+    public string? LastRefusedReason { get; set; }
 }
 
 /// <summary>A row of <c>QdSiteMedia</c>: a link to a file of Files (the bytes stay there).</summary>

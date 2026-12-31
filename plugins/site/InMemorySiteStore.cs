@@ -33,7 +33,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static JsonObject Clone(JsonObject o) => (JsonObject)o.DeepClone();
     private static JsonArray Clone(JsonArray a) => (JsonArray)a.DeepClone();
 
-    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList(), Texts = new Dictionary<string, string>(s.Texts, StringComparer.Ordinal), Scripts = (JsonArray)s.Scripts.DeepClone(), Consent = (JsonObject)s.Consent.DeepClone() };
+    private static SiteRecord Copy(SiteRecord s) => s with { Hosts = s.Hosts.ToList(), Theme = Clone(s.Theme), DataCollections = s.DataCollections.ToList(), Texts = new Dictionary<string, string>(s.Texts, StringComparer.Ordinal), Scripts = (JsonArray)s.Scripts.DeepClone(), Consent = (JsonObject)s.Consent.DeepClone(), Actions = (JsonArray)s.Actions.DeepClone() };
     private static PageRecord Copy(PageRecord p) => p with { Document = Clone(p.Document) };
     private static PageSnapshot Copy(PageSnapshot s) => s with { Document = Clone(s.Document) };
     private static RevisionRecord Copy(RevisionRecord r) => r with { Snapshot = Copy(r.Snapshot) };
@@ -86,6 +86,8 @@ public sealed class InMemorySiteStore : ISiteStore
             foreach (var m in _media.Values.Where(x => x.SiteId == id).ToList()) _media.Remove(m.Id);
             foreach (var v in _versions.Values.Where(x => x.SiteId == id).ToList()) { _versions.Remove(v.Id); _versionFiles.Remove(v.Id); }
             foreach (var r in _redirects.Values.Where(x => x.SiteId == id).ToList()) _redirects.Remove(r.Id);
+            _presses.RemoveAll(p => p.SiteId == id);
+            foreach (var key in _counters.Keys.Where(k => k.StartsWith(id + "\n", StringComparison.Ordinal)).ToList()) _counters.Remove(key);
             _sites.Remove(id);
         }
         return Task.CompletedTask;
@@ -376,6 +378,72 @@ public sealed class InMemorySiteStore : ISiteStore
         lock (_lock)
             return Done<IReadOnlyList<SubmissionRecord>>(_submissions.Values.Where(s => s.FormId == formId)
                 .OrderBy(s => s.CreatedAt, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal).Select(Copy).ToList());
+    }
+
+    private readonly List<ActionPressRecord> _presses = [];
+    private readonly Dictionary<string, Counter> _counters = [];
+
+    private sealed class Counter
+    {
+        public int Pressed, Refused;
+        public string? LastPressedAt, LastRefusedAt, Reason;
+    }
+
+    private Counter CounterOf(string siteId, string actionId)
+    {
+        var key = $"{siteId}\n{actionId}";
+        if (!_counters.TryGetValue(key, out var c)) _counters[key] = c = new Counter();
+        return c;
+    }
+
+    public Task AddPressAsync(ActionPressRecord press, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _presses.Add(press);
+            var c = CounterOf(press.SiteId, press.ActionId);
+            c.Pressed++;
+            c.LastPressedAt = press.At;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task AddRefusalsAsync(string siteId, string actionId, int count, string at, string reason, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var c = CounterOf(siteId, actionId);
+            c.Refused += count;
+            c.LastRefusedAt = at;
+            c.Reason = reason;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<ActionStats> PressStatsAsync(string siteId, string actionId, string since7Days, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _counters.TryGetValue($"{siteId}\n{actionId}", out var c);
+            var recent = _presses.Count(p => p.SiteId == siteId && p.ActionId == actionId && Text(p.At, since7Days) >= 0);
+            return Done(new ActionStats(c?.Pressed ?? 0, recent, c?.LastPressedAt, c?.Refused ?? 0, c?.LastRefusedAt == null ? null : new ActionRefusal(c.LastRefusedAt, c.Reason ?? "refused")));
+        }
+    }
+
+    public Task DeletePressesAsync(string siteId, string? actionId = null, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _presses.RemoveAll(p => p.SiteId == siteId && (actionId == null || p.ActionId == actionId));
+            foreach (var key in _counters.Keys.Where(k => k.StartsWith(siteId + "\n", StringComparison.Ordinal) && (actionId == null || k == $"{siteId}\n{actionId}")).ToList()) _counters.Remove(key);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task PurgePressesAsync(string before, CancellationToken ct = default)
+    {
+        lock (_lock) _presses.RemoveAll(p => Text(p.At, before) < 0);
+        return Task.CompletedTask;
     }
 
     public Task<int> CountSubmissionsByIpAsync(string formId, string ipHash, string since, CancellationToken ct = default)

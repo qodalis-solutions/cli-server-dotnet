@@ -45,6 +45,9 @@ internal static class SiteEvents
         .Add(SiteConstants.FormSubmittedEvent, "A visitor submitted a form of a site (spam is not reported)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Forms),
             schema: QdEventPolicy.Fields("siteId", "siteName", "formId", "formName", "submissionId", "data:object", "pagePath"),
             sample: Sample("""{"siteId":"01H...","siteName":"Company","formId":"01H...","formName":"Contact","submissionId":"01H...","data":{"email":"ana@example.com"},"pagePath":"/contact"}"""))
+        .Add(SiteConstants.ActionPressedEvent, "A visitor pressed a button of a site that starts a flow (a flow starts from it with the site and the action as filters). The page (pageId, pagePath, pageTitle) comes from the request of the visitor and may be forged: a flow must not trust it for anything that matters", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Edit),
+            schema: QdEventPolicy.Fields("siteId", "siteName", "actionId", "actionName", "pageId", "pagePath", "pageTitle", "input:object", "fields:object", "visitor:object", "test:boolean"),
+            sample: Sample("""{"siteId":"01H...","siteName":"Company","actionId":"callback","actionName":"Request a callback","pageId":"01H...","pagePath":"/pricing","input":{},"fields":{"plan":"pro"},"visitor":{"addressHash":"a1b2","userAgent":"Mozilla/5.0","language":"en"}}"""))
         .Add(SiteConstants.SubmissionStatusChangedEvent, "The status of a form submission changed (a person or a flow approved, rejected, marked it)", "Site", audience: QdEventAudienceSpec.WithPermission(SitePermissions.Forms),
             schema: QdEventPolicy.Fields("siteId", "siteName", "formId", "formName", "submissionId", "status", "previousStatus"),
             sample: Sample("""{"siteId":"01H...","siteName":"Company","formId":"01H...","formName":"Guestbook","submissionId":"01H...","status":"approved","previousStatus":"new"}"""))

@@ -55,7 +55,8 @@ public sealed partial class SiteService
         var sectionNames = SiteThemeExport.UniqueIds(sections.Select(p => p.Name), "section");
         var header = site.Header != null ? parts.FirstOrDefault(p => p.Id == site.Header) : null;
         var footer = site.Footer != null ? parts.FirstOrDefault(p => p.Id == site.Footer) : null;
-        JsonObject Normalized(JsonObject doc) => (JsonObject)SiteDocuments.Normalize(doc, catalog)!;
+        // an exported document carries no action of the site: its action links become placeholders named after the actions
+        JsonObject Normalized(JsonObject doc) => (JsonObject)SiteActionRules.PlaceholderLinks(SiteDocuments.Normalize(doc, catalog), site.Actions)!;
         var documents = chosenPages.Select(p => p.Document).Concat(sections.Select(p => p.Document)).Concat(parts.Where(p => p.Kind == "shared").Select(p => p.Document))
             .Concat(header != null ? [header.Document] : []).Concat(footer != null ? [footer.Document] : []).ToList();
         var media = new Dictionary<string, ExportMedia>(StringComparer.Ordinal);

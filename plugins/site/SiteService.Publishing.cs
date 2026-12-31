@@ -93,7 +93,7 @@ public sealed partial class SiteService
         // what the site may use is worked out once: the validation and the bundle see the same collections
         var allowed = await Data.AllowedAsync(site);
         var refs = new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages),
-            menus.Select(m => m.Id).ToList(), partKinds, SiteTheme.PaletteIds(site.Theme));
+            menus.Select(m => m.Id).ToList(), partKinds, SiteTheme.PaletteIds(site.Theme), ActionIds: SiteActionRules.IdsOf(site.Actions).ToList());
         // The look the site builds with: its theme's styles, scripts, own blocks and pictures; the catalogue then has the theme's own blocks
         var bundleTheme = site.ThemeId != null ? (await BundleThemeAsync(site.ThemeId))?.Theme : null;
         var catalog = await CatalogOfAsync(site);
@@ -195,6 +195,9 @@ public sealed partial class SiteService
         // the owner's own scripts and the consent texts (the client's engine writes them); absent when the site has none
         if (site.Scripts.Count > 0) ((JsonObject)bundle["site"]!)["scripts"] = site.Scripts.DeepClone();
         if (site.Consent.Count > 0) ((JsonObject)bundle["site"]!)["consent"] = site.Consent.DeepClone();
+        // the things buttons start (the engine writes a button with an action as a small form) and whether this server has flows; absent without actions
+        if (site.Actions.Count > 0) ((JsonObject)bundle["site"]!)["actions"] = site.Actions.DeepClone();
+        ((JsonObject)bundle["site"]!)["flows"] = FlowsAvailable;
         // the named texts of the site (blocks bind to them); absent when the site has none
         if (site.Texts.Count > 0)
         {

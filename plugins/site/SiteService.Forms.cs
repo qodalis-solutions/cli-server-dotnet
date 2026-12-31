@@ -370,6 +370,8 @@ public sealed partial class SiteService
         foreach (var site in await Store.ListSitesAsync(ct))
             foreach (var form in await Store.ListFormsAsync(site.Id, ct))
                 if (form.RetentionDays > 0) removed += await Store.PurgeSubmissionsAsync(form.Id, SiteIds.Iso(now.AddDays(-form.RetentionDays)), ct);
+        // the accepted presses of the action buttons are kept 90 days (their counters stay)
+        await Store.PurgePressesAsync(SiteIds.Iso(now.AddDays(-PressKeepDays)), ct);
         return removed;
     }
 }

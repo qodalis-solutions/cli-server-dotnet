@@ -519,6 +519,61 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
     [HttpPost("themes/{id}/preview")]
     public async Task<IActionResult> PreviewTheme(string id, CancellationToken ct) => Json(await site.PreviewThemeAsync(id, await Body(ct)));
 
+    // ---------------------------------------------------------------- buttons that start a flow
+
+    [HttpGet("action-recipes")]
+    public IActionResult ActionRecipes() => Json(site.ActionRecipes(Caller));
+
+    [HttpGet("sites/{id}/actions")]
+    public async Task<IActionResult> ListActions(string id) => Json(await site.ListActionsAsync(id, Q, Caller));
+
+    [HttpPost("sites/{id}/actions")]
+    public async Task<IActionResult> CreateAction(string id, CancellationToken ct) => Json(await site.CreateActionAsync(id, await Body(ct), Caller), 201);
+
+    [HttpPost("sites/{id}/actions/from-recipe")]
+    public async Task<IActionResult> ActionFromRecipe(string id, CancellationToken ct) => Json(await site.ActionFromRecipeAsync(id, await Body(ct), Caller), 201);
+
+    [HttpGet("sites/{id}/actions/{actionId}")]
+    public async Task<IActionResult> GetAction(string id, string actionId) => Json(await site.GetActionAsync(id, actionId, Caller));
+
+    [HttpPut("sites/{id}/actions/{actionId}")]
+    public async Task<IActionResult> PutAction(string id, string actionId, CancellationToken ct) => Json(await site.PutActionAsync(id, actionId, await Body(ct), Caller));
+
+    [HttpDelete("sites/{id}/actions/{actionId}")]
+    public async Task<IActionResult> DeleteAction(string id, string actionId)
+    {
+        await site.RemoveActionAsync(id, actionId, Caller);
+        return NoContent();
+    }
+
+    [HttpPut("sites/{id}/actions/{actionId}/enabled")]
+    public async Task<IActionResult> SetActionEnabled(string id, string actionId, CancellationToken ct) => Json(await site.SetActionEnabledAsync(id, actionId, await Body(ct), Caller));
+
+    [HttpPut("sites/{id}/actions/{actionId}/recipe")]
+    public async Task<IActionResult> EditActionRecipe(string id, string actionId, CancellationToken ct) => Json(await site.EditActionRecipeAsync(id, actionId, await Body(ct), Caller));
+
+    [HttpPost("sites/{id}/actions/{actionId}/test")]
+    public async Task<IActionResult> TestAction(string id, string actionId) => Json(await site.TestActionAsync(id, actionId, Caller));
+
+    [HttpGet("sites/{id}/actions/{actionId}/usage")]
+    public async Task<IActionResult> ActionUsage(string id, string actionId) => Json(await site.ActionUsageAsync(id, actionId, Caller));
+
+    [HttpGet("sites/{id}/automations")]
+    public async Task<IActionResult> Automations(string id) => Json(await site.AutomationsAsync(id, Q, Caller));
+
+    [HttpPut("sites/{id}/automations/{automationId}/recipe")]
+    public async Task<IActionResult> EditAutomationRecipe(string id, string automationId, CancellationToken ct) => Json(await site.EditAutomationRecipeAsync(id, automationId, await Body(ct), Caller));
+
+    [HttpDelete("sites/{id}/automations/{automationId}")]
+    public async Task<IActionResult> DeleteAutomation(string id, string automationId)
+    {
+        await site.RemoveAutomationAsync(id, automationId, Caller);
+        return NoContent();
+    }
+
+    [HttpPost("sites/{id}/forms/{formId}/flows/{flowId}/test")]
+    public async Task<IActionResult> TestFormFlow(string id, string formId, string flowId, CancellationToken ct) => Json(await site.TestFormFlowAsync(id, formId, flowId, await Body(ct), Caller));
+
     // ---------------------------------------------------------------- redirects
 
     [HttpGet("sites/{id}/redirects")]

@@ -178,7 +178,7 @@ public abstract partial class SiteContractTests(SiteStoreKind kind) : SiteTestBa
         var bundle = made["bundle"]!;
         Assert.Matches("^[0-9a-f]{64}$", made["stamp"]!.GetValue<string>());
         Assert.Equal(Sorted("collections", "engine", "forms", "media", "menus", "pages", "parts", "site"), Keys(bundle));
-        Assert.Equal(Sorted("baseUrl", "basePath", "description", "faviconMediaId", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "theme", "title"), Keys(bundle["site"]!));
+        Assert.Equal(Sorted("baseUrl", "basePath", "description", "faviconMediaId", "flows", "footer", "footerMenuId", "footerText", "header", "headerMenuId", "homePageId", "id", "indexable", "language", "logoMediaId", "name", "theme", "title"), Keys(bundle["site"]!));
         Assert.Equal(new[] { "document", "footer", "header", "id", "inSitemap", "itemCollection", "kind", "layout", "path", "seo", "title", "updatedAt" }, Keys(bundle["pages"]![0]!));
         var (files, routes) = Build(bundle);
         var stale = await A.Post($"/sites/{siteId}/versions", new JsonObject { ["stamp"] = new string('f', 64), ["publish"] = JsonNode.Parse(Json(ids)), ["files"] = files, ["routes"] = routes });

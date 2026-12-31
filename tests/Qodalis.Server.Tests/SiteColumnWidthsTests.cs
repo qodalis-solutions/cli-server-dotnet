@@ -74,7 +74,7 @@ public class SiteColumnWidthsTests
         // JSON values, documents, file content and queries: unbounded text on purpose; anything else gets a width
         var expected = new[]
         {
-            "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Consent", "SiteEntity.Maintenance", "SiteEntity.Scripts", "SiteEntity.Texts", "SiteEntity.Theme", "SiteFormEntity.Fields",
+            "SiteDatasetEntity.Fields", "SiteDatasetEntity.Query", "SiteEntity.Actions", "SiteEntity.DataCollections", "SiteEntity.FooterText", "SiteEntity.Hosts", "SiteEntity.Consent", "SiteEntity.Maintenance", "SiteEntity.Scripts", "SiteEntity.Texts", "SiteEntity.Theme", "SiteFormEntity.Fields",
             "SiteFormEntity.PublicFields", "SiteMenuEntity.Items", "SitePageEntity.Document", "SitePartEntity.Document", "SiteRevisionEntity.Snapshot", "SiteSubmissionEntity.Data", "SiteThemeEntity.Manifest",
             "SiteThemeFileEntity.Content", "SiteVersionEntity.Meta", "SiteVersionEntity.Routes", "SiteVersionEntity.ScriptHosts", "SiteVersionEntity.Warnings", "SiteVersionFileEntity.Content",
         }.Order(StringComparer.Ordinal).ToList();
@@ -107,7 +107,7 @@ public class SiteColumnWidthsTests
     [Fact]
     public void Step_7_entities_are_the_theme_tables_and_their_free_text_is_widened_on_SQL_Server()
     {
-        Assert.Equal([typeof(SiteThemeEntity), typeof(SiteThemeFileEntity)], SiteModelBuilderExtensions.Step7Entities);
+        Assert.Equal([typeof(SiteThemeEntity), typeof(SiteThemeFileEntity), typeof(SiteActionPressEntity), typeof(SiteActionCounterEntity)], SiteModelBuilderExtensions.Step7Entities);
         var model = SqlServerModel();
         Assert.True(model.FindEntityType(typeof(SiteThemeEntity))!.FindProperty(nameof(SiteThemeEntity.Name))!.GetMaxLength() >= 400);
         Assert.True(model.FindEntityType(typeof(SiteThemeEntity))!.FindProperty(nameof(SiteThemeEntity.Description))!.GetMaxLength() >= 1000);

@@ -105,6 +105,17 @@ public interface ISiteStore
     Task SetSubmissionDataAsync(string id, JsonObject data, CancellationToken ct = default);
     /// <summary>Every submission of the form, oldest first (CSV export).</summary>
     Task<IReadOnlyList<SubmissionRecord>> AllSubmissionsAsync(string formId, CancellationToken ct = default);
+    // Presses of action buttons: accepted ones are rows (the last 7 days are counted from them), refusals only move the counter row of the action
+    /// <summary>Stores an accepted press and counts it in the action's counters (<c>Total</c>, <c>LastAt</c>).</summary>
+    Task AddPressAsync(ActionPressRecord press, CancellationToken ct = default);
+    /// <summary>Adds <paramref name="count"/> refused presses to the action's counters (the last refusal is <paramref name="at"/> and <paramref name="reason"/>). One row per action, updated in place.</summary>
+    Task AddRefusalsAsync(string siteId, string actionId, int count, string at, string reason, CancellationToken ct = default);
+    /// <summary>The counters of an action: from its counter row, and the accepted presses since <paramref name="since7Days"/> (counted by the index, never a scan of refusals).</summary>
+    Task<ActionStats> PressStatsAsync(string siteId, string actionId, string since7Days, CancellationToken ct = default);
+    /// <summary>Removes the counters and the presses of an action, or of the whole site.</summary>
+    Task DeletePressesAsync(string siteId, string? actionId = null, CancellationToken ct = default);
+    /// <summary>Removes the accepted presses older than <paramref name="before"/> (the counters stay).</summary>
+    Task PurgePressesAsync(string before, CancellationToken ct = default);
     /// <summary>Submissions of the form from this hashed address since <paramref name="since"/> (any status).</summary>
     Task<int> CountSubmissionsByIpAsync(string formId, string ipHash, string since, CancellationToken ct = default);
     /// <summary>Removes the form's submissions created before <paramref name="before"/>, except the approved ones (they are published content); returns how many.</summary>

@@ -68,7 +68,7 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             await connection.OpenAsync();
             foreach (var sql in new[]
             {
-                "DROP INDEX IF EXISTS IX_QdSiteSites_ThemeId", "DROP TABLE QdSiteThemeFiles", "DROP TABLE QdSiteThemes",
+                "DROP INDEX IF EXISTS IX_QdSiteSites_ThemeId", "DROP TABLE QdSiteActionCounters", "DROP TABLE QdSiteActionPresses", "ALTER TABLE QdSiteSites DROP COLUMN Actions", "DROP TABLE QdSiteThemeFiles", "DROP TABLE QdSiteThemes",
                 "ALTER TABLE QdSiteSites DROP COLUMN ThemeId", "ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme", "ALTER TABLE QdSiteSites DROP COLUMN Maintenance", "ALTER TABLE QdSiteSites DROP COLUMN Texts",
                 "ALTER TABLE QdSiteVersions DROP COLUMN ThemeId", "ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion", "ALTER TABLE QdSiteVersions DROP COLUMN SiteRevision",
                 "ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding", "ALTER TABLE QdSiteForms DROP COLUMN Moderation", "ALTER TABLE QdSiteMedia DROP COLUMN Decorative",
@@ -668,10 +668,10 @@ public sealed class SiteEfCoreStoreTests : IAsyncLifetime
             return [.. names];
         }
         Assert.Equal(
-            ["QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteParts", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteThemeFiles", "QdSiteThemes", "QdSiteVersionFiles", "QdSiteVersions"],
+            ["QdSiteActionCounters", "QdSiteActionPresses", "QdSiteDatasets", "QdSiteForms", "QdSiteMedia", "QdSiteMenus", "QdSitePages", "QdSiteParts", "QdSiteRedirects", "QdSiteRevisions", "QdSiteSites", "QdSiteSubmissions", "QdSiteThemeFiles", "QdSiteThemes", "QdSiteVersionFiles", "QdSiteVersions"],
             Names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
-            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "Maintenance", "Texts", "Scripts", "Consent", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
+            new[] { "Id", "Name", "PathPrefix", "Hosts", "BaseUrl", "Language", "Title", "Description", "LogoMediaId", "MediaFolder", "Maintenance", "Texts", "Scripts", "Consent", "Actions", "FaviconMediaId", "HeaderMenuId", "FooterMenuId", "FooterText", "Indexable", "Theme",
              "HomePageId", "DataCollections", "Header", "Footer", "ThemeId", "ThemeVersion", "ThemeScheme", "ActiveVersionId", "Revision", "CreatedAt", "UpdatedAt" }.Order().ToArray(),
             Names("SELECT name FROM pragma_table_info('QdSiteSites')").Order().ToArray());
         Assert.Contains("IX_QdSitePages_SiteId_ParentId_Slug", Names("SELECT name FROM sqlite_master WHERE type = 'index'"));

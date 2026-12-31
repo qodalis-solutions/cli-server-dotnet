@@ -24,10 +24,10 @@ public static class SiteModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QdSiteSites</c>, … with the default prefix).</summary>
     public const string Sites = "SiteSites", Pages = "SitePages", Revisions = "SiteRevisions", Menus = "SiteMenus", Forms = "SiteForms", Submissions = "SiteSubmissions",
-        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets", Parts = "SiteParts", Themes = "SiteThemes", ThemeFiles = "SiteThemeFiles";
+        Media = "SiteMedia", Versions = "SiteVersions", VersionFiles = "SiteVersionFiles", Redirects = "SiteRedirects", Datasets = "SiteDatasets", Parts = "SiteParts", Themes = "SiteThemes", ThemeFiles = "SiteThemeFiles", ActionPresses = "SiteActionPresses", ActionCounters = "SiteActionCounters";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets, Parts, Themes, ThemeFiles];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Sites, Pages, Revisions, Menus, Forms, Submissions, Media, Versions, VersionFiles, Redirects, Datasets, Parts, Themes, ThemeFiles, ActionPresses, ActionCounters];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddSiteSchema</c>).</summary>
     public const string MigrationSource = "qd-site";
@@ -72,7 +72,7 @@ public static class SiteModelBuilderExtensions
     public static readonly IReadOnlyList<Type> Step4Entities = [typeof(SitePartEntity)];
 
     /// <summary>The entities that exist since migration step 7 (themes): step 3 leaves them alone, step 7 creates them at the widths of the model.</summary>
-    public static readonly IReadOnlyList<Type> Step7Entities = [typeof(SiteThemeEntity), typeof(SiteThemeFileEntity)];
+    public static readonly IReadOnlyList<Type> Step7Entities = [typeof(SiteThemeEntity), typeof(SiteThemeFileEntity), typeof(SiteActionPressEntity), typeof(SiteActionCounterEntity)];
 
     /// <summary>Tests only: builds the model with the SQL Server widths without the SQL Server provider (its package is not referenced by the tests, so a test of a missing provider stays true).</summary>
     public static readonly AsyncLocal<bool> ForceSqlServerWidths = new();
@@ -152,6 +152,8 @@ public static class SiteModelBuilderExtensions
             // migration step 7: the owner's own scripts and the consent banner texts (unbounded text, JSON)
             e.Property(s => s.Scripts);
             e.Property(s => s.Consent);
+            // migration step 7: the actions buttons start (unbounded text, JSON)
+            e.Property(s => s.Actions);
             e.Property(s => s.ActiveVersionId).HasMaxLength(Key);
             e.Property(s => s.CreatedAt).HasMaxLength(Time);
             e.Property(s => s.UpdatedAt).HasMaxLength(Time);
@@ -334,6 +336,28 @@ public static class SiteModelBuilderExtensions
             e.Property(t => t.Integrity).HasMaxLength(100);
             e.Property(t => t.InstalledAt).HasMaxLength(Time);
             e.Property(t => t.InstalledBy).HasMaxLength(Short);
+        });
+        modelBuilder.Entity<SiteActionPressEntity>(e =>
+        {
+            e.ToTable(Name(ActionPresses), schema);
+            e.HasKey(p => p.Id);
+            // the last seven days of an action are counted by this index
+            e.HasIndex(p => new { p.SiteId, p.ActionId, p.At }).HasDatabaseName($"IX_{Name(ActionPresses)}_SiteId_ActionId_At");
+            e.Property(p => p.Id).HasMaxLength(Key);
+            e.Property(p => p.SiteId).HasMaxLength(Key);
+            e.Property(p => p.ActionId).HasMaxLength(Key);
+            e.Property(p => p.At).HasMaxLength(Time);
+            e.Property(p => p.IpHash).HasMaxLength(Key);
+        });
+        modelBuilder.Entity<SiteActionCounterEntity>(e =>
+        {
+            e.ToTable(Name(ActionCounters), schema);
+            e.HasKey(c => new { c.SiteId, c.ActionId });
+            e.Property(c => c.SiteId).HasMaxLength(Key);
+            e.Property(c => c.ActionId).HasMaxLength(Key);
+            e.Property(c => c.LastPressedAt).HasMaxLength(Time);
+            e.Property(c => c.LastRefusedAt).HasMaxLength(Time);
+            e.Property(c => c.LastRefusedReason).HasMaxLength(Short);
         });
         modelBuilder.Entity<SiteThemeFileEntity>(e =>
         {

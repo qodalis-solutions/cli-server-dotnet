@@ -74,6 +74,8 @@ public static class SiteConstants
     public const string ChangedEvent = "site:changed";
     public const string PublishedEvent = "site:published";
     public const string FormSubmittedEvent = "site:form-submitted";
+    /// <summary>A visitor pressed a button that starts a flow.</summary>
+    public const string ActionPressedEvent = "site:action-pressed";
     public const string PageSavedEvent = "site:page-saved";
     public const string PagePublishedEvent = "site:page-published";
     public const string PageUnpublishedEvent = "site:page-unpublished";
@@ -151,6 +153,15 @@ public sealed class SiteCaller
 
 public sealed record SiteRoute(string PageId, string Path);
 
+/// <summary>One accepted press of an action button (a refused one is only counted, never stored): kept for the counters of the last 7 days. Nothing personal beyond the hashed address.</summary>
+public sealed record ActionPressRecord(string Id, string SiteId, string ActionId, string At, string? IpHash);
+
+/// <summary>The counters of an action: presses that started its flow, those of the last 7 days, the last one's time, the refused ones and the last refusal.</summary>
+public sealed record ActionStats(int Total, int Last7Days, string? LastAt, int Refused, ActionRefusal? LastRefused);
+
+/// <summary>When the last refused press happened and why (a short code).</summary>
+public sealed record ActionRefusal(string At, string Reason);
+
 public sealed record SiteRecord
 {
     public string Id { get; init; } = "";
@@ -192,6 +203,8 @@ public sealed record SiteRecord
     public JsonArray Scripts { get; init; } = [];
     /// <summary>The consent banner texts <c>{ text?, accept?, reject? }</c> for the scripts that need consent; empty: the defaults of the site's language (migration step 7). Never changed in place.</summary>
     public JsonObject Consent { get; init; } = new();
+    /// <summary>The things buttons start (at most 50, each a JSON object checked by <c>SiteActions.Validate</c>: id, name, enabled, flowId, success, failure, input, fields, confirm, limit); an empty list for none (migration step 7). Changed only by the actions API.</summary>
+    public JsonArray Actions { get; init; } = [];
     public string? ActiveVersionId { get; init; }
     public int Revision { get; init; } = 1;
     /// <summary>ISO 8601 UTC with milliseconds (<c>2026-12-14T10:00:00.000Z</c>), as every date of this plugin.</summary>

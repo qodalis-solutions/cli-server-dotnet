@@ -393,7 +393,9 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         Assert.Equal(["7", "6", "5"], down.Applied.Select(a => a.Id));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name = 'SiteRevision'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1'"));
-        Assert.Equal(["5", "6", "7"], (await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied.Select(a => a.Id));
+        var upAgain = await migrations.RunAsync("cli", "up", new QdMigrationRunOptions());
+        Assert.True(upAgain.Error == null, upAgain.Error);
+        Assert.Equal(["5", "6", "7"], upAgain.Applied.Select(a => a.Id));
         Assert.Empty((await migrations.RunAsync("cli", "up", new QdMigrationRunOptions())).Applied);
     }
 
@@ -443,8 +445,8 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         }
         SqliteConnection.ClearAllPools();
         // cut it back to what step 6 left: no theme tables, index or columns, and no Maintenance, Texts, Scripts or Consent column on the sites and no ScriptHosts or Meta on the versions
-        Sql("DROP INDEX IX_QdSiteSites_ThemeId; DROP TABLE QdSiteThemeFiles; DROP TABLE QdSiteThemes; ALTER TABLE QdSiteSites DROP COLUMN ThemeId; ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion; ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme; ALTER TABLE QdSiteSites DROP COLUMN Maintenance; ALTER TABLE QdSiteSites DROP COLUMN Texts; ALTER TABLE QdSiteSites DROP COLUMN Scripts; ALTER TABLE QdSiteSites DROP COLUMN Consent; ALTER TABLE QdSiteVersions DROP COLUMN ScriptHosts; ALTER TABLE QdSiteVersions DROP COLUMN Meta; ALTER TABLE QdSiteVersions DROP COLUMN ThemeId; ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion; ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding; ALTER TABLE QdSiteMedia DROP COLUMN Decorative; ALTER TABLE QdSiteForms DROP COLUMN Moderation");
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent')"));
+        Sql("DROP INDEX IX_QdSiteSites_ThemeId; DROP TABLE QdSiteActionCounters; DROP TABLE QdSiteActionPresses; DROP TABLE QdSiteThemeFiles; DROP TABLE QdSiteThemes; ALTER TABLE QdSiteSites DROP COLUMN Actions; ALTER TABLE QdSiteSites DROP COLUMN ThemeId; ALTER TABLE QdSiteSites DROP COLUMN ThemeVersion; ALTER TABLE QdSiteSites DROP COLUMN ThemeScheme; ALTER TABLE QdSiteSites DROP COLUMN Maintenance; ALTER TABLE QdSiteSites DROP COLUMN Texts; ALTER TABLE QdSiteSites DROP COLUMN Scripts; ALTER TABLE QdSiteSites DROP COLUMN Consent; ALTER TABLE QdSiteVersions DROP COLUMN ScriptHosts; ALTER TABLE QdSiteVersions DROP COLUMN Meta; ALTER TABLE QdSiteVersions DROP COLUMN ThemeId; ALTER TABLE QdSiteVersions DROP COLUMN ThemeVersion; ALTER TABLE QdSiteVersionFiles DROP COLUMN Encoding; ALTER TABLE QdSiteMedia DROP COLUMN Decorative; ALTER TABLE QdSiteForms DROP COLUMN Moderation");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent', 'Actions')"));
         var migrations = await StartAsync(
             m => m.AddSiteSchema("cli", db => db.ApplyMigrationsOnStartup()),
             qd => qd.AddSiteEfCore(o => o.UseSqlite(ConnectionString)));
@@ -453,8 +455,8 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         // back to what step 6 left: no theme tables, no theme columns, no index
         var down = await migrations.RunAsync("cli", "down", new QdMigrationRunOptions { To = "6" });
         Assert.Equal(["7"], down.Applied.Select(a => a.Id));
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QdSiteThemes', 'QdSiteThemeFiles', 'IX_QdSiteSites_ThemeId')"));
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('ThemeId', 'ThemeVersion', 'ThemeScheme', 'Maintenance', 'Texts', 'Scripts', 'Consent')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QdSiteThemes', 'QdSiteThemeFiles', 'IX_QdSiteSites_ThemeId', 'QdSiteActionPresses', 'QdSiteActionCounters', 'IX_QdSiteActionPresses_SiteId_ActionId_At')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('ThemeId', 'ThemeVersion', 'ThemeScheme', 'Maintenance', 'Texts', 'Scripts', 'Consent', 'Actions')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ThemeId', 'ThemeVersion', 'ScriptHosts', 'Meta')"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersionFiles') WHERE name = 'Encoding'"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteMedia') WHERE name = 'Decorative'"));
@@ -468,16 +470,17 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         // up from step 6
         var up = await migrations.RunAsync("cli", "up", new QdMigrationRunOptions());
         Assert.Equal(["7"], up.Applied.Select(a => a.Id));
-        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('QdSiteThemes', 'QdSiteThemeFiles')"));
+        Assert.Equal(4L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('QdSiteThemes', 'QdSiteThemeFiles', 'QdSiteActionPresses', 'QdSiteActionCounters')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QdSiteActionPresses_SiteId_ActionId_At'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QdSiteSites_ThemeId'"));
         Assert.Equal(3L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('ThemeId', 'ThemeVersion', 'ThemeScheme') AND \"notnull\" = 0"));
         Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ThemeId', 'ThemeVersion') AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersionFiles') WHERE name = 'Encoding' AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteMedia') WHERE name = 'Decorative' AND \"notnull\" = 0"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteForms') WHERE name = 'Moderation' AND \"notnull\" = 0"));
-        Assert.Equal(4L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent') AND \"notnull\" = 0"));
+        Assert.Equal(5L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteSites') WHERE name IN ('Maintenance', 'Texts', 'Scripts', 'Consent', 'Actions') AND \"notnull\" = 0"));
         Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteVersions') WHERE name IN ('ScriptHosts', 'Meta') AND \"notnull\" = 0"));
-        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Id = 'S1' AND Maintenance IS NULL AND Texts IS NULL AND Scripts IS NULL AND Consent IS NULL"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteSites WHERE Id = 'S1' AND Maintenance IS NULL AND Texts IS NULL AND Scripts IS NULL AND Consent IS NULL AND Actions IS NULL"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersions WHERE Id = 'V1' AND ScriptHosts IS NULL AND Meta IS NULL"));
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QdSiteThemes') WHERE name = 'Archive'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM QdSiteVersionFiles WHERE VersionId = 'V1' AND Encoding IS NULL"));

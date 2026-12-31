@@ -172,7 +172,7 @@ public sealed partial class SiteService
         var allowed = await Data.AllowedAsync(site);
         var menus = await Store.ListMenusAsync(site.Id);
         return new SiteRefs(media.Select(m => m.Id).ToList(), forms.Select(f => f.Id).ToList(), pages.Select(p => p.Id).ToList(), RefCollections(allowed.Values), ItemPagesOf(pages),
-            menus.Select(m => m.Id).ToList(), await PartsMapAsync(site.Id), SiteTheme.PaletteIds(site.Theme));
+            menus.Select(m => m.Id).ToList(), await PartsMapAsync(site.Id), SiteTheme.PaletteIds(site.Theme), ActionIds: SiteActionRules.IdsOf(site.Actions).ToList());
     }
 
     private static Dictionary<string, JsonNode?> ErrorsExtra(IEnumerable<SiteValidationError> errors) => new() { ["errors"] = SiteTheme.ErrorsJson(errors) };

@@ -179,7 +179,8 @@ public static class QdEfStoreSchema
         var missing = false;
         await WithSessionAsync(db, ct, async session =>
         {
-            if (!await QdSqlSchema.TableExistsAsync(session, index.Table, index.Schema)) return;
+            // a table the database does not have yet (a later migration creates it, with its indexes): there is nothing to index now
+            if (!await QdSqlSchema.TableExistsAsync(session, index.Table, index.Schema)) { missing = true; return; }
             foreach (var column in index.Columns)
                 if (!await QdSqlSchema.ColumnExistsAsync(session, index.Table, column, index.Schema)) { missing = true; return; }
         });

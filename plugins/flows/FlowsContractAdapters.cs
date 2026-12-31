@@ -99,6 +99,18 @@ internal sealed class FlowsRecipesAdapter(FlowsService service) : IFlowsRecipes
         return new JsonObject { ["items"] = items, ["total"] = result.Total };
     }
 
+    public async Task<JsonObject> ListEnabledOnEventAsync(string eventType, CancellationToken cancellationToken = default)
+    {
+        var items = new JsonArray();
+        for (var page = 1; ; page++)
+        {
+            var batch = await service.ListAsync(FlowsService.SystemCaller, new FlowQuery { Page = page.ToString(System.Globalization.CultureInfo.InvariantCulture), Size = "100", Enabled = "true" }, cancellationToken);
+            foreach (var f in batch.Items.Where(f => f.Trigger.Event == eventType)) items.Add(Row(f));
+            if (page * 100L >= batch.Total || batch.Items.Count == 0) break;
+        }
+        return new JsonObject { ["items"] = items, ["total"] = items.Count };
+    }
+
     public Task<JsonObject> CreateAsync(FlowsPortCaller caller, string name, string title, string description, JsonObject definition, string recipe, JsonObject recipeParams, CancellationToken cancellationToken = default) =>
         Port(async () =>
         {

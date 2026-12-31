@@ -395,6 +395,7 @@ public static class SiteDocuments
         public IReadOnlyDictionary<string, string>? Parts;
         public IReadOnlyDictionary<string, SiteRefCollection>? Collections;
         public IReadOnlyDictionary<string, string>? ItemPages;
+        public HashSet<string>? Actions;
         public SitePageContext Page = new();
         public SiteBlockDefinition? Def;
         public JsonObject? Settings;
@@ -422,6 +423,7 @@ public static class SiteDocuments
             ctx.Parts = refs.Parts;
             ctx.Palette = refs.PaletteIds == null ? null : new HashSet<string>(refs.PaletteIds, StringComparer.Ordinal);
             ctx.TextNames = refs.TextNames == null ? null : new HashSet<string>(refs.TextNames, StringComparer.Ordinal);
+            ctx.Actions = refs.ActionIds == null ? null : new HashSet<string>(refs.ActionIds, StringComparer.Ordinal);
         }
         if (page != null) ValidatePage(ctx, page);
         if (document is not JsonObject doc)
@@ -855,8 +857,11 @@ public static class SiteDocuments
                     ctx.Add($"{path}.url", "invalid_link", "Use an http(s), mailto or tel address, a path starting with / or an anchor.", blockId);
                 else if (CodePointLength(url) > MaxUrlLength) ctx.Add($"{path}.url", "too_long", "The address has at most 2000 characters.", blockId);
                 break;
+            case "action":
+                SiteActionRules.ValidateLink(link, path, ctx.Actions, (p, code, message) => ctx.Add(p, code, message, blockId));
+                break;
             default:
-                ctx.Add($"{path}.type", "invalid_type", "A link is a page or a url.", blockId);
+                ctx.Add($"{path}.type", "invalid_type", "A link is a page, a url or an action.", blockId);
                 break;
         }
     }

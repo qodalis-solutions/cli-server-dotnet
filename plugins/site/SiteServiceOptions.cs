@@ -48,6 +48,13 @@ public sealed class SiteServiceOptions
     public Func<string, JsonObject, SiteEventChain, Task>? PublishChainedEvent { get; init; }
     /// <summary>The flows plugin's scopes service (<c>IFlowsScopes</c>), looked up on every use; null: the flows plugin is not there. Deleting a site disables the flows scoped to it.</summary>
     public Func<Qodalis.Server.Abstractions.Flows.IFlowsScopes?>? FlowScopes { get; init; }
+    /// <summary>The flows plugin as a plugin that makes flows from recipes uses it (<c>IFlowsRecipes</c>), looked up on every use; null: the flows plugin is not there (buttons that start a flow are not offered).</summary>
+    public Func<Qodalis.Server.Abstractions.Flows.IFlowsRecipes?>? Flows { get; init; }
+    /// <summary>The members of tasks projects (<c>ITasksMembers</c>): a recipe that makes tasks adds its flow to the project; null: the tasks plugin is not there.</summary>
+    public Func<Qodalis.Server.Abstractions.Tasks.ITasksMembers?>? TasksMembers { get; init; }
+    /// <summary>The default presses per visitor and per site an hour for an action that names no limit of its own (10 and 1000).</summary>
+    public int ActionsPerVisitorPerHour { get; init; } = 10;
+    public int ActionsPerSitePerHour { get; init; } = 1000;
     /// <summary>The notifications of the server (null: none).</summary>
     public Func<IQdNotifications?>? Notifications { get; init; }
     /// <summary>The server's <c>server.hosts</c> service (looked up on every use; null: the server does not publish it, so a host name is never "not allowed").</summary>

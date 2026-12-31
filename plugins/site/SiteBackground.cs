@@ -84,6 +84,8 @@ internal sealed class SiteBackground(SiteService service, SiteOptions options, I
         _subscription?.Dispose();
         _dataSubscription?.Dispose();
         _fileUsage?.Dispose();
+        // the refusals counted in the last second are written (best effort)
+        try { await service.FlushRefusalsAsync(); } catch (Exception) { }
         try
         {
             await _stop.CancelAsync();

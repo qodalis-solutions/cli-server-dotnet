@@ -208,6 +208,8 @@ public static class QdBuilderSiteExtensions
             },
             Notifications = () => sp.GetService<IQdNotifications>(),
             FlowScopes = () => sp.GetService<Qodalis.Server.Abstractions.Flows.IFlowsScopes>(),
+            Flows = () => sp.GetService<Qodalis.Server.Abstractions.Flows.IFlowsRecipes>(),
+            TasksMembers = () => sp.GetService<Qodalis.Server.Abstractions.Tasks.ITasksMembers>(),
             Hosts = () => sp.GetService<QdPluginServices>()?.Get<QdServerHosts>(QdServerHosts.Name),
             Root = () => sp.GetService<QdPluginServices>()?.Get<QdServerRoot>(QdServerRoot.Name),
             ErrorPages = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.ErrorPages.QdErrorPages>(Qodalis.Server.ErrorPages.QdErrorPages.Name),
@@ -239,6 +241,7 @@ public static class QdBuilderSiteExtensions
         JsonValue v when v.TryGetValue<int>(out var i) => i,
         JsonValue v when v.TryGetValue<long>(out var l) => l,
         JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        JsonValue v when v.TryGetValue<double>(out var d) => d,
         null => null,
         // an object or a list goes out as a structure (the data of a form post, the hosts of a site), not as its text
         JsonObject o => o.ToDictionary(p => p.Key, p => ValueOf(p.Value)),
