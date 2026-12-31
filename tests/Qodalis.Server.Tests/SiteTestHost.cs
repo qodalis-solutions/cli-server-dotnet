@@ -173,7 +173,9 @@ public sealed class SiteTestHost : IAsyncDisposable
         get
         {
             var service = Host.Services.GetRequiredService<SiteService>();
-            foreach (var owner in new[] { "shop", "shopa", "shopb", "shopc", "harbor", "lumen", "other", "weather", "shop-a", "shop-extra", "someone-else" }) service.Blocks.HostOwners.Add(owner);
+            // tests read Service from many tasks at once: the owner set is not a concurrent collection
+            lock (service.Blocks.HostOwners)
+                foreach (var owner in new[] { "shop", "shopa", "shopb", "shopc", "harbor", "lumen", "other", "weather", "shop-a", "shop-extra", "someone-else" }) service.Blocks.HostOwners.Add(owner);
             return service;
         }
     }

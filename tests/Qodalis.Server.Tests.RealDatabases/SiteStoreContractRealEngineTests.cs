@@ -24,6 +24,8 @@ internal sealed class SiteRealStores : ISiteRealStores
     {
         var engine = Engine(kind);
         var (connection, drop) = await SiteRealDb.NewDatabaseAsync(engine);
+        // a test fires 300 submissions at once: the pool (default 100) must stay under the server's max_connections (100 on a stock PostgreSQL), so the requests queue for a connection instead of failing
+        if (engine == SiteEngine.Postgres) connection = new Npgsql.NpgsqlConnectionStringBuilder(connection) { MaxPoolSize = 20 }.ConnectionString;
         return (SiteRealDb.Use(engine, connection), drop);
     }
 }
