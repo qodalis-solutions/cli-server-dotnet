@@ -26,26 +26,36 @@ The connection's **Test** lists the models of the server.
 
 The list comes from `GET /api/tags`; for each model `POST /api/show` says what it can do (`tools`, `vision`, `thinking`, `completion`; embedding models are left out), its context
 length and how it takes `think`. A model whose `show` cannot be read is listed with `tools: false`. For an older server whose `show` lists no capabilities a small table of known
-families is used. A quarter of the context (at most 8192) is kept for the answer. There are no prices.
+families is used. A quarter of the context (at most 8192) is kept for the answer. There are no prices: usage is counted in tokens only.
+
+### The context size
+
+The context belongs to the operator of the Ollama server, so the plugin reports (and the assistant fits its history in, summarising at 70% of it) the size the server really
+applies, found in this order: the connection's `contextLength` (cut to the model's own maximum, and sent as `options.num_ctx`); else what `show` says the server applies
+(`serving_context_length`; `num_ctx` is then not sent, so the operator's setting is kept); else the model's own context length, at most 32768 (8192 when `show` says nothing),
+which is reported and sent. If your server's `show` does not say its size, set `contextLength`. A small context (8192 leaves a window of 6144) can barely hold the tool
+descriptions; give the assistant at least 32768.
 
 ## What is sent
 
 - `stream: true`, `options.num_ctx` (unless the server's own configured size is the one reported) and `options.num_predict`; one `POST /api/show` per chat turn.
 - `think` from the effort: the level of that name when the model has levels, `true` for an on/off control, nothing for a model that does not think. The thinking of an answer goes back
   to the model with the next request.
-- A response schema becomes `format`. Images go in `images`; text files are put in the message.
+- A response schema becomes `format`. Images go in `images`; text files are put in the message; a PDF or another file type is refused (`capability_missing`, `files`).
 - Tool calls have no ids in Ollama: a result is a `tool` message that names the tool and follows the calls in their order.
 
-Errors map to the contract. The key, the path and the query of a URL are never in a message: a failure names the origin of the base URL. A stop of the turn ends the call at once, also
-while it waits for the server. The timeouts are those of Node's `fetch`: 10 s to connect, 300 s for the response headers and between two lines of the answer, and no total time for a
-streamed answer; a model listing is bounded at 15 s and a `show` at 10 s.
+Errors map to the contract: `401`, `402` and `403` are `auth`; `429` is `rate_limited` (with `Retry-After`); `503` (the request queue is full) is `overloaded`; `404` (the
+model is not pulled) and other `4xx` are `bad_request`; `413`, or a `400` or an `error` line of the stream that says the prompt does not fit, is `context_too_long`; `5xx`, `408` and
+a lost connection are `unavailable`. The key, the path and the query of a URL are never in a message: a failure names the **origin** of the base URL (scheme, host and port) only. A
+stop of the turn ends the call at once, also while it waits for the server. The timeouts: 10 s to connect, 300 s for the response headers and between two lines of the answer, and
+no total time for a streamed answer; a model listing is bounded at 15 s and a `show` at 10 s.
 
 ## What leaves the server
 
 Every request goes from the server to the base URL of the connection and nowhere else:
 
-- `POST /api/chat`: the conversation (the person's messages, the assistant's, the **results of the tools**, attachments), the assistant's instructions and the definitions of the
-  tools the person may use. `POST /api/show` and `GET /api/tags`: no conversation data.
-- The key, when there is one, goes only in the `Authorization` header of those requests. Secret values are redacted from tool results before they are sent.
+- `POST /api/chat`: the conversation (the person's messages, the assistant's, the **results of the tools**, images and text files), the assistant's instructions and the definitions of the
+  tools the person may use. `POST /api/show` and `GET /api/tags`: no conversation data (`show` carries the model name only).
+- The key, when there is one, goes only in the `Authorization: Bearer` header of those requests. Secret values are redacted from tool results before they are sent.
 
 With a local server nothing leaves your network. With `https://ollama.com` or a proxy, that service sees the same data.

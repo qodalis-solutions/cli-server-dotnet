@@ -3,6 +3,26 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+### Added
+
+- **AI assistant** (spec `web-cli/docs/superpowers/specs/2026-12-30-ai-assistant-design.md`): a person with `ai:use` tells the server what they want in plain language and the server carries it out with its own tools and commands, as that person. Four plugins: `Qodalis.Server.Plugin.Ai` (the conversation loop, approvals, stores, budgets, the HTTP API at `/api/v1/qd/ai`, the settings) and the model providers `Qodalis.Server.Plugin.Ai.Anthropic`, `Qodalis.Server.Plugin.Ai.OpenAi` and `Qodalis.Server.Plugin.Ai.Ollama`. Add them with `qd.AddAi(...)` and `qd.AddPlugin<AnthropicPluginEntry>()` (or `OpenAiPluginEntry`, `OllamaPluginEntry`). Settings: `connection`, `model`, `smallModel`, `effort`, `models`, `database`, `instructions`, `tools`, `exclude`, `alwaysAsk`, `shell`, `maxSteps` (25), `dailyTokensPerUser` (2000000), `monthlyTokens` (0), `retentionDays` (90). Permissions `ai:use`, `ai:admin` and `ai:audit`. Without `database` (a SQL connection of the databases plugin), conversations are kept in memory. The READMEs of the four plugins list the settings, the API and what leaves the server.
+- **What leaves the server:** the conversation, the assistant's instructions (server name and version, installed plugins, the person's name and language, the page they are on), the tool definitions and the results of the tools go to the provider's address from the connection: `https://api.anthropic.com` (Anthropic), `https://api.openai.com/v1` or the address you set (OpenAI-compatible, Azure OpenAI, local servers), `http://localhost:11434` or the address you set (Ollama). Secret values are redacted from tool results first, and the person never talks to the provider directly. Say so to the people who use it.
+- **Approvals.** The assistant asks before a change: destructive calls, the shell and tools in `alwaysAsk` always ask; read calls run; a change asks unless the person allowed that tool for the conversation. An approval is bound to the exact arguments, may be edited, and shows a preview where the tool has one. A preview is shown to the person and never sent to the model.
+- **The tool service** (`IQdTools`), used by the MCP endpoint and the assistant: `ListAsync`, `GetAsync`, `ClassifyAsync`, `ValidateAsync`, `PreviewAsync` and `CallAsync` with the person's permissions. `McpToolDefinition` gets optional `ClassifyAsync` (`read`, `change` or `destructive`; without it the annotations decide) and `PreviewAsync` (output blocks, changes nothing); `McpToolResult` gets optional `Blocks`, which the MCP endpoint ignores, so what MCP clients receive is unchanged.
+- **Commands say whether they change something:** `ICliCommandProcessor` has optional `ReadOnly` and `Destructive` (never both; a sub-command inherits its parent's mark). Unmarked commands count as `change`.
+- **Shell without a terminal:** tools `shell_run` (with `timeoutSeconds`), `shell_start`, `shell_read` and `shell_stop`, permission `shell:execute`, in the `users` and `anonymous` shell access modes only. The MCP endpoint hides them unless the new option `McpOptions.Shell` is `true` (default `false`).
+- **Plugin store plugins from the assistant and MCP:** the admin plugin gets `plugins_search`, `plugins_info`, `plugins_installed`, `plugins_plan`, `plugins_install`, `plugins_update`, `plugins_remove`, `plugins_settings_get` and `plugins_settings_set` (a secret setting takes only a vault reference). Installing, updating and removing need `plugins:install` (settings: `config:write`) and have a preview of the dependency plan.
+- **Previews** on `flows_save_draft`, `flows_publish`, `flows_action_save`, `reports_create`, `reports_update`, `jobs_definitions_save`, `messaging_send` and `config_set`; `data_query` and `data_saved_run` are classified per statement (read, change or destructive).
+- On a restart or a stop of the server, a running assistant turn gets 10 seconds to finish its tool calls (`AiOptions.ShutdownGraceMs`) before the conversation is set to `restarting`.
+- `shell_run`'s `timeoutSeconds` is a whole number: 0 or less gives the default of 60 seconds, and it is capped at 86400 seconds and by the shell's `MaxDuration`.
+
+### Changed
+
+- **Tools marked `alwaysAsk` always ask for approval.** The assistant's setting `alwaysAsk` defaults to `plugins_install` and `plugins_update`: they ask every time; "don't ask again for this conversation" does not apply to them.
+- **Read-only and destructive marks:** a tool that deletes or cannot be undone carries `DestructiveHint`. For example `fs_write` (it overwrites a file), `docker_stop` and `docker_restart` are `DestructiveHint`. `McpOptions.ReadOnly` still lists only `ReadOnlyHint` tools.
+
 ## 3.5.0
 
 ### Added

@@ -445,6 +445,8 @@ qd.AddMcp(o =>
 | `Exclude` | none | Deny-list, applied after `Tools` |
 | `Token` | none | Bearer token required when the server has **no** authentication provider |
 | `Instructions` | none | Returned by `initialize` |
+| `ReadOnly` | `false` | List and allow only tools annotated read-only |
+| `Shell` | `false` | List and run the `shell_*` tools on the endpoint (see below) |
 
 The endpoint is MCP Streamable HTTP, stateless, with JSON responses (`initialize`, `ping`, `tools/list`, `tools/call`). Tools are:
 
@@ -465,6 +467,25 @@ Connect Claude Code directly, or through the [`@qodalis/mcp-cli`](https://github
 claude mcp add --transport http qd http://localhost:8046/api/qd/mcp --header "Authorization: Bearer <token>"
 claude mcp add qd -e QD_URL=http://localhost:8046 -e QD_TOKEN=<token> -- npx -y @qodalis/mcp-cli
 ```
+
+### Tool classes, previews and blocks
+
+Every tool has a **class**: `read` (changes nothing), `change` or `destructive` (deletes or cannot be undone). The class comes from the tool's own `ClassifyAsync` when it has one,
+else from the annotations: `DestructiveHint` is `destructive`, `ReadOnlyHint` is `read`, anything else is `change`. A command is `change` unless its processor sets `ReadOnly`
+(lists, gets, searches, status) or `Destructive` (a processor cannot set both; a sub-command inherits its parent's mark unless it sets its own). The commands tool provider turns
+the marks into `ReadOnlyHint` and `DestructiveHint`. The MCP endpoint does not use the class itself (it keeps the annotations and `McpOptions.ReadOnly`); the AI assistant uses it
+to decide what asks for the person's approval. A tool whose class depends on its arguments sets `ClassifyAsync`: `data_query` answers per statement (a read for a `SELECT` or a
+read-only source, `change` for a write, `destructive` for a `DROP`, a `DELETE` without a `WHERE` or several statements at once).
+
+A tool may also set `PreviewAsync`: a dry run that changes nothing and answers a `QdToolPreview` with output v2 blocks (text, table, key-value, code, diff, callout). It is shown to
+the person in an approval card (the flows, reports, jobs, messaging, config and plugin tools have one). **A preview is for the person only: it is never sent to the model.**
+Both are also on the tool service `IQdTools` (`ListAsync`, `GetAsync`, `ClassifyAsync`, `ValidateAsync`, `PreviewAsync`, `CallAsync`), which the MCP endpoint and the assistant share.
+
+`McpToolResult` carries an optional `Blocks`, the output v2 blocks behind `Text`. The commands provider fills it; the MCP endpoint ignores it, so what a client receives is unchanged.
+
+The shell has tools too (`shell_run`, `shell_start`, `shell_read`, `shell_stop`, permission `shell:execute`; `shell_run` takes an optional `timeoutSeconds`, default 60 seconds,
+capped by the shell's `MaxDuration` and at 86400). They exist when `EnableShell` is on in the `users` or `anonymous` access mode (with no shell token or `Authorize` callback), and the MCP endpoint
+hides them unless `McpOptions.Shell` is `true` (default `false`, also in read-only mode). The tool service the AI assistant uses has them whenever the shell allows them.
 
 ### Security
 
@@ -1286,6 +1307,8 @@ The store is memory (bounded by entries and bytes, least recently used out first
 | [`Qodalis.Server.Plugin.Messaging.EfCore`](plugins/messaging-efcore) | EF Core store for the messaging plugin (own context or `ApplyQdMessaging()` in yours; `qd-messaging` schema source) | `cli.AddMessagingEfCore(...)` |
 | [`Qodalis.Server.Plugin.Messaging.Smtp`](plugins/messaging-smtp) / [`.Resend`](plugins/messaging-resend) / [`.Fcm`](plugins/messaging-fcm) / [`.Telegram`](plugins/messaging-telegram) | Provider types: SMTP (MailKit), Resend (with delivery webhooks), Firebase Cloud Messaging push, Telegram bot | `cli.AddMessagingSmtp()` / `AddMessagingResend()` / `AddMessagingFcm()` / `AddMessagingTelegram()` |
 | [`Qodalis.Server.Plugin.Docker`](plugins/docker) | Docker containers, images, compose stacks (create, update and deploy them with the `docker compose` CLI), volumes and networks of one or more hosts through the Docker Engine API: a Console page, the terminal (`docker`), MCP, a REST API and an interactive exec WebSocket; opt-in, hide / protect / read-only rules, audit | `cli.AddDocker(...)` |
+| [`Qodalis.Server.Plugin.Ai`](plugins/ai) | The AI assistant: a person with `ai:use` asks in plain language and the server carries it out with its own tools, as that person, asking for approval before a change; conversations in memory or a SQL database, token budgets, the API at `/api/v1/qd/ai`. Permissions `ai:use`, `ai:admin`, `ai:audit` | `cli.AddAi(...)` |
+| [`Qodalis.Server.Plugin.Ai.Anthropic`](plugins/ai-anthropic) / [`.OpenAi`](plugins/ai-openai) / [`.Ollama`](plugins/ai-ollama) | The model providers of the assistant: Anthropic, OpenAI-compatible (OpenAI, Azure OpenAI, local servers) and Ollama. Each only translates; the conversation and the tools' results go to the address of its connection | `cli.AddPlugin<AnthropicPluginEntry>()` / `OpenAiPluginEntry` / `OllamaPluginEntry` |
 | [`plugins/aws`](plugins/aws) | AWS commands (S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, ECS) | `cli.AddModule(new AwsModule())` |
 
 Each plugin folder has a README with its options and namespaces (for example, the `UseOsFileSystem` / `UseInMemory` helpers come from `using Qodalis.Server.Plugin.FileSystem;`). Custom file storage implements `IFileStorageProvider` (`o.Provider = new MyProvider()`); custom data sources implement `IDataExplorerProvider`.
