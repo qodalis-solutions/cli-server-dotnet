@@ -81,7 +81,7 @@ public static partial class SiteServing
         return end < 0 ? null : content.Substring(12, end - 12);
     }
 
-    [GeneratedRegex(@"^[1-9][0-9]{0,8}\z")]
+    [GeneratedRegex(@"^[1-9][0-9]{0,8}\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PageNumber();
 
     private const int MaxRegionCache = 2000;

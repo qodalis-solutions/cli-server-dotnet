@@ -108,7 +108,7 @@ internal sealed partial class SiteCommandBuilder
             var page = await PageTarget(c, "site pages revisions <page> [<revision>]");
             if (c.Plain.Count > 1)
             {
-                if (!Regex.IsMatch(c.Plain[1], @"^\d+$") || !int.TryParse(c.Plain[1], NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new SiteException("revision must be a whole number", 400, "revision");
+                if (!Regex.IsMatch(c.Plain[1], @"^[0-9]+\z") || !int.TryParse(c.Plain[1], NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new SiteException("revision must be a whole number", 400, "revision");
                 c.PrintJson(await S.GetRevisionAsync(Str(page["id"]), n));
                 return 0;
             }
@@ -118,7 +118,7 @@ internal sealed partial class SiteCommandBuilder
         {
             var page = await PageTarget(c, "site pages restore <page> <revision>");
             var n = c.Need(1, "site pages restore <page> <revision>");
-            if (!Regex.IsMatch(n, @"^\d+$") || !int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)) throw new SiteException("revision must be a whole number", 400, "revision");
+            if (!Regex.IsMatch(n, @"^[0-9]+\z") || !int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)) throw new SiteException("revision must be a whole number", 400, "revision");
             var restored = await S.RestoreRevisionAsync(Str(page["id"]), revision, c.Caller);
             c.Out.Success($"Page \"{Str(restored["title"])}\" restored to revision {n} (saved as revision {Str(restored["revision"])}).");
         });

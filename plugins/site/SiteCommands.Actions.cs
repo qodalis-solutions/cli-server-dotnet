@@ -104,8 +104,8 @@ internal sealed partial class SiteCommandBuilder
                 if (v.ContainsKey("per-visitor") || v.ContainsKey("per-site"))
                 {
                     var limit = next["limit"] as JsonObject ?? new JsonObject();
-                    if (v.TryGetValue("per-visitor", out var pv)) limit["perVisitor"] = int.Parse(pv, System.Globalization.CultureInfo.InvariantCulture);
-                    if (v.TryGetValue("per-site", out var ps)) limit["perSite"] = int.Parse(ps, System.Globalization.CultureInfo.InvariantCulture);
+                    if (v.TryGetValue("per-visitor", out var pv)) limit["perVisitor"] = int.TryParse(pv, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var pvn) ? pvn : throw new SiteException("per-visitor must be a whole number", 400);
+                    if (v.TryGetValue("per-site", out var ps)) limit["perSite"] = int.TryParse(ps, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var psn) ? psn : throw new SiteException("per-site must be a whole number", 400);
                     next["limit"] = limit;
                 }
                 if (v.TryGetValue("enabled", out var enabled)) next["enabled"] = enabled == "true";

@@ -25,9 +25,9 @@ internal sealed partial class SiteCommandBuilder
     {
         if (IdLike.IsMatch(reference)) return await S.GetVersionAsync(reference);
         var colon = reference.LastIndexOf(':');
-        if (colon <= 0 || !Regex.IsMatch(reference[(colon + 1)..], @"^\d+$")) throw new SiteException($"version not found: {reference} (name a version by its id or as <site>:<number>, like shop:3)", 404);
+        if (colon <= 0 || !Regex.IsMatch(reference[(colon + 1)..], @"^[0-9]+\z")) throw new SiteException($"version not found: {reference} (name a version by its id or as <site>:<number>, like shop:3)", 404);
         var site = await c.ResolveSite(reference[..colon]);
-        var number = long.Parse(reference[(colon + 1)..], CultureInfo.InvariantCulture);
+        if (!long.TryParse(reference[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var number)) throw new SiteException($"version not found: {reference}", 404);
         var versions = await SiteCtx.AllPages(q => S.ListVersionsAsync(Str(site["id"]), q));
         return versions.FirstOrDefault(v => Num(v["number"]) == number) ?? throw new SiteException($"version not found: {number} of {Str(site["name"])}", 404);
     }

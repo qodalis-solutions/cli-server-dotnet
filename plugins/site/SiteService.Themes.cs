@@ -40,7 +40,7 @@ public sealed partial class SiteService
     /// <summary>The ids of the themes packaged with the server (from the file names), reserved for good: removing a bundled theme leaves its id taken.</summary>
     private readonly HashSet<string> _bundledIds = new(StringComparer.Ordinal);
 
-    private static readonly Regex BundledFileName = new(@"^([a-z][a-z0-9-]{1,39})-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex BundledFileName = new(@"^([a-z][a-z0-9-]{1,39})-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.zip\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     /// <summary>The most a packed theme may be (the engine's limit, 20 MB); the upload route reads at most this.</summary>
     public const int MaxThemeUploadBytes = SiteThemePackage.PackedBytes;
     /// <summary>The first path segments the server always answers under (the API, the sockets, the Console, the plugin's assets); the server's own mounts are added (<see cref="SiteServiceOptions.ServerSegments"/>).</summary>
@@ -152,7 +152,7 @@ public sealed partial class SiteService
             else parts.Add(part);
         }
         // a dot segment hidden under a second layer of escapes is not resolved here: refuse it as reserved
-        if (parts.Any(p => Regex.IsMatch(p, @"^(%2e|\.)+\z", RegexOptions.IgnoreCase) && Regex.IsMatch(p, "%2e", RegexOptions.IgnoreCase))) return null;
+        if (parts.Any(p => Regex.IsMatch(p, @"^(%2e|\.)+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) && Regex.IsMatch(p, "%2e", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))) return null;
         return parts.Count > 0 ? parts[0].ToLowerInvariant() : "";
     }
 

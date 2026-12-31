@@ -95,7 +95,7 @@ public static class SiteThemeExport
 
     private static byte[] Rgb(string? hex, byte[] fallback)
     {
-        var m = hex == null ? null : Regex.Match(hex, "^#([0-9a-f]{6})\\z", RegexOptions.IgnoreCase);
+        var m = hex == null ? null : Regex.Match(hex, "^#([0-9a-f]{6})\\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return m is { Success: true }
             ? [byte.Parse(m.Groups[1].Value[..2], NumberStyles.HexNumber), byte.Parse(m.Groups[1].Value[2..4], NumberStyles.HexNumber), byte.Parse(m.Groups[1].Value[4..], NumberStyles.HexNumber)]
             : fallback;

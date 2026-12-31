@@ -51,10 +51,10 @@ public sealed class SiteCommands : CliCommandProcessor, ICliOutputCommandProcess
 /// <summary>The words and flags of one command line: the service, the output, the caller, the targets and the <c>key=value</c> pairs.</summary>
 internal sealed class SiteCtx
 {
-    private static readonly Regex KeyName = new("^[A-Za-z][A-Za-z0-9.-]*$", RegexOptions.Compiled);
+    private static readonly Regex KeyName = new("^[A-Za-z][A-Za-z0-9.-]*\\z", RegexOptions.Compiled);
     internal static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     /// <summary>An id of the plugin (a ULID): a target that looks like one is taken as an id.</summary>
-    internal static readonly Regex IdLike = new("^[0-9A-Z]{26}$", RegexOptions.Compiled);
+    internal static readonly Regex IdLike = new("^[0-9A-Z]{26}\\z", RegexOptions.Compiled);
 
     public required SiteService Service { get; init; }
     public required ICliOutput Out { get; init; }
@@ -279,7 +279,7 @@ internal sealed class SiteCtx
                     value = raw.ToLowerInvariant() is "true" or "yes" or "on";
                     break;
                 case KeyType.Int:
-                    if (!Regex.IsMatch(raw, @"^-?\d+$") || !long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)) throw new SiteException($"{key} must be a whole number", 400, spec.Field);
+                    if (!Regex.IsMatch(raw, @"^-?[0-9]+\z") || !long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)) throw new SiteException($"{key} must be a whole number", 400, spec.Field);
                     value = number;
                     break;
                 case KeyType.List:
@@ -382,7 +382,7 @@ internal sealed class SiteCtx
         var flag = Arg("revision");
         if (flag != null)
         {
-            if (!Regex.IsMatch(flag, @"^\d+$") || !int.TryParse(flag, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new SiteException("revision must be a whole number", 400, "revision");
+            if (!Regex.IsMatch(flag, @"^[0-9]+\z") || !int.TryParse(flag, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) throw new SiteException("revision must be a whole number", 400, "revision");
             return n;
         }
         if (body["revision"] is JsonValue own && own.TryGetValue<int>(out var given)) return given;

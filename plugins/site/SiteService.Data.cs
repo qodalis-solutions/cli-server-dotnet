@@ -8,7 +8,7 @@ namespace Qodalis.Server.Plugin.Site;
 public sealed partial class SiteService
 {
     /// <summary>A data set's id: at most 32 characters (the column of the id is 32 wide on every database; a collection id may be longer, which is why a data set's id is the shorter).</summary>
-    private static readonly Regex DatasetIdPattern = new(@"^[a-z0-9][a-z0-9-]{0,31}\z", RegexOptions.Compiled);
+    private static readonly Regex DatasetIdPattern = new(@"^[a-z0-9][a-z0-9-]{0,31}\z", RegexOptions.Compiled, SiteRegex.Timeout);
 
     /// <summary>
     /// A data set's query is one statement: one trailing <c>;</c> is cut, any other <c>;</c> is refused (400, field <c>query</c>), also inside a string literal (the rule is textual,
@@ -24,7 +24,7 @@ public sealed partial class SiteService
     }
 
     /// <summary>One <c>;</c> and what follows it when that is only whitespace as JavaScript's <c>\s</c> knows it (not .NET's: it has U+0085 and JavaScript does not), so the three servers agree.</summary>
-    [GeneratedRegex(";[" + SiteValidation.JsWhitespaceClass + "]*\\z")]
+    [GeneratedRegex(";[" + SiteValidation.JsWhitespaceClass + "]*\\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex TrailingSemicolon();
 
     private static JsonObject FieldJson(SiteCollectionField f) => new() { ["name"] = f.Name, ["label"] = f.Label, ["type"] = SiteFieldTypes.Name(f.Type) };

@@ -25,15 +25,15 @@ public sealed class SiteThemeStore : IDisposable
     private static readonly string[] PictureHosts = ["cdn.jsdelivr.net"];
 
     private static readonly Regex NpmName = new(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*\z", RegexOptions.Compiled);
-    private static readonly Regex SemVer = new(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z", RegexOptions.Compiled);
+    private static readonly Regex SemVer = new(@"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z", RegexOptions.Compiled);
     private static readonly Regex Sha512 = new(@"^sha512-[A-Za-z0-9+/]{86}==\z", RegexOptions.Compiled);
     private static readonly Regex Hex64 = new(@"^[0-9a-f]{64}\z", RegexOptions.Compiled);
     private static readonly Regex HexColor = new(@"^#[0-9a-fA-F]{3,8}\z", RegexOptions.Compiled);
-    private static readonly Regex PictureFile = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:png|jpe?g|webp|avif)\z", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex PictureFile = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:png|jpe?g|webp|avif)\z", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     /// <summary>Files npm or a build tool leaves in a folder that a theme package never has.</summary>
     private static readonly Regex[] NotPartOfATheme =
     [
-        new(@"^\.", RegexOptions.Compiled), new(@"(^|/)node_modules/", RegexOptions.Compiled), new(@"\.(zip|tgz)\z", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"^\.", RegexOptions.Compiled), new(@"(^|/)node_modules/", RegexOptions.Compiled), new(@"\.(zip|tgz)\z", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
         new(@"^package-lock\.json\z", RegexOptions.Compiled), new(@"^npm-shrinkwrap\.json\z", RegexOptions.Compiled), new(@"^yarn\.lock\z", RegexOptions.Compiled), new(@"^pnpm-lock\.yaml\z", RegexOptions.Compiled),
     ];
 

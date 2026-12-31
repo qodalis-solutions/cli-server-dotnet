@@ -162,7 +162,7 @@ public sealed partial class SiteService
     /// <summary>The counters of an action (<c>GET .../actions/{id}</c> carries them as <c>stats</c>).</summary>
     public Task<ActionStats> StatsOfActionAsync(string siteId, string actionId) => ActionStatsAsync(siteId, actionId);
 
-    private static readonly Regex PressPath = new(@"^/[A-Za-z0-9._~\-/%]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex PressPath = new(@"^/[A-Za-z0-9._~\-/%]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant, SiteRegex.Timeout);
 
     /// <summary>The origin of an address (<c>scheme://host[:port]</c> without the default port), lower case; null when it is not an http(s) address.</summary>
     internal static string? OriginOf(string? address)
@@ -194,7 +194,7 @@ public sealed partial class SiteService
     }
 
     /// <summary>A value as one line of text: control characters are removed, so it can be put in a subject or a header.</summary>
-    private static string OneLine(string value) => Regex.Replace(value, @"[\u0000-\u001f\u007f\u2028\u2029]+", " ").Trim();
+    private static string OneLine(string value) => Regex.Replace(value, @"[\u0000-\u001f\u007f\u2028\u2029]+", " ", RegexOptions.CultureInvariant, SiteRegex.Timeout).Trim();
 
     /// <summary>
     /// <c>POST /api/qd/site/public/sites/{siteId}/actions/{actionId}</c>: checks that the action is on, the origin (scheme, host and port), the honeypot and the time, the fields, that the flow is there, and the limits, then
@@ -263,8 +263,9 @@ public sealed partial class SiteService
             else return await Refuse("invalid_field", 400);
             if (Str(f["type"]) == "number")
             {
-                if (!Regex.IsMatch(value.Trim(), @"^-?\d{1,15}(\.\d{1,6})?\z")) return await Refuse("invalid_field", 400);
-                var number = double.Parse(value.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                // ASCII digits only, and a number that does not parse is a refusal like any other (never an exception)
+                if (!Regex.IsMatch(value.Trim(), @"^-?[0-9]{1,15}(\.[0-9]{1,6})?\z", RegexOptions.CultureInvariant, SiteRegex.Timeout)
+                    || !double.TryParse(value.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)) return await Refuse("invalid_field", 400);
                 fields[name] = number == Math.Floor(number) && Math.Abs(number) < 1e15 ? JsonValue.Create((long)number) : JsonValue.Create(number);
             }
             else

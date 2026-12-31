@@ -131,8 +131,8 @@ public static class SiteActionRecipes
         (recipe["needs"] as JsonArray ?? []).OfType<JsonObject>().Where(n => SiteValidation.AsBool(n["installed"]) == false || SiteValidation.AsBool(n["allowed"]) == false).ToList();
 
     private static readonly Regex Placeholder = new(@"\{\{|\}\}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Email = new(@"^[^\s@{}<>,;]+@[^\s@{}<>,;]+\.[^\s@{}<>,;]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Https = new(@"^https://\S+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Email = new($"^[^{SiteValidation.JsWhitespaceClass}@{{}}<>,;]+@[^{SiteValidation.JsWhitespaceClass}@{{}}<>,;]+\\.[^{SiteValidation.JsWhitespaceClass}@{{}}<>,;]+\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Https = new($"^https://[^{SiteValidation.JsWhitespaceClass}]+\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex LineBreaks = new("[\r\n\u2028\u2029]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>The values of a recipe's fields as text, checked (<c>invalid_params</c> carries the problems per field). Unknown names are refused.</summary>
@@ -191,10 +191,10 @@ public static class SiteActionRecipes
         ["submissionId"] = "the entry", ["siteName"] = "the site", ["status"] = "the status", ["referrer"] = "the referring page",
     };
 
-    private static readonly Regex Braces = new(@"\{\{\s*([^}]*?)\s*\}\}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Braces = new($"\\{{\\{{[{SiteValidation.JsWhitespaceClass}]*([^}}]*?)[{SiteValidation.JsWhitespaceClass}]*\\}}\\}}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex FieldRef = new(@"^trigger\.data\.fields\.([A-Za-z0-9_]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex DataRef = new(@"^trigger\.data\.data\.([A-Za-z0-9_]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex LastWord = new(@"([A-Za-z0-9_]+)\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex LastWord = new($"([A-Za-z0-9_]+)[{SiteValidation.JsWhitespaceClass}]*\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>A text with its <c>{{ … }}</c> placeholders written as words ("the page", "the visitor's name"): what a person reads in a sentence.</summary>
     public static string PlainText(string text) => Braces.Replace(text, m =>
@@ -227,13 +227,13 @@ public static class SiteActionRecipes
         if (f.Length == 5)
         {
             var (m, h, dom, mon, dow) = (f[0], f[1], f[2], f[3], f[4]);
-            if (Regex.IsMatch(m, @"^\d{1,2}\z") && Regex.IsMatch(h, @"^\d{1,2}\z") && dom == "*" && mon == "*")
+            if (Regex.IsMatch(m, @"^[0-9]{1,2}\z") && Regex.IsMatch(h, @"^[0-9]{1,2}\z") && dom == "*" && mon == "*")
             {
                 if (dow == "*") return $"Every day at {Two(h)}:{Two(m)}";
                 if (Regex.IsMatch(dow, @"^[0-7]\z")) return $"Every {Days[int.Parse(dow) % 7]} at {Two(h)}:{Two(m)}";
             }
-            if (Regex.IsMatch(m, @"^\*/\d+\z") && h == "*" && dom == "*" && mon == "*" && dow == "*") return $"Every {m[2..]} minutes";
-            if (Regex.IsMatch(m, @"^\d{1,2}\z") && h == "*" && dom == "*" && mon == "*" && dow == "*") return m == "0" ? "Every hour" : $"Every hour at minute {m}";
+            if (Regex.IsMatch(m, @"^\*/[0-9]+\z") && h == "*" && dom == "*" && mon == "*" && dow == "*") return $"Every {m[2..]} minutes";
+            if (Regex.IsMatch(m, @"^[0-9]{1,2}\z") && h == "*" && dom == "*" && mon == "*" && dow == "*") return m == "0" ? "Every hour" : $"Every hour at minute {m}";
         }
         return $"On a schedule ({cron})";
     }

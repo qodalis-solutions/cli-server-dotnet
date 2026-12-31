@@ -10,11 +10,11 @@ namespace Qodalis.Server.Plugin.Site;
 
 public sealed partial class SiteService
 {
-    private static readonly Regex BlockIdPattern = new(@"^[A-Za-z0-9_-]{1,32}\z", RegexOptions.Compiled);
-    private static readonly Regex EmailPattern = new($"^[^{SiteValidation.JsWhitespaceClass}@]+@[^{SiteValidation.JsWhitespaceClass}@]+\\.[^{SiteValidation.JsWhitespaceClass}@]+\\z", RegexOptions.Compiled);
-    private static readonly Regex TelPattern = new($"^[0-9+()\\-.{SiteValidation.JsWhitespaceClass}]{{3,40}}\\z", RegexOptions.Compiled);
-    private static readonly Regex DatePattern = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}\z", RegexOptions.Compiled);
-    private static readonly Regex RadixNumber = new(@"^(0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+)\z", RegexOptions.Compiled);
+    private static readonly Regex BlockIdPattern = new(@"^[A-Za-z0-9_-]{1,32}\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex EmailPattern = new($"^[^{SiteValidation.JsWhitespaceClass}@]+@[^{SiteValidation.JsWhitespaceClass}@]+\\.[^{SiteValidation.JsWhitespaceClass}@]+\\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex TelPattern = new($"^[0-9+()\\-.{SiteValidation.JsWhitespaceClass}]{{3,40}}\\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex DatePattern = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex RadixNumber = new(@"^(0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+)\z", RegexOptions.Compiled, SiteRegex.Timeout);
     private static readonly string[] TrueWords = ["on", "true", "1", "yes"];
 
     // ---------------------------------------------------------------- submissions

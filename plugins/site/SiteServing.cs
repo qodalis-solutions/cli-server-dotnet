@@ -67,16 +67,16 @@ public static partial class SiteServing
         ]);
     }
 
-    [GeneratedRegex(@"^/(api|ws|qd)(/|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/(api|ws|qd)(/|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Reserved();
 
-    [GeneratedRegex(@"^/[^/\\\u0000-\u001f\u007f]")]
+    [GeneratedRegex(@"^/[^/\\\u0000-\u001f\u007f]", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SafeLocation();
 
-    [GeneratedRegex(@"[\\\u0000-\u001f\u007f]")]
+    [GeneratedRegex(@"[\\\u0000-\u001f\u007f]", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Hostile();
 
-    [GeneratedRegex(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Absolute();
 
     /// <summary>The host name of a <c>Host</c> header value: lower case, no port, no brackets of an IPv6 literal.</summary>

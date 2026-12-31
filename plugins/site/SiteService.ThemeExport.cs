@@ -5,7 +5,7 @@ namespace Qodalis.Server.Plugin.Site;
 
 public sealed partial class SiteService
 {
-    private static readonly Regex SemanticVersion = new(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z", RegexOptions.Compiled);
+    private static readonly Regex SemanticVersion = new(@"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z", RegexOptions.Compiled);
 
     /// <summary>Packs files made by the server (an export of a site), reads them back through the same checks as an upload and installs them: a package that fails is 409 <c>export_invalid</c>.</summary>
     internal async Task<(JsonObject Theme, bool Created)> InstallThemePackageAsync(IReadOnlyList<ThemePackageFile> files, SiteCaller caller, ThemeInstallFlags flags)

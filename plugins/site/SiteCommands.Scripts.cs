@@ -10,7 +10,7 @@ namespace Qodalis.Server.Plugin.Site;
 internal sealed partial class SiteCommandBuilder
 {
     private static readonly string[] ScriptKeys = ["name", "kind", "preset", "src", "code", "placement", "consent", "enabled"];
-    private static readonly Regex PagesWord = new("^(only|except):(.*)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    private static readonly Regex PagesWord = new("^(only|except):(.*)\\z", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     /// <summary>The script with the <c>key=value</c> words applied: the known keys, <c>value.&lt;name&gt;=</c> for a preset's values, <c>attr.&lt;name&gt;=</c> for attributes, <c>pages=all|only:id,id|except:id,id</c>.</summary>
     private static JsonObject ScriptWith(SiteCtx c, JsonObject from)

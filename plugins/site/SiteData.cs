@@ -567,12 +567,12 @@ public sealed class SiteData
     /// <summary>A number as JavaScript writes it as text (<c>String(5)</c> is <c>5</c>).</summary>
     public static string FormatNumber(double d) => d == Math.Floor(d) && Math.Abs(d) < 1e15 ? ((long)d).ToString(CultureInfo.InvariantCulture) : d.ToString("R", CultureInfo.InvariantCulture);
 
-    private static readonly Regex NumericText = new(@"^-?\d+(\.\d+)?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex NumericText = new(@"^-?[0-9]+(\.[0-9]+)?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static bool IsTextType(SiteFieldType type) => type is SiteFieldType.Text or SiteFieldType.LongText or SiteFieldType.Markdown or SiteFieldType.Url or SiteFieldType.Image or SiteFieldType.Date;
 
     /// <summary>What SQL drivers hand back (long, DateTime, 0/1, numeric text) as the types a data set's fields name: only for data sets, whose columns an administrator maps.</summary>
-    private static object? FromSql(object? value, SiteFieldType type)
+    internal static object? FromSql(object? value, SiteFieldType type)
     {
         switch (value)
         {
@@ -585,7 +585,7 @@ public sealed class SiteData
             case DateOnly d:
                 return d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
-        if (type == SiteFieldType.Number && value is string n && NumericText.IsMatch(n.Trim())) return double.Parse(n.Trim(), CultureInfo.InvariantCulture);
+        if (type == SiteFieldType.Number && value is string n && NumericText.IsMatch(n.Trim()) && double.TryParse(n.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)) return parsed;
         if (type == SiteFieldType.Boolean && IsNumber(value) && AsDouble(value) is 0 or 1) return AsDouble(value) == 1;
         if (type == SiteFieldType.Boolean && value is string t && (t.Equals("true", StringComparison.OrdinalIgnoreCase) || t.Equals("false", StringComparison.OrdinalIgnoreCase))) return t.Equals("true", StringComparison.OrdinalIgnoreCase);
         if (IsTextType(type) && IsNumber(value) && AsDouble(value) is { } num) return FormatNumber(num);

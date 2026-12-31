@@ -300,6 +300,21 @@ public abstract class SiteActionsTests(SiteStoreKind kind) : SiteTestBase(kind)
         Assert.False((bool)(await From("a.example.com:8080", "http://evil.example:8080"))["ok"]);
     }
 
+    [Theory]
+    [InlineData("\u0661\u0662")]
+    [InlineData("\uFF11\uFF12")]
+    [InlineData("1.\u0665")]
+    public async Task A_number_field_with_digits_that_are_not_ascii_is_refused_like_any_bad_number_never_a_500(string value)
+    {
+        await World();
+        var id = (string)(await Email()).Body!["action"]!["id"]!;
+        Assert.Equal(200, (await A.Put($"/sites/{_siteId}/actions/{id}", new JsonObject { ["name"] = "Request a callback", ["enabled"] = true, ["fields"] = JsonNode.Parse("""[{"name":"n","type":"number","maxLength":5}]""") })).Status);
+        var refused = await Press(id, new { n = value });
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("\"code\":\"refused\"", refused.Text);
+        Assert.Equal(200, (await Press(id, new { n = "12" })).Status);
+    }
+
     [Fact]
     public async Task Rule_5_a_flow_that_is_gone_or_off_answers_the_failure_message_and_a_press_it_could_not_take_does_not_use_the_visitors_budget()
     {

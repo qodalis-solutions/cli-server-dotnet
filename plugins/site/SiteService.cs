@@ -21,11 +21,11 @@ public sealed partial class SiteService
     /// <summary>FROZEN (never rename): the prefix of the hash that identifies a visitor's address in stored submissions; a changed byte makes every stored hash unmatched.</summary>
     private const string IpHashPrefix = "qd-site:";
     private const int MaxActorLength = 200;
-    private static readonly Regex PrefixPattern = new(@"^(/[a-z0-9][a-z0-9-]{0,62}){1,3}\z", RegexOptions.Compiled);
-    private static readonly Regex HostPattern = new(@"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\z", RegexOptions.Compiled);
-    private static readonly Regex IdPattern = new(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.Compiled);
+    private static readonly Regex PrefixPattern = new(@"^(/[a-z0-9][a-z0-9-]{0,62}){1,3}\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex HostPattern = new(@"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\z", RegexOptions.Compiled, SiteRegex.Timeout);
+    private static readonly Regex IdPattern = new(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.Compiled, SiteRegex.Timeout);
     /// <summary>A collection of a site's allow-list: <c>&lt;source&gt;/&lt;collection&gt;</c>.</summary>
-    private static readonly Regex CollectionPattern = new(@"^[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,63}\z", RegexOptions.Compiled);
+    private static readonly Regex CollectionPattern = new(@"^[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,63}\z", RegexOptions.Compiled, SiteRegex.Timeout);
 
     private readonly SiteServiceOptions _options;
     private readonly TimeProvider _time;

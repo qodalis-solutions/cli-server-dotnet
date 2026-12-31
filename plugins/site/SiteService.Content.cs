@@ -5,8 +5,8 @@ namespace Qodalis.Server.Plugin.Site;
 
 public sealed partial class SiteService
 {
-    private static readonly Regex AllowedUrl = new(@"^(https?://|mailto:|tel:)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex FieldName = new(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.Compiled);
+    private static readonly Regex AllowedUrl = new(@"^(https?://|mailto:|tel:)", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, SiteRegex.Timeout);
+    private static readonly Regex FieldName = new(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.Compiled, SiteRegex.Timeout);
     private static readonly string[] ReservedFieldNames = ["website", "_page", "_block", "_consent"];
     private static readonly string[] FieldTypes = ["text", "email", "tel", "url", "number", "date", "textarea", "select", "checkbox"];
 

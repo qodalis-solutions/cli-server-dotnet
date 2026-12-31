@@ -24,7 +24,7 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
 
     private const int MaxFormParameters = 200;
 
-    private static readonly System.Text.RegularExpressions.Regex BlockId = new(@"^[A-Za-z0-9_-]{1,32}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex BlockId = new(@"^[A-Za-z0-9_-]{1,32}\z", System.Text.RegularExpressions.RegexOptions.Compiled, SiteRegex.Timeout);
 
     [AcceptVerbs("GET", "HEAD", Route = "media/{id}/{fileName}")]
     public async Task<IActionResult> Media(string id, string fileName, CancellationToken ct)

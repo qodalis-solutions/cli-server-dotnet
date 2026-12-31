@@ -74,7 +74,7 @@ public sealed partial class SiteService
         if (SiteSvgCheck.Problem(System.Text.Encoding.UTF8.GetString(bytes)) is { } problem) throw new SiteException(problem, 400, field, "unsafe_svg");
     }
 
-    private static readonly Regex TextStart = new("^" + SiteJsText.Ws + "*<", RegexOptions.Compiled);
+    private static readonly Regex TextStart = new("^" + SiteJsText.Ws + "*<", RegexOptions.Compiled, SiteRegex.Timeout);
 
     /// <summary>The file at <paramref name="path"/> as a site accepts it (type by its content, size limits); throws a site error otherwise. <paramref name="strictSvg"/> false: an SVG that fails the check is not refused (a link refreshed after the file was replaced).</summary>
     private async Task<CheckedFile> CheckFileAsync(string path, bool strictSvg = true)
@@ -482,10 +482,10 @@ public sealed partial class SiteService
         return new JsonObject { ["items"] = Arr(result.Items.Select(r => (JsonNode?)RedirectJson(r))), ["total"] = result.Total };
     }
 
-    private static readonly Regex UnsafeInternalPath = new(@"[\\" + SiteValidation.JsWhitespaceClass + @"\u0000-\u001f\u007f]", RegexOptions.Compiled);
+    private static readonly Regex UnsafeInternalPath = new(@"[\\" + SiteValidation.JsWhitespaceClass + @"\u0000-\u001f\u007f]", RegexOptions.Compiled, SiteRegex.Timeout);
 
     /// <summary>An external redirect target starts with <c>http://</c> or <c>https://</c> as written (rule 16f): <c>http:evil.com</c>, <c>//evil.com</c>, <c>ftp://</c> and <c>javascript:</c> are refused at save.</summary>
-    private static readonly Regex ExternalTarget = new(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ExternalTarget = new(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant, SiteRegex.Timeout);
 
     public async Task<JsonObject> CreateRedirectAsync(string siteId, JsonNode? bodyNode, SiteCaller caller)
     {

@@ -344,7 +344,7 @@ public static class SiteBuiltChecks
         "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var", "font",
     };
     private static readonly HashSet<string> IntegrationPoints = new(StringComparer.Ordinal) { "foreignobject", "desc", "title" };
-    private static readonly Regex Heading = new("^h[1-6]$", RegexOptions.CultureInvariant);
+    private static readonly Regex Heading = new("^h[1-6]\\z", RegexOptions.CultureInvariant);
 
     /// <summary>The problem with a start tag at this place of the stack (the HTML parser would close, move, ignore or rename something), or null.</summary>
     private static string? ParserProblem(string name, List<string> stack, int svgOpen)

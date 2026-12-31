@@ -22,9 +22,9 @@ public static class SiteCssCheck
     private static readonly Regex DataImage = new("^" + SiteJsText.Ci("data:image/") + "(?:" + string.Join("|", new[] { "png", "jpeg", "jpg", "gif", "webp", "avif" }.Select(SiteJsText.Ci)) + "|" + SiteJsText.Ci("svg+xml") + ")[;,]", RegexOptions.CultureInvariant);
     private static readonly Regex Scheme = new(@"^[A-Za-z][A-Za-z0-9+.-]*:", RegexOptions.CultureInvariant);
     private static readonly Regex VendorPrefix = new(@"^-(?:webkit|moz|ms|o|khtml)-", RegexOptions.CultureInvariant);
-    private static readonly Regex FragmentOnly = new(@"^#[A-Za-z][A-Za-z0-9_-]*$", RegexOptions.CultureInvariant);
-    private static readonly Regex FragmentOk = new(@"^#[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
-    private static readonly Regex PackagePath = new(@"^(?:assets/[a-z0-9._/-]+|fonts/[a-z0-9._-]+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex FragmentOnly = new(@"^#[A-Za-z][A-Za-z0-9_-]*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex FragmentOk = new(@"^#[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex PackagePath = new(@"^(?:assets/[a-z0-9._/-]+|fonts/[a-z0-9._-]+)\z", RegexOptions.CultureInvariant);
 
     private static bool IsWs(char c) => c is ' ' or '\t' or '\r' or '\n' or '\f';
     private static bool IsDigit(char c) => c is >= '0' and <= '9';
