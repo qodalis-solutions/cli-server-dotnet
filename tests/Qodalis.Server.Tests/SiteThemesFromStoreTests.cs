@@ -934,6 +934,30 @@ public abstract class SiteThemesFromStoreTests(SiteStoreKind kind) : SiteThemesF
     }
 
     [Fact]
+    public async Task L8_ThePictureOfARequestWithoutAVersionIsKeptTenMinutes_ThePictureOfAVersionIsKept()
+    {
+        var net = new FakeThemeStoreNet();
+        net.PublishTheme(Name, "harbor", [V("1.0.0", false)], cover: ("https://market.test/files/cover.png", Png));
+        await StartStore(net);
+        var latest = Q(Name, new() { ["file"] = "cover" });
+        var pinned = Q(Name, new() { ["version"] = "1.0.0", ["file"] = "cover" });
+        Assert.Equal(Png, (await Pic(latest)).Bytes);
+        Assert.Equal(Png, (await Pic(pinned)).Bytes);
+        var calls = net.Calls.Count;
+        Clock!.Mono += 9 * 60_000;
+        Assert.Equal(Png, (await Pic(latest)).Bytes);
+        Assert.Equal(calls, net.Calls.Count);
+        // after ten minutes the newest cover is asked for again, the cover of a named version is not
+        Clock.Mono += 2 * 60_000;
+        net.PublishTheme(Name, "harbor", [V("1.0.0", false)], cover: ("https://market.test/files/cover.png", Jpeg));
+        Assert.Equal(Jpeg, (await Pic(latest)).Bytes);
+        Assert.True(net.Calls.Count > calls);
+        var afterLatest = net.Calls.Count;
+        Assert.Equal(Png, (await Pic(pinned)).Bytes);
+        Assert.Equal(afterLatest, net.Calls.Count);
+    }
+
+    [Fact]
     public async Task APictureNeedsSiteRead()
     {
         var net = new FakeThemeStoreNet();

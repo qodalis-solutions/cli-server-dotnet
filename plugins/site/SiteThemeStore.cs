@@ -46,7 +46,7 @@ public sealed class SiteThemeStore : IDisposable
     private readonly HashSet<string> _refreshing = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly SemaphoreSlim _installs = new(1, 1);
-    private readonly OrderedDictionary<string, (byte[] Bytes, string Type)> _pictures = new(StringComparer.Ordinal);
+    private readonly OrderedDictionary<string, (byte[] Bytes, string Type, long At)> _pictures = new(StringComparer.Ordinal);
     private Timer? _timer;
     private Task? _checking;
     private int _stopped;
@@ -447,7 +447,14 @@ public sealed class SiteThemeStore : IDisposable
         if (file != "cover" && !PictureFile.IsMatch(file)) throw new SiteException("file must be cover or the name of a screenshot", 400, "file", "invalid_file");
         var key = $"{name}\n{version ?? ""}\n{file}";
         lock (_pictures)
-            if (_pictures.TryGetValue(key, out var kept)) return kept;
+        {
+            // the picture of a named version never changes; the newest one is looked at again after UpdateTtl
+            if (_pictures.TryGetValue(key, out var kept))
+            {
+                if (version != null || _mono() - kept.At <= (long)UpdateTtl.TotalMilliseconds) return (kept.Bytes, kept.Type);
+                _pictures.Remove(key);
+            }
+        }
         var item = await AskItemAsync(name, version);
         // only the item that was asked for: the store answers the newest version for one it does not have, and an unknown version has no pictures. An item that is not compatible with this server has no `version`
         // (its `latest` is what the list shows), so its pictures are those of `latest`.
@@ -473,7 +480,7 @@ public sealed class SiteThemeStore : IDisposable
         lock (_pictures)
         {
             if (_pictures.Count >= PictureCacheEntries) _pictures.RemoveAt(0);
-            _pictures[key] = (bytes, type);
+            _pictures[key] = (bytes, type, _mono());
         }
         return (bytes, type);
     }
