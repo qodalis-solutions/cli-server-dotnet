@@ -1089,7 +1089,7 @@ public sealed partial class QdServerPlugins
         var sourcesBefore = builder.Services.Count(d => d.ServiceType == typeof(DataExplorerProviderRegistration));
         try
         {
-            candidate.Entry.Register(context);
+            using (Qodalis.Server.Abstractions.Plugins.QdPluginCaller.Enter(candidate.Name)) candidate.Entry.Register(context);
             foreach (var added in builder.Services.Where(d => d.ServiceType == typeof(DataExplorerProviderRegistration)).Skip(sourcesBefore).Select(d => d.ImplementationInstance).OfType<DataExplorerProviderRegistration>())
                 if (added.Options.Origin != DataExplorerSourceConstants.Code) added.Origin = DataExplorerSourceConstants.Plugin;
         }

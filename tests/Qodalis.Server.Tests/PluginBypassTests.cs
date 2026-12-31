@@ -145,7 +145,7 @@ public class PluginBypassTests : IAsyncLifetime
             qd.AddPlugin(new Probe(c =>
             {
                 string Code(SiteBlockPackResult r) => r.Ok ? "ok" : r.Errors[0].Code;
-                // 1. the raw path through the builder's shared services
+                // 1. the raw path through the builder's shared services: from a plugin's own start it acts as that plugin, so a pack of another name is refused
                 var viaBuilder = c.Builder.PluginServices.Get<ISiteBlocks>(SiteBlocksConstants.Service)!;
                 results["builderIsRegistry"] = ((object)viaBuilder is SiteBlockPacks).ToString();
                 results["builderUnknownOwner"] = Code(viaBuilder.Register(Scripted("zzz"), "zzz"));
@@ -153,7 +153,7 @@ public class PluginBypassTests : IAsyncLifetime
                 results["builderUnknownOwnerNoScript"] = Code(viaBuilder.Register(Pack("zzz-y"), "zzz-y"));
             }, ["site-blocks"]), id: "probe");
         });
-        foreach (var (key, expected) in new Dictionary<string, string> { ["builderIsRegistry"] = "False", ["builderUnknownOwner"] = "owner_unknown", ["builderUnknownOwnerPrefix"] = "owner_unknown", ["builderUnknownOwnerNoScript"] = "owner_unknown" })
+        foreach (var (key, expected) in new Dictionary<string, string> { ["builderIsRegistry"] = "False", ["builderUnknownOwner"] = "invalid_pack_id", ["builderUnknownOwnerPrefix"] = "invalid_pack_id", ["builderUnknownOwnerNoScript"] = "invalid_pack_id" })
             Assert.Equal(expected, results[key]);
         // 2. dependency injection hands the same closed facade, and the registry type is not public
         var injected = host.Services.GetRequiredService<ISiteBlocks>();
@@ -170,6 +170,53 @@ public class PluginBypassTests : IAsyncLifetime
         // the capability check is not skipped for a loaded plugin that declared less than the pack needs (`visitor-scripts` for a script)
         Assert.Equal("capability_missing", registry.Register(Scripted("probe"), "probe").Errors[0].Code);
         Assert.True(registry.Register(Pack("probe"), "probe").Ok);
+    }
+
+    [Fact]
+    public async Task EveryWayAPluginReachesTheFacade_BuilderServicesAndDependencyInjection_ActsAsThatPluginOnly_NeverAsAnotherLoadedPluginOrAHostOwner_AndNeverRemovesAnotherPacks()
+    {
+        var results = new Dictionary<string, string>();
+        var host = await StartAsync(qd =>
+        {
+            qd.AddSite();
+            qd.AddPlugin(new Probe(c => c.Service<ISiteBlocks>(SiteBlocksConstants.Service)!.Register(Pack("victim")), ["site-blocks"]), id: "victim");
+            qd.AddPlugin(new Probe(c =>
+            {
+                string Code(SiteBlockPackResult r) => r.Ok ? "ok" : r.Errors[0].Code;
+                var viaBuilder = c.Builder.PluginServices.Get<ISiteBlocks>(SiteBlocksConstants.Service)!;
+                var viaInjection = (ISiteBlocks)c.Builder.Services.Single(d => d.ServiceType == typeof(ISiteBlocks)).ImplementationInstance!;
+                foreach (var (way, facade) in new[] { ("builder", viaBuilder), ("injection", viaInjection) })
+                {
+                    results[way + "AsLoadedPlugin"] = Code(facade.Register(Pack("victim"), "victim"));
+                    results[way + "AsLoadedPluginByPrefix"] = Code(facade.Register(Pack("victim-x")));
+                    results[way + "AsHostOwner"] = Code(facade.Register(Pack("weather"), "weather"));
+                    results[way + "AsHostOwnerByPrefix"] = Code(facade.Register(Pack("weather-x")));
+                    results[way + "Unregister"] = facade.Unregister("victim").ToString();
+                    results[way + "OwnPack"] = Code(facade.Register(Pack("attacker")));
+                    results[way + "OwnPackUnregister"] = facade.Unregister("attacker").ToString();
+                }
+            }, ["site-blocks"]), id: "attacker");
+        });
+        foreach (var way in new[] { "builder", "injection" })
+        {
+            Assert.Equal("invalid_pack_id", results[way + "AsLoadedPlugin"]);
+            Assert.Equal("invalid_pack_id", results[way + "AsLoadedPluginByPrefix"]);
+            Assert.Equal("invalid_pack_id", results[way + "AsHostOwner"]);
+            Assert.Equal("invalid_pack_id", results[way + "AsHostOwnerByPrefix"]);
+            Assert.Equal("False", results[way + "Unregister"]);
+            Assert.Equal("ok", results[way + "OwnPack"]);
+            Assert.Equal("True", results[way + "OwnPackUnregister"]);
+        }
+        var registry = host.Services.GetRequiredService<SiteBlockPacks>();
+        Assert.Equal("victim", registry.Get("victim").Plugin);
+        Assert.False(registry.Registered("weather"));
+        Assert.False(registry.Registered("weather-x"));
+        Assert.False(registry.Registered("victim-x"));
+        Assert.False(registry.Registered("attacker"));
+        // the host, outside any plugin's start, still names the owner itself
+        var injected = host.Services.GetRequiredService<ISiteBlocks>();
+        Assert.True(injected.Register(Pack("weather"), "weather").Ok);
+        Assert.True(injected.Unregister("weather"));
     }
 
     [Fact]

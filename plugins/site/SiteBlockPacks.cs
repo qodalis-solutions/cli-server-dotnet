@@ -234,8 +234,9 @@ internal sealed class SiteBlockPacks : ISiteBlocks
 
     private sealed class BlocksFacade(SiteBlockPacks inner) : ISiteBlocks, Qodalis.Server.Abstractions.Plugins.IQdOwnerBoundService
     {
-        public SiteBlockPackResult Register(JsonObject pack, string? plugin = null) => inner.Register(pack, plugin);
-        public bool Unregister(string id) => inner.Unregister(id);
+        // reached from a plugin's own start (the builder's shared services, dependency injection), the facade acts as that plugin whatever owner was named: the loader's word, as in the bound one
+        public SiteBlockPackResult Register(JsonObject pack, string? plugin = null) => inner.Register(pack, Qodalis.Server.Abstractions.Plugins.QdPluginCaller.Current ?? plugin);
+        public bool Unregister(string id) => inner.Unregister(id, Qodalis.Server.Abstractions.Plugins.QdPluginCaller.Current);
         public bool Has(string id) => inner.Has(id);
         public Task<bool> OriginAllowedAsync(string origin) => ((ISiteBlocks)inner).OriginAllowedAsync(origin);
         public object BindTo(string owner) => inner.BindTo(owner);
