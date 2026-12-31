@@ -22,17 +22,17 @@ using Qodalis.Server.Plugin.Ai.Anthropic;
 builder.Services.AddControllers().AddQd(qd =>
 {
     qd.AddAi(settings: new { connection = "anthropic", model = "claude-sonnet-5-5" });
-    qd.AddPlugin<AnthropicPluginEntry>();   // after AddAi; or OpenAiPluginEntry, or OllamaPluginEntry
+    qd.AddPlugin<AnthropicPluginEntry>();   // or OpenAiPluginEntry, or OllamaPluginEntry
 });
 ```
 
 `AddAi` is the same as `qd.AddPlugin<AiPluginEntry>(settings)`. The `settings` object holds the defaults of the plugin's settings; a setting saved from the Console overrides it.
 A host that does not load plugins in code can install both packages from the Plugin store instead.
 
-1. Add the core plugin and one provider plugin (the provider after the core one).
+1. Add the core plugin and one provider plugin (the loader starts the core first, whatever the order in code).
 2. In the Console, create a connection of the provider's type (kind `ai`) and, on the plugin's settings, choose it and a `model` that supports tools. Until both are set the plugin
    is `needs-configuration` and serves nothing: every route of `/api/v1/qd/ai` answers 404. **Restart the server after saving them**; the plugin starts at the next start. When
-   both are set but no provider plugin serves the connection (its package is not added, or it is added before the core one), `GET /status` answers `configured: false`.
+   both are set but no provider plugin serves the connection (its package is not added, or the provider plugin failed to load: see the plugin list), `GET /status` answers `configured: false`.
 3. Give the people who may use it the permission `ai:use`. The plugin has no preselected group.
 
 Add the databases plugin and set `database` to keep conversations in a SQL database (tables `QdAiConversations`, `QdAiMessages`, `QdAiApprovals`, `QdAiEvents` and `QdAiUsage`,
