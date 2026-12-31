@@ -4,11 +4,11 @@
 # This server never renders a site, so the demo cannot make its own files. The script
 #   1. builds the demo and runs it once with QD_DEMO_SITE_DUMP_BUNDLE=<file>: the demo seeds the site into a throw-away database (QD_DEMO_DB), writes the bundle (the engine's
 #      input) there and exits (nothing keeps running);
-#   2. replaces what differs from one run to the next (the id of the guestbook form, which is part of its collection, and the dates) with fixed placeholders, so the build is stable;
+#   2. (the dump holds the bundle and the ids of the site, its pages, forms, actions and menus, by name);
 #   3. builds the bundle with the engine (`buildSite` of @qodalis/site-engine, the same function as `site-engine build`);
-#   4. writes { engine, files } to demo/site-build/build.json.
-# At start the demo seeds the site again with the ids of its own database, asks the server for the stamp of that bundle as a client does, replaces the placeholder of the form's id in
-# the files with the live one and uploads them to POST /versions. Run it again (and commit the file) after a change of the seeded pages (demo/DemoSiteSeed.cs) or of the engine.
+#   4. writes { engine, files, routes, ids } to demo/site-build/build.json.
+# At start the demo seeds the site again with the ids of its own database, asks the server for the stamp of that bundle as a client does, replaces the ids of the build in
+# the files with the live ones and uploads them to POST /versions. Run it again (and commit the file) after a change of the seeded pages (demo/DemoSiteSeed.cs, demo/site-build/documents.json, flows.json is not part of the build) or of the engine.
 #   scripts/build-demo-site.sh [path-to-site-engine]      (default: ../site-engine, a sibling checkout; needs `npm run build` done there)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,16 +24,12 @@ node - "$engine" "$work/bundle.json" demo/site-build/build.json <<'JS'
 const [, , engineDir, bundleFile, outFile] = process.argv;
 const fs = require('fs');
 const engine = require(engineDir + '/dist/index.js');
-let text = fs.readFileSync(bundleFile, 'utf8');
-const bundle = JSON.parse(text);
-const form = (bundle.forms || [])[0];
-const FORM = 'demoguestbook0000000000000';
-if (form) text = text.split(form.id.toLowerCase()).join(FORM).split(form.id).join(FORM.toUpperCase());
-const fixed = JSON.parse(text);
-for (const p of fixed.pages) p.updatedAt = '2026-12-30T00:00:00.000Z';
-const built = engine.buildSite(fixed);
+const { bundle, ids } = JSON.parse(fs.readFileSync(bundleFile, 'utf8'));
+const built = engine.buildSite(bundle);
 fs.mkdirSync(require('path').dirname(outFile), { recursive: true });
-const files = built.files.map((f) => ({ path: f.path, contentType: f.contentType, content: f.content, ...(f.status ? { status: f.status } : {}) }));
-fs.writeFileSync(outFile, JSON.stringify({ engine: require(engineDir + '/package.json').version, files }, null, 2) + '\n');
+const files = built.files; // as built: binary files (fonts) keep their encoding
+// routes: the address of every page the engine built (an item page's is <parent>/[key]); ids: the records the files name, replaced at start with the live ones
+const routes = built.routes.map((r) => r.path);
+fs.writeFileSync(outFile, JSON.stringify({ engine: require(engineDir + '/package.json').version, files, routes, ids }, null, 2) + '\n');
 console.log(`demo site: ${files.length} files built with site engine ${require(engineDir + '/package.json').version} -> ${outFile}`);
 JS

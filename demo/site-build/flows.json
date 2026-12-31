@@ -1,0 +1,621 @@
+[
+ {
+  "name": "site-demo-contact",
+  "title": "Contact form: route by topic",
+  "description": "Sales: captured email and a task in DEMO. Support: an urgent task. Other: a Console notification. Break: fails on purpose.",
+  "permissions": [
+   "site:forms",
+   "messaging:send",
+   "tasks:use"
+  ],
+  "tasks": true,
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:form-submitted",
+     "filter": "data.siteId == '@@SITE@@' && data.formId == '@@FORM_CONTACT@@'"
+    }
+   },
+   {
+    "id": "topic",
+    "type": "control.switch",
+    "config": {
+     "value": "trigger.data.data.topic",
+     "cases": [
+      "sales",
+      "support",
+      "break"
+     ]
+    }
+   },
+   {
+    "id": "email_sales",
+    "type": "messaging.send",
+    "config": {
+     "channel": "email",
+     "to": "sales@harbor.example",
+     "subject": "New sales message from {{ trigger.data.data.name }}",
+     "body": "{{ trigger.data.data.name }} <{{ trigger.data.data.email }}> wrote:\n\n{{ trigger.data.data.message }}"
+    }
+   },
+   {
+    "id": "task_sales",
+    "type": "tasks.create",
+    "config": {
+     "project": "DEMO",
+     "title": "Answer {{ trigger.data.data.name }} (sales)",
+     "description": "{{ trigger.data.data.message }}\n\nFrom {{ trigger.data.data.email }}",
+     "priority": "medium"
+    }
+   },
+   {
+    "id": "task_support",
+    "type": "tasks.create",
+    "config": {
+     "project": "DEMO",
+     "title": "Support: {{ trigger.data.data.name }}",
+     "description": "{{ trigger.data.data.message }}\n\nFrom {{ trigger.data.data.email }}",
+     "priority": "high"
+    }
+   },
+   {
+    "id": "tell",
+    "type": "action.notify",
+    "config": {
+     "severity": "info",
+     "title": "Contact message from {{ trigger.data.data.name }}",
+     "message": "{{ trigger.data.data.message }}",
+     "requiredPermission": "admin:access"
+    }
+   },
+   {
+    "id": "boom",
+    "type": "control.fail",
+    "config": {
+     "message": "The topic \"break\" fails on purpose: this run is meant to show a failed run."
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-topic-out",
+    "from": "trigger",
+    "to": "topic",
+    "port": "out"
+   },
+   {
+    "id": "topic-email-sales-case-sales",
+    "from": "topic",
+    "to": "email_sales",
+    "port": "case:sales"
+   },
+   {
+    "id": "email-sales-task-sales-out",
+    "from": "email_sales",
+    "to": "task_sales",
+    "port": "out"
+   },
+   {
+    "id": "task-sales-done-out",
+    "from": "task_sales",
+    "to": "done",
+    "port": "out"
+   },
+   {
+    "id": "topic-task-support-case-support",
+    "from": "topic",
+    "to": "task_support",
+    "port": "case:support"
+   },
+   {
+    "id": "task-support-done-out",
+    "from": "task_support",
+    "to": "done",
+    "port": "out"
+   },
+   {
+    "id": "topic-boom-case-break",
+    "from": "topic",
+    "to": "boom",
+    "port": "case:break"
+   },
+   {
+    "id": "topic-tell-default",
+    "from": "topic",
+    "to": "tell",
+    "port": "default"
+   },
+   {
+    "id": "tell-done-out",
+    "from": "tell",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-newsletter",
+  "title": "Newsletter: welcome email after a minute",
+  "description": "Waits one minute, then sends a welcome email through the capture provider.",
+  "permissions": [
+   "site:forms",
+   "messaging:send"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:form-submitted",
+     "filter": "data.siteId == '@@SITE@@' && data.formId == '@@FORM_NEWSLETTER@@'"
+    }
+   },
+   {
+    "id": "wait",
+    "type": "control.wait",
+    "config": {
+     "duration": "1m"
+    }
+   },
+   {
+    "id": "welcome",
+    "type": "messaging.send",
+    "config": {
+     "channel": "email",
+     "to": "{{ trigger.data.data.email }}",
+     "subject": "Welcome to the Harbor newsletter",
+     "body": "Thank you for subscribing. This is the welcome email of the demo flow."
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-wait-out",
+    "from": "trigger",
+    "to": "wait",
+    "port": "out"
+   },
+   {
+    "id": "wait-welcome-out",
+    "from": "wait",
+    "to": "welcome",
+    "port": "out"
+   },
+   {
+    "id": "welcome-done-out",
+    "from": "welcome",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-guestbook",
+  "title": "Guestbook: a person approves",
+  "description": "Opens an approval task in DEMO and waits. Done approves the entry (it shows on the page); Cancelled rejects it.",
+  "permissions": [
+   "site:forms",
+   "tasks:use"
+  ],
+  "tasks": true,
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:form-submitted",
+     "filter": "data.siteId == '@@SITE@@' && data.formId == '@@FORM_GUESTBOOK@@'"
+    }
+   },
+   {
+    "id": "ask",
+    "type": "tasks.create",
+    "config": {
+     "project": "DEMO",
+     "title": "Approve guestbook entry from {{ trigger.data.data.who }}",
+     "description": "{{ trigger.data.data.message }}\n\nMove to Done to show it, to Cancelled to hide it.",
+     "priority": "low"
+    }
+   },
+   {
+    "id": "wait",
+    "type": "tasks.wait",
+    "config": {
+     "ref": "{{ steps.ask.output.ref }}",
+     "category": "done",
+     "timeout": "7d"
+    }
+   },
+   {
+    "id": "verdict",
+    "type": "control.if",
+    "config": {
+     "condition": "steps.wait.output.status.name == 'Done'"
+    }
+   },
+   {
+    "id": "show",
+    "type": "site.submission.set_status",
+    "config": {
+     "submission": "{{ trigger.data.submissionId }}",
+     "status": "approved"
+    }
+   },
+   {
+    "id": "hide",
+    "type": "site.submission.set_status",
+    "config": {
+     "submission": "{{ trigger.data.submissionId }}",
+     "status": "rejected"
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-ask-out",
+    "from": "trigger",
+    "to": "ask",
+    "port": "out"
+   },
+   {
+    "id": "ask-wait-out",
+    "from": "ask",
+    "to": "wait",
+    "port": "out"
+   },
+   {
+    "id": "wait-verdict-out",
+    "from": "wait",
+    "to": "verdict",
+    "port": "out"
+   },
+   {
+    "id": "wait-hide-timeout",
+    "from": "wait",
+    "to": "hide",
+    "port": "timeout"
+   },
+   {
+    "id": "wait-hide-deleted",
+    "from": "wait",
+    "to": "hide",
+    "port": "deleted"
+   },
+   {
+    "id": "verdict-show-true",
+    "from": "verdict",
+    "to": "show",
+    "port": "true"
+   },
+   {
+    "id": "verdict-hide-false",
+    "from": "verdict",
+    "to": "hide",
+    "port": "false"
+   },
+   {
+    "id": "show-done-out",
+    "from": "show",
+    "to": "done",
+    "port": "out"
+   },
+   {
+    "id": "hide-done-out",
+    "from": "hide",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-quote",
+  "title": "Quote request: compute an estimate",
+  "description": "Price per seat by plan (9, 29, 79) times the seats; the estimate goes by email and into the request, which is approved so the page lists it.",
+  "permissions": [
+   "site:forms",
+   "messaging:send"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:form-submitted",
+     "filter": "data.siteId == '@@SITE@@' && data.formId == '@@FORM_QUOTE@@'"
+    }
+   },
+   {
+    "id": "price",
+    "type": "control.set",
+    "config": {
+     "values": {
+      "estimate": "{{ (trigger.data.data.product == 'enterprise' ? 79 : trigger.data.data.product == 'pro' ? 29 : 9) * number(trigger.data.data.seats) }}"
+     }
+    }
+   },
+   {
+    "id": "email",
+    "type": "messaging.send",
+    "config": {
+     "channel": "email",
+     "to": "{{ trigger.data.data.email }}",
+     "subject": "Your Harbor quote",
+     "body": "Hello {{ trigger.data.data.name }}, {{ trigger.data.data.seats }} seats on the {{ trigger.data.data.product }} plan: {{ vars.estimate }} EUR per month."
+    }
+   },
+   {
+    "id": "write",
+    "type": "site.submission.update",
+    "config": {
+     "submission": "{{ trigger.data.submissionId }}",
+     "values": {
+      "estimate": "{{ vars.estimate }} EUR per month"
+     }
+    }
+   },
+   {
+    "id": "list",
+    "type": "site.submission.set_status",
+    "config": {
+     "submission": "{{ trigger.data.submissionId }}",
+     "status": "approved"
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-price-out",
+    "from": "trigger",
+    "to": "price",
+    "port": "out"
+   },
+   {
+    "id": "price-email-out",
+    "from": "price",
+    "to": "email",
+    "port": "out"
+   },
+   {
+    "id": "email-write-out",
+    "from": "email",
+    "to": "write",
+    "port": "out"
+   },
+   {
+    "id": "write-list-out",
+    "from": "write",
+    "to": "list",
+    "port": "out"
+   },
+   {
+    "id": "list-done-out",
+    "from": "list",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-published",
+  "title": "Page published: notify and announce",
+  "description": "When a page is published, everyone with admin:access gets a notification, and the announcement bar of the home page (the site text `announcement`) names the page.",
+  "permissions": [
+   "site:read",
+   "site:edit"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:page-published",
+     "filter": "data.siteId == '@@SITE@@'"
+    }
+   },
+   {
+    "id": "tell",
+    "type": "action.notify",
+    "config": {
+     "severity": "info",
+     "title": "Page published: {{ trigger.data.title }}",
+     "message": "{{ trigger.data.path }} is live (revision {{ trigger.data.revision }}).",
+     "requiredPermission": "admin:access"
+    }
+   },
+   {
+    "id": "announce",
+    "type": "site.setting.set",
+    "config": {
+     "site": "@@SITE@@",
+     "name": "announcement",
+     "value": "New on the site: {{ trigger.data.title }}"
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-tell-out",
+    "from": "trigger",
+    "to": "tell",
+    "port": "out"
+   },
+   {
+    "id": "tell-announce-out",
+    "from": "tell",
+    "to": "announce",
+    "port": "out"
+   },
+   {
+    "id": "announce-done-out",
+    "from": "announce",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-site-published",
+  "title": "Site published: call a web address",
+  "description": "When the site is published, an HTTP request goes to an allowed demo host (Open-Meteo); the run shows the answer.",
+  "permissions": [
+   "site:read",
+   "http:request"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:published",
+     "filter": "data.siteId == '@@SITE@@'"
+    }
+   },
+   {
+    "id": "call",
+    "type": "action.http",
+    "config": {
+     "url": "https://api.open-meteo.com/v1/forecast?latitude=44.43&longitude=26.1&current_weather=true",
+     "method": "GET"
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-call-out",
+    "from": "trigger",
+    "to": "call",
+    "port": "out"
+   },
+   {
+    "id": "call-done-out",
+    "from": "call",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-rebuild",
+  "title": "Rebuild the site every Monday",
+  "description": "Every Monday at 03:00 the site is published again, so data lists are fresh. Run it now from the flow.",
+  "permissions": [
+   "site:publish"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.schedule",
+    "config": {
+     "cron": "0 3 * * 1"
+    }
+   },
+   {
+    "id": "publish",
+    "type": "site.publish",
+    "config": {
+     "site": "@@SITE@@",
+     "note": "Weekly rebuild"
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-publish-out",
+    "from": "trigger",
+    "to": "publish",
+    "port": "out"
+   },
+   {
+    "id": "publish-done-out",
+    "from": "publish",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ },
+ {
+  "name": "site-demo-callback-email",
+  "title": "Request a callback: a captured email",
+  "description": "The same press as the callback task: mails the capture inbox that somebody asked for a call.",
+  "permissions": [
+   "site:edit",
+   "messaging:send"
+  ],
+  "nodes": [
+   {
+    "id": "trigger",
+    "type": "trigger.event",
+    "config": {
+     "event": "site:action-pressed",
+     "filter": "data.siteId == '@@SITE@@' && data.actionId == '@@CALLBACK@@'"
+    }
+   },
+   {
+    "id": "email",
+    "type": "messaging.send",
+    "config": {
+     "channel": "email",
+     "to": "calls@harbor.example",
+     "subject": "Callback requested",
+     "body": "Somebody pressed \"{{ trigger.data.actionName }}\" on {{ trigger.data.pagePath }}."
+    }
+   },
+   {
+    "id": "done",
+    "type": "control.end",
+    "config": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "trigger-email-out",
+    "from": "trigger",
+    "to": "email",
+    "port": "out"
+   },
+   {
+    "id": "email-done-out",
+    "from": "email",
+    "to": "done",
+    "port": "out"
+   }
+  ]
+ }
+]

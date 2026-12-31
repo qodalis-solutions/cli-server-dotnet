@@ -72,6 +72,8 @@
         <Content Include="Jobs\**\*.job.yaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <!-- The demo site's files, built by the site engine (scripts/build-demo-site.sh); DemoSiteSeed uploads them -->
         <EmbeddedResource Include="site-build\build.json" LogicalName="site-build.build.json" Condition="Exists('site-build/build.json')" />
+        <EmbeddedResource Include="site-build\documents.json" LogicalName="site-build.documents.json" />
+        <EmbeddedResource Include="site-build\flows.json" LogicalName="site-build.flows.json" />
     </ItemGroup>
 
 </Project>
