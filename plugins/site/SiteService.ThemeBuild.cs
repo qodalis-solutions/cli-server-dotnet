@@ -144,7 +144,7 @@ public sealed partial class SiteService
         if (!html.Contains("<script", StringComparison.Ordinal)) return null;
         var linked = new List<string>();
         foreach (Match tag in ScriptTag.Matches(html))
-            if (ScriptSrc.Match(tag.Groups[1].Value) is { Success: true } m) linked.Add(m.Groups[1].Value.Replace("&amp;", "&").Replace("&quot;", "\"").Replace("&#39;", "'"));
+            if (ScriptSrc.Match(tag.Groups[1].Value) is { Success: true } m) linked.Add(SiteCharRefs.DecodeWritten(m.Groups[1].Value));
         if (linked.Count == 0) return null;
         var engineAddresses = EngineScripts().Select(s => s.Address).ToHashSet(StringComparer.Ordinal);
         var assets = $"{site.PathPrefix}/assets/";

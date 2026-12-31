@@ -89,7 +89,7 @@ public static class SiteSvgCheck
                     ok = IsDigit(c) || (hex && c is >= 'a' and <= 'f' or >= 'A' and <= 'F');
                 }
                 long cp = -1;
-                if (ok) cp = long.Parse(digits, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture);
+                if (ok) cp = SiteCharRefs.ValueOf(digits, hex);
                 var control = cp < 0x20 && cp != 9 && cp != 10 && cp != 13;
                 if (!ok || cp == 0 || control || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp == 0xfffe || cp == 0xffff)
                 {
@@ -100,7 +100,7 @@ public static class SiteSvgCheck
             }
             else
             {
-                var ch = body switch { "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", _ => null };
+                var ch = SiteCharRefs.Basic(body);
                 if (ch == null) { error = $"the entity &{Cut(body, 10)}; is not one of the five predefined (an SVG declares no entities)"; return null; }
                 sb.Append(ch);
             }

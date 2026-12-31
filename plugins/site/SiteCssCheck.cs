@@ -154,8 +154,7 @@ public static class SiteCssCheck
                 var hex = new StringBuilder();
                 while (q < n && hex.Length < 6 && IsHex(s[q])) hex.Append(s[q++]);
                 if (q < n && IsWs(s[q])) q += s[q] == '\r' && At(q + 1) == '\n' ? 2 : 1;
-                var cp = int.Parse(hex.ToString(), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
-                return (cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? "\uFFFD" : CodePointString(cp), q);
+                return (SiteCharRefs.Decode(hex.ToString(), true), q);
             }
             if (char.IsHighSurrogate(s[p + 1]) && p + 2 < n && char.IsLowSurrogate(s[p + 2])) return (s.Substring(p + 1, 2), p + 3);
             return (s[p + 1].ToString(), p + 2);

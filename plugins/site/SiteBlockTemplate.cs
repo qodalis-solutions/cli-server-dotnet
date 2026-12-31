@@ -480,10 +480,7 @@ public static class SiteBlockTemplate
             if (m.Groups[1].Success || m.Groups[2].Success)
             {
                 var hex = m.Groups[1].Success;
-                var digits = (hex ? m.Groups[1].Value : m.Groups[2].Value).TrimStart('0');
-                if (digits.Length == 0 || digits.Length > (hex ? 6 : 8)) return "\uFFFD";
-                var cp = long.Parse(digits, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture);
-                return cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? "\uFFFD" : char.ConvertFromUtf32((int)cp);
+                return SiteCharRefs.Decode(hex ? m.Groups[1].Value : m.Groups[2].Value, hex);
             }
             if (Entities.TryGetValue(m.Groups[3].Value, out var v)) return v;
             unknown = true;

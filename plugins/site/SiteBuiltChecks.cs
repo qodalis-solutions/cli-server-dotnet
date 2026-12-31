@@ -36,7 +36,6 @@ public static class SiteBuiltChecks
     private static readonly Regex Embed = new(@"^https://(?:www\.youtube-nocookie\.com/embed/[A-Za-z0-9_-]{11}|player\.vimeo\.com/video/[0-9]{1,12})$", RegexOptions.CultureInvariant);
     private static readonly Regex FormActionText = new(@"^/(?![/\\])[^\s\u0000-\u001f\u007f\\]*$", RegexOptions.CultureInvariant);
     private static readonly Regex BadAmpersand = new(@"&(?!(?:amp|lt|gt|quot|apos|#39);)", RegexOptions.CultureInvariant);
-    private static readonly Regex BasicRef = new(@"&(amp|lt|gt|quot|apos|#39);", RegexOptions.CultureInvariant);
 
     private static bool IsLetter(char c) => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z';
     private static bool IsDigit(char c) => c is >= '0' and <= '9';
@@ -125,10 +124,7 @@ public static class SiteBuiltChecks
                 var from = j;
                 while (j < n && (IsDigit(value[j]) || (hex && value[j] is >= 'a' and <= 'f' or >= 'A' and <= 'F'))) j++;
                 if (j == from) { o.Append('&'); i++; continue; }
-                var digits = value[from..j];
-                // a very long number is above U+10FFFF whatever it is
-                var cp = digits.Length > 8 ? long.MaxValue : Convert.ToInt64(digits, hex ? 16 : 10);
-                if (cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) o.Append('\uFFFD'); else o.Append(char.ConvertFromUtf32((int)cp));
+                o.Append(SiteCharRefs.Decode(value[from..j], hex));
                 i = At(j) == ';' ? j + 1 : j;
             }
             else if (IsLetter(next))
@@ -136,7 +132,7 @@ public static class SiteBuiltChecks
                 var j = i + 1;
                 while (j < n && (IsLetter(value[j]) || IsDigit(value[j]))) j++;
                 var name = value[(i + 1)..j];
-                var named = name switch { "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", _ => null };
+                var named = SiteCharRefs.Basic(name);
                 if (At(j) == ';' && named != null) { o.Append(named); i = j + 1; }
                 else throw new Refusal("script_not_allowed", $"An address holds the character reference &{Cut(name, 20)}, which the check cannot read: write it plainly.");
             }
@@ -156,7 +152,7 @@ public static class SiteBuiltChecks
     }
 
     /// <summary>A value as the engine wrote it: the five basic references decoded.</summary>
-    private static string DecodeBasic(string v) => BasicRef.Replace(v, m => m.Groups[1].Value switch { "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", _ => "'" });
+    private static string DecodeBasic(string v) => SiteCharRefs.DecodeWritten(v);
 
     private static bool FormActionOk(string v) => !BadAmpersand.IsMatch(v) && FormActionText.IsMatch(DecodeBasic(v));
 
