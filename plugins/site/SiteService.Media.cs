@@ -74,7 +74,7 @@ public sealed partial class SiteService
         if (SiteSvgCheck.Problem(System.Text.Encoding.UTF8.GetString(bytes)) is { } problem) throw new SiteException(problem, 400, field, "unsafe_svg");
     }
 
-    private static readonly Regex TextStart = new(@"^(\u00ef\u00bb\u00bf)?\s*<", RegexOptions.Compiled);
+    private static readonly Regex TextStart = new(@"^(\u00ef\u00bb\u00bf)?" + SiteJsText.Ws + "*<", RegexOptions.Compiled);
 
     /// <summary>The file at <paramref name="path"/> as a site accepts it (type by its content, size limits); throws a site error otherwise. <paramref name="strictSvg"/> false: an SVG that fails the check is not refused (a link refreshed after the file was replaced).</summary>
     private async Task<CheckedFile> CheckFileAsync(string path, bool strictSvg = true)

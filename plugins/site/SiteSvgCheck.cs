@@ -128,7 +128,7 @@ public static class SiteSvgCheck
             var at = declaration.IndexOf("encoding", StringComparison.Ordinal);
             if (at != -1)
             {
-                var m = System.Text.RegularExpressions.Regex.Match(declaration[at..], "^encoding\\s*=\\s*([\"'])([^\"']*)\\1");
+                var m = System.Text.RegularExpressions.Regex.Match(declaration[at..], "^encoding" + SiteJsText.Ws + "*=" + SiteJsText.Ws + "*([\"'])([^\"']*)\\1");
                 if (!m.Success || m.Groups[2].Value != "utf-8") return "the XML declaration may only name the encoding UTF-8 (the checks read the file as UTF-8)";
             }
             i = end + 2;

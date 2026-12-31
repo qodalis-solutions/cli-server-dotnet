@@ -49,7 +49,7 @@ public static partial class SiteThemePackage
     private static readonly string[] ManifestKeys = ["api", "id", "name", "version", "author", "description", "license", "homepage", "demo", "engine", "tokens", "schemes", "fonts", "css", "js", "blockStyles", "blocks", "parts", "pages", "sections", "defaults"];
     private static readonly Regex PathChars = new(@"^[a-z0-9._/-]+\z", RegexOptions.CultureInvariant);
     private static readonly Regex NpmName = new(@"^(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*\z", RegexOptions.CultureInvariant);
-    private static readonly Regex Https = new(@"^https://[^\s/?#]+(?:[/?#]\S*)?\z", RegexOptions.CultureInvariant);
+    private static readonly Regex Https = new("^https://[^" + SiteJsText.WsChars + "/?#]+(?:[/?#]" + SiteJsText.NotWs + @"*)?\z", RegexOptions.CultureInvariant);
     private static readonly Regex EngineRange = new(@"^[0-9A-Za-z.^~<>=| *-]+\z", RegexOptions.CultureInvariant);
     private static readonly Regex Family = new(@"^[A-Za-z0-9 ._-]{1,40}\z", RegexOptions.CultureInvariant);
     private static readonly Regex FontWeight = new(@"^[1-9]00(?: [1-9]00)?\z", RegexOptions.CultureInvariant);

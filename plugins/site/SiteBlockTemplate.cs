@@ -637,7 +637,7 @@ public static class SiteBlockTemplate
         void CheckAttribute(string tag, string local, string name, List<Part> parts, int at)
         {
             _ = tag;
-            var lname = name.ToLowerInvariant();
+            var lname = SiteJsText.Lower(name);
             if (!AttrNameRe.IsMatch(name))
             {
                 Err("invalid_attribute", $"\"{Slice(name, 30)}\" is not a valid attribute name.", at);
@@ -670,7 +670,7 @@ public static class SiteBlockTemplate
             }
             if (lname is "referrerpolicy" or "crossorigin")
             {
-                var value = PartsText(parts, "\uE100").ToLowerInvariant();
+                var value = SiteJsText.Lower(PartsText(parts, "\uE100"));
                 if (lname == "referrerpolicy" ? !ReferrerPolicies.Contains(value) : value != "" && value != "anonymous")
                     Err("unsafe_attribute_value", lname == "referrerpolicy"
                         ? "referrerpolicy may be no-referrer, same-origin, strict-origin or strict-origin-when-cross-origin, written out: the others send more than the default does."
@@ -692,12 +692,12 @@ public static class SiteBlockTemplate
                 if (tags.Count > 0)
                 {
                     var first = parts.Count > 0 ? parts[0] : null;
-                    if (first == null || !first.IsS || !IdPrefixRe.IsMatch(first.S!) || ReservedDomPrefix.IsMatch(first.S!.ToLowerInvariant()))
+                    if (first == null || !first.IsS || !IdPrefixRe.IsMatch(first.S!) || ReservedDomPrefix.IsMatch(SiteJsText.Lower(first.S!)))
                         Err("dom_name_needs_prefix", $"An {lname} built from a field starts with a fixed prefix of letters and digits that ends in - or _ ({lname}=\"item-{{{{x}}}}\"): a value an editor types could be the name of something a script reads (DOM clobbering). Not qs-, qd- or __.", at);
                 }
                 else
                 {
-                    var fixedName = PartsText(parts, "").ToLowerInvariant();
+                    var fixedName = SiteJsText.Lower(PartsText(parts, ""));
                     if (ReservedDomNames.Contains(fixedName) || (ReservedDomPrefix.IsMatch(fixedName) && fixedName != ""))
                         Err("reserved_dom_name", $"The {lname} \"{Slice(fixedName, 30)}\" is the name of something that scripts read from the document or the window (or starts with qs-, qd-, __, which are the engine's): choose another one.", at);
                 }
@@ -808,7 +808,7 @@ public static class SiteBlockTemplate
                 Err("invalid_element", $"\"{Slice(name, 30)}\" is not a valid element name.", i);
                 return n;
             }
-            var lower = name.ToLowerInvariant();
+            var lower = SiteJsText.Lower(name);
             var local = lower[(lower.LastIndexOf(':') + 1)..];
             if (ForbiddenElements.Contains(lower) || ForbiddenElements.Contains(local))
                 Err("forbidden_element", local is "svg" or "math"
@@ -988,7 +988,7 @@ public static class SiteBlockTemplate
                     }
                     j++;
                 }
-                var name = text[(i + 2)..j].ToLowerInvariant();
+                var name = SiteJsText.Lower(text[(i + 2)..j]);
                 var k = j;
                 while (k < n && IsWs(text[k])) k++;
                 if (At(k) != '>' || k >= n || !EndNameRe.IsMatch(name))

@@ -19,7 +19,7 @@ public static class SiteCssCheck
     private const int MaxErrors = 50;
     private static readonly HashSet<string> ForbiddenFunctions = new(StringComparer.Ordinal) { "expression", "image-set", "src", "image", "cross-fade" };
     private static readonly HashSet<string> ForbiddenProperties = new(StringComparer.Ordinal) { "behavior", "-ms-behavior", "-moz-binding", "progid" };
-    private static readonly Regex DataImage = new(@"^data:image/(?:png|jpe?g|gif|webp|avif|svg\+xml)[;,]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DataImage = new("^" + SiteJsText.Ci("data:image/") + "(?:" + string.Join("|", new[] { "png", "jpeg", "jpg", "gif", "webp", "avif" }.Select(SiteJsText.Ci)) + "|" + SiteJsText.Ci("svg+xml") + ")[;,]", RegexOptions.CultureInvariant);
     private static readonly Regex Scheme = new(@"^[A-Za-z][A-Za-z0-9+.-]*:", RegexOptions.CultureInvariant);
     private static readonly Regex VendorPrefix = new(@"^-(?:webkit|moz|ms|o|khtml)-", RegexOptions.CultureInvariant);
     private static readonly Regex FragmentOnly = new(@"^#[A-Za-z][A-Za-z0-9_-]*$", RegexOptions.CultureInvariant);
@@ -241,7 +241,7 @@ public static class SiteCssCheck
             // what a URL parser does first: take off leading and trailing control characters and spaces, drop tabs and line breaks
             var value = raw.Trim(Enumerable.Range(0, 0x21).Select(x => (char)x).ToArray()).Replace("\t", "").Replace("\n", "").Replace("\r", "");
             if (value.StartsWith('#') && FragmentOnly.IsMatch(value)) return value;
-            if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            if (value.Length >= 5 && SiteJsText.Lower(value[..5]) == "data:")
             {
                 if (DataImage.IsMatch(value)) return value;
                 Fail(at, "css_url_external", "A data: address in a stylesheet must be a png, jpeg, gif, webp, avif or svg image.");
@@ -345,7 +345,7 @@ public static class SiteCssCheck
                 if (StartsIdent(i + 1))
                 {
                     var name = ReadName(i + 1);
-                    if (Unprefix(name.Value.ToLowerInvariant()) == "import") Fail(i, "css_import", "@import is not allowed: put everything in the package's own stylesheets.");
+                    if (Unprefix(SiteJsText.Lower(name.Value)) == "import") Fail(i, "css_import", "@import is not allowed: put everything in the package's own stylesheets.");
                     o.Append('@').Append(EscapeIdent(name.Value));
                     i = name.Next;
                 }
@@ -360,7 +360,7 @@ public static class SiteCssCheck
             else if (StartsIdent(i))
             {
                 var name = ReadName(i);
-                var lower = name.Value.ToLowerInvariant();
+                var lower = SiteJsText.Lower(name.Value);
                 var bare = Unprefix(lower);
                 if (At(name.Next) == '(' && name.Next < n)
                 {

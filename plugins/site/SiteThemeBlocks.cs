@@ -17,7 +17,7 @@ public static class SiteThemeBlocks
     private static readonly Regex FieldName = new(@"^[A-Za-z][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex OptionValue = new(@"^[A-Za-z0-9_-]{1,40}\z", RegexOptions.CultureInvariant);
     private static readonly Regex ClassToken = new(@"^[A-Za-z][A-Za-z0-9_-]{0,63}\z", RegexOptions.CultureInvariant);
-    private static readonly Regex ClassNames = new(@"^\S+( \S+){0,3}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex ClassNames = new("^" + SiteJsText.NotWs + "+( " + SiteJsText.NotWs + "+){0,3}\\z", RegexOptions.CultureInvariant);
     private static readonly string[] FieldTypes = ["string", "text", "markdown", "number", "boolean", "anchor", "anchorRef", "select", "media", "link", "form", "collection", "datafield", "menu", "part", "list"];
     private static readonly string[] Categories = ["layout", "content", "media", "marketing", "form"];
     public const int MaxFields = 40, MaxBlocksPerPackage = 64, MaxStylesPerBlock = 12;

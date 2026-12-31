@@ -19,7 +19,7 @@ public sealed record SiteBuiltPlan(IReadOnlyList<string> Head, IReadOnlyList<str
 /// </summary>
 public static class SiteBuiltChecks
 {
-    private static readonly Regex Address = new(@"^(?:/[a-z0-9][a-z0-9-]{0,62}){0,3}/assets/(?:theme|pack\.[a-z][a-z0-9-]{1,39})\.[0-9a-f]{16,64}\.js$", RegexOptions.CultureInvariant);
+    private static readonly Regex Address = new(@"^(?:/[a-z0-9][a-z0-9-]{0,62}){0,3}/assets/(?:theme|pack\.[a-z][a-z0-9-]{1,39})\.[0-9a-f]{16,64}\.js\z", RegexOptions.CultureInvariant);
     private static readonly HashSet<string> RefusedElements = new(StringComparer.Ordinal)
     {
         "base", "frame", "frameset", "object", "embed", "applet", "portal", "fencedframe", "xmp", "noembed", "noframes", "noscript", "plaintext", "handler",
@@ -33,8 +33,8 @@ public static class SiteBuiltChecks
     private static readonly HashSet<string> RequestAttributes = new(StringComparer.Ordinal) { "attributionsrc", "ping", "imagesrcset" };
     private static readonly HashSet<string> FormOverrides = new(StringComparer.Ordinal) { "formaction", "formenctype", "formmethod", "formtarget", "formnovalidate" };
     private static readonly HashSet<string> ReferrerPolicies = new(StringComparer.Ordinal) { "no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin" };
-    private static readonly Regex Embed = new(@"^https://(?:www\.youtube-nocookie\.com/embed/[A-Za-z0-9_-]{11}|player\.vimeo\.com/video/[0-9]{1,12})$", RegexOptions.CultureInvariant);
-    private static readonly Regex FormActionText = new(@"^/(?![/\\])[^\s\u0000-\u001f\u007f\\]*$", RegexOptions.CultureInvariant);
+    private static readonly Regex Embed = new(@"^https://(?:www\.youtube-nocookie\.com/embed/[A-Za-z0-9_-]{11}|player\.vimeo\.com/video/[0-9]{1,12})\z", RegexOptions.CultureInvariant);
+    private static readonly Regex FormActionText = new(@"^/(?![/\\])[^" + SiteJsText.WsChars + @"\u0000-\u001f\u007f\\]*\z", RegexOptions.CultureInvariant);
     private static readonly Regex BadAmpersand = new(@"&(?!(?:amp|lt|gt|quot|apos|#39);)", RegexOptions.CultureInvariant);
 
     private static bool IsLetter(char c) => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z';
@@ -406,7 +406,7 @@ public static class SiteBuiltChecks
                 if (stack.Count > 0 && TableContext.ContainsKey(stack[^1]) && (pos <= i ? html[pos..i] : "").Any(ch => !IsWs(ch)))
                     return $"text inside <{stack[^1]}> is moved out of the table by the HTML parser";
                 var c = At(i + 1);
-                if (first && !(c == 'd' && string.CompareOrdinal(html, i, "<div", 0, 4) == 0 && (char.IsWhiteSpace(At(i + 4)) || At(i + 4) is '>' or '/' or '\uFEFF')))
+                if (first && !(c == 'd' && string.CompareOrdinal(html, i, "<div", 0, 4) == 0 && (SiteJsText.IsWs(At(i + 4)) || At(i + 4) is '>' or '/')))
                     return "the output does not start with the wrapper <div>";
                 if (IsLetter(c))
                 {
@@ -428,7 +428,7 @@ public static class SiteBuiltChecks
                         first = false;
                         if (TextElements.Contains(tag.Name) && svgOpen == 0 && !tag.Slash)
                         {
-                            var close = new Regex($"</{tag.Name}(?=[\\s/>])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Match(html[tag.End..]);
+                            var close = new Regex($"</{SiteJsText.Ci(tag.Name)}(?=[{SiteJsText.WsChars}/>])", RegexOptions.CultureInvariant).Match(html[tag.End..]);
                             if (!close.Success) return $"<{tag.Name}> is never closed";
                             i = IndexOfLt(html, tag.End + close.Index);
                             pos = i == -1 ? html.Length : i;

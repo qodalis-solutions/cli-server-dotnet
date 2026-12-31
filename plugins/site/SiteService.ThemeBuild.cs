@@ -86,7 +86,7 @@ public sealed partial class SiteService
 
     // ---------------------------------------------------------------- what a build a client uploads may hold
 
-    private static readonly Regex SafePath = new(@"^/(?![/\\])[^\s\u0000-\u001f\u007f\\]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex SafePath = new(@"^/(?![/\\])[^" + SiteJsText.WsChars + @"\u0000-\u001f\u007f\\]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static string EscapeText(string s) => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
 
