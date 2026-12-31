@@ -157,7 +157,8 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
         var type = Request.ContentType ?? "";
         var json = type.Contains("json", StringComparison.OrdinalIgnoreCase);
         var urlencoded = type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
-        if (!json && !urlencoded) return new JsonObject();
+        var multipart = type.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase);
+        if (!json && !urlencoded && !multipart) return new JsonObject();
         var bytes = await SiteHttp.ReadBodyAsync(Request, SiteLimits.MaxFormBodyBytes, ct);
         if (bytes.Length == 0) return new JsonObject();
         if (json)
@@ -166,10 +167,37 @@ public sealed class SitePublicController(SiteService site) : ControllerBase
             try { return SiteDocuments.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject ?? new JsonObject(); }
             catch (System.Text.Json.JsonException) { throw new SiteException("the body is not valid JSON", 400, null, "invalid"); }
         }
+        if (multipart) return await ReadMultipartAsync(bytes, ct);
         // body-parser counts parameters as one more than the `&` signs, however many names are alike
         if (bytes.Count(b => b == (byte)'&') + 1 > MaxFormParameters) throw new SiteException("the body is too large", 413, null, "too_large");
         var parsed = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(bytes));
         return SiteService.FormBody(parsed.Select(p => new KeyValuePair<string, string[]>(p.Key, p.Value.Select(v => v ?? "").ToArray())));
+    }
+
+    /// <summary>
+    /// A <c>multipart/form-data</c> body (the page's script posts <c>FormData</c> with <c>fetch</c>): its text fields are read like the urlencoded ones (the same 64 KB, 200 fields, as Node's <c>multer().none()</c>);
+    /// a part with a file is refused 400 <c>invalid</c>.
+    /// </summary>
+    private async Task<JsonObject> ReadMultipartAsync(byte[] bytes, CancellationToken ct)
+    {
+        var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) ? Microsoft.Net.Http.Headers.HeaderUtilities.RemoveQuotes(media.Boundary).ToString() : "";
+        if (boundary.Length == 0) throw new SiteException("the body is not valid multipart", 400, null, "invalid");
+        var fields = new List<KeyValuePair<string, string[]>>();
+        try
+        {
+            var reader = new Microsoft.AspNetCore.WebUtilities.MultipartReader(boundary, new MemoryStream(bytes));
+            while (await reader.ReadNextSectionAsync(ct) is { } section)
+            {
+                if (fields.Count >= MaxFormParameters) throw new SiteException("the body is too large", 413, null, "too_large");
+                var disposition = Microsoft.Net.Http.Headers.ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var d) ? d : null;
+                if (disposition == null || !disposition.DispositionType.Equals("form-data")) continue;
+                if (disposition.FileName.HasValue || disposition.FileNameStar.HasValue) throw new SiteException("files are not accepted here", 400, null, "invalid");
+                using var text = new StreamReader(section.Body, Encoding.UTF8);
+                fields.Add(new(Microsoft.Net.Http.Headers.HeaderUtilities.RemoveQuotes(disposition.Name).ToString(), [await text.ReadToEndAsync(ct)]));
+            }
+        }
+        catch (InvalidDataException) { throw new SiteException("the body is not valid multipart", 400, null, "invalid"); }
+        return SiteService.FormBody(fields.GroupBy(f => f.Key).Select(g => new KeyValuePair<string, string[]>(g.Key, g.SelectMany(f => f.Value).ToArray())));
     }
 
     [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", Route = "{**rest}")]
