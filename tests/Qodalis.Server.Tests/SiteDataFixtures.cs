@@ -123,7 +123,10 @@ public sealed class SiteTestSecretProvider(SiteTestExplorer explorer) : SiteTest
 public static class SiteDataHost
 {
     /// <summary>Shares a source as <c>site.sources:&lt;id&gt;</c> and, with an explorer, the sources <c>db</c> and <c>secret</c> (the latter needs <c>secret:read</c>).</summary>
-    public static Action<QdBuilder> With(SiteTestExplorer? explorer = null, params ISiteDataSource[] sources) => c =>
+    public static Action<QdBuilder> With(SiteTestExplorer? explorer = null, params ISiteDataSource[] sources) => With(explorer, null, sources);
+
+    /// <summary>As above, with a rate limit on the source <c>db</c> (executes per caller in a minute): only a query that carries its caller counts against it.</summary>
+    public static Action<QdBuilder> With(SiteTestExplorer? explorer, int? rateLimitPerMinute, params ISiteDataSource[] sources) => c =>
     {
         foreach (var source in sources) c.PluginServices.Set(SiteDataConstants.SourceService(source.Id), source);
         if (explorer == null) return;
@@ -132,6 +135,7 @@ public static class SiteDataHost
         {
             o.Name = "db";
             o.Description = "The test database";
+            if (rateLimitPerMinute is { } limit) o.RateLimit = new DataExplorerRateLimit { MaxQueries = limit, WindowSeconds = 60 };
         });
         c.AddDataExplorerProvider<SiteTestSecretProvider>(o =>
         {

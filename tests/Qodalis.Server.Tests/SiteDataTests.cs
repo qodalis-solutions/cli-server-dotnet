@@ -216,6 +216,19 @@ public abstract class SiteDataTests(SiteStoreKind kind) : SiteTestBase(kind)
     }
 
     [Fact]
+    public async Task The_test_of_a_query_runs_as_the_person_so_the_explorers_rate_limit_and_audit_apply_to_them()
+    {
+        _explorer = new SiteTestExplorer();
+        _source = new FakeLookupSource { Rows = [FakeSiteSource.Row("a", "Alpha", 1)] };
+        await Start(null, SiteDataHost.With(_explorer, 1, _source));
+        var first = await Allow("/datasets/test", new { source = "db", query = "SELECT 1" });
+        Assert.Equal(200, first.Status);
+        var second = await Allow("/datasets/test", new { source = "db", query = "SELECT 2" });
+        Assert.Equal(400, second.Status);
+        Assert.Single(_explorer.Executions);
+    }
+
+    [Fact]
     public async Task A_query_that_fails_is_400_query_failed_and_a_query_with_two_statements_never_runs()
     {
         await StartData();

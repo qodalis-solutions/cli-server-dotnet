@@ -234,7 +234,7 @@ public sealed partial class SiteService
         RequireSourceRight(explorer, source, caller);
         try
         {
-            var (columns, rows) = await Data.TestQueryAsync(source, SingleStatement(query), 20);
+            var (columns, rows) = await Data.TestQueryAsync(source, SingleStatement(query), 20, default, caller.Explorer);
             return new JsonObject
             {
                 ["columns"] = Arr(columns),

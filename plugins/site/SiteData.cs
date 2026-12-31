@@ -469,11 +469,11 @@ public sealed class SiteData
         _ => value.ToString() ?? "",
     };
 
-    /// <summary>Runs a statement for the data set test: the columns and the first rows. Throws <see cref="SiteSourceUnavailableException"/>.</summary>
-    public async Task<(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows)> TestQueryAsync(string source, string query, int take, CancellationToken ct = default)
+    /// <summary>Runs a statement for the data set test: the columns and the first rows, as <paramref name="caller"/> (the explorer's rate limit and audit apply to the person; none: trusted code). Throws <see cref="SiteSourceUnavailableException"/>.</summary>
+    public async Task<(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows)> TestQueryAsync(string source, string query, int take, CancellationToken ct = default, DataExplorerCaller? caller = null)
     {
         var explorer = _options.Explorer() ?? throw new SiteSourceUnavailableException("the data explorer is not there");
-        var result = await explorer.ExecuteAsync(new QdDataExplorerRequest { Source = source, Query = query, MaxRows = take, Origin = "site" }, ct);
+        var result = await explorer.ExecuteAsync(new QdDataExplorerRequest { Source = source, Query = query, MaxRows = take, Origin = "site", Caller = caller }, ct);
         if (!result.Success) throw new SiteSourceUnavailableException(result.Error ?? "the query failed");
         var rows = MapResultRows(result.Columns, result.Rows).Take(take).ToList();
         IReadOnlyList<string> columns = result.Columns ?? (rows.Count > 0 ? rows[0].Keys.ToList() : []);
