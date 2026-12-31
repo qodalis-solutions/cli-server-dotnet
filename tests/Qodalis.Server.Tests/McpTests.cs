@@ -656,6 +656,7 @@ public class McpProtocolTests : IAsyncLifetime
         Assert.Contains("mcp", features);
         Assert.Contains("commands", features);
         Assert.DoesNotContain("filesystem", features);
+        Assert.Equal(System.Text.Json.JsonValueKind.Array, s.GetProperty("plugins").ValueKind);
         var commands = s.GetProperty("commands").EnumerateArray().Select(f => f.GetString()).ToList();
         Assert.Contains("echo", commands);
         Assert.Contains("calc", commands);
