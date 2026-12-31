@@ -18,24 +18,48 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>
-    /// Initializes a new instance and ensures the database schema is created: the <c>files</c> table of
-    /// 1.0.0-beta.29 and older is renamed first when <paramref name="renames"/> names it (<see cref="EfCoreFileSystemExtensions.UseEfCore"/> does).
+    /// Initializes a new instance. Nothing touches the database here: the schema (the <c>files</c> table of
+    /// 1.0.0-beta.29 and older is renamed first when <paramref name="renames"/> names it, as <see cref="EfCoreFileSystemExtensions.UseEfCore"/> does)
+    /// is made by the first operation, under the gate, and made again by the next one when it failed.
     /// </summary>
     /// <param name="db">The EF Core database context to use for storage.</param>
     /// <param name="renames">Previous release's table → its new name; none when not given.</param>
     public EfCoreFileStorageProvider(FileStorageDbContext db, IReadOnlyDictionary<string, string>? renames = null)
     {
         _db = db;
-        QdEfStoreSchema.EnsureAsync(_db, renames ?? new Dictionary<string, string>()).GetAwaiter().GetResult();
-        // a table made by an earlier release has no revision column yet
-        QdEfStoreSchema.EnsureColumnsAsync(_db, _db.Model.FindEntityType(typeof(FileEntity))!.GetTableName()!, [nameof(FileEntity.Revision)]).GetAwaiter().GetResult();
-        // the binary collation of the paths (SQL Server, MySQL) and the generation of the database, as the databases plugin's step 2 does
-        FileStorageSchema.UpAsync(_db).GetAwaiter().GetResult();
-        _generation = FileStorageSchema.EnsureGenerationAsync(_db).GetAwaiter().GetResult();
+        _renames = renames ?? new Dictionary<string, string>();
     }
 
-    /// <summary>The database's generation: made once with the database, so a database made again never repeats an etag.</summary>
-    private readonly string _generation;
+    private readonly IReadOnlyDictionary<string, string> _renames;
+
+    /// <summary>True once the schema step succeeded; a failure leaves it false so the next operation retries (nothing is cached).</summary>
+    private bool _ready;
+
+    /// <summary>The database's generation: made once with the database, so a database made again never repeats an etag. Read with the schema step.</summary>
+    private string _generation = "";
+
+    /// <summary>Takes the gate and, on the first call (or after a failed one), runs the schema step; a failure releases the gate and reaches the caller.</summary>
+    private async Task EnterAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        if (_ready)
+            return;
+        try
+        {
+            await QdEfStoreSchema.EnsureAsync(_db, _renames);
+            // a table made by an earlier release has no revision column yet
+            await QdEfStoreSchema.EnsureColumnsAsync(_db, _db.Model.FindEntityType(typeof(FileEntity))!.GetTableName()!, [nameof(FileEntity.Revision)]);
+            // the binary collation of the paths (SQL Server, MySQL) and the generation of the database, as the databases plugin's step 2 does
+            await FileStorageSchema.UpAsync(_db);
+            _generation = await FileStorageSchema.EnsureGenerationAsync(_db);
+            _ready = true;
+        }
+        catch
+        {
+            _gate.Release();
+            throw;
+        }
+    }
 
     /// <summary>
     /// Disposes the underlying database context.
@@ -48,7 +72,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<List<FileEntry>> ListAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -88,7 +112,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<string> ReadFileAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -116,7 +140,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task WriteFileAsync(string path, byte[] content, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             await WriteCoreAsync(path, content, ct);
@@ -174,7 +198,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<FileStat> StatAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -202,7 +226,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task MkdirAsync(string path, bool recursive = false, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -280,7 +304,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task RemoveAsync(string path, bool recursive = false, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -324,7 +348,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task CopyAsync(string src, string dest, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var srcPath = NormalizePath(src);
@@ -407,7 +431,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task MoveAsync(string src, string dest, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var srcPath = NormalizePath(src);
@@ -464,7 +488,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<bool> ExistsAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -479,7 +503,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<Stream> GetDownloadStreamAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -510,7 +534,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     /// <inheritdoc />
     public async Task<string> EtagAsync(string path, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);
@@ -531,7 +555,7 @@ public class EfCoreFileStorageProvider : IFileStorageProvider, IDisposable
     public async Task<string> WriteFileIfAsync(string path, byte[] content, WriteCondition condition, CancellationToken ct = default)
     {
         // The check and the write happen under the one gate of this storage
-        await _gate.WaitAsync(ct);
+        await EnterAsync(ct);
         try
         {
             var normalizedPath = NormalizePath(path);

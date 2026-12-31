@@ -51,6 +51,32 @@ public class EfCoreFileEtagTests : IDisposable
     }
 
     [Fact]
+    public async Task ASchemaFailureSurfacesOnTheFirstOperationAndTheNextOneRetries()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "qd-efcore-fs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var db = new FileStorageDbContext(new DbContextOptionsBuilder<FileStorageDbContext>()
+                .UseSqlite($"Data Source={Path.Combine(dir, "fs.db")};Pooling=False").Options);
+            // the constructor touches nothing, so a database that is not there yet does not fail it
+            var provider = new EfCoreFileStorageProvider(db);
+
+            await Assert.ThrowsAnyAsync<Exception>(() => provider.WriteFileAsync("/a.txt", [1]));
+
+            Directory.CreateDirectory(dir); // the database becomes available
+            await provider.WriteFileAsync("/a.txt", [1]);
+            Assert.True(await provider.ExistsAsync("/a.txt"));
+            Assert.NotEmpty(await provider.EtagAsync("/a.txt"));
+            provider.Dispose();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void TheCollationIsBinaryOnSqlServerAndMySqlOnly()
     {
         Assert.Equal("Latin1_General_100_BIN2_UTF8", FileStorageSchema.CaseSensitiveCollationFor("Microsoft.EntityFrameworkCore.SqlServer"));

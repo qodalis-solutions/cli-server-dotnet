@@ -20,11 +20,8 @@ public class FilesRealDatabaseTests
         return builder;
     }
 
-    /// <summary>
-    /// The provider's constructor prepares the tables and blocks on that (it has no async form). On a pool thread that is fine, as in a host; on the test's own thread it deadlocks when xUnit has one worker
-    /// (<c>MaxParallelThreads=1</c>), because the awaited work needs that thread to continue.
-    /// </summary>
-    private static Task<EfCoreFileStorageProvider> NewProviderAsync(SiteEngine e, string connection) => Task.Run(() => new EfCoreFileStorageProvider(Context(e, connection)));
+    /// <summary>The provider prepares its tables on its first operation, not in the constructor, so it is built directly (no <c>Task.Run</c>) under <c>MaxParallelThreads=1</c> too.</summary>
+    private static Task<EfCoreFileStorageProvider> NewProviderAsync(SiteEngine e, string connection) => Task.FromResult(new EfCoreFileStorageProvider(Context(e, connection)));
 
     private static async Task<string?> CollationOfAsync(SiteEngine e, string connection, string column)
     {
