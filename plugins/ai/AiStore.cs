@@ -72,6 +72,9 @@ public class AiUsageTotals
     public long CacheRead { get; set; }
     public long CacheWrite { get; set; }
     public long Billable { get; set; }
+
+    /// <summary>The sum of the stored cost of the rows; null when no row has a cost.</summary>
+    public double? Cost { get; set; }
 }
 
 public sealed class AiUsageDay : AiUsageTotals
@@ -116,6 +119,9 @@ public interface IAiConversationStore
 
     /// <summary>Removes every conversation of the person (usage rows stay); the count.</summary>
     Task<int> DeleteForUserAsync(string userId);
+
+    /// <summary>The name stored on each person's latest conversation (people without a named conversation are left out).</summary>
+    Task<IReadOnlyDictionary<string, string>> LatestUserNamesAsync(IReadOnlyList<string> userIds);
 }
 
 public interface IAiMessageStore

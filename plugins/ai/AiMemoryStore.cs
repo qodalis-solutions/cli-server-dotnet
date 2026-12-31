@@ -147,6 +147,20 @@ public sealed class AiMemoryStore : IAiStore
             }
         }
 
+        public Task<IReadOnlyDictionary<string, string>> LatestUserNamesAsync(IReadOnlyList<string> userIds)
+        {
+            lock (s._lock)
+            {
+                var latest = new Dictionary<string, (string At, string Name)>(StringComparer.Ordinal);
+                foreach (var c in s._conversations.Values)
+                {
+                    if (!userIds.Contains(c.UserId) || string.IsNullOrEmpty(c.UserName)) continue;
+                    if (!latest.TryGetValue(c.UserId, out var had) || string.CompareOrdinal(c.UpdatedAt, had.At) > 0) latest[c.UserId] = (c.UpdatedAt, c.UserName);
+                }
+                return Task.FromResult<IReadOnlyDictionary<string, string>>(latest.ToDictionary(p => p.Key, p => p.Value.Name));
+            }
+        }
+
         public Task<int> DeleteForUserAsync(string userId)
         {
             lock (s._lock)
@@ -309,6 +323,7 @@ public sealed class AiMemoryStore : IAiStore
             t.CacheRead += r.CacheRead;
             t.CacheWrite += r.CacheWrite;
             t.Billable += r.Billable();
+            if (r.Cost is { } cost) t.Cost = (t.Cost ?? 0) + cost;
         }
 
         public Task<long> SumBillableAsync(string? userId, string from, string to)
