@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Events.RabbitMq</RootNamespace>
-    <Version>3.4.0</Version>
+    <Version>3.5.0</Version>
     <Description>RabbitMQ events transport for the Qodalis Server: every copy sees every event, a group of copies acts once, retry and dead queues in the broker, signed CloudEvents messages</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

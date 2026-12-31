@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Databases</RootNamespace>
-    <Version>3.4.0</Version>
+    <Version>3.5.0</Version>
     <Description>Databases for Qodalis Server: size, connections, load and largest tables of PostgreSQL, MySQL, SQL Server and SQLite databases, and their migrations (versioned schema changes applied under a lock, tracked and run from the Console, the terminal, MCP and the API)</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

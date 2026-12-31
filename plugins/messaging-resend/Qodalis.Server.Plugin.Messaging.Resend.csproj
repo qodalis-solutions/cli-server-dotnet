@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Messaging.Resend</RootNamespace>
-    <Version>3.4.0</Version>
+    <Version>3.5.0</Version>
     <Description>Resend email provider for the Qodalis Server messaging plugin, with delivery webhooks</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Identity</RootNamespace>
-    <Version>3.4.0</Version>
+    <Version>3.5.0</Version>
     <Description>Identity plugin for Qodalis Server: sign in with external providers (the providers are their own plugins, GitHub first), sign-up, linked accounts and the password-form switch, on top of the users plugin</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
