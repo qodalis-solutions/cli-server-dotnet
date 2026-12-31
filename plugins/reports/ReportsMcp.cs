@@ -11,8 +11,8 @@ namespace Qodalis.Server.Plugin.Reports;
 /// The reports MCP tools. Read-only (<c>readOnlyHint</c>): <c>reports_list</c>, <c>reports_get</c> (<c>reports:read</c>), <c>reports_run</c> (the summary and the
 /// first 50 rows of each dataset), <c>reports_export</c> (a signed download link, or <c>{ status: "queued", runId }</c> for a format only a worker makes) (<c>reports:run</c>), <c>reports_run_status</c> (<c>reports:read</c>), <c>reports_providers</c>, <c>reports_sources</c>
 /// and <c>reports_schema</c> (<c>reports:write</c>, as the service asks), <c>reports_origins</c> (the definition sources, <c>reports:admin</c>). They change data, so no read-only hint and a read-only MCP endpoint leaves them
-/// out: <c>reports_create</c>, <c>reports_update</c>, <c>reports_delete</c>, <c>reports_preview</c> (an unsaved run), <c>reports_compile</c>
-/// (<c>reports:write</c>) and <c>reports_schedule_create/update/delete</c> (<c>reports:schedule</c>). Every call goes through
+/// out: <c>reports_create</c>, <c>reports_update</c>, <c>reports_delete</c>, <c>reports_preview</c> (an unsaved run)
+/// (<c>reports:write</c>; <c>reports_compile</c> only turns a builder model into a query, so it is read-only too) and <c>reports_schedule_create/update/delete</c> (<c>reports:schedule</c>). Every call goes through
 /// <see cref="ReportsService"/>: its permissions (code sources need <c>reports:admin</c>) and audit apply. A failure is an error result with the
 /// <c>code</c>, the <c>path</c> and the message, as text and as structured content, so the client can fix its definition.
 /// </summary>
@@ -339,7 +339,7 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
             new()
             {
                 Name = "reports_create",
-                Description = "Creates a report from a full definition (id, title, parameters, datasets, blocks). The definition is validated: an error names the path of the fault and a code. Needs reports:write; a dataset on a code source needs reports:admin. " + AuthoringGuide,
+                Description = "Creates a report from a full definition (id, title, parameters, datasets, blocks). The definition is validated: an error names the path of the fault and a code. Needs reports:write; a dataset on a code source needs reports:admin. Read the guide topic reports and the columns of the data source (data tools) before you write the definition. " + AuthoringGuide,
                 InputSchema = DefinitionSchema(false),
                 RequiredPermissions = [ReportsPermissions.Write],
                 PreviewAsync = Previewed(async (args, caller, ct) =>
@@ -401,7 +401,8 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     ["model"] = QueryModelSchema(),
                 }, "source", "model"),
                 RequiredPermissions = [ReportsPermissions.Write],
-                // Writes nothing: only a dry run
+                // Only turns the model into the query text: nothing runs, nothing is written, no address is contacted
+                Annotations = McpToolAnnotations.ReadOnly,
                 ClassifyAsync = (_, _, _) => Task.FromResult(QdToolClass.Read),
                 CallAsync = Guarded(async (args, caller, ct) => Result(await service.CompileAsync(Body(args), caller, ct))),
             },

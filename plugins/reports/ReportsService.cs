@@ -189,7 +189,18 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
     // ------------------------------------------------------------ providers
 
     private IReportDataProvider ProviderOf(string id) =>
-        _providers.TryGetValue(id, out var p) ? p : throw new ReportException(400, "unknown_source", $"unknown data provider \"{id}\"", new Dictionary<string, object?> { ["provider"] = id });
+        _providers.TryGetValue(id, out var p) ? p : throw new ReportException(400, "unknown_source", $"unknown data provider \"{id}\"{ValidList("providers", [.. _providers.Keys])}", new Dictionary<string, object?> { ["provider"] = id });
+
+    /// <summary>The valid values after an error, <c>; providers: a, b, c</c> (at most 20, then <c>…</c>); nothing when there are none.</summary>
+    public static string ValidList(string what, IReadOnlyCollection<string> values) =>
+        values.Count == 0 ? "" : $"; {what}: {string.Join(", ", values.Order(StringComparer.Ordinal).Take(20))}{(values.Count > 20 ? ", …" : "")}";
+
+    /// <summary>The error of a source the provider does not have: it names the sources the caller may use.</summary>
+    private static async Task<ReportException> UnknownSourceAsync(IReportDataProvider provider, string source, ReportsCaller caller, int status, CancellationToken ct)
+    {
+        var usable = (await provider.SourcesAsync(null, ct)).Where(s => provider.CanUse(caller, s.Id)).Select(s => s.Id).ToList();
+        return new ReportException(status, "unknown_source", $"unknown source \"{source}\" of the provider \"{provider.Id}\"{ValidList("sources", usable)}", new Dictionary<string, object?> { ["provider"] = provider.Id, ["source"] = source });
+    }
 
     /// <summary>Writing a UI report (save, preview, compile) needs the right to use its sources: source rights first, then that the source exists and offers query or builder.</summary>
     private async Task AssertCanUseSourcesAsync(ReportDefinition def, ReportsCaller caller, CancellationToken ct)
@@ -204,8 +215,7 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
                     ? ReportException.Of("source_forbidden", $"handler data sources need {ReportsPermissions.Admin}", ("dataset", ds.Id))
                     : ReportException.Of("source_forbidden", $"you may not query the source \"{src.Source}\"", ("source", src.Source));
             }
-            var info = (await provider.SourcesAsync(null, ct)).FirstOrDefault(s => s.Id == src.Source)
-                ?? throw new ReportException(400, "unknown_source", $"unknown source \"{src.Source}\" of the provider \"{src.Provider}\"", new Dictionary<string, object?> { ["source"] = src.Source, ["provider"] = src.Provider });
+            var info = (await provider.SourcesAsync(null, ct)).FirstOrDefault(s => s.Id == src.Source) ?? throw await UnknownSourceAsync(provider, src.Source, caller, 400, ct);
             CheckKind(ds, info);
             provider.Validate(ds, caller);
         }
@@ -249,7 +259,7 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
         Require(caller, ReportsPermissions.Write);
         var p = ProviderOf(provider);
         if (!p.CanUse(caller, source)) throw ReportException.Of("source_forbidden", $"you may not query the source \"{source}\"", ("source", source));
-        if ((await p.SourcesAsync(null, ct)).All(s => s.Id != source)) throw new ReportException(404, "unknown_source", $"unknown source \"{source}\"");
+        if ((await p.SourcesAsync(null, ct)).All(s => s.Id != source)) throw await UnknownSourceAsync(p, source, caller, 404, ct);
         return await p.SchemaAsync(source, caller, ct) ?? throw ReportException.Of("schema_unsupported", $"the source \"{source}\" has no schema");
     }
 
@@ -260,7 +270,7 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
         var source = (string?)body?["source"] ?? "";
         var p = ProviderOf(provider);
         if (!p.CanUse(caller, source)) throw ReportException.Of("source_forbidden", $"you may not query the source \"{source}\"", ("source", source));
-        var info = (await p.SourcesAsync(null, ct)).FirstOrDefault(s => s.Id == source) ?? throw new ReportException(404, "unknown_source", $"unknown source \"{source}\"");
+        var info = (await p.SourcesAsync(null, ct)).FirstOrDefault(s => s.Id == source) ?? throw await UnknownSourceAsync(p, source, caller, 404, ct);
         if (!info.Capabilities.Builder) throw ReportException.Of("builder_unsupported", $"the source \"{source}\" has no visual builder");
         ReportQueryModel? model;
         try
@@ -518,7 +528,7 @@ public sealed partial class ReportsService : IQdReports, IQdReportsRegistrar
     {
         var provider = ProviderOf(ds.Source.Provider);
         var info = (await provider.SourcesAsync(null, signal)).FirstOrDefault(s => s.Id == ds.Source.Source)
-            ?? throw new ReportException(404, "unknown_source", $"unknown source \"{ds.Source.Source}\" of the provider \"{ds.Source.Provider}\"");
+            ?? throw await UnknownSourceAsync(provider, ds.Source.Source, caller, 404, signal);
         CheckKind(ds, info);
         var left = Math.Max(1, timeoutMs - (int)_time.GetElapsedTime(started).TotalMilliseconds);
         return await provider.ExecuteAsync(new ReportDataRequest
