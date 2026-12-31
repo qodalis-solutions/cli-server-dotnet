@@ -82,21 +82,10 @@ public sealed class SitePressLimiter
     }
 
     /// <summary>The address a limit counts: an IPv6 address by its /56 (one person holds billions of /64s), an IPv4-mapped one as IPv4.</summary>
-    public static string? IpKey(string? ip) => Prefix(ip, 7, "/56");
+    public static string? IpKey(string? ip) => Qodalis.Server.Abstractions.Net.QdClientAddress.Key(ip);
 
     /// <summary>The wider bucket of an IPv6 address (its /48, what a home or an office is given); null for IPv4 (no second bucket).</summary>
-    public static string? IpWideKey(string? ip) => IPAddress.TryParse(ip ?? "", out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !a.IsIPv4MappedToIPv6 ? Prefix(ip, 6, "/48") : null;
-
-    private static string? Prefix(string? ip, int bytes, string label)
-    {
-        if (string.IsNullOrEmpty(ip) || !IPAddress.TryParse(ip.Split('%')[0], out var a)) return ip;
-        if (a.IsIPv4MappedToIPv6) return a.MapToIPv4().ToString();
-        if (a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) return a.ToString();
-        var b = a.GetAddressBytes();
-        var keep = new byte[16];
-        Array.Copy(b, keep, bytes);
-        return new IPAddress(keep).ToString() + "::" + label;
-    }
+    public static string? IpWideKey(string? ip) => System.Net.IPAddress.TryParse(ip ?? "", out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !a.IsIPv4MappedToIPv6 ? Qodalis.Server.Abstractions.Net.QdClientAddress.Prefix(ip, 6, "/48") : null;
 }
 
 public sealed partial class SiteService

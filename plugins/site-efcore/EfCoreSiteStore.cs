@@ -430,6 +430,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         ScriptHosts = Strings(e.ScriptHosts), ScriptIds = Strings((Parse(e.Meta) as JsonObject)?["scriptIds"]?.ToJsonString()),
         ScriptLabels = ((Parse(e.Meta) as JsonObject)?["scriptLabels"] as JsonObject)?.Where(kv => kv.Value is JsonObject).ToDictionary(kv => kv.Key, kv => new ScriptLabel(Str(kv.Value!["id"]) ?? "", Str(kv.Value["name"]) ?? "", Str(kv.Value["kind"]) ?? ""))
             ?? new Dictionary<string, ScriptLabel>(),
+        ThemeTrusted = (Parse(e.Meta) as JsonObject)?["themeTrusted"] is JsonValue tt && tt.TryGetValue<bool>(out var trusted) && trusted,
+        ThemeScripts = Strings((Parse(e.Meta) as JsonObject)?["themeScripts"]?.ToJsonString()),
     };
 
     /// <summary>What a version carries besides its columns, as JSON (null when nothing): the identities and labels of its scripts.</summary>
@@ -438,6 +440,8 @@ public sealed class EfCoreSiteStore<TContext> : ISiteStore where TContext : DbCo
         var meta = new JsonObject();
         if (v.ScriptIds.Count > 0) meta["scriptIds"] = new JsonArray(v.ScriptIds.Select(i => (JsonNode?)JsonValue.Create(i)).ToArray());
         if (v.ScriptLabels.Count > 0) meta["scriptLabels"] = new JsonObject(v.ScriptLabels.Select(l => KeyValuePair.Create(l.Key, (JsonNode?)new JsonObject { ["id"] = l.Value.Id, ["name"] = l.Value.Name, ["kind"] = l.Value.Kind })));
+        if (v.ThemeTrusted) meta["themeTrusted"] = true;
+        if (v.ThemeScripts.Count > 0) meta["themeScripts"] = new JsonArray(v.ThemeScripts.Select(i => (JsonNode?)JsonValue.Create(i)).ToArray());
         return meta.Count == 0 ? null : meta.ToJsonString();
     }
 

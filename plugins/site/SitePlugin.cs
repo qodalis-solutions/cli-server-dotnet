@@ -67,6 +67,11 @@ public sealed class SitePluginEntry : IQdPluginEntry
         },
         new()
         {
+            Key = "disabledBlockPacks", Label = "Block packs switched off", Description = "The ids of block packs (blocks that other plugins add to the builder) that are switched off: their blocks are placeholders and their scripts do not run (`site blocks disable <id>`)",
+            Type = QdConfigEntryTypes.StringList, Default = new JsonArray(),
+        },
+        new()
+        {
             Key = "themeScripts", Label = "Theme scripts", Description = "Whether the scripts of installed themes run on the sites: allow, official (bundled and Plugin store themes only) or deny", Type = QdConfigEntryTypes.Enum, Default = "allow", RequiresRestart = true,
             Validation = new QdConfigValidation { Options = ["allow", "official", "deny"] },
         },
@@ -88,6 +93,9 @@ public sealed class SitePluginEntry : IQdPluginEntry
             o.DataCacheSeconds = (int)settings.Number("dataCacheSeconds", 30);
             var themeScripts = settings.Text("themeScripts");
             if (themeScripts is "allow" or "official" or "deny") o.ThemeScripts = themeScripts;
+            // the packs the administrator switched off: read on every use, so a change applies at once
+            o.DisabledBlockPacks = () => QdConfigValues.AsStringList(settings.GetValue("settings", "disabledBlockPacks")) ?? [];
+            o.SaveDisabledBlockPacks = ids => settings.UpdateAsync("settings", new Dictionary<string, JsonNode?> { ["disabledBlockPacks"] = QdConfigValues.StringList(ids) }, null, QdConfigContext.For(null, "site"));
         });
     }
 }
@@ -147,6 +155,13 @@ public static class QdBuilderSiteExtensions
 
         builder.AddEventsOnce(SiteEvents.Source, SiteEvents.Declare);
         builder.Services.AddSingleton(options);
+        // The blocks other plugins add (block packs): shared at once, so a plugin loaded before or after this one finds it (`site.blocks`)
+        var blocks = new SiteBlockPacks();
+        foreach (var bundled in options.BundledThemes ?? SiteBundledThemes.EmbeddedNames())
+            if (System.Text.RegularExpressions.Regex.Match(bundled.Name, @"^([a-z][a-z0-9-]{1,39})-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip\z") is { Success: true } m) blocks.ReservedThemeIds.Add(m.Groups[1].Value);
+        builder.Services.AddSingleton(blocks);
+        builder.Services.AddSingleton<ISiteBlocks>(blocks);
+        builder.PluginServices.Set(SiteBlocksConstants.Service, blocks);
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ISiteStore, InMemorySiteStore>();
         builder.Services.AddSingleton(sp => CreateService(sp, options));
@@ -186,6 +201,11 @@ public static class QdBuilderSiteExtensions
             DataMaxRows = options.DataMaxRows,
             DataCacheSeconds = options.DataCacheSeconds,
             ThemeScripts = options.ThemeScripts,
+            Blocks = sp.GetRequiredService<SiteBlockPacks>(),
+            Health = () => sp.GetService<Qodalis.Server.Abstractions.Health.IQdServiceHealth>(),
+            CapabilitiesOf = plugin => sp.GetService<QdPluginServices>()?.Get<QdServerPluginDirectory>(QdServerPluginDirectory.Name)?.CapabilitiesOf(plugin),
+            DisabledBlockPacks = options.DisabledBlockPacks,
+            SaveDisabledBlockPacks = options.SaveDisabledBlockPacks,
             BundledThemes = options.BundledThemes,
             BundledRetryMs = options.BundledRetryMs,
             ServerSegments = () => (sp.GetService<QdPluginServices>()?.Get<QdServerMounts>(QdServerMounts.Name)?.Segments() ?? []).Concat(options.ServerSegments?.Invoke() ?? []).ToList(),

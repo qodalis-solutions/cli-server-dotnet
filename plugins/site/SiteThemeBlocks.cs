@@ -175,14 +175,22 @@ public static class SiteThemeBlocks
     /// The catalogue the validator uses for a site on a theme: the engine's blocks followed by the own blocks of the theme (at most 512), each sanitized; the standard
     /// catalogue itself when the theme has none. Block styles (variants) do not change what validates, so they are not carried.
     /// </summary>
-    public static SiteCatalog CatalogFor(string themeId, IEnumerable<JsonNode?> blocks)
+    public static SiteCatalog CatalogFor(string? themeId, IEnumerable<JsonNode?> blocks, IEnumerable<(string Id, JsonArray Blocks)>? packs = null)
     {
         var own = new List<SiteBlockDefinition>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var b in blocks.Take(MaxBlocksPerPackage))
-            if (OwnDefinition(b, themeId) is { } d && seen.Add(d.Type) && own.Count < 512) own.Add(d);
+        if (themeId != null)
+            foreach (var b in blocks.Take(MaxBlocksPerPackage))
+                if (OwnDefinition(b, themeId) is { } d && seen.Add(d.Type) && own.Count < 512) own.Add(d);
+        // then the blocks of every pack, by pack id
+        foreach (var (packId, packBlocks) in (packs ?? []).OrderBy(p => p.Id, StringComparer.Ordinal))
+            foreach (var b in packBlocks.Take(MaxBlocksPerPackage))
+                if (OwnDefinition(b, packId) is { } d && seen.Add(d.Type) && own.Count < 512) own.Add(d);
         return own.Count == 0 ? SiteCatalog.Load() : SiteCatalog.Load().Extended(own);
     }
+
+    /// <summary>The fields of an own block as JSON, key by key (nothing unknown survives); the same copy the catalogue sends.</summary>
+    public static JsonArray FieldsJson(JsonNode? fields) => new(((fields as JsonArray) ?? []).OfType<JsonObject>().Select(f => (JsonNode?)FieldJson(f)).ToArray());
 
     // ---------------------------------------------------------------- the catalogue as JSON (GET /catalog?site=)
 
@@ -213,7 +221,7 @@ public static class SiteThemeBlocks
     }
 
     /// <summary>The definition of an own block as the engine's catalogue JSON (<c>ownDefinition</c>), or null when the block is unusable.</summary>
-    public static JsonObject? OwnDefinitionJson(JsonNode? block, string ownerId, JsonArray variants)
+    public static JsonObject? OwnDefinitionJson(JsonNode? block, string ownerId, JsonArray variants, string kind = "theme")
     {
         if (OwnDefinition(block, ownerId) is not { } def || block is not JsonObject b) return null;
         var category = Str(b["category"]) is { Length: > 0 } c ? c : "Other";
@@ -222,7 +230,7 @@ public static class SiteThemeBlocks
             ["type"] = def.Type, ["title"] = def.Title, ["category"] = Categories.Contains(category) ? category : "content",
             ["fields"] = new JsonArray(((b["fields"] as JsonArray) ?? []).Select(f => (JsonNode?)FieldJson((JsonObject)f!)).ToArray()),
             ["styles"] = new JsonArray(def.Styles.Select(x => (JsonNode?)x).ToArray()),
-            ["source"] = new JsonObject { ["kind"] = "theme", ["id"] = ownerId }, ["group"] = category,
+            ["source"] = new JsonObject { ["kind"] = kind, ["id"] = ownerId }, ["group"] = category,
         };
         if (def.Container) json["container"] = true;
         if (Str(b["icon"]) is { } icon) json["icon"] = icon;
@@ -236,15 +244,23 @@ public static class SiteThemeBlocks
     /// The catalogue of a site on a theme as JSON (the engine's <c>catalogFor</c>): the engine's blocks with the theme's block styles as <c>variants</c>, followed by the own blocks of the theme
     /// (at most 512); the engine's catalogue itself when the theme has neither.
     /// </summary>
-    public static JsonNode CatalogJsonFor(string themeId, JsonNode engineCatalog, JsonArray? blocks, JsonObject? blockStyles)
+    public static JsonNode CatalogJsonFor(string? themeId, JsonNode engineCatalog, JsonArray? blocks, JsonObject? blockStyles, IEnumerable<(string Id, string Name, JsonArray Blocks)>? packs = null)
     {
         var root = (JsonObject)engineCatalog.DeepClone();
         var engineBlocks = (JsonArray)root["blocks"]!;
         var own = new List<JsonObject>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         JsonArray StylesOf(string type) => blockStyles != null && blockStyles.ContainsKey(type) ? SanitizeStylesJson(blockStyles[type]) : [];
-        foreach (var b in (blocks ?? []).Take(MaxBlocksPerPackage))
-            if (b is JsonObject bo && Str(bo["type"]) is { } type && OwnDefinitionJson(b, themeId, StylesOf(type)) is { } def && own.Count < 512 && seen.Add(type)) own.Add(def);
+        if (themeId != null)
+            foreach (var b in (blocks ?? []).Take(MaxBlocksPerPackage))
+                if (b is JsonObject bo && Str(bo["type"]) is { } type && OwnDefinitionJson(b, themeId, StylesOf(type)) is { } def && own.Count < 512 && seen.Add(type)) own.Add(def);
+        foreach (var (packId, packName, packBlocks) in (packs ?? []).OrderBy(p => p.Id, StringComparer.Ordinal))
+            foreach (var b in packBlocks.Take(MaxBlocksPerPackage))
+                if (b is JsonObject bo && Str(bo["type"]) is { } type && OwnDefinitionJson(b, packId, [], "pack") is { } def && own.Count < 512 && seen.Add(type))
+                {
+                    def["pack"] = new JsonObject { ["id"] = packId, ["name"] = packName };
+                    own.Add(def);
+                }
         var engineTypes = engineBlocks.Select(x => Str(x!["type"])).ToHashSet();
         var styled = blockStyles == null ? new HashSet<string>() : blockStyles.Select(p => p.Key).Where(t => engineTypes.Contains(t) && StylesOf(t).Count > 0).ToHashSet();
         if (own.Count == 0 && styled.Count == 0) return root;

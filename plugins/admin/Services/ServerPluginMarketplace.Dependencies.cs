@@ -69,6 +69,11 @@ public sealed class ServerPluginPlanTarget
     [JsonPropertyName("version")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? Version { get; init; }
+
+    /// <summary>What the plugin declares it does beyond its server (<see cref="QdPluginCapabilities"/>), so the Console can show it before the install; absent: none.</summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Capabilities { get; set; }
 }
 
 /// <summary>A required plugin already there in range.</summary>
@@ -278,6 +283,7 @@ public sealed partial class ServerPluginMarketplace
     {
         var pluginName = Str(plugin, "name")!;
         var plan = EmptyPlan(action, pluginName, Str(target, "version"));
+        if (QdPluginCapabilities.Normalize(QdPluginCapabilities.DeclarationOf(target)) is { Count: > 0 } declaredCapabilities) plan.Plugin.Capabilities = declaredCapabilities;
         var steps = new List<PlanStep>();
         var present = Present();
         // What will be there once the plan is carried out: id -> version and dependencies

@@ -29,7 +29,7 @@ public static partial class SiteServing
     /// The policy of a page that runs theme or pack scripts (spec "Safety of theme scripts"): the scripts only from their exact addresses, the page in a sandbox without <c>allow-same-origin</c> (so it has an origin of its
     /// own, and cannot read the Console's storage or cookies). Origins are written out because <c>'self'</c> is unreliable in a sandboxed page.
     /// </summary>
-    public static string ScriptPageCsp(string origin, string prefix, IEnumerable<string> scripts)
+    public static string ScriptPageCsp(string origin, string prefix, IEnumerable<string> scripts, IEnumerable<string>? routes = null)
     {
         var assets = $"{origin}{prefix}/assets/";
         return string.Join("; ", [
@@ -38,7 +38,7 @@ public static partial class SiteServing
             $"style-src {assets}",
             "img-src 'self' data: https:",
             $"font-src {origin}",
-            $"connect-src {origin}/api/qd/site/public/",
+            $"connect-src {string.Join(' ', new[] { $"{origin}/api/qd/site/public/" }.Concat((routes ?? []).Select(r => origin + r)))}",
             "media-src 'self' https:",
             "form-action 'self'",
             "frame-ancestors 'self'",
@@ -48,16 +48,18 @@ public static partial class SiteServing
     }
 
     /// <summary>The policy of a page that runs only trusted scripts (the engine's forms file, a pack's, a bundled theme's): no sandbox, the scripts only from their exact addresses and the outside hosts named.</summary>
-    public static string TrustedPageCsp(IEnumerable<string> scripts, IReadOnlyList<string> hosts)
+    public static string TrustedPageCsp(IEnumerable<string> scripts, IReadOnlyList<string> hosts, (string Origin, IReadOnlyList<string> Routes)? narrow = null)
     {
         var outside = hosts.Select(h => $"https://{h}").ToList();
+        // `'self'` only where a script that needs it runs (the owner's, a trusted theme's); the engine's and the packs' reach the public routes of the site and the pack's own
+        var connect = narrow is { } n ? string.Join(' ', new[] { $"{n.Origin}/api/qd/site/public/" }.Concat(n.Routes.Select(r => n.Origin + r))) : "'self'";
         return string.Join("; ", [
             "default-src 'none'",
             $"script-src {string.Join(' ', scripts.Concat(outside))}",
             "style-src 'self'",
             $"img-src 'self' data: https: {string.Join(' ', outside)}".Trim(),
             "font-src 'self'",
-            $"connect-src 'self' {string.Join(' ', outside)}".Trim(),
+            $"connect-src {connect} {string.Join(' ', outside)}".Trim(),
             "frame-src https://www.youtube-nocookie.com https://player.vimeo.com",
             "form-action 'self'",
             "base-uri 'none'",

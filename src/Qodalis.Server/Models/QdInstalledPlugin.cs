@@ -89,6 +89,11 @@ public class QdInstalledPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Provides { get; set; }
 
+    /// <summary>What it declared it does beyond its server (<see cref="Qodalis.Server.Abstractions.Plugins.QdPluginCapabilities"/>), known values only.</summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Capabilities { get; set; }
+
     /// <summary>Its declared dependencies and how each is doing.</summary>
     [JsonPropertyName("dependencies")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

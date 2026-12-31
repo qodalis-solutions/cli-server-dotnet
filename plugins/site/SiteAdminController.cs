@@ -465,6 +465,45 @@ public sealed class SiteAdminController(SiteService site) : ControllerBase
         return new EmptyResult();
     }
 
+    // ---------------------------------------------------------------- block packs (blocks from other plugins)
+
+    [HttpGet("block-packs")]
+    public IActionResult ListBlockPacks() => Json(site.ListBlockPacks(Q));
+
+    [HttpPut("block-packs/{id}/disabled")]
+    public async Task<IActionResult> SetBlockPackDisabled(string id, CancellationToken ct)
+    {
+        var body = await Body(ct) as JsonObject;
+        if (body?["disabled"] is not JsonValue v || v.GetValueKind() is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)) throw new SiteException("disabled must be true or false", 400, "disabled");
+        return Json(await site.SetBlockPackDisabledAsync(id, v.GetValue<bool>(), Caller));
+    }
+
+    [HttpPost("block-packs/{id}/disable")]
+    public async Task<IActionResult> DisableBlockPack(string id) => Json(await site.SetBlockPackDisabledAsync(id, true, Caller));
+
+    [HttpPost("block-packs/{id}/enable")]
+    public async Task<IActionResult> EnableBlockPack(string id) => Json(await site.SetBlockPackDisabledAsync(id, false, Caller));
+
+    [HttpGet("block-packs/{id}")]
+    public IActionResult GetBlockPack(string id) => Json(site.GetBlockPack(id));
+
+    /// <summary>A file of a pack a browser may be sent: sandboxed and never sniffed, like every file of a package; the templates are never sent.</summary>
+    [AcceptVerbs("GET", "HEAD", Route = "block-packs/{id}/files/{**path}")]
+    public async Task<IActionResult> GetBlockPackFile(string id, string? path)
+    {
+        var file = site.GetBlockPackFile(id, path ?? "");
+        var etag = $"\"{file.Hash[..32]}\"";
+        Response.Headers.ContentType = file.ContentType;
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = SiteServing.ThemeFileCsp;
+        Response.Headers.CacheControl = "private, no-cache";
+        Response.Headers.ETag = etag;
+        if ((Request.Headers.IfNoneMatch.ToString()).Split(',').Any(t => (t.Trim().StartsWith("W/", StringComparison.Ordinal) ? t.Trim()[2..] : t.Trim()) == etag)) return StatusCode(304);
+        Response.ContentLength = file.Bytes.Length;
+        if (!HttpMethods.IsHead(Request.Method)) await Response.Body.WriteAsync(file.Bytes);
+        return new EmptyResult();
+    }
+
     [HttpGet("themes/{id}/download")]
     public async Task<IActionResult> DownloadTheme(string id)
     {

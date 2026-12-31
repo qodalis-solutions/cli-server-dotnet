@@ -429,6 +429,10 @@ public sealed record VersionRecord
     public IReadOnlyList<string> ScriptIds { get; init; } = [];
     /// <summary>The label of each identity in <see cref="ScriptIds"/> as the owner knew it then, so a person can be told which script it is.</summary>
     public IReadOnlyDictionary<string, ScriptLabel> ScriptLabels { get; init; } = new Dictionary<string, ScriptLabel>();
+    /// <summary>Whether the theme the version was built with was a trusted one (bundled, or from the Plugin store or marked so): at serve time a theme script runs unsandboxed only if the version was built with a trusted theme (migration step 7, in <c>Meta</c>).</summary>
+    public bool ThemeTrusted { get; init; }
+    /// <summary>The hashes (first 20 hex characters of SHA-256) of the scripts of the theme as the version was built, sorted: a theme script that is not one of them is not known to the version (migration step 7, in <c>Meta</c>).</summary>
+    public IReadOnlyList<string> ThemeScripts { get; init; } = [];
 }
 
 /// <summary>The id, name and kind of an owner script, kept with a version.</summary>

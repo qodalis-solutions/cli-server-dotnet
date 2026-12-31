@@ -42,12 +42,36 @@ public sealed partial class SiteService
         _options = options;
         _time = options.TimeProvider ?? TimeProvider.System;
         _logger = options.Logger;
+        // The ids of the bundled themes are taken before anything can register (they are in the names of the packaged files, `<id>-<version>.zip`): a pack cannot take one while the themes are still being installed
+        foreach (var pack in options.BundledThemes ?? SiteBundledThemes.EmbeddedNames())
+            if (BundledFileName.Match(pack.Name) is { Success: true } m) { _bundledIds.Add(m.Groups[1].Value); _knownThemeIds.Add(m.Groups[1].Value); }
+        Blocks = options.Blocks ?? new SiteBlockPacks();
+        Blocks.Now = () => _time.GetUtcNow();
+        Blocks.Warn = m => _logger?.LogWarning("{Message}", m);
+        Blocks.HasTheme = id => { lock (_knownThemeIds) return _knownThemeIds.Contains(id); };
+        Blocks.CapabilitiesOf = options.CapabilitiesOf;
+        if (options.DisabledBlockPacks != null) { Blocks.Disabled = options.DisabledBlockPacks; Blocks.SaveDisabled = options.SaveDisabledBlockPacks; }
+        Blocks.OriginAllowed = async origin =>
+        {
+            try
+            {
+                var host = new Uri(origin).Host.ToLowerInvariant();
+                return (await RoutingTableAsync()).Any(e => e.Hosts.Contains(host));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        };
         Data = new SiteData(new SiteDataOptions
         {
             Store = options.Store, Sources = options.Sources ?? (() => []), Explorer = options.Explorer ?? (() => null), MaxRows = () => DataMaxRows, CacheSeconds = () => DataCacheSeconds,
             Time = _time, Logger = _logger,
         });
     }
+
+    /// <summary>The block packs other plugins added to the builder (<c>site.blocks</c>).</summary>
+    public SiteBlockPacks Blocks { get; }
 
     /// <summary>Rows of the collections sites use: what is offered, allowed, fetched and cached.</summary>
     public SiteData Data { get; }
@@ -341,6 +365,7 @@ public sealed partial class SiteService
         var json = await SiteJsonAsync(site);
         json["mediaFolderResolved"] = await MediaFolderResolvedAsync(site);
         json["themeScripts"] = await ThemeScriptStateAsync(site);
+        json["packWarnings"] = await PackOriginWarningsAsync(site);
         return json;
     }
 

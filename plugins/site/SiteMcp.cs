@@ -172,10 +172,28 @@ public sealed class SiteMcpToolProvider(SiteService site) : IMcpToolProvider
             {
                 Name = "site_blocks_catalog",
                 Description = "The block catalogue: every block type with its category, whether it holds other blocks, and its settings (name, type, required, limits, options). A page document is `{ version: 1, blocks: [{ id, type, settings, children? }] }`",
-                InputSchema = McpSchema.Object(),
+                InputSchema = McpSchema.Object(new JsonObject { ["site"] = Str("A site id: its catalogue also has the block styles of its theme and the blocks of the plugins (block packs); without it the engine's own catalogue") }),
                 RequiredPermissions = [SitePermissions.Read],
                 Annotations = McpToolAnnotations.ReadOnly,
-                CallAsync = Guarded((args, caller) => Task.FromResult(Json(site.Catalog() as JsonObject ?? new JsonObject { ["catalog"] = site.Catalog() }))),
+                CallAsync = Guarded(async (args, caller) =>
+                {
+                    var catalog = McpSchema.GetString(args, "site") is { Length: > 0 } siteId ? await site.CatalogOfSiteAsync(siteId) : site.Catalog();
+                    return Json(catalog as JsonObject ?? new JsonObject { ["catalog"] = catalog });
+                }),
+            },
+            new()
+            {
+                Name = "site_block_packs_list",
+                Description = "The block packs other plugins added to the builder (for example `weather`): each pack with its blocks (`<plugin>:<name>`), whether it has a script and the public routes the script may call. Use a pack block in a page like any block",
+                InputSchema = McpSchema.Object(Paging()),
+                RequiredPermissions = [SitePermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller) =>
+                {
+                    var result = site.ListBlockPacks(Paged(args));
+                    var text = string.Join("\n", Items(result).Select(p => $"{S(p["id"])}: {string.Join(", ", (p["blocks"] as JsonArray ?? []).OfType<JsonObject>().Select(b => S(b["type"])))}"));
+                    return Task.FromResult(Json(result, text.Length == 0 ? "No block packs" : text));
+                }),
             },
             new()
             {

@@ -644,6 +644,22 @@ public sealed partial class QdServerPlugins
         }
     }
 
+    private static List<string>? CapabilitiesOrNull(List<string> list) => list.Count > 0 ? list : null;
+
+    /// <summary>
+    /// The capabilities a plugin this loader loaded declared (empty: it declared none); null for a plugin it did not load (the host's own code, or one that did not load): what the host checks the plugin's registrations
+    /// against. Shared as the plugin service <see cref="QdServerPluginDirectory.Name"/>.
+    /// </summary>
+    public IReadOnlyList<string>? CapabilitiesOf(string plugin)
+    {
+        lock (_lock)
+        {
+            // recorded at discovery, whatever the plugin's load state (a plugin waiting for its dependencies is checked against them when it loads)
+            var state = _states.LastOrDefault(s => s.Name == plugin);
+            return state != null ? state.Capabilities ?? [] : null;
+        }
+    }
+
     /// <summary>What this process loaded at startup (copies).</summary>
     public IReadOnlyList<QdServerPluginState> States()
     {
@@ -728,6 +744,7 @@ public sealed partial class QdServerPlugins
             lock (_lock) _states.Add(state);
             try
             {
+                state.Capabilities = CapabilitiesOrNull(QdPluginCapabilities.Normalize(plugin.Entry.Capabilities));
                 var dependencies = QdPluginDependencyResolver.Normalize(DeclarationOf(plugin.Entry));
                 candidates.Add(new Candidate(null, state, plugin.Entry, attribute?.Order ?? QdPluginOrder.Default, index++, name, package, version,
                     null, QdServerPluginSources.Code, plugin.Options, dependencies));
@@ -754,6 +771,7 @@ public sealed partial class QdServerPlugins
                 if (Qodalis.Server.Upgrade.QdPluginUpgrade.BuiltForPreviousVersion(VersionDir(record.Package, record.Version)))
                     throw new InvalidOperationException("built for server 3.0; ask its author for a 3.1 version");
                 var (entry, order) = Prepare(builder, record);
+                state.Capabilities = CapabilitiesOrNull(QdPluginCapabilities.Normalize(record.Capabilities, entry.Capabilities));
                 var dependencies = QdPluginDependencyResolver.Normalize(record.Declaration(), DeclarationOf(entry));
                 candidates.Add(new Candidate(record, state, entry, order, index++, record.Name, record.Package, record.Version, record.Title,
                     QdServerPluginSources.Marketplace, null, dependencies));
@@ -855,6 +873,7 @@ public sealed partial class QdServerPlugins
         listing.Optional = state.Optional;
         listing.RequiresCapability = state.RequiresCapability;
         listing.Provides = state.Provides;
+        listing.Capabilities = state.Capabilities;
         listing.Dependencies = state.Dependencies?.Select(x => x.Clone()).ToList();
         listing.Dependents = state.Dependents;
     }
@@ -1012,6 +1031,8 @@ public sealed partial class QdServerPlugins
     {
         var services = builder.Services.Count;
         var snapshot = builder.Snapshot();
+        // what this loader knows of the plugins it loaded, for the plugins that check a registration against the declaration of its owner (the site plugin: block packs)
+        if (!builder.PluginServices.Has(QdServerPluginDirectory.Name)) builder.PluginServices.Set(QdServerPluginDirectory.Name, new QdServerPluginDirectory(CapabilitiesOf));
         lock (_lock) SetDependencyFields(candidate.State, candidate, resolved, resolved?.Dependencies ?? []);
         if (candidate.Source == QdServerPluginSources.Marketplace)
         {

@@ -192,6 +192,9 @@ public sealed partial class SiteService
             ["collections"] = BundleCollections(allowed),
         };
         if (bundleTheme != null) bundle["theme"] = BundleThemeJson(bundleTheme);
+        // the blocks other plugins add (block packs that are on): the client's engine renders them, links the styles and scripts of a pack only on the pages that use one of its blocks
+        var bundlePacks = Blocks.BundlePacks();
+        if (bundlePacks.Count > 0) bundle["packs"] = new JsonArray(bundlePacks.Select(p => (JsonNode?)p).ToArray());
         // the owner's own scripts and the consent texts (the client's engine writes them); absent when the site has none
         if (site.Scripts.Count > 0) ((JsonObject)bundle["site"]!)["scripts"] = site.Scripts.DeepClone();
         if (site.Consent.Count > 0) ((JsonObject)bundle["site"]!)["consent"] = site.Consent.DeepClone();
@@ -443,6 +446,9 @@ public sealed partial class SiteService
             var made = await MakeBundleAsync(site, publish, unpublish, false);
             var (files, routes, warnings, scriptHosts) = produce(made.Bundle);
             CheckBuild(files, routes, made);
+            warnings = [.. warnings, .. await PackOriginTextsAsync(made.Bundle)];
+            // what the theme was when the version was built: trusted or not, and which scripts it had (a later theme with that id decides nothing about trust)
+            var builtTheme = made.Theme != null ? await Store.GetThemeAsync(made.Theme.Id) : null;
             var now = Iso();
             var previous = site.ActiveVersionId != null ? await Store.GetVersionAsync(site.ActiveVersionId) : null;
             var redirects = await Store.AllRedirectsAsync(siteId);
@@ -475,6 +481,8 @@ public sealed partial class SiteService
                 Id = NewId(), SiteId = siteId, Number = number, CreatedAt = now, CreatedBy = ActorName(caller), EngineVersion = SiteCatalog.EngineVersion(),
                 Routes = routes.OrderBy(r => r.Path, StringComparer.Ordinal).ToList(), FileCount = files.Count, Note = note, Warnings = SiteWarnings.Clean(warnings), SiteRevision = site.Revision,
                 ThemeId = made.Theme?.Id, ThemeVersion = made.Theme?.Version,
+                ThemeTrusted = builtTheme != null && IsTrustedTheme(builtTheme),
+                ThemeScripts = (made.Theme?.Js ?? []).Select(j => ScriptHash(j.Text ?? Encoding.UTF8.GetString(j.Bytes ?? []))).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
                 ScriptHosts = scriptHosts, ScriptIds = SiteScripts.EnabledIds(made.Bundle["site"]?["scripts"]),
                 ScriptLabels = (made.Bundle["site"]?["scripts"] as JsonArray ?? []).OfType<JsonObject>().Where(s => SiteValidation.AsBool(s["enabled"]) == true)
                     .GroupBy(SiteScripts.Identity).ToDictionary(g => g.Key, g => new ScriptLabel(SiteValidation.AsString(g.First()["id"]) ?? "", SiteValidation.AsString(g.First()["name"]) ?? "", SiteValidation.AsString(g.First()["kind"]) ?? "")),

@@ -86,6 +86,11 @@ public sealed class InstalledServerPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Provides { get; init; }
 
+    /// <summary>What it declared it does beyond its server (<see cref="QdPluginCapabilities"/>): shown by the Console before the install and on the plugin's row.</summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Capabilities { get; init; }
+
     /// <summary>How its dependencies are doing (this start's, else the unmet ones the last start kept).</summary>
     [JsonPropertyName("dependencies")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -132,7 +137,7 @@ public sealed class InstalledServerPlugin
         InstalledAt = InstalledAt, InstalledBy = InstalledBy, Status = status ?? Status, LoadedVersion = LoadedVersion, Error = Error, Missing = Missing, Settings = Settings,
         UpdateAvailable = updateAvailable ?? UpdateAvailable, RestartRequired = restartRequired ?? RestartRequired,
         Changed = changed ?? Changed, PreviousVersion = previousVersion ?? PreviousVersion,
-        Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides, Dependencies = Dependencies,
+        Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides, Capabilities = Capabilities, Dependencies = Dependencies,
         Dependents = Dependents, Auto = Auto, Setup = Setup, Installed = installed ?? Installed,
     };
 }
@@ -699,6 +704,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Optional = declared.Optional,
             RequiresCapability = declared.Capabilities,
             Provides = declared.Provides,
+            Capabilities = record.Capabilities is { Count: > 0 } caps ? [.. QdPluginCapabilities.Normalize(caps)] : null,
             Dependencies = dependencies is { Count: > 0 } ? dependencies.Select(d => d.Clone()).ToList() : null,
             Dependents = dependents.Count > 0 ? dependents : null,
             Auto = record.Auto == true ? true : null,
@@ -1243,6 +1249,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Optional = declared.Optional,
             RequiresCapability = declared.Capabilities,
             Provides = declared.Provides,
+            // what it declared it does beyond its server (the package's `qodalis.capabilities`)
+            Capabilities = QdPluginCapabilities.Normalize(QdPluginCapabilities.DeclarationOf(target)) is { Count: > 0 } declaredCapabilities ? declaredCapabilities : null,
             // Written as pending when the package's manifest says the plugin needs setup; a plugin without the file has none
             Setup = manifest != null && QdPluginSetup.Plan(manifest).HasSetup
                 ? new QdPluginSetupRecord { State = QdPluginSetupStates.Pending, At = _time.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), By = actor.UserName }

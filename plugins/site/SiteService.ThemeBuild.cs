@@ -75,13 +75,15 @@ public sealed partial class SiteService
 
     // ---------------------------------------------------------------- the catalogue of a site
 
-    /// <summary><c>GET /catalog?site=</c>: the catalogue with the site's theme (its block styles as <c>variants</c>, its own blocks); the plain catalogue for a site on the built-in look. 404 for an unknown site.</summary>
+    /// <summary><c>GET /catalog?site=</c>: the catalogue with the site's theme (its block styles as <c>variants</c>, its own blocks) and the blocks of the block packs that are on (each with <c>pack: { id, name }</c>); the plain catalogue for a site on the built-in look with no pack. 404 for an unknown site.</summary>
     public async Task<JsonNode> CatalogOfSiteAsync(string siteId)
     {
         var site = await RequireSiteAsync(siteId);
-        if (site.ThemeId == null) return Catalog();
-        var manifest = await ManifestOfAsync(site.ThemeId) ?? throw new SiteException($"the theme \"{site.ThemeId}\" is not installed", 409, "themeId", "theme_missing");
-        return SiteThemeBlocks.CatalogJsonFor(site.ThemeId, CatalogJson.Value, manifest["blocks"] as JsonArray, manifest["blockStyles"] as JsonObject);
+        var packs = Blocks.CatalogPacks();
+        if (site.ThemeId == null && packs.Count == 0) return Catalog();
+        JsonObject? manifest = null;
+        if (site.ThemeId != null) manifest = await ManifestOfAsync(site.ThemeId) ?? throw new SiteException($"the theme \"{site.ThemeId}\" is not installed", 409, "themeId", "theme_missing");
+        return SiteThemeBlocks.CatalogJsonFor(site.ThemeId, CatalogJson.Value, manifest?["blocks"] as JsonArray, manifest?["blockStyles"] as JsonObject, packs);
     }
 
     // ---------------------------------------------------------------- what a build a client uploads may hold
@@ -104,6 +106,18 @@ public sealed partial class SiteService
                 if (SiteValidation.AsString(script["content"]) is { } body) known[$"/assets/theme.{Hash20(body)}.js"] = body;
         // the owner's own scripts (one file per script with code, exactly its body) and the two files of the engine (consent banner, forms)
         foreach (var (address, body) in SiteScripts.Bodies(bundle["site"]?["scripts"])) known[address] = body;
+        // the scripts of the block packs the bundle carries, byte for byte, under the hash of their body
+        foreach (var pack in (bundle["packs"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var packId = SiteValidation.AsString(pack["id"]);
+            var files = (pack["files"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            foreach (var path in (pack["js"] as JsonArray ?? []).Select(SiteValidation.AsString))
+                if (packId != null && path != null && files.FirstOrDefault(f => SiteValidation.AsString(f["path"]) == path) is { } file && SiteValidation.AsString(file["content"]) is { } text)
+                {
+                    var body = SiteValidation.AsString(file["encoding"]) == "base64" ? Encoding.UTF8.GetString(Convert.FromBase64String(text)) : text;
+                    known[$"/assets/pack.{packId}.{Hash20(body)}.js"] = body;
+                }
+        }
         return known;
     }
 
@@ -126,12 +140,20 @@ public sealed partial class SiteService
 
     // ---------------------------------------------------------------- the policy of a page, decided when it is served
 
-    private readonly Dictionary<string, (string? ThemeId, IReadOnlyList<string> Hosts)> _versionThemes = [];
+    private sealed record BuiltWith(string? ThemeId, bool Trusted, IReadOnlyList<string> ThemeScripts, IReadOnlyList<string> Hosts);
+
+    private readonly Dictionary<string, BuiltWith> _versionThemes = [];
+
+    /// <summary>Whether a theme's scripts may run without the sandbox: it is bundled with the server or comes from the Plugin store.</summary>
+    internal static bool IsTrustedTheme(ThemeRecord record) => record.Source is ThemeSources.Bundled or ThemeSources.Store;
+
+    private static string ScriptHash(string body) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..20];
 
     /// <summary>
-    /// The Content-Security-Policy of an HTML page of a version, decided when it is served (from the themes as they are then; the mode <c>themeScripts</c> itself is read when the server starts), or null for the plain site policy.
-    /// The scripts the page links are sorted: the engine's own files (forms) always run; a pack's too (server plugin code); a theme's only while its setting lets it run. A page that runs
-    /// an untrusted theme's script (one that is not bundled or from the Plugin store) is sandboxed: see <see cref="SiteServing.ScriptPageCsp"/>; a trusted one gets <see cref="SiteServing.TrustedPageCsp"/>.
+    /// The Content-Security-Policy of an HTML page of a version, decided when it is served, or null for the plain site policy. The scripts the page links are sorted: the engine's own files (forms) always run; a pack's runs
+    /// while its plugin is there and only as the pack has it now (it is server plugin code, so <c>themeScripts</c> does not touch it); a theme's only while its setting lets it run. A theme script is trusted (no sandbox) only
+    /// when the version was built with a trusted theme and the theme installed now with that id is still trusted and still has that script; any other theme script the version knows runs sandboxed (see
+    /// <see cref="SiteServing.ScriptPageCsp"/>), one it does not know is left out. The rows are those of the truth table in the Node plugin's <c>CHOICES.md</c> ("Page policy of scripts").
     /// </summary>
     internal async Task<string?> PagePolicyAsync(RoutingEntry site, string versionId, string html, string origin)
     {
@@ -157,34 +179,50 @@ public sealed partial class SiteService
                 else if (name.StartsWith("theme.", StringComparison.Ordinal)) themed.Add(address);
             }
         }
-        // what the version was built with, recorded at publish: its theme and the outside hosts of its scripts
-        (string? ThemeId, IReadOnlyList<string> Hosts) built;
-        bool cached;
-        lock (_versionThemes) cached = _versionThemes.TryGetValue(versionId, out built);
-        if (!cached)
+        // what the version was built with, recorded at publish: its theme, whether that was a trusted one, the hashes of its scripts and the outside hosts of the owner's scripts
+        BuiltWith? built;
+        lock (_versionThemes) _versionThemes.TryGetValue(versionId, out built);
+        if (built == null)
         {
             var stored = await Store.GetVersionAsync(versionId);
-            built = (stored?.ThemeId, stored?.ScriptHosts ?? []);
+            built = new BuiltWith(stored?.ThemeId, stored?.ThemeTrusted == true, stored?.ThemeScripts ?? [], stored?.ScriptHosts ?? []);
             lock (_versionThemes)
             {
                 if (_versionThemes.Count > 500) _versionThemes.Clear();
                 _versionThemes[versionId] = built;
             }
         }
-        var themeId = built.ThemeId;
-        var record = themeId != null ? await Store.GetThemeAsync(themeId) : null;
-        var themeRuns = record != null && ThemeScriptsActive(record);
-        var trusted = record is { Source: ThemeSources.Bundled or ThemeSources.Store };
-        var runThemed = themeRuns && (own.Count == 0 || trusted) ? themed : [];
-        var runPacks = _options.ThemeScripts == "deny" ? [] : packs;
+        var record = built.ThemeId != null ? await Store.GetThemeAsync(built.ThemeId) : null;
+        var themeRuns = _options.ThemeScripts != "deny" && record != null && ThemeScriptsActive(record);
+        var installed = themeRuns && record != null && IsTrustedTheme(record) ? (await BundleThemeAsync(record.Id))?.Theme.Js.Select(j => ScriptHash(j.Text ?? Encoding.UTF8.GetString(j.Bytes ?? []))).ToHashSet(StringComparer.Ordinal) ?? [] : [];
+        string HashOf(string a) => ThemeScriptAddress.Match(a) is { Success: true } hm ? hm.Groups[1].Value : "";
+        var trustedThemed = themed.Where(a => themeRuns && built.Trusted && installed.Contains(HashOf(a))).ToList();
+        var sandboxedThemed = themed.Where(a => themeRuns && !trustedThemed.Contains(a) && built.ThemeScripts.Contains(HashOf(a))).ToList();
+        var runThemed = trustedThemed.Concat(own.Count == 0 ? sandboxedThemed : []).ToList();
+        var trusted = sandboxedThemed.Count == 0 || own.Count > 0;
+        // a pack's script runs only as the registered pack has it now (a replaced or switched-off pack's older file is not allowed)
+        var packIds = new HashSet<string>(StringComparer.Ordinal);
+        var runPacks = new List<string>();
+        foreach (var a in packs)
+            if (PackScriptAddress.Match(a[assets.Length..]) is { Success: true } pm && Blocks.ScriptHashes(pm.Groups[1].Value).Contains(pm.Groups[2].Value))
+            {
+                packIds.Add(pm.Groups[1].Value);
+                runPacks.Add(a);
+            }
+        var routes = packIds.SelectMany(Blocks.RoutesOf).Distinct(StringComparer.Ordinal).ToList();
         var scripts = engine.Concat(runPacks).Concat(runThemed).Concat(own.Where(a => !a.StartsWith("https:", StringComparison.Ordinal))).ToList();
         var exact = scripts.Select(a => $"{origin}{a}").ToList();
         if (exact.Count == 0 && own.Count == 0) return null;
-        if (runThemed.Count > 0 && !trusted && own.Count == 0) return SiteServing.ScriptPageCsp(origin, site.PathPrefix, scripts);
+        if (!trusted) return SiteServing.ScriptPageCsp(origin, site.PathPrefix, scripts, routes);
         // an address that cannot be read is skipped (the page then cannot load that script): serving a page never throws
         var ownHosts = own.Where(a => a.StartsWith("https:", StringComparison.Ordinal)).Select(SiteScripts.HostOf).OfType<string>();
-        return SiteServing.TrustedPageCsp(exact, built.Hosts.Concat(ownHosts).Distinct(StringComparer.Ordinal).ToList());
+        var outside = built.Hosts.Concat(ownHosts).Distinct(StringComparer.Ordinal).ToList();
+        var wide = own.Count > 0 || trustedThemed.Count > 0;
+        return SiteServing.TrustedPageCsp(exact, outside, wide ? null : (origin, routes));
     }
+
+    private static readonly Regex ThemeScriptAddress = new(@"/assets/theme\.([0-9a-f]{20})\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex PackScriptAddress = new(@"^pack\.([a-z][a-z0-9-]*)\.([0-9a-f]{20})\.js\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex ScriptTag = new(@"<script\b([^>]*)>", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ScriptSrc = new(@"\b(?:data-)?src=""([^""]+)""", RegexOptions.Compiled | RegexOptions.CultureInvariant);

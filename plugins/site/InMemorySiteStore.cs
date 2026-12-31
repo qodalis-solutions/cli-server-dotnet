@@ -43,7 +43,7 @@ public sealed class InMemorySiteStore : ISiteStore
     private static ThemeRecord Copy(ThemeRecord t) => t with { Manifest = Clone(t.Manifest) };
     private static DatasetRecord Copy(DatasetRecord d) => d with { Fields = d.Fields.ToList() };
     private static SubmissionRecord Copy(SubmissionRecord s) => s with { Data = Clone(s.Data) };
-    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList(), ScriptHosts = v.ScriptHosts.ToList(), ScriptIds = v.ScriptIds.ToList(), ScriptLabels = new Dictionary<string, ScriptLabel>(v.ScriptLabels) };
+    private static VersionRecord Copy(VersionRecord v) => v with { Routes = v.Routes.ToList(), Warnings = v.Warnings.ToList(), ScriptHosts = v.ScriptHosts.ToList(), ScriptIds = v.ScriptIds.ToList(), ScriptLabels = new Dictionary<string, ScriptLabel>(v.ScriptLabels), ThemeScripts = v.ThemeScripts.ToList() };
 
     private static SitePage<T> Slice<T>(List<T> all, int skip, int take, Func<T, T> copy) =>
         new(all.Skip(skip).Take(take).Select(copy).ToList(), all.Count);

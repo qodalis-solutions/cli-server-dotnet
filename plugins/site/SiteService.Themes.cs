@@ -28,6 +28,14 @@ public sealed partial class SiteService
 {
     /// <summary>The built-in look: no files, never removed, never stored.</summary>
     public const string BaseThemeId = "base";
+
+    /// <summary>The ids of the installed themes (filled at the start of the bundled themes and kept as themes come and go): a block pack may not take one.</summary>
+    private readonly HashSet<string> _knownThemeIds = new(StringComparer.Ordinal);
+
+    /// <summary>The ids of the themes packaged with the server (from the file names), reserved for good: removing a bundled theme leaves its id taken.</summary>
+    private readonly HashSet<string> _bundledIds = new(StringComparer.Ordinal);
+
+    private static readonly Regex BundledFileName = new(@"^([a-z][a-z0-9-]{1,39})-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     /// <summary>The most a packed theme may be (the engine's limit, 20 MB); the upload route reads at most this.</summary>
     public const int MaxThemeUploadBytes = SiteThemePackage.PackedBytes;
     /// <summary>The first path segments the server always answers under (the API, the sockets, the Console, the plugin's assets); the server's own mounts are added (<see cref="SiteServiceOptions.ServerSegments"/>).</summary>
@@ -216,6 +224,21 @@ public sealed partial class SiteService
         lock (_themesGate) return _themesStart ??= Task.Run(InstallBundledThemesAsync);
     }
 
+    /// <summary>A bundled theme that could not be installed is a <c>failing</c> entry <c>site</c> ("Site builder") in the health list.</summary>
+    private void ReportBundledFailure(string message)
+    {
+        try
+        {
+            var health = _options.Health?.Invoke();
+            health?.Register("site", "Site builder", "Sites, pages and themes");
+            health?.ReportFailure("site", message);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("site: the health list could not be told: {Message}", ex.Message);
+        }
+    }
+
     private async Task InstallBundledThemesAsync()
     {
         try
@@ -247,10 +270,14 @@ public sealed partial class SiteService
                     }
                     catch (Exception ex)
                     {
-                        // another copy of the server installed it at the same moment (409): nothing to do
-                        if (ex is SiteException { Status: 409 }) break;
+                        // another copy of the server installed it at the same moment (409): nothing to do. Any other failure (its id taken by a block pack, say) is an error: in the log and in the health list
+                        if (ex is SiteException { Status: 409 } same && same.Code != "pack_id") break;
                         _logger?.LogWarning("site: installing the bundled theme {Id} failed{Again}: {Message}", id, attempt < 3 ? " (trying again)" : "", ex.Message);
-                        if (attempt >= 3) break;
+                        if (attempt >= 3 || ex is SiteException { Code: "pack_id" })
+                        {
+                            ReportBundledFailure($"site: installing the bundled theme {id} failed: {ex.Message}");
+                            break;
+                        }
                         await Task.Delay(Math.Max(0, _options.BundledRetryMs) * attempt);
                     }
                 }
@@ -259,6 +286,17 @@ public sealed partial class SiteService
         catch (Exception ex)
         {
             _logger?.LogWarning("site: the bundled themes were not installed: {Message}", ex.Message);
+        }
+        finally
+        {
+            try
+            {
+                foreach (var t in await Store.AllThemesAsync()) lock (_knownThemeIds) _knownThemeIds.Add(t.Id);
+            }
+            catch (Exception)
+            {
+                // the store failed: the ids are added as themes are installed
+            }
         }
     }
 
@@ -387,6 +425,8 @@ public sealed partial class SiteService
     {
         warnings ??= [];
         var id = ThemeText(manifest, "id");
+        // a pack and a theme never share an id: their block types share the prefix
+        if (Blocks.Registered(id)) throw new SiteException($"the id \"{id}\" is taken by a block pack of a plugin: a theme cannot have it", 409, null, "pack_id");
         var stored = files.Select(f =>
         {
             var data = BytesOf(f);
@@ -411,6 +451,7 @@ public sealed partial class SiteService
             {
                 throw new SiteException("the theme was installed at the same moment; try again", 409, null, "conflict");
             }
+            lock (_knownThemeIds) _knownThemeIds.Add(id);
             return (installed == null, installed, false);
         }
         var (created, previous, isSame) = flags.Held ? await Save() : await LockedAsync($"theme:{id}", Save);
@@ -604,6 +645,7 @@ public sealed partial class SiteService
             if (used.Count > 0) throw InUse(used);
             // decided again in the same transaction as the delete: a site that took the theme meanwhile (another copy of the server) keeps it
             if (!await Store.DeleteThemeAsync(id, unlessUsed: true)) throw InUse(await Store.SitesUsingThemeAsync(id));
+            lock (_knownThemeIds) if (!_bundledIds.Contains(id)) _knownThemeIds.Remove(id);
             await ThemeRemovedAsync(theme, caller);
             // A bundled theme that an upload replaced goes back to the bundled copy (in the same lock: an upload cannot slip in between)
             if (_bundled.TryGetValue(id, out var bundled))

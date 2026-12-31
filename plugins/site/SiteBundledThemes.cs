@@ -10,6 +10,11 @@ public static class SiteBundledThemes
 {
     private const string Prefix = "site.theme.";
 
+    /// <summary>The names of the embedded packs (no bytes): the ids of the bundled themes are known from them before anything is read or installed.</summary>
+    public static IReadOnlyList<SiteBundledPack> EmbeddedNames() =>
+        typeof(SiteService).Assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal) && n.EndsWith(".zip", StringComparison.Ordinal)).OrderBy(n => n, StringComparer.Ordinal)
+            .Select(n => new SiteBundledPack(n[Prefix.Length..], [])).ToList();
+
     /// <summary>The embedded packs, by name; none when the package was built without them.</summary>
     public static IReadOnlyList<SiteBundledPack> Embedded()
     {

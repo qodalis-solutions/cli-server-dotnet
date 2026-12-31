@@ -9,7 +9,7 @@ public sealed partial class SiteService
     public async Task<JsonObject> ListScriptsAsync(string siteId)
     {
         var site = await RequireSiteAsync(siteId);
-        return new JsonObject { ["scripts"] = site.Scripts.DeepClone(), ["consent"] = site.Consent.DeepClone(), ["themeScripts"] = await ThemeScriptStateAsync(site) };
+        return new JsonObject { ["scripts"] = site.Scripts.DeepClone(), ["consent"] = site.Consent.DeepClone(), ["themeScripts"] = await ThemeScriptStateAsync(site), ["packWarnings"] = await PackOriginWarningsAsync(site) };
     }
 
     /// <summary>The catalogue of script presets (analytics and the like) the engine knows, for the Console and the commands.</summary>

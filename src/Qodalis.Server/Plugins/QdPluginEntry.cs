@@ -94,6 +94,9 @@ public interface IQdPluginEntry
 
     /// <summary>The capabilities it provides (it always provides its own id). Null (default): none.</summary>
     IReadOnlyList<string>? Provides => null;
+
+    /// <summary>What it does beyond its own server (<see cref="Qodalis.Server.Abstractions.Plugins.QdPluginCapabilities"/>: <c>site-blocks</c>, <c>visitor-scripts</c>, <c>public-routes</c>, <c>outbound-http</c>); a plugin that uses one without declaring it is refused where the host checks. Null (default): none.</summary>
+    IReadOnlyList<string>? Capabilities => null;
 }
 
 /// <summary>A plugin as <see cref="QdPluginContext.Plugin"/> describes it.</summary>
@@ -291,6 +294,18 @@ public sealed class QdPluginContext
     }
 
     /// <summary>
+    /// A service another plugin shared (<see cref="Provide"/>), as this plugin sees it: a service that is bound to its user
+    /// (<see cref="Qodalis.Server.Abstractions.Plugins.IQdOwnerBoundService"/>, the site plugin's <c>site.blocks</c>) is handed bound to this plugin's id, so
+    /// it acts as this plugin and no other. Null when no plugin shared it (yet).
+    /// </summary>
+    public T? Service<T>(string name) where T : class
+    {
+        object? found = Builder.PluginServices.Get<object>(name);
+        if (found is Qodalis.Server.Abstractions.Plugins.IQdOwnerBoundService bound) found = bound.BindTo(PluginId);
+        return found as T;
+    }
+
+    /// <summary>
     /// A plugin or host package of this start (<c>{ Id, Version, Status }</c>), null when there is none or it has not
     /// been attempted yet (it loads later): how a plugin checks an optional dependency
     /// (<c>context.Plugin("search")?.Status == "loaded"</c>).
@@ -458,6 +473,11 @@ public sealed class QdServerPluginRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Provides { get; set; }
 
+    /// <summary>What it declared it does beyond its server (<see cref="Qodalis.Server.Abstractions.Plugins.QdPluginCapabilities"/>), known values only.</summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Capabilities { get; set; }
+
     /// <summary>True when it was installed as a dependency of another plugin.</summary>
     [JsonPropertyName("auto")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -521,6 +541,11 @@ public sealed class QdServerPluginState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Provides { get; set; }
 
+    /// <summary>What it declared it does beyond its server (<see cref="Qodalis.Server.Abstractions.Plugins.QdPluginCapabilities"/>), known values only.</summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Capabilities { get; set; }
+
     /// <summary>Its declared dependencies and how each is doing (all of them; <c>needs-dependencies</c>: some are not <c>ok</c>).</summary>
     [JsonPropertyName("dependencies")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -541,6 +566,6 @@ public sealed class QdServerPluginState
     {
         Name = Name, Package = Package, Version = Version, Status = Status, Error = Error, Source = Source, Missing = Missing?.ToList(),
         Settings = Settings, Requires = Requires?.ToDictionary(), Optional = Optional?.ToDictionary(), RequiresCapability = RequiresCapability?.ToList(),
-        Provides = Provides?.ToList(), Dependencies = Dependencies?.Select(d => d.Clone()).ToList(), Dependents = Dependents?.ToList(),
+        Provides = Provides?.ToList(), Capabilities = Capabilities?.ToList(), Dependencies = Dependencies?.Select(d => d.Clone()).ToList(), Dependents = Dependents?.ToList(),
     };
 }

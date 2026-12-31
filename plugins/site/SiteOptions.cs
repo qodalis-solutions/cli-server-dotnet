@@ -33,6 +33,11 @@ public sealed class SiteOptions
     /// <summary>An EXTRA list of first path segments a theme page or link may not use, added to what the server really mounts (the plugin service <c>server.mounts</c>, read on every check) and to <c>api</c>, <c>ws</c>, <c>qd</c>, <c>assets</c>.</summary>
     public Func<IReadOnlyList<string>>? ServerSegments { get; set; }
 
+    /// <summary>The ids of the block packs the administrator switched off, read on every use, and how to save a change (setting <c>disabledBlockPacks</c>); without them the list is kept in memory.</summary>
+    public Func<IReadOnlyList<string>>? DisabledBlockPacks { get; set; }
+
+    public Func<IReadOnlyList<string>, Task>? SaveDisabledBlockPacks { get; set; }
+
     /// <summary>Whether this process purges old form submissions (a job of the jobs plugin, else a timer). Default true.</summary>
     public bool Background { get; set; } = true;
 }

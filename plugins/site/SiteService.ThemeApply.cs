@@ -43,15 +43,21 @@ public sealed partial class SiteService
         return themeId is { Length: > 0 and <= 40 } && themeId != BaseThemeId ? await LockedAsync($"theme:{themeId}", fn) : await fn();
     }
 
-    /// <summary>The catalogue a site on this theme is validated with: the engine's blocks and the own blocks of the theme. 409 <c>theme_missing</c> when the theme is not installed.</summary>
-    internal async Task<SiteCatalog> CatalogOfThemeAsync(string themeId)
+    /// <summary>The catalogue a site on this theme is validated with: the engine's blocks, the own blocks of the theme and those of the block packs that are on (the engine's <c>catalogFor</c>). 409 <c>theme_missing</c> when the theme is not installed. A null theme or <c>base</c> is the built-in look.</summary>
+    internal async Task<SiteCatalog> CatalogOfThemeAsync(string? themeId)
     {
-        if (themeId == BaseThemeId) return SiteCatalog.Load();
-        var manifest = await ManifestOfAsync(themeId) ?? throw new SiteException($"the theme \"{themeId}\" is not installed", 409, "themeId", "theme_missing");
-        return SiteThemeBlocks.CatalogFor(themeId, manifest["blocks"] as JsonArray ?? []);
+        string? id = null;
+        JsonArray blocks = [];
+        if (themeId != null && themeId != BaseThemeId)
+        {
+            var manifest = await ManifestOfAsync(themeId) ?? throw new SiteException($"the theme \"{themeId}\" is not installed", 409, "themeId", "theme_missing");
+            id = themeId;
+            blocks = manifest["blocks"] as JsonArray ?? [];
+        }
+        return SiteThemeBlocks.CatalogFor(id, blocks, Blocks.CatalogPacks().Select(p => (p.Id, p.Blocks)));
     }
 
-    internal async Task<SiteCatalog> CatalogOfAsync(SiteRecord site) => site.ThemeId != null ? await CatalogOfThemeAsync(site.ThemeId) : SiteCatalog.Load();
+    internal Task<SiteCatalog> CatalogOfAsync(SiteRecord site) => CatalogOfThemeAsync(site.ThemeId);
 
     private static SiteCaller Everyone(SiteCaller caller) => new()
     {
@@ -170,7 +176,7 @@ public sealed partial class SiteService
             }
         }
         var prepared = new List<PartRecord>();
-        var catalog = themeId == BaseThemeId ? null : await CatalogOfThemeAsync(themeId);
+        var catalog = await CatalogOfThemeAsync(themeId);
         // Both parts are read and checked before either is written, so a footer that fails leaves no header behind
         async Task<PartRecord?> Make(string kind, string? name)
         {

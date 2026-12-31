@@ -185,7 +185,7 @@ public sealed partial class SiteService
                 ErrorsExtra([new SiteValidationError("", null, "invalid_document", "document must be an object")]));
         var site = await Store.GetSiteAsync(siteId);
         // The catalogue of the site's theme (its own blocks); the engine's own for the built-in look
-        var catalog = catalogOfTheme ?? (site?.ThemeId != null ? await CatalogOfThemeAsync(site.ThemeId) : SiteCatalog.Load());
+        var catalog = catalogOfTheme ?? await CatalogOfThemeAsync(site?.ThemeId);
         var doc = SiteDocuments.Normalize(value, catalog)!;
         var refs = site == null ? new SiteRefs([], [], []) : await DataRefsOfAsync(site);
         if (extraPageIds != null) refs = refs with { PageIds = refs.PageIds.Concat(extraPageIds).ToList() };

@@ -38,7 +38,7 @@ public sealed class SitePluginEntryTests : IAsyncLifetime
     public void The_settings_are_the_seven_of_the_entry_in_order_with_their_defaults_and_limits_the_uploads_directory_is_gone_the_media_are_files_of_Files()
     {
         var settings = SitePluginEntry.Settings;
-        Assert.Equal(["maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds", "themeScripts"], settings.Select(s => s.Key));
+        Assert.Equal(["maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions", "dataMaxRows", "dataCacheSeconds", "disabledBlockPacks", "themeScripts"], settings.Select(s => s.Key));
         string DefaultOf(string key) => (settings.First(s => s.Key == key).Default as JsonNode)?.ToJsonString() ?? settings.First(s => s.Key == key).Default?.ToString() ?? "";
         Assert.Equal(["10", "60", "10", "20"], new[] { "maxUploadMb", "cacheSeconds", "submissionsPerHour", "keepVersions" }.Select(DefaultOf));
         // every setting is read while the server starts (BootSettings): none is live, so none may say it is
