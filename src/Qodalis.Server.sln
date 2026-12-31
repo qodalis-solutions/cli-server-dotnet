@@ -129,6 +129,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Ai", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Ai.Anthropic", "..\plugins\ai-anthropic\Qodalis.Server.Plugin.Ai.Anthropic.csproj", "{ECDBBDD7-D6FB-48EF-90EA-6DA159CC7ED0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Server.Plugin.Ai.OpenAi", "..\plugins\ai-openai\Qodalis.Server.Plugin.Ai.OpenAi.csproj", "{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -895,6 +897,18 @@ Global
 		{ECDBBDD7-D6FB-48EF-90EA-6DA159CC7ED0}.Release|x64.Build.0 = Release|Any CPU
 		{ECDBBDD7-D6FB-48EF-90EA-6DA159CC7ED0}.Release|x86.ActiveCfg = Release|Any CPU
 		{ECDBBDD7-D6FB-48EF-90EA-6DA159CC7ED0}.Release|x86.Build.0 = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|x64.Build.0 = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Debug|x86.Build.0 = Debug|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|x64.ActiveCfg = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|x64.Build.0 = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|x86.ActiveCfg = Release|Any CPU
+		{3FACBAA6-4270-49E5-9503-7AB2B9076EC3}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
