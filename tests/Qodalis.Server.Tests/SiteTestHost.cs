@@ -205,7 +205,8 @@ public sealed class SiteTestHost : IAsyncDisposable
         bool files = true,
         Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null,
         Action<Qodalis.Server.Plugin.FileSystem.FileSystemOptions>? fileSystem = null,
-        Action<SiteStoreSpy>? spySetup = null)
+        Action<SiteStoreSpy>? spySetup = null,
+        Action<QdBuilder>? afterSite = null)
     {
         var time = new ManualTimeProvider();
         var notes = new RecordingNotifications();
@@ -251,6 +252,7 @@ public sealed class SiteTestHost : IAsyncDisposable
                         o.BundledThemes = [];
                         options?.Invoke(o);
                     });
+                    afterSite?.Invoke(c);
                     if (spyOnStore)
                     {
                         var descriptor = c.Services.Last(d => d.ServiceType == typeof(ISiteStore));
@@ -697,10 +699,10 @@ public abstract class SiteTestBase(SiteStoreKind kind) : IAsyncLifetime
     protected SiteApi A { get; private set; } = null!;
     protected SiteStoreKind Kind => kind;
 
-    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null, Action<SiteStoreSpy>? spySetup = null)
+    protected async Task<SiteApi> Start(Action<SiteOptions>? options = null, Action<QdBuilder>? qd = null, bool spy = false, Action<IApplicationBuilder>? beforeRouting = null, Action<IApplicationBuilder>? afterRouting = null, string? persistDir = null, bool kestrel = false, bool files = true, Qodalis.Server.Plugin.FileSystem.IFileStorageProvider? storage = null, Action<SiteStoreSpy>? spySetup = null, Action<QdBuilder>? afterSite = null)
     {
         if (RealEngine) Skip.If(SiteTestHost.RealStores?.Available(kind) != true, $"the connection variable of {kind} is not set");
-        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage, spySetup: spySetup);
+        H = await SiteTestHost.StartAsync(options, qd, kind, spy, beforeRouting, afterRouting, persistDir, kestrel, files, storage, spySetup: spySetup, afterSite: afterSite);
         return A = new SiteApi(H);
     }
 

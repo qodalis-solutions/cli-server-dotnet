@@ -174,13 +174,26 @@ public static class QdBuilderSiteExtensions
         // The steps site.publish, site.page.unpublish, site.rebuild and site.submission.mark for the flows plugin (this plugin does not reference it; nothing reads them without it)
         builder.Services.AddSingleton<Qodalis.Server.Abstractions.Flows.IFlowStepProvider>(sp => new SiteFlowSteps(() => sp.GetRequiredService<SiteService>()));
         builder.Services.AddHostedService<SiteBackground>();
-        builder.Services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, SiteServing.StartupFilter>());
+        AddGate(builder.Services);
         builder.AddProcessor<SiteCommands>();
         builder.Services.AddMcpToolProvider<SiteMcpToolProvider>();
         builder.AddApplicationPart(assembly);
         // The Console's Site page, when the package carries its build (the module may not be built yet)
         builder.AddConsoleModule(SiteConsolePage.Module, assembly);
         return builder;
+    }
+
+    /// <summary>
+    /// Registers the gate and the serving middleware so that they come first in the pipeline whatever plugins registered before the site plugin: startup filters wrap in the order they are registered, so the filter goes
+    /// right after the server's own two (its error pages and its host guard), before the Console's module files, the users middleware and every other plugin's filter.
+    /// </summary>
+    private static void AddGate(IServiceCollection services)
+    {
+        if (services.Any(d => d.ServiceType == typeof(IStartupFilter) && d.ImplementationType == typeof(SiteServing.StartupFilter))) return;
+        var at = 0;
+        for (var i = 0; i < services.Count; i++)
+            if (services[i].ServiceType == typeof(IStartupFilter) && services[i].ImplementationType?.Name is "QdErrorPagesStartupFilter" or "QdHostGuardStartupFilter") at = i + 1;
+        services.Insert(at, ServiceDescriptor.Transient<IStartupFilter, SiteServing.StartupFilter>());
     }
 
     /// <summary>Uses <typeparamref name="T"/> (constructed through DI, singleton) as the site store, before or after <see cref="AddSite"/>.</summary>

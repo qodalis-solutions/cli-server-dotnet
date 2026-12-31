@@ -287,11 +287,11 @@ public abstract class SiteServeTests(SiteStoreKind kind) : SiteTestBase(kind)
         await Start(
             qd: c =>
             {
-                // the serving middleware runs first, before the test host gives the connection its address: a filter registered before the plugin's does it
-                c.Services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, TestAddressFilter>();
                 if (forwardedHeaders) c.Services.Configure<ForwardedHeadersOptions>(o => o.ForwardedHeaders = ForwardedHeaders.XForwardedHost);
             },
-            beforeRouting: forwardedHeaders ? app => app.UseForwardedHeaders() : null);
+            beforeRouting: forwardedHeaders ? app => app.UseForwardedHeaders() : null,
+            // the serving middleware runs first, before the test host gives the connection its address: a filter in front of everything does it (a real listener has the address already)
+            afterSite: c => c.Services.Insert(0, ServiceDescriptor.Transient<Microsoft.AspNetCore.Hosting.IStartupFilter, TestAddressFilter>()));
         var site = await A.Site("""{ "hosts": ["demo.example.com"] }""");
         await A.Publish(Id(site), [Id(site, "homePageId")]);
     }
