@@ -13,7 +13,7 @@ public interface ISiteBlocks
     /// <summary>
     /// Checks and holds a pack (a copy of it). <paramref name="plugin"/> is the id of the registering plugin (default: the pack id up to the first <c>-</c>): the pack id is that id or starts with <c>&lt;plugin&gt;-</c>, its
     /// <c>publicRoutes</c> (at most 8) are under <c>/api/qd/&lt;plugin&gt;/public/</c>, a pack held for another plugin is never replaced, and a loaded plugin must have declared the capability <c>site-blocks</c>
-    /// (<c>visitor-scripts</c> too for a pack with scripts). The same plugin registering the same id again replaces it.
+    /// (<c>visitor-scripts</c> too for a pack with scripts). The same plugin registering the same id again replaces it. An owner that is neither a loaded plugin nor an owner the host named is refused (<c>owner_unknown</c>). In-process plugins are trusted code: the owner binding prevents mistakes and honest plugins acting in another's name, it is not a sandbox.
     /// </summary>
     SiteBlockPackResult Register(JsonObject pack, string? plugin = null);
 

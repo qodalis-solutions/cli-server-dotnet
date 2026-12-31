@@ -157,14 +157,17 @@ public static class QdBuilderSiteExtensions
         builder.Services.AddSingleton(options);
         // The blocks other plugins add (block packs): shared at once, so a plugin loaded before or after this one finds it (`site.blocks`)
         var blocks = new SiteBlockPacks();
+        blocks.HostOwners.Add("weather");
+        foreach (var owner in options.HostBlockOwners) blocks.HostOwners.Add(owner);
         foreach (var bundled in options.BundledThemes ?? SiteBundledThemes.EmbeddedNames())
             if (System.Text.RegularExpressions.Regex.Match(bundled.Name, @"^([a-z][a-z0-9-]{1,39})-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.zip\z") is { Success: true } m) blocks.ReservedThemeIds.Add(m.Groups[1].Value);
         // set now, not when the service is made: a plugin registers its pack while the server's services are still being registered
         blocks.CapabilitiesOf = plugin => builder.PluginServices.Get<QdServerPluginDirectory>(QdServerPluginDirectory.Name)?.CapabilitiesOf(plugin);
         if (options.DisabledBlockPacks != null) { blocks.Disabled = options.DisabledBlockPacks; blocks.SaveDisabled = options.SaveDisabledBlockPacks; }
         builder.Services.AddSingleton(blocks);
-        builder.Services.AddSingleton<ISiteBlocks>(blocks);
-        builder.PluginServices.Set(SiteBlocksConstants.Service, blocks);
+        // the registry itself stays here: what is shared and injected is its closed facade
+        builder.Services.AddSingleton(blocks.Facade);
+        builder.PluginServices.Set(SiteBlocksConstants.Service, blocks.Facade);
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ISiteStore, InMemorySiteStore>();
         builder.Services.AddSingleton(sp => CreateService(sp, options));

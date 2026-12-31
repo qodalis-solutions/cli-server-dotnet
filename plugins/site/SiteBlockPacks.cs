@@ -30,8 +30,14 @@ public sealed record SiteBlockPackInfo(string Id, string Name, JsonArray Blocks,
 /// publicRoutes? }</c>); it lives in memory and dies with its plugin. A pack is copied when it is registered (known properties only), checked with the engine's rules, and never replaced by another plugin. This server never
 /// renders: the pack travels in the bundle (<see cref="BundlePacks"/>) for the client's engine, its script is a script the server knows, and its files are served to the Console.
 /// </summary>
-public sealed class SiteBlockPacks : ISiteBlocks, Qodalis.Server.Abstractions.Plugins.IQdOwnerBoundService
+internal sealed class SiteBlockPacks : ISiteBlocks
 {
+    /// <summary>
+    /// Owners that are the host's own code, not a loaded plugin (a plugin added in code with <c>qd.AddWeather()</c>): their packs need no declared capability. With the server's loader wired (<see cref="CapabilitiesOf"/>) any other owner that is
+    /// not a loaded plugin is refused, so an owner nobody loaded is never "the host".
+    /// </summary>
+    public HashSet<string> HostOwners { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The most packs a server holds (a plugin registers one).</summary>
     public const int MaxPacks = 100;
 
@@ -143,7 +149,11 @@ public sealed class SiteBlockPacks : ISiteBlocks, Qodalis.Server.Abstractions.Pl
             if (!Owner.IsMatch(owner)) return Fail("the plugin id is [a-z][a-z0-9-]{1,39}", "invalid_plugin");
             if (id != owner && !id.StartsWith(owner + "-", StringComparison.Ordinal)) return Fail($"the pack id must be the plugin id \"{owner}\" or start with \"{owner}-\"", "invalid_pack_id");
             // a pack with scripts runs code in the visitors' browsers: the plugin must have declared `visitor-scripts` (a pack without scripts: `site-blocks`)
-            if (CapabilitiesOf?.Invoke(owner) is { } declared)
+            var declared = CapabilitiesOf?.Invoke(owner);
+            // with the loader wired an owner is a loaded plugin or one the host named: there is no owner "nobody checked"
+            if (CapabilitiesOf != null && declared == null && !HostOwners.Contains(owner))
+                return Fail($"\"{owner}\" is neither a plugin the server loaded nor an owner of the host: its block pack is refused", "owner_unknown");
+            if (declared != null)
             {
                 var hasScripts = pack["js"] is JsonArray js && js.Count > 0;
                 var missing = (hasScripts ? new[] { SiteBlocksConstants.CapabilityScripts } : []).Append(SiteBlocksConstants.CapabilityBlocks).Where(c => !declared.Contains(c)).ToList();
@@ -213,7 +223,23 @@ public sealed class SiteBlockPacks : ISiteBlocks, Qodalis.Server.Abstractions.Pl
     }
 
     /// <summary>The service as one plugin sees it: it registers and removes packs as that plugin and no other (the owner is the loader's word, never an argument or the pack's id).</summary>
-    public object BindTo(string owner) => new BoundBlocks(this, owner);
+    public ISiteBlocks BindTo(string owner) => new BoundBlocks(this, owner);
+
+    /// <summary>
+    /// What is shared as <c>site.blocks</c> and registered as <see cref="ISiteBlocks"/>: the registry itself never leaves the plugin. A plugin gets it bound (<c>context.Service</c>); code that reaches it without the loader (the builder's shared services, dependency
+    /// injection) names the owner, which must be a plugin the server loaded or an owner of the host, so the capability check cannot be skipped by inventing one. In-process plugin code is trusted code: this keeps an honest plugin from acting in another's
+    /// name by mistake and keeps the capability list the administrator sees true; it is not a sandbox, and code that names a loaded plugin's id (or uses reflection) acts as it.
+    /// </summary>
+    public ISiteBlocks Facade => new BlocksFacade(this);
+
+    private sealed class BlocksFacade(SiteBlockPacks inner) : ISiteBlocks, Qodalis.Server.Abstractions.Plugins.IQdOwnerBoundService
+    {
+        public SiteBlockPackResult Register(JsonObject pack, string? plugin = null) => inner.Register(pack, plugin);
+        public bool Unregister(string id) => inner.Unregister(id);
+        public bool Has(string id) => inner.Has(id);
+        public Task<bool> OriginAllowedAsync(string origin) => ((ISiteBlocks)inner).OriginAllowedAsync(origin);
+        public object BindTo(string owner) => inner.BindTo(owner);
+    }
 
     private sealed class BoundBlocks(SiteBlockPacks inner, string owner) : ISiteBlocks
     {

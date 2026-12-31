@@ -217,7 +217,8 @@ public abstract class SiteBlockPacksTests(SiteStoreKind kind) : SiteTestBase(kin
         await Start();
         var shared = H.Host.Services.GetRequiredService<Qodalis.Server.Plugins.QdPluginServices>().Get<ISiteBlocks>(SiteBlocksConstants.Service);
         Assert.NotNull(shared);
-        Assert.Same(Blocks, shared);
+        Assert.NotSame(Blocks, shared);
+        Assert.False((object)shared! is SiteBlockPacks);
         Assert.True(shared!.Register(Shop()).Ok);
         Assert.True(shared.Has("shop"));
         Assert.False(await shared.OriginAllowedAsync("https://nobody.example"));
@@ -476,7 +477,7 @@ public abstract class SiteBlockPacksTests(SiteStoreKind kind) : SiteTestBase(kin
     {
         await Start(o => o.BundledThemes = [Bundled("harbor"), Bundled("lumen")]);
         // nothing is installed yet (the service has not started its themes): the ids come from the names of the packaged files
-        var blocks = H.Host.Services.GetRequiredService<SiteBlockPacks>();
+        var blocks = H.Service.Blocks;
         var taken = blocks.Register(Shop("harbor", routes: false));
         Assert.Equal("pack_id_is_theme", taken.Errors[0].Code);
         Assert.Contains("a theme with the id \"harbor\"", taken.Errors[0].Message);

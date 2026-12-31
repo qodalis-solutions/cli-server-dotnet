@@ -114,7 +114,7 @@ public class PluginCapabilitiesTests : IAsyncLifetime
         var state = plugins.States().Single(s => s.Name == "weather");
         Assert.Equal(["outbound-http", "public-routes", "site-blocks", "visitor-scripts"], state.Capabilities);
         Assert.Equal(QdServerPluginStatuses.Loaded, state.Status);
-        Assert.True(host.Services.GetRequiredService<QdPluginServices>().Get<SiteBlockPacks>(SiteBlocksConstants.Service)!.Registered("weather"));
+        Assert.True(host.Services.GetRequiredService<SiteBlockPacks>().Registered("weather"));
         Assert.Equal(["outbound-http", "public-routes", "site-blocks", "visitor-scripts"], host.Services.GetRequiredService<QdPluginServices>().Get<QdServerPluginDirectory>(QdServerPluginDirectory.Name)!.CapabilitiesOf("weather"));
     }
 

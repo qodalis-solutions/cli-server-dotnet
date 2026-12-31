@@ -147,7 +147,16 @@ public sealed class SiteTestHost : IAsyncDisposable
     public SiteStoreSpy? Spy { get; }
     /// <summary>The SQLite file of the site store (null on the in-memory store): a test may write into it as an older release would have left it.</summary>
     public string? DbFile { get; private init; }
-    public SiteService Service => Host.Services.GetRequiredService<SiteService>();
+    /// <summary>The service; the owners the block pack tests register as are named as the host's own (the loader is wired and none of them is a plugin it loaded).</summary>
+    public SiteService Service
+    {
+        get
+        {
+            var service = Host.Services.GetRequiredService<SiteService>();
+            foreach (var owner in new[] { "shop", "shopa", "shopb", "shopc", "harbor", "lumen", "other", "weather", "shop-a", "shop-extra", "someone-else" }) service.Blocks.HostOwners.Add(owner);
+            return service;
+        }
+    }
     /// <summary>The file service of the server (the one the routes use): files are put in and read back through it.</summary>
     public Qodalis.Server.FileSystem.FileService Files => Host.Services.GetRequiredService<Qodalis.Server.FileSystem.FileService>();
 

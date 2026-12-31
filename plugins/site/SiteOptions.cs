@@ -3,6 +3,9 @@ namespace Qodalis.Server.Plugin.Site;
 /// <summary>Options of the site plugin (<c>qd.AddSite(o =&gt; ...)</c>); the plugin's settings of the same names override them.</summary>
 public sealed class SiteOptions
 {
+    /// <summary>Owners of block packs that are the host's own code, not plugins the server loads (<c>weather</c>, added in code, always is one): their packs need no declared capability. Any other owner that is not a loaded plugin is refused.</summary>
+    public IList<string> HostBlockOwners { get; } = new List<string>();
+
     /// <summary>The largest file an upload may be, in megabytes (default 10; setting <c>maxUploadMb</c>).</summary>
     public double MaxUploadMb { get; set; } = 10;
 

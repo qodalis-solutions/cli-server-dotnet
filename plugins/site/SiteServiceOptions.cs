@@ -66,7 +66,7 @@ public sealed class SiteServiceOptions
     public TimeProvider? TimeProvider { get; init; }
     public ILogger? Logger { get; init; }
     /// <summary>The block packs other plugins register (<c>site.blocks</c>), shared before the service exists; null: the service makes its own.</summary>
-    public SiteBlockPacks? Blocks { get; init; }
+    internal SiteBlockPacks? Blocks { get; init; }
     /// <summary>The server's health list (<c>IQdServiceHealth</c>), looked up on use: a bundled theme that cannot be installed is a failing entry <c>site</c>.</summary>
     public Func<Qodalis.Server.Abstractions.Health.IQdServiceHealth?>? Health { get; init; }
     /// <summary>The capabilities a plugin the server loaded declared (null: no loader, or the plugin is not one it loaded): a pack of a loaded plugin needs <c>site-blocks</c>.</summary>

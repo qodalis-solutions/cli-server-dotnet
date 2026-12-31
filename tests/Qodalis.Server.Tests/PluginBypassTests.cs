@@ -122,8 +122,54 @@ public class PluginBypassTests : IAsyncLifetime
         var blocks = host.Services.GetRequiredService<SiteBlockPacks>();
         Assert.False(blocks.Registered("other"));
         Assert.Equal("probe", blocks.Get("probe").Plugin);
-        Assert.Same(blocks, host.Services.GetRequiredService<QdPluginServices>().Get<SiteBlockPacks>(SiteBlocksConstants.Service));
+        // what is shared under `site.blocks` is the closed facade, never the registry itself
+        Assert.Null(host.Services.GetRequiredService<QdPluginServices>().Get<SiteBlockPacks>(SiteBlocksConstants.Service));
         Assert.False(host.Services.GetRequiredService<QdPluginServices>().Has("site"));
+    }
+
+    private static JsonObject Scripted(string id)
+    {
+        var pack = Pack(id);
+        pack["js"] = new JsonArray("js/x.js");
+        ((JsonArray)pack["files"]!).Add(new JsonObject { ["path"] = "js/x.js", ["content"] = "window.x = 1;" });
+        return pack;
+    }
+
+    [Fact]
+    public async Task TheUnboundWays_BuilderPluginServices_DependencyInjection_SiteServiceBlocks_NeverMintAnOwnerThatIsNotALoadedPlugin_AndNeverSkipTheCapabilityCheck()
+    {
+        var results = new Dictionary<string, string>();
+        var host = await StartAsync(qd =>
+        {
+            qd.AddSite();
+            qd.AddPlugin(new Probe(c =>
+            {
+                string Code(SiteBlockPackResult r) => r.Ok ? "ok" : r.Errors[0].Code;
+                // 1. the raw path through the builder's shared services
+                var viaBuilder = c.Builder.PluginServices.Get<ISiteBlocks>(SiteBlocksConstants.Service)!;
+                results["builderIsRegistry"] = ((object)viaBuilder is SiteBlockPacks).ToString();
+                results["builderUnknownOwner"] = Code(viaBuilder.Register(Scripted("zzz"), "zzz"));
+                results["builderUnknownOwnerPrefix"] = Code(viaBuilder.Register(Scripted("zzz-x")));
+                results["builderUnknownOwnerNoScript"] = Code(viaBuilder.Register(Pack("zzz-y"), "zzz-y"));
+            }, ["site-blocks"]), id: "probe");
+        });
+        foreach (var (key, expected) in new Dictionary<string, string> { ["builderIsRegistry"] = "False", ["builderUnknownOwner"] = "owner_unknown", ["builderUnknownOwnerPrefix"] = "owner_unknown", ["builderUnknownOwnerNoScript"] = "owner_unknown" })
+            Assert.Equal(expected, results[key]);
+        // 2. dependency injection hands the same closed facade, and the registry type is not public
+        var injected = host.Services.GetRequiredService<ISiteBlocks>();
+        Assert.False((object)injected is SiteBlockPacks);
+        Assert.Equal("owner_unknown", injected.Register(Scripted("zzz"), "zzz").Errors[0].Code);
+        Assert.False(typeof(SiteBlockPacks).IsVisible);
+        // 3. the service keeps its registry out of reach
+        Assert.False(typeof(SiteService).GetProperty("Blocks", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.GetMethod!.IsPublic);
+        // nothing was held for an owner nobody loaded
+        var registry = host.Services.GetRequiredService<SiteBlockPacks>();
+        Assert.False(registry.Registered("zzz"));
+        Assert.False(registry.Registered("zzz-x"));
+        Assert.False(registry.Registered("zzz-y"));
+        // the capability check is not skipped for a loaded plugin that declared less than the pack needs (`visitor-scripts` for a script)
+        Assert.Equal("capability_missing", registry.Register(Scripted("probe"), "probe").Errors[0].Code);
+        Assert.True(registry.Register(Pack("probe"), "probe").Ok);
     }
 
     [Fact]

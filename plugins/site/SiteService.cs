@@ -71,7 +71,7 @@ public sealed partial class SiteService
     }
 
     /// <summary>The block packs other plugins added to the builder (<c>site.blocks</c>).</summary>
-    public SiteBlockPacks Blocks { get; }
+    internal SiteBlockPacks Blocks { get; }
 
     /// <summary>Rows of the collections sites use: what is offered, allowed, fetched and cached.</summary>
     public SiteData Data { get; }
