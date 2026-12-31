@@ -39,7 +39,7 @@ internal static class AiProviderTestKit
             if (request.Content is not null)
                 foreach (var h in request.Content.Headers) headers[h.Key.ToLowerInvariant()] = string.Join(",", h.Value);
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            var seen = new Seen(request.Method, request.RequestUri!.ToString(), headers, body);
+            var seen = new Seen(request.Method, request.RequestUri!.AbsoluteUri, headers, body);
             lock (_seen) _seen.Add(seen);
             return await respond(seen, cancellationToken);
         }
@@ -151,7 +151,8 @@ internal static class AiProviderTestKit
     internal static IEnumerable<JsonObject> Cases(string provider, string section) => Vectors(provider)[section]!.AsArray().Select(n => n!.AsObject());
 
     /// <summary>The names of a section's cases as xunit theory data (one row per case, by index).</summary>
-    internal static IEnumerable<object[]> Index(string provider, string section) => Enumerable.Range(0, Vectors(provider)[section]!.AsArray().Count).Select(i => new object[] { i });
+    internal static IEnumerable<object[]> Index(string provider, string section) =>
+        Vectors(provider)[section]!.AsArray().Select((c, i) => new object[] { i, c!["name"]!.GetValue<string>() });
 
     internal static JsonObject Case(string provider, string section, int index) => Vectors(provider)[section]!.AsArray()[index]!.AsObject();
 
@@ -209,6 +210,26 @@ internal static class AiProviderTestKit
     internal static JsonArray EventsJson(IEnumerable<AiChatEvent> events) => new([.. events.Select(e => (JsonNode?)EventJson(e))]);
 
     internal static string Show(JsonNode? node) => node?.ToJsonString() ?? "null";
+
+    /// <summary>Two JSON values are equal when their objects have the same keys (in any order), their arrays the same items in order and their numbers the same value.</summary>
+    internal static bool JsonEq(JsonNode? a, JsonNode? b)
+    {
+        switch (a, b)
+        {
+            case (null, null): return true;
+            case (JsonObject x, JsonObject y):
+                return x.Count == y.Count && x.All(p => y.TryGetPropertyValue(p.Key, out var other) && JsonEq(p.Value, other));
+            case (JsonArray x, JsonArray y):
+                return x.Count == y.Count && x.Zip(y).All(t => JsonEq(t.First, t.Second));
+            case (JsonValue x, JsonValue y):
+                if (x.TryGetValue<double>(out var dx) && y.TryGetValue<double>(out var dy)) return dx == dy;
+                return x.ToJsonString() == y.ToJsonString();
+            default: return false;
+        }
+    }
+
+    internal static void AssertJson(JsonNode? expected, JsonNode? actual) =>
+        Xunit.Assert.True(JsonEq(expected, actual), $"expected {Show(expected)}{Environment.NewLine}actual   {Show(actual)}");
 
     /// <summary>The headers of a vector case as a plain dictionary.</summary>
     internal static Dictionary<string, string> HeadersOf(JsonNode? node) =>
