@@ -67,6 +67,9 @@ internal sealed class AiHarness : IAsyncDisposable
 
     private static string Q(JsonObject a, string key) => a[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
+    /// <summary>The filler read tools <c>f_01</c>... (30 by default; the vectors case field <c>extraTools</c> asks for more).</summary>
+    public int FillerCount { get; set; } = 30;
+
     private List<McpToolDefinition> Tools()
     {
         var read = new McpToolAnnotations { ReadOnlyHint = true };
@@ -114,15 +117,15 @@ internal sealed class AiHarness : IAsyncDisposable
             Def("shell_run", Props(("command", "string")), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("ran")), new McpToolAnnotations { DestructiveHint = true }),
             Def("shell_read", Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("output")), read),
         };
-        for (var i = 1; i <= 30; i++) list.Add(Def($"f_{i:00}", Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok("filled")), read, description: i == 30 ? "Reports the lunar phase" : $"Filler number {i}"));
+        for (var i = 1; i <= FillerCount; i++) { var n = $"f_{i:00}"; list.Add(Def(n, Props(), [], (_, _, _) => Task.FromResult(McpToolResult.Ok($"{n} ran")), read, description: i == 30 ? "Reports the lunar phase" : $"Filler number {i}")); }
         return list;
     }
 
     public static async Task<AiHarness> StartAsync(JsonObject? settings = null, IEnumerable<AiScriptStep>? script = null, string store = "memory", IQdAiProvider? provider = null, AiIdentity? identity = null, Func<AiHarness, IAiLease>? lease = null, int? idleMs = null, int? graceMs = null, int? forceMs = null,
-        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null)
+        Qodalis.Server.Abstractions.Events.IQdEventBus? bus = null, IAiShell? shell = null, bool completion = false, IReadOnlyList<AiModelInfo>? models = null, string? smallModel = null, int? fillers = null)
     {
         var rig = await AiTestHelpers.Rig.MakeAsync(store);
-        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel) };
+        var h = new AiHarness { Rig = rig, Scripted = new AiScriptedProvider(script), Settings = DefaultSettings(settings, models, smallModel), FillerCount = fillers ?? 30 };
         var host = await McpPlainHost.StartAsync(_ => { }, services => services.AddMcpToolProvider(new FakeToolProvider("fake", [.. h.Tools()])));
         h.Host = host;
         h.Provider = provider ?? h.Scripted;

@@ -660,6 +660,7 @@ public sealed partial class AiTurnRunner
         var pagePlugin = page?["plugin"] is JsonValue pv && pv.TryGetValue<string>(out var pp) ? pp : null;
         var visible = await VisibleToolsAsync(run);
         var selected = AiToolList.Select(visible, AiBuiltinTools.Tools, pagePlugin, conversation.LoadedTools);
+        run.Listed = [.. selected.Select(t => t.Name)];
         var lastText = lastUser is null ? "" : string.Join(" ", lastUser.Parts.Select(p => Kind(p) == "text" ? p["text"]?.GetValue<string>() ?? "" : "")).Trim();
         var topic = lastText.Length > 0 ? AiBuiltinTools.PickGuideTopic(lastText, Guide) : null;
         var tools = selected.Select(t => new AiToolDefinition { Name = t.Name, Description = t.Description, InputSchema = t.InputSchema }).ToList();
@@ -760,6 +761,13 @@ public sealed partial class AiTurnRunner
         // The same call that failed earlier in this turn, whatever made it fail, is not run again (nor asked about)
         if (run.Failed.TryGetValue(CallKey(name, call.Args), out var earlier)) { await Refuse(AiSentences.RepeatedCall.Replace("{error}", earlier, StringComparison.Ordinal), call.Args, false); return; }
         if (info is null) { await Refuse(AiSentences.UnknownTool, call.Args); return; }
+        // A visible tool the model was not given in this step (the provider passed the call through): load it and have the model call it again
+        if (!builtin && run.Listed is { } listed && !listed.Contains(name))
+        {
+            if (!await NotOursAsync(run)) await LoadToolsAsync(run.ConversationId, [name]);
+            await Refuse(AiSentences.ToolLoaded.Replace("{name}", name, StringComparison.Ordinal), call.Args, false);
+            return;
+        }
         if (call.Args is not JsonObject args) { await Refuse(AiSentences.NotAnObject, call.Args); return; }
         if (AiGuard.TargetsOwnSettings(name, args)) { await Refuse(AiGuard.OwnSettingsMessage, args); return; }
         var caller = run.Caller.ToPrincipal();
@@ -853,7 +861,7 @@ public sealed partial class AiTurnRunner
             var last = (await Deps.Store.Messages.AllAsync(run.ConversationId)).LastOrDefault(m => m.Role == "user");
             var text = last is null ? "" : string.Join(" ", last.Parts.Select(p => Kind(p) == "text" ? p["text"]?.GetValue<string>() ?? "" : "")).Trim();
             if (text.Length == 0) return;
-            var found = AiBuiltinTools.RankTools(text, 8, visible).Where(r => r.Score >= 3).Select(r => r.Tool.Name).ToList();
+            var found = AiBuiltinTools.PreloadNames(text, visible, Guide);
             if (found.Count > 0 && !await NotOursAsync(run)) await LoadToolsAsync(run.ConversationId, found);
         }
         catch (Exception e)
