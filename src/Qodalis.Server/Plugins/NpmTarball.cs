@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 
 namespace Qodalis.Server.Plugins;
@@ -84,6 +85,22 @@ public static class NpmTarball
         }
     }
 
+    /// <summary>Test seam: the own deflate decoder alone on a raw deflate stream (no gzip framing, no framework cross-check). A refusal is the code, never another exception.</summary>
+    internal static (string? Code, byte[]? Data, int Consumed) InflateRawForTest(byte[] raw, long maxOut = 42L * 1024 * 1024)
+    {
+        try
+        {
+            var output = new Output(maxOut);
+            var inflater = new Inflater(raw, 0, output, 0);
+            inflater.Run();
+            return (null, output.Buffer.AsSpan(0, output.Length).ToArray(), inflater.Position);
+        }
+        catch (Refusal r)
+        {
+            return (r.Code, null, 0);
+        }
+    }
+
     private static long Lower(long value, long limit) => value > 0 && value < limit ? value : limit;
 
     // ---------------------------------------------------------------------------------------------------- gzip
@@ -147,9 +164,11 @@ public static class NpmTarball
         }
 
         var memberStart = output.Length;
+        var deflateStart = pos;
         var inflater = new Inflater(src, pos, output, memberStart);
         inflater.Run();
         pos = inflater.Position;
+        CrossCheck(src, deflateStart, pos - deflateStart, output.Buffer, memberStart, output.Length - memberStart);
         if (src.Length - pos < 8) throw Fail("bad_gzip", bad);
         var crc = BitConverter.ToUInt32(src, pos);
         var size = BitConverter.ToUInt32(src, pos + 4);
@@ -157,6 +176,39 @@ public static class NpmTarball
         var length = output.Length - memberStart;
         if (crc != Crc32.Of(output.Buffer, memberStart, length) || size != (uint)(length & 0xffffffff)) throw Fail("bad_gzip", bad);
         return pos;
+    }
+
+    /// <summary>
+    /// The framework's inflater confirms the content: the exact compressed span the own decoder consumed is inflated with
+    /// <see cref="DeflateStream"/> and must give the same bytes (own decoder decides the boundary, the framework the content).
+    /// Never reads more than the expected length plus one byte, so the size cap holds on both.
+    /// </summary>
+    private static void CrossCheck(byte[] src, int start, int count, byte[] expected, int expectedStart, int expectedLength)
+    {
+        try
+        {
+            using var span = new MemoryStream(src, start, count, writable: false);
+            using var inflate = new DeflateStream(span, CompressionMode.Decompress);
+            var chunk = new byte[16 * 1024];
+            var done = 0;
+            while (true)
+            {
+                var want = (int)Math.Min(chunk.Length, (long)expectedLength - done + 1);
+                var n = inflate.Read(chunk, 0, want);
+                if (n == 0) break;
+                if (done + n > expectedLength || !chunk.AsSpan(0, n).SequenceEqual(expected.AsSpan(expectedStart + done, n))) throw Fail("bad_gzip", "the package is not valid gzip");
+                done += n;
+            }
+            if (done != expectedLength) throw Fail("bad_gzip", "the package is not valid gzip");
+        }
+        catch (Refusal)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException or ArgumentException)
+        {
+            throw Fail("bad_gzip", "the package is not valid gzip");
+        }
     }
 
     private sealed class Output(long limit)
