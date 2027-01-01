@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Ai.OpenAi</RootNamespace>
-    <Version>3.4.0</Version>
+    <Version>3.6.0</Version>
     <Description>OpenAI-compatible model provider for the AI assistant of Qodalis Server: the Chat Completions API of OpenAI, Azure OpenAI and the endpoints that copy it, over HTTP</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
