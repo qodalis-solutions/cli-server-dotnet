@@ -7,8 +7,29 @@ on:
     branches: [develop]
 
 jobs:
-  build:
+  checks:
+    name: checks
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the names (the removed names appear only where scripts/check-names.allow says)
+        run: python3 scripts/check-names.py
+
+      - name: Check the public identifiers against the rename rules
+        run: python3 scripts/rename-qd/check-identifiers.py
+
+  # The tests run in four jobs at once: TestSharding (tests/Qodalis.Server.Tests) gives every job a quarter of the test classes, balanced by the seconds in
+  # shard-weights.json. Every job builds the solution itself (about two minutes) and does not share the build through an artifact: some tests read the
+  # repository's sources and fixtures from the paths around the test output, and the same build in every job cannot differ from the one that is tested.
+  # The tests that are about scale or timing (trait Category=Heavy) run in heavy-tests.yml, by hand, before a release.
+  test:
+    name: build (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # PostgreSQL for the tests that need a server (QD_TEST_POSTGRES): the flows EF store and databases.query; RabbitMQ (QD_TEST_RABBITMQ) for the events
     # transport; Redis (QD_TEST_REDIS) for the cache plugin
     services:
@@ -42,21 +63,28 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Check the names (the removed names appear only where scripts/check-names.allow says)
-        run: python3 scripts/check-names.py
-
-      - name: Check the public identifiers against the rename rules
-        run: python3 scripts/rename-qd/check-identifiers.py
-
       - name: Restore dependencies
         run: dotnet restore src/Qodalis.Server.sln
 
       - name: Build
         run: dotnet build src/Qodalis.Server.sln --configuration Release --no-restore
 
-      - name: Test
+      - name: Test (shard ${{ matrix.shard }} of 4)
         env:
+          QD_TEST_SHARD: ${{ matrix.shard }}/4
           QD_TEST_POSTGRES: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/qd_test
           QD_TEST_RABBITMQ: amqp://guest:guest@localhost:${{ job.services.rabbitmq.ports['5672'] }}
           QD_TEST_REDIS: localhost:${{ job.services.redis.ports['6379'] }}
-        run: dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --configuration Release --no-build --verbosity normal
+        run: dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --configuration Release --no-build --verbosity normal --filter "Category!=Heavy"
+
+  # One result for the four jobs and the checks, under the name this workflow's single job had ("build"), so a branch rule that requires it keeps working
+  build:
+    name: build
+    if: always()
+    needs: [checks, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        run: |
+          echo "checks: ${{ needs.checks.result }}, tests: ${{ needs.test.result }}"
+          [ "${{ needs.checks.result }}" = "success" ] && [ "${{ needs.test.result }}" = "success" ]

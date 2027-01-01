@@ -1953,6 +1953,10 @@ cd demo && dotnet run                                              # demo server
 # a local Console build: QD_DEMO_CONSOLE_DIST=<Console>/dist QD_DEMO_FLOWS_CONSOLE=<Console>/modules/flows/dist QD_DEMO_JOBS_CONSOLE=<Console>/modules/jobs/dist (each optional)
 ```
 
+**Heavy tests.** A test whose purpose is scale or timing (inputs of hundreds of thousands of characters, tens of thousands of keys or events, performance bounds) carries `[Trait("Category", "Heavy")]` and stays out of Build & Test; each has a small twin in the normal run. Run them with `dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --filter "Category=Heavy"` (the normal run is `--filter "Category!=Heavy"`), or by hand in GitHub Actions (Heavy tests, `workflow_dispatch`), and always before a release.
+
+**Test shards.** Build & Test runs four jobs; `QD_TEST_SHARD=2/4` makes a run execute only the second quarter of the test classes (`TestSharding`, balanced by the seconds in `tests/Qodalis.Server.Tests/shard-weights.json`; a class it does not list weighs 0.14 s a test, and a new class joins a shard by itself). `QD_TEST_SHARD_PLAN=<file>` writes the plan of all shards as JSON and runs nothing.
+
 The data explorer policy tests that assert on wall-clock growth (`DataExplorerPolicyTimingTests`) run by default and are skipped when the environment variable `CI` is set, because a shared runner cannot time them reliably; set `DX_TIMING=1` to run them there. The same inputs still run to completion on CI, with a 60 s hang guard.
 
 | Path | Contents |

@@ -1,0 +1,26 @@
+{
+  "//": "Estimated seconds of a test class on CI (summed test time, measured from the logs of 2027-01), for the classes that weigh more than ~40 s; every other class weighs 0.14 s a test (TestSharding.DefaultSecondsPerTest). Balance only: a wrong number makes a shard slower, never a test missing. Refresh from a CI log now and then.",
+  "seconds": {
+    "Docker.DockerCommandTranscriptTests": 141,
+    "SiteThemesFromStoreSqliteTests": 118,
+    "ContentSqliteTests": 94,
+    "Docker.DockerExpectedRestTests": 90,
+    "SiteFormsSqliteTests": 86,
+    "SiteIsolateHostSqliteTests": 84,
+    "Secrets.SecretsRereviewBodiesTests": 69,
+    "SiteMediaSqliteTests": 68,
+    "FlowsPerformanceTests": 13,
+    "RedisRealBehaviourTests": 10,
+    "SitePhase4ContractSqliteTests": 62,
+    "Connections.UpgradeKeepsEveryInstallTests": 61,
+    "SiteThemeApplySqliteTests": 55,
+    "SiteContractSqliteTests": 55,
+    "SiteSitesSqliteTests": 53,
+    "Secrets.SecretsRereviewDisclosureTests": 52,
+    "SitePermissionsSqliteTests": 48,
+    "SiteActionsSqliteTests": 48,
+    "SiteDataSqliteTests": 46,
+    "SiteServeSqliteTests": 44,
+    "ContentInMemoryTests": 43
+  }
+}

@@ -1,0 +1,55 @@
+name: Heavy tests
+
+# The tests whose purpose is scale or timing (trait Category=Heavy: inputs of hundreds of thousands of characters, tens of thousands of keys or events, performance bounds).
+# They are not part of Build & Test; run this by hand (Actions > Heavy tests > Run workflow) before a release.
+on:
+  workflow_dispatch:
+
+jobs:
+  heavy:
+    runs-on: ubuntu-latest
+    # PostgreSQL for the tests that need a server (QD_TEST_POSTGRES): the flows EF store and databases.query; RabbitMQ (QD_TEST_RABBITMQ) for the events
+    # transport; Redis (QD_TEST_REDIS) for the cache plugin
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: qd_test
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4
+        ports:
+          - 5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 10s --health-timeout 10s --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore src/Qodalis.Server.sln
+
+      - name: Build
+        run: dotnet build src/Qodalis.Server.sln --configuration Release --no-restore
+
+      - name: Test (Category=Heavy)
+        env:
+          QD_TEST_POSTGRES: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/qd_test
+          QD_TEST_RABBITMQ: amqp://guest:guest@localhost:${{ job.services.rabbitmq.ports['5672'] }}
+          QD_TEST_REDIS: localhost:${{ job.services.redis.ports['6379'] }}
+        run: dotnet test tests/Qodalis.Server.Tests/Qodalis.Server.Tests.csproj --configuration Release --no-build --verbosity normal --filter "Category=Heavy"
