@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Audit.EfCore</RootNamespace>
-    <Version>3.6.0</Version>
+    <Version>3.6.1</Version>
     <Description>Entity Framework Core store for the Qodalis Server audit log (audit plugin)</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
