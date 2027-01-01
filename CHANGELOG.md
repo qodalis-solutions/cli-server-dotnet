@@ -3,7 +3,7 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 3.6.0
 
 ### Added
 
@@ -17,12 +17,19 @@ Every package shares one version with the Node and Python servers.
 - **Previews** on `flows_save_draft`, `flows_publish`, `flows_action_save`, `reports_create`, `reports_update`, `jobs_definitions_save`, `messaging_send` and `config_set`; `data_query` and `data_saved_run` are classified per statement (read, change or destructive).
 - On a restart or a stop of the server, a running assistant turn gets 10 seconds to finish its tool calls (`AiOptions.ShutdownGraceMs`) before the conversation is set to `restarting`.
 - `shell_run`'s `timeoutSeconds` is a whole number: 0 or less gives the default of 60 seconds, and it is capped at 86400 seconds and by the shell's `MaxDuration`.
+- **Console modules may fill the `panel` slot** (`QdConsoleExtension.WidgetSlots`): a panel beside every page. The assistant's module uses it.
 
 ### Changed
 
 - **Command tools carry annotations.** A command whose processor sets `ReadOnly` is listed with `ReadOnlyHint` and one that sets `Destructive` with `DestructiveHint`; before, command tools had none. `McpOptions.ReadOnly` now lists and allows the read-only commands. A tool that changes something does not carry `ReadOnlyHint`.
 - **Tools marked `alwaysAsk` always ask for approval.** The assistant's setting `alwaysAsk` defaults to `plugins_install` and `plugins_update`: they ask every time; "don't ask again for this conversation" does not apply to them.
 - **Read-only and destructive marks:** a tool that deletes or cannot be undone carries `DestructiveHint`. For example `fs_write` (it overwrites a file), `docker_stop` and `docker_restart` are `DestructiveHint`. `McpOptions.ReadOnly` still lists only `ReadOnlyHint` tools.
+
+### Upgrading
+
+- Nothing to do. The assistant is off until the `ai` plugin and a provider plugin are added and set up.
+- The MCP endpoint lists tools differently (see Changed): check a client that names tools by hand.
+- The admin plugin embeds Qodalis Console 3.6.0.
 
 ## 3.5.0
 

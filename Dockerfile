@@ -4,13 +4,13 @@ WORKDIR /dash
 COPY plugins/admin/package.json plugins/admin/package-lock.json admin/
 RUN cd admin && npm ci --ignore-scripts
 RUN npm install --no-save --no-package-lock --ignore-scripts --prefix modules \
-      @qodalis/console-module-databases@3.5.0 @qodalis/console-module-jobs@3.5.0 \
-      @qodalis/console-module-audit@3.5.0 @qodalis/console-module-filesystem@3.5.0 \
-      @qodalis/console-module-data-explorer@3.5.0 @qodalis/console-module-tokens@3.5.0 \
-      @qodalis/console-module-users@3.5.0 @qodalis/console-module-weather@3.5.0 \
-      @qodalis/console-module-docker@3.5.0 @qodalis/console-module-content@3.5.0 @qodalis/console-module-site@3.5.0 \
-      @qodalis/console-module-messaging@3.5.0 @qodalis/console-module-reports@3.5.0 \
-      @qodalis/console-module-flows@3.5.0 @qodalis/console-module-tasks@3.5.0
+      @qodalis/console-module-databases@3.6.0 @qodalis/console-module-jobs@3.6.0 \
+      @qodalis/console-module-audit@3.6.0 @qodalis/console-module-filesystem@3.6.0 \
+      @qodalis/console-module-data-explorer@3.6.0 @qodalis/console-module-tokens@3.6.0 \
+      @qodalis/console-module-users@3.6.0 @qodalis/console-module-weather@3.6.0 \
+      @qodalis/console-module-docker@3.6.0 @qodalis/console-module-content@3.6.0 @qodalis/console-module-site@3.6.0 \
+      @qodalis/console-module-messaging@3.6.0 @qodalis/console-module-reports@3.6.0 \
+      @qodalis/console-module-flows@3.6.0 @qodalis/console-module-tasks@3.6.0
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
