@@ -99,7 +99,7 @@ public sealed class ConsoleRenameCompatTests : IAsyncLifetime
             Assert.Equal(401, (int)(await h.GetAsync(path)).StatusCode);
             Assert.Equal(200, (int)(await h.GetAsync(path, tokens["viewer"])).StatusCode);
         }
-        Assert.Equal(J($$"""{"marketplaceUrl":"{{Market}}","install":"verified","consoleApi":1}"""),
+        Assert.Equal(J($$"""{"marketplaceUrl":"{{Market}}","install":"verified","consoleApi":2}"""),
             (await Json(await h.GetAsync(Base, tokens["viewer"]))).ToJsonString());
 
         // Changes: 401 without sign-in, 403 naming console:install without the permission
@@ -437,16 +437,16 @@ public sealed class ConsoleRenameCompatTests : IAsyncLifetime
     public async Task TheConsoleApi_ConsoleApiWinsOverDashboardApi_DashboardApiAloneStillCounts()
     {
         var net = new FakeMarketplaceNet();
-        net.Publish(Tickets, [new FakeVersion("1.0.0", ConsoleApi: 2, DashboardApi: 1)]);
-        net.Publish("@acme/console-plugin-reports", [new FakeVersion("1.0.0", ConsoleApi: 1, DashboardApi: 2)]);
-        net.Publish("@acme/console-plugin-legacy", [new FakeVersion("1.0.0", DashboardApi: 2)]);
+        net.Publish(Tickets, [new FakeVersion("1.0.0", ConsoleApi: 3, DashboardApi: 1)]);
+        net.Publish("@acme/console-plugin-reports", [new FakeVersion("1.0.0", ConsoleApi: 1, DashboardApi: 3)]);
+        net.Publish("@acme/console-plugin-legacy", [new FakeVersion("1.0.0", DashboardApi: 3)]);
         var h = await StartAsync(net);
-        Assert.Equal(J("""{"error":"needs Console API 2"}"""), (await Json(await h.Post(new { name = Tickets }))).ToJsonString());
+        Assert.Equal(J("""{"error":"needs Console API 3"}"""), (await Json(await h.Post(new { name = Tickets }))).ToJsonString());
         Assert.Equal(201, (int)(await h.Post(new { name = "@acme/console-plugin-reports" })).StatusCode);
-        Assert.Equal(J("""{"error":"needs Console API 2"}"""), (await Json(await h.Post(new { name = "@acme/console-plugin-legacy" }))).ToJsonString());
+        Assert.Equal(J("""{"error":"needs Console API 3"}"""), (await Json(await h.Post(new { name = "@acme/console-plugin-legacy" }))).ToJsonString());
         // The server asks the plugin store with the wire query it understands
         Assert.Equal(200, (int)(await h.Get($"{Base}/plugins")).StatusCode);
-        Assert.Contains(net.Calls, c => c.Contains("/plugins?") && c.Contains("kind=dashboard") && c.Contains("dashboardApi=1"));
+        Assert.Contains(net.Calls, c => c.Contains("/plugins?") && c.Contains("kind=dashboard") && c.Contains("dashboardApi=2"));
     }
 
     [Fact]

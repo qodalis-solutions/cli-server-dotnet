@@ -267,7 +267,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         var res = await h.Get(Base);
         Assert.Equal(200, (int)res.StatusCode);
         Assert.Equal("no-store", res.Headers.CacheControl?.ToString());
-        Assert.Equal("""{"marketplaceUrl":"https://market.test","install":"verified","consoleApi":1}""", await res.Content.ReadAsStringAsync());
+        Assert.Equal("""{"marketplaceUrl":"https://market.test","install":"verified","consoleApi":2}""", await res.Content.ReadAsStringAsync());
         Assert.Equal(401, (int)(await h.Get(Base, auth: false)).StatusCode);
     }
 
@@ -277,7 +277,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         var net = new FakeMarketplaceNet();
         net.Publish(Jobs, V("1.0.0", "1.1.0"), icon: "⏱️", title: "Jobs", serverPackages: new JsonObject { ["dotnet"] = "Qodalis.Server.Plugin.Jobs" });
         net.Publish(Tickets, V("2.0.0"), verified: false);
-        net.Publish("@acme/console-plugin-next", [new FakeVersion("3.0.0", DashboardApi: 2)]);
+        net.Publish("@acme/console-plugin-next", [new FakeVersion("3.0.0", DashboardApi: 3)]);
         net.Publish("@acme/web-thing", V("1.0.0"), kind: "web");
         var h = await StartAsync(net);
         var res = await h.Get($"{Base}/plugins?query=&page=1&pageSize=10");
@@ -285,7 +285,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         var listUrl = new Uri(net.Calls.First(c => c.StartsWith($"{Api}/plugins?", StringComparison.Ordinal)));
         var query = System.Web.HttpUtility.ParseQueryString(listUrl.Query);
         Assert.Equal("dashboard", query["kind"]);
-        Assert.Equal("1", query["dashboardApi"]);
+        Assert.Equal("2", query["dashboardApi"]);
         Assert.Equal("10", query["pageSize"]);
         var body = await Json(res);
         Assert.Equal(3, body["total"]!.GetValue<int>());
@@ -306,7 +306,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         Assert.Equal("unverified publisher", byName[Tickets]["blockedReason"]!.GetValue<string>());
         Assert.True(byName[Tickets].ContainsKey("requires"));
         Assert.Null(byName[Tickets]["requires"]);
-        Assert.Equal("needs Console API 2", byName["@acme/console-plugin-next"]["blockedReason"]!.GetValue<string>());
+        Assert.Equal("needs Console API 3", byName["@acme/console-plugin-next"]["blockedReason"]!.GetValue<string>());
     }
 
     [Fact]
@@ -372,7 +372,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     public async Task GetPluginByName_DetailsAndVersions_Annotated_ScopedNamesRawOrEncoded()
     {
         var net = new FakeMarketplaceNet();
-        net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0", Status: "flagged"), new FakeVersion("2.0.0", DashboardApi: 2)]);
+        net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0", Status: "flagged"), new FakeVersion("2.0.0", DashboardApi: 3)]);
         var h = await StartAsync(net);
         foreach (var path in new[] { $"{Base}/plugins/{Tickets}", $"{Base}/plugins/{Uri.EscapeDataString(Tickets)}" })
         {
@@ -388,7 +388,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
             Assert.Equal(["dist/extension.js", "dist/extension.css"], versions["1.0.0"]["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
             Assert.False(versions["1.1.0"]["allowed"]!.GetValue<bool>());
             Assert.Equal("version flagged", versions["1.1.0"]["blockedReason"]!.GetValue<string>());
-            Assert.Equal("needs Console API 2", versions["2.0.0"]["blockedReason"]!.GetValue<string>());
+            Assert.Equal("needs Console API 3", versions["2.0.0"]["blockedReason"]!.GetValue<string>());
         }
         Assert.Equal("plugin not found: @acme/missing", await Error(await h.Get($"{Base}/plugins/@acme/missing")));
         Assert.Equal(400, (int)(await h.Get($"{Base}/plugins/..%2F..%2Fetc")).StatusCode);
@@ -425,7 +425,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     public async Task InstallsTheNewestFittingVersion_Verified_Stored_RegisteredLive_AndServedFromThisServer()
     {
         var net = new FakeMarketplaceNet();
-        net.Publish(Jobs, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0"), new FakeVersion("2.0.0", DashboardApi: 2), new FakeVersion("1.2.0", Status: "pending")],
+        net.Publish(Jobs, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0"), new FakeVersion("2.0.0", DashboardApi: 3), new FakeVersion("1.2.0", Status: "pending")],
             title: "Jobs", icon: "⏱️");
         var h = await StartAsync(net);
         Assert.Null(await Extension(h, "jobs"));
@@ -517,11 +517,11 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     public async Task InstallsAGivenVersion_RefusesUnknownUnlistedInvalidAndTooNewVersions()
     {
         var net = new FakeMarketplaceNet();
-        net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0", Status: "flagged"), new FakeVersion("2.0.0", DashboardApi: 2)]);
+        net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0", Status: "flagged"), new FakeVersion("2.0.0", DashboardApi: 3)]);
         var h = await StartAsync(net);
         Assert.Equal($"version not found: {Tickets}@9.9.9", await Error(await h.Post(new { name = Tickets, version = "9.9.9" })));
         Assert.Equal(404, (int)(await h.Post(new { name = Tickets, version = "1.1.0" })).StatusCode);
-        Assert.Equal("needs Console API 2", await Error(await h.Post(new { name = Tickets, version = "2.0.0" })));
+        Assert.Equal("needs Console API 3", await Error(await h.Post(new { name = Tickets, version = "2.0.0" })));
         Assert.Equal("invalid version", await Error(await h.Post(new { name = Tickets, version = "../1" })));
         Assert.Equal("invalid version", await Error(await h.Post(new { name = Tickets, version = 1 })));
         Assert.Equal("invalid package name", await Error(await h.Post(new { })));
@@ -539,15 +539,26 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AcceptsAPluginNeedingApi2_AndRefusesOneNeedingApi3()
+    {
+        var net = new FakeMarketplaceNet();
+        net.Publish("@acme/console-plugin-two", [new FakeVersion("1.0.0", ConsoleApi: 2)]);
+        net.Publish("@acme/console-plugin-three", [new FakeVersion("1.0.0", ConsoleApi: 3)]);
+        var h = await StartAsync(net);
+        Assert.Equal(201, (int)(await h.Post(new { name = "@acme/console-plugin-two" })).StatusCode);
+        Assert.Equal("needs Console API 3", await Error(await h.Post(new { name = "@acme/console-plugin-three" })));
+    }
+
+    [Fact]
     public async Task RefusesAPluginNeedingANewerApi_AWebPlugin_AndAVersionWithBadFileRecords()
     {
         var net = new FakeMarketplaceNet();
-        net.Publish("@acme/console-plugin-next", [new FakeVersion("3.0.0", DashboardApi: 2)]);
+        net.Publish("@acme/console-plugin-next", [new FakeVersion("3.0.0", DashboardApi: 3)]);
         net.Publish("@acme/web-thing", V("1.0.0"), kind: "web");
         net.Publish("@acme/console-plugin-bad", V("1.0.0"));
         net.Plugins["@acme/console-plugin-bad"]["versions"]![0]!["files"]![0]!["path"] = "../../evil.js";
         var h = await StartAsync(net);
-        Assert.Equal("needs Console API 2", await Error(await h.Post(new { name = "@acme/console-plugin-next" })));
+        Assert.Equal("needs Console API 3", await Error(await h.Post(new { name = "@acme/console-plugin-next" })));
         Assert.Equal("not a Console plugin: @acme/web-thing", await Error(await h.Post(new { name = "@acme/web-thing" })));
         var bad = await h.Post(new { name = "@acme/console-plugin-bad" });
         Assert.Equal(502, (int)bad.StatusCode);
