@@ -39,3 +39,7 @@ wwwroot/
 
 # Console plugins installed from the marketplace and the server data (admin plugin, default directory)
 qd-data/
+
+# Python bytecode (scripts/)
+__pycache__/
+*.pyc
