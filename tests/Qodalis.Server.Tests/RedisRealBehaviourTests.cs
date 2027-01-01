@@ -126,13 +126,19 @@ public sealed class RedisRealBehaviourTests : IAsyncLifetime
 
     // ------------------------------------------------------------------ listing, values
 
+    /// <summary>50,000 keys (60 s on CI): scale by purpose, run by <c>--filter Category=Heavy</c>; the 2,500 keys below are the same check on every pull request.</summary>
     [SkippableFact]
-    public async Task KeyListing_OfFiftyThousandKeys_PagesCorrectly_EveryKeyOnceInOrder()
+    [Trait("Category", "Heavy")]
+    public Task KeyListing_OfFiftyThousandKeys_PagesCorrectly_EveryKeyOnceInOrder() => KeyListingPagesCorrectly(50_000);
+
+    [SkippableFact]
+    public Task KeyListing_OfTwoThousandFiveHundredKeys_PagesCorrectly_EveryKeyOnceInOrder() => KeyListingPagesCorrectly(2_500);
+
+    private async Task KeyListingPagesCorrectly(int total)
     {
         Skip.If(Url == null, "QD_TEST_REDIS names a Redis");
         var prefix = NewPrefix();
         var s = Store(prefix);
-        const int total = 50_000;
         using (var gate = new SemaphoreSlim(64))
         {
             await Task.WhenAll(Enumerable.Range(0, total).Select(async i =>

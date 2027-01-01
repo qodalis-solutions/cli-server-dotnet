@@ -250,8 +250,15 @@ public class FlowsPerformanceTests
         }
     }
 
+    /// <summary>The 10,500 events: scale by purpose (55 s on CI), run by <c>--filter Category=Heavy</c>; <see cref="ABurstOf250Events_IsStoredInBatchesOfAtMost100_WithoutAStartDropped"/> is the same check on every pull request.</summary>
     [Fact]
-    public async Task ABurstOf10500Events_IsStoredInBatchesOfAtMost100_WithoutAStartDropped()
+    [Trait("Category", "Heavy")]
+    public Task ABurstOf10500Events_IsStoredInBatchesOfAtMost100_WithoutAStartDropped() => ABurstIsStoredInBatchesOfAtMost100(10_500);
+
+    [Fact]
+    public Task ABurstOf250Events_IsStoredInBatchesOfAtMost100_WithoutAStartDropped() => ABurstIsStoredInBatchesOfAtMost100(250);
+
+    private static async Task ABurstIsStoredInBatchesOfAtMost100(int events)
     {
         Assert.Equal(10_000, FlowTriggers.MaxPendingStarts);
         Assert.Equal(100, FlowTriggers.InsertBatchSize);
@@ -266,13 +273,13 @@ public class FlowsPerformanceTests
             return Task.CompletedTask;
         };
         // The group handler writes the starts of its batch before it returns, so the queue (which protects the schedule writer) never fills
-        for (var i = 0; i < 10_500; i++) await e.Emit("perf:burst", TriggersEnv.D(("i", i)));
+        for (var i = 0; i < events; i++) await e.Emit("perf:burst", TriggersEnv.D(("i", i)));
         await e.Settle();
         Assert.Equal(0, e.Triggers.Dropped);
         lock (sizes)
         {
             Assert.True(sizes.Max() <= 100);
-            Assert.Equal(10_500, sizes.Sum());
+            Assert.Equal(events, sizes.Sum());
         }
     }
 
