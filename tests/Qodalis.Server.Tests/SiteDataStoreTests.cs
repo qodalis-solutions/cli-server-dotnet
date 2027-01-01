@@ -138,7 +138,9 @@ public abstract class SiteDataStoreTests(SiteStoreKind kind) : SiteTestBase(kind
 
     // ---------------------------------------------------------------- 13e: the page list has no limit
 
+    /// <summary>Scale by purpose (more pages than the creation limit allows, 12 s on CI): run by <c>--filter Category=Heavy</c>. No small twin: the size is the limit of the product.</summary>
     [Fact]
+    [Trait("Category", "Heavy")]
     public async Task The_list_of_the_pages_of_a_site_is_not_cut_at_the_creation_limit()
     {
         await StartStore();
