@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Qodalis.Server.Http;
 using Qodalis.Server.Models;
 
 namespace Qodalis.Server.Extensions;
@@ -185,28 +186,32 @@ public partial class QdBuilder
         {
             foreach (var (module, files) in modules.Values)
             {
+                // Immutable only when v is the hash of the file this copy serves: during a rolling update one copy can get the URL of the new build and hold
+                // the old file, and that answer must not be kept for a year (contract 20.3)
+                void Prepare(Microsoft.AspNetCore.Http.HttpContext http, IFileInfo file)
+                {
+                    var asked = http.Request.Query["v"].ToString();
+                    string? current = null;
+                    if (asked.Length > 0)
+                    {
+                        // The hash of a file is kept with the file's size and time: reading and hashing a bundle on every request is a cost the first one pays
+                        var stamp = (file.PhysicalPath ?? file.Name, file.Length, file.LastModified);
+                        current = FileHashes.GetOrAdd(stamp, _ =>
+                        {
+                            using var stream = file.CreateReadStream();
+                            return Convert.ToHexStringLower(SHA256.HashData(stream))[..12];
+                        });
+                    }
+                    http.Response.Headers.CacheControl = asked.Length > 0 && asked == current ? Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable : "no-cache";
+                }
+
+                // Compressed (brotli, gzip) when the client accepts it, then the static files for everything else
+                app.UseQdStaticCompression(module.ResolvedPrefix, files, $"console-module:{module.Id}", Prepare);
                 app.UseStaticFiles(new StaticFileOptions
                 {
                     FileProvider = files,
                     RequestPath = module.ResolvedPrefix,
-                    // Immutable only when v is the hash of the file this copy serves: during a rolling update one copy can get the URL of the new build and hold
-                    // the old file, and that answer must not be kept for a year (contract 20.3)
-                    OnPrepareResponse = context =>
-                    {
-                        var asked = context.Context.Request.Query["v"].ToString();
-                        string? current = null;
-                        if (asked.Length > 0)
-                        {
-                            // The hash of a file is kept with the file's size and time: reading and hashing a bundle on every request is a cost the first one pays
-                            var stamp = (context.File.PhysicalPath ?? context.File.Name, context.File.Length, context.File.LastModified);
-                            current = FileHashes.GetOrAdd(stamp, _ =>
-                            {
-                                using var stream = context.File.CreateReadStream();
-                                return Convert.ToHexStringLower(SHA256.HashData(stream))[..12];
-                            });
-                        }
-                        context.Context.Response.Headers.CacheControl = asked.Length > 0 && asked == current ? Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable : "no-cache";
-                    },
+                    OnPrepareResponse = context => Prepare(context.Context, context.File),
                 });
             }
             next(app);

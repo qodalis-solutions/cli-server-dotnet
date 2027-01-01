@@ -12,6 +12,7 @@ using Qodalis.Server.Abstractions.Config;
 using Qodalis.Server.Abstractions.Events;
 using Qodalis.Server.Abstractions.Logs;
 using Qodalis.Server.Extensions;
+using Qodalis.Server.Http;
 using Qodalis.Server.Mcp;
 using Qodalis.Server.Plugin.Admin.Auth;
 using Qodalis.Server.Plugin.Admin.Commands;
@@ -357,6 +358,7 @@ public static class QdBuilderAdminExtensions
                         {
                             context.Response.ContentType = "text/html";
                             context.Response.Headers.CacheControl = "no-cache";
+                            if (await Qodalis.Server.Http.QdStaticCompression.TryServeAsync(context, indexFile, "console-admin", "text/html")) return;
                             await using var stream = indexFile.CreateReadStream();
                             await stream.CopyToAsync(context.Response.Body);
                             return;
@@ -367,17 +369,21 @@ public static class QdBuilderAdminExtensions
                 await next();
             });
 
+            // The Console's assets have hashed names: kept for a year; index.html is read again every time
+            void Prepare(HttpContext http, IFileInfo file)
+            {
+                var path = http.Request.Path.Value ?? "";
+                if (path.StartsWith("/qd/admin/assets/", StringComparison.Ordinal)) http.Response.Headers.CacheControl = Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable;
+                else if (path.EndsWith("index.html", StringComparison.Ordinal)) http.Response.Headers.CacheControl = "no-cache";
+            }
+
+            // Compressed (brotli, gzip) when the client accepts it, then the static files for everything else
+            app.UseQdStaticCompression("/qd/admin", fileProvider, "console-admin", Prepare);
             app.UseStaticFiles(new StaticFileOptions
             {
                 FileProvider = fileProvider,
                 RequestPath = "/qd/admin",
-                // The Console's assets have hashed names: kept for a year; index.html is read again every time
-                OnPrepareResponse = ctx =>
-                {
-                    var path = ctx.Context.Request.Path.Value ?? "";
-                    if (path.StartsWith("/qd/admin/assets/", StringComparison.Ordinal)) ctx.Context.Response.Headers.CacheControl = Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable;
-                    else if (path.EndsWith("index.html", StringComparison.Ordinal)) ctx.Context.Response.Headers.CacheControl = "no-cache";
-                },
+                OnPrepareResponse = ctx => Prepare(ctx.Context, ctx.File),
             });
         }
 
