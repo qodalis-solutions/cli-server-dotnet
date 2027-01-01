@@ -117,11 +117,12 @@ public static partial class QdBuilderPortalExtensions
             }
             if (AssetPath(relative) is { } assetPath && site.GetFileInfo(assetPath) is { Exists: true, IsDirectory: false } file)
             {
+                if (assetPath.StartsWith("assets/", StringComparison.Ordinal))
+                    response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                if (await Qodalis.Server.Http.QdStaticCompression.TryServeAsync(context, file, "portal")) return;
                 response.StatusCode = StatusCodes.Status200OK;
                 response.ContentType = contentTypes.TryGetContentType(file.Name, out var type) ? type : "application/octet-stream";
                 response.ContentLength = file.Length;
-                if (assetPath.StartsWith("assets/", StringComparison.Ordinal))
-                    response.Headers.CacheControl = "public, max-age=31536000, immutable";
                 if (HttpMethods.IsGet(method))
                 {
                     await using var stream = file.CreateReadStream();

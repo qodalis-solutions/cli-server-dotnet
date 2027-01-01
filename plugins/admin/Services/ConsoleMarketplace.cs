@@ -1478,13 +1478,15 @@ public sealed partial class ConsoleMarketplace : IDisposable
         // one copy can get the URL of the new build and hold the old file: that answer must not be kept for a year
         var current = Convert.ToHexStringLower(SHA256.HashData(bytes))[..12];
         response.Headers.CacheControl = request.Query["v"].ToString() == current ? Qodalis.Server.Abstractions.Http.QdCacheControl.Immutable : "no-cache";
+        var contentType = file.File == "extension.js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8";
+        if (await Qodalis.Server.Http.QdStaticCompression.TryServeAsync(context, file.File, bytes, $"console-plugin:{record.Name}@{record.Version}:{file.File}:{file.Integrity}", etag, contentType)) return true;
         response.Headers.ETag = etag;
         if (Qodalis.Server.Http.QdHttpCacheExtensions.IsNotModified(request, new Qodalis.Server.Abstractions.Http.QdValidators(etag)))
         {
             response.StatusCode = StatusCodes.Status304NotModified;
             return true;
         }
-        response.ContentType = file.File == "extension.js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8";
+        response.ContentType = contentType;
         response.ContentLength = bytes.Length;
         if (HttpMethods.IsGet(request.Method)) await response.Body.WriteAsync(bytes, context.RequestAborted);
         return true;
