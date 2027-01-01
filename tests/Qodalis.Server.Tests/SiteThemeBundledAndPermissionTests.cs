@@ -40,8 +40,8 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         if (_dir != null && Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
 
-    private static SiteBundledPack PackOf(string id, string version = "3.4.0", Action<List<ThemePackageFile>, JsonObject>? edit = null) =>
-        new($"{id}-{version}.zip", Pack(id, version == "3.4.0" ? edit : (files, m) => { WithVersion(version)(files, m); edit?.Invoke(files, m); }));
+    private static SiteBundledPack PackOf(string id, string version = "3.6.1", Action<List<ThemePackageFile>, JsonObject>? edit = null) =>
+        new($"{id}-{version}.zip", Pack(id, version == "3.6.1" ? edit : (files, m) => { WithVersion(version)(files, m); edit?.Invoke(files, m); }));
 
     /// <summary>A server on <paramref name="packs"/>; with <paramref name="shared"/> (memory) or the persisted folder (SQLite) a later start finds what an earlier one stored.</summary>
     private Task<SiteApi> StartWith(IReadOnlyList<SiteBundledPack> packs, ISiteStore? shared = null)
@@ -62,7 +62,7 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         await StartWith([PackOf("harbor"), PackOf("lumen")]);
         var list = await A.Get("/themes");
         Assert.Equal(2, list["total"].GetValue<int>());
-        Assert.Equal([("harbor", "bundled", true, "3.4.0"), ("lumen", "bundled", true, "3.4.0")],
+        Assert.Equal([("harbor", "bundled", true, "3.6.1"), ("lumen", "bundled", true, "3.6.1")],
             list.Items.Select(t => (t!["id"]!.GetValue<string>(), t["source"]!.GetValue<string>(), t["builtin"]!.GetValue<bool>(), t["version"]!.GetValue<string>())));
         Assert.Null((await A.Get("/themes/lumen")).Body!["installedBy"]);
         Assert.Equal(200, (await A.Get("/themes/harbor/files/screenshots/cover.png")).Status);
@@ -103,8 +103,8 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         Assert.Equal((409, "theme_builtin"), (del.Status, del.Code));
         var older = await UploadAsync(A, "/themes/upload?replace=1&downgrade=1", Pack("harbor", WithVersion("3.0.0")));
         Assert.Equal((409, "theme_builtin"), (older.Status, older.Code));
-        var newer = await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.5.0")));
-        Assert.Equal((200, "3.5.0", "upload", false), (newer.Status, newer["version"].GetValue<string>(), newer["source"].GetValue<string>(), newer["builtin"].GetValue<bool>()));
+        var newer = await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.7.0")));
+        Assert.Equal((200, "3.7.0", "upload", false), (newer.Status, newer["version"].GetValue<string>(), newer["source"].GetValue<string>(), newer["builtin"].GetValue<bool>()));
     }
 
     [Fact]
@@ -114,30 +114,30 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         var other = await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", (files, _) => files.Add(ThemePackageFile.OfText("css/extra.css", "/* more */"))));
         Assert.Equal((409, "theme_builtin"), (other.Status, other.Code));
         var shown = await A.Get("/themes/harbor");
-        Assert.Equal(("bundled", "3.4.0"), (shown["source"].GetValue<string>(), shown["version"].GetValue<string>()));
+        Assert.Equal(("bundled", "3.6.1"), (shown["source"].GetValue<string>(), shown["version"].GetValue<string>()));
     }
 
     [Fact]
     public async Task AnUploadCannotPinTheBundledVersionWithOtherContents_NotAfterAnotherUploadEither_TheBundledCopyComesBack()
     {
         await StartWith([PackOf("harbor")]);
-        Assert.Equal(200, (await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.5.0")))).Status);
-        // the installed copy is an upload now, but the server still bundles 3.4.0: an older package of that version is not accepted, with or without downgrade
+        Assert.Equal(200, (await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.7.0")))).Status);
+        // the installed copy is an upload now, but the server still bundles 3.6.1: an older package of that version is not accepted, with or without downgrade
         var pinned = await UploadAsync(A, "/themes/upload?replace=1&downgrade=1", Pack("harbor", (files, _) => files.Add(ThemePackageFile.OfText("css/extra.css", "/* other */"))));
         Assert.Equal((409, "theme_builtin"), (pinned.Status, pinned.Code));
         var older = await UploadAsync(A, "/themes/upload?replace=1&downgrade=1", Pack("harbor", WithVersion("3.0.0")));
         Assert.Equal((409, "theme_builtin"), (older.Status, older.Code));
-        Assert.Equal("3.5.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
+        Assert.Equal("3.7.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
     }
 
     [Fact]
     public async Task RemovingTheUploadThatReplacedOne_BringsTheBundledCopyBack()
     {
         await StartWith([PackOf("harbor")]);
-        await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.5.0")));
+        await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.7.0")));
         Assert.Equal(204, (await A.Delete("/themes/harbor")).Status);
         var shown = await A.Get("/themes/harbor");
-        Assert.Equal(("3.4.0", "bundled", true), (shown["version"].GetValue<string>(), shown["source"].GetValue<string>(), shown["builtin"].GetValue<bool>()));
+        Assert.Equal(("3.6.1", "bundled", true), (shown["version"].GetValue<string>(), shown["source"].GetValue<string>(), shown["builtin"].GetValue<bool>()));
     }
 
     [Fact]
@@ -146,13 +146,13 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         var store = new InMemorySiteStore();
         await StartWith([PackOf("harbor", "3.0.0"), PackOf("lumen")], store);
         Assert.Equal("3.0.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
-        await UploadAsync(A, "/themes/upload?replace=1", Pack("lumen", WithVersion("3.5.0")));
+        await UploadAsync(A, "/themes/upload?replace=1", Pack("lumen", WithVersion("3.7.0")));
         await H.DisposeAsync();
         await Restart([PackOf("harbor"), PackOf("lumen")], store);
         var harbor = await A.Get("/themes/harbor");
-        Assert.Equal(("3.4.0", "bundled"), (harbor["version"].GetValue<string>(), harbor["source"].GetValue<string>()));
+        Assert.Equal(("3.6.1", "bundled"), (harbor["version"].GetValue<string>(), harbor["source"].GetValue<string>()));
         var lumen = await A.Get("/themes/lumen");
-        Assert.Equal(("3.5.0", "upload"), (lumen["version"].GetValue<string>(), lumen["source"].GetValue<string>()));
+        Assert.Equal(("3.7.0", "upload"), (lumen["version"].GetValue<string>(), lumen["source"].GetValue<string>()));
     }
 
     [Fact]
@@ -165,13 +165,13 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
         await H.DisposeAsync();
         await Restart([PackOf("harbor")], store);
         var shown = await A.Get("/themes/harbor");
-        Assert.Equal(("3.4.0", 1), (shown["version"].GetValue<string>(), shown["usedBy"].GetValue<int>()));
+        Assert.Equal(("3.6.1", 1), (shown["version"].GetValue<string>(), shown["usedBy"].GetValue<int>()));
         Assert.Equal("harbor", (await H.Service.Store.GetSiteAsync(SiteApi.Id(site)))!.ThemeId);
     }
 
 
     /// <summary>A server whose bundled install is held at its first store read (so the start is still running) until the returned gate is opened. With <paramref name="shared"/> it is a later start on that store.</summary>
-    private async Task<TaskCompletionSource> StartHeldAsync(string version = "3.4.0", ISiteStore? shared = null)
+    private async Task<TaskCompletionSource> StartHeldAsync(string version = "3.6.1", ISiteStore? shared = null)
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = 0;
@@ -202,19 +202,19 @@ public abstract class SiteThemeBundledTests(SiteStoreKind kind) : SiteTestBase(k
     [Fact]
     public async Task ApplyingATheme_WhileTheBundledInstallIsStillRunning_WaitsForItAndDoesNotDeadlock()
     {
-        // a first start installs harbor 3.4.0 and a site is made; the next start brings 3.5.0, held at its first read of the store
+        // a first start installs harbor 3.6.1 and a site is made; the next start brings 3.7.0, held at its first read of the store
         var store = new InMemorySiteStore();
-        (await StartHeldAsync("3.4.0", store)).SetResult();
+        (await StartHeldAsync("3.6.1", store)).SetResult();
         var id = SiteApi.Id(await A.Site());
         await H.Service.StartBundledThemesAsync();
         await H.DisposeAsync();
-        var gate = await StartHeldAsync("3.5.0", store);
+        var gate = await StartHeldAsync("3.7.0", store);
         var applying = A.Post($"/sites/{id}/theme", new { themeId = "harbor" });
         await Task.Delay(300);
         gate.SetResult();
         await WithinAsync(applying, "apply");
         Assert.Equal(200, (await applying).Status);
-        Assert.Equal("3.5.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
+        Assert.Equal("3.7.0", (await A.Get("/themes/harbor"))["version"].GetValue<string>());
     }
 
     [Fact]

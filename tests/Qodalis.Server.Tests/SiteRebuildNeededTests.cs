@@ -131,11 +131,11 @@ public abstract class SiteRebuildNeededTests(SiteStoreKind kind) : SiteTestBase(
         Is(201, await UploadAsync(A, "/themes/upload", Pack("harbor")));
         var themed = await A.Site("""{ "name": "Themed", "pathPrefix": "/themed" }""");
         var other = await A.Site("""{ "name": "Other", "pathPrefix": "/other" }""");
-        await UseThemeAsync(H, Id(themed), "harbor", "3.4.0");
+        await UseThemeAsync(H, Id(themed), "harbor", "3.6.1");
         foreach (var site in new[] { themed, other }) await A.Publish(Id(site), [Id(site, "homePageId")]);
         Assert.False(await Needed(Id(themed)));
         Assert.False(await Needed(Id(other)));
-        Is(200, await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.5.0"))));
+        Is(200, await UploadAsync(A, "/themes/upload?replace=1", Pack("harbor", WithVersion("3.7.0"))));
         Assert.True(await Needed(Id(themed)));
         Assert.False(await Needed(Id(other)));
     }
