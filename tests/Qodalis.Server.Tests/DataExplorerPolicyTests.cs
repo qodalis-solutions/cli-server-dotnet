@@ -777,6 +777,96 @@ public class DataExplorerPolicyResultTests
     }
 }
 
+/// <summary>The hostile inputs of the policy at a size n, shared by the heavy test (200,000 characters) and its small twin that runs on every pull request.</summary>
+internal static class HostileInputCases
+{
+    private const int N = PolicyHelpers.N;
+
+    private static DataExplorerProviderOptions Opts(DataExplorerLanguage language, Action<DataExplorerProviderOptions>? configure = null) => PolicyHelpers.Opts(language, configure);
+
+    internal static void Run(int n, Action<string, Action> within)
+    {
+        var inputs = new Dictionary<string, string>
+        {
+            ["unterminated string"] = "SELECT '" + new string('a', n),
+            ["unterminated block comment"] = "SELECT /*" + new string(' ', n),
+            ["unterminated nested comment"] = "SELECT " + string.Concat(Enumerable.Repeat("/*", n / 2)),
+            ["unterminated dollar quote"] = "SELECT $$" + new string('a', n),
+            ["many dollar signs"] = "SELECT " + new string('$', n),
+            ["many dollar tags"] = "SELECT " + string.Concat(Enumerable.Repeat("$a$ ", n / 4)),
+            ["run of semicolons"] = new string(';', n),
+            ["run of parentheses"] = "SELECT " + new string('(', n),
+            ["run of closing parentheses"] = "SELECT " + new string(')', n),
+            ["nested calls"] = "SELECT " + string.Concat(Enumerable.Repeat("a(", n / 2)),
+            ["run of single quotes"] = "SELECT " + new string('\'', n),
+            ["run of double quotes"] = "SELECT " + new string('"', n),
+            ["run of backticks"] = "SELECT " + new string('`', n),
+            ["run of backslashes"] = "SELECT '" + new string('\\', n),
+            ["run of brackets"] = "SELECT " + new string('[', n),
+            ["run of block comments"] = string.Concat(Enumerable.Repeat("/**/", n / 4)) + "SELECT 1",
+            ["run of mysql executable comments"] = string.Concat(Enumerable.Repeat("/*!", n / 3)),
+            ["run of line comments"] = string.Concat(Enumerable.Repeat("-- x\n", n / 5)),
+            ["run of statements"] = string.Concat(Enumerable.Repeat("DELETE FROM t WHERE a = 1; ", n / 27)),
+            ["long where"] = "DELETE FROM t WHERE " + string.Concat(Enumerable.Repeat("a = 1 AND ", n / 10)) + "b = 2",
+            ["many ctes"] = "WITH " + string.Concat(Enumerable.Repeat("a AS (SELECT 1), ", n / 17)) + "z AS (SELECT 1) SELECT 1",
+            ["repeated FROM ("] = "SELECT " + string.Concat(Enumerable.Repeat("FROM (", n / 6)),
+            ["keyword in a dotted chain"] = "SELECT * FROM a" + string.Concat(Enumerable.Repeat(".FROM.a", n / 7)),
+            ["long table list"] = "SELECT * FROM " + string.Concat(Enumerable.Repeat("t, ", n / 3)),
+            ["cte name used many times"] = "WITH a AS (SELECT 1) SELECT * FROM " + string.Concat(Enumerable.Repeat("a, ", n / 3)),
+            ["same cte name many times"] = "WITH " + string.Concat(Enumerable.Repeat("a AS (SELECT 1), ", n / 17)) + "b AS (SELECT 1) SELECT * FROM a, a, a",
+            ["many closing parentheses after cte"] = "WITH a AS (" + string.Concat(Enumerable.Repeat("SELECT (", n / 9)) + new string(')', n / 9),
+            ["mongo nesting"] = "db.u.find(" + string.Concat(Enumerable.Repeat("{a:", n / 3)),
+            ["mongo brackets"] = "db.u.aggregate(" + new string('[', n),
+            ["mongo stage names"] = "db.u.aggregate([" + string.Concat(Enumerable.Repeat("{$lookup: {from: \"x\"}},", n / 23)) + "])",
+            ["mongo escapes"] = "db.u.find({a: '" + string.Concat(Enumerable.Repeat("\\u0041", n / 6)),
+            ["mongo quotes"] = "db.u.find(" + new string('"', n),
+            ["redis quotes"] = "GET " + new string('"', n),
+            ["redis words"] = "MGET " + string.Concat(Enumerable.Repeat("a ", n / 2)),
+            ["elasticsearch lines"] = "POST /a/_search\n" + string.Concat(Enumerable.Repeat("{}\n", n / 3)),
+            ["elasticsearch slashes"] = "GET " + new string('/', n),
+        };
+        foreach (var (name, input) in inputs)
+        {
+            // Over the bound: the checks answer at once; and the bound itself, read for real
+            foreach (var language in new[] { L.Sql, L.Json, L.Shell, L.Redis, L.Elasticsearch })
+            {
+                within($"kind {language}: {name}", () => P.StatementKind(language, input));
+                within($"readOnly {language}: {name}", () => P.ReadOnlyError(language, input));
+                within($"masked {language}: {name}", () => P.MaskedColumnError(Opts(language, o => o.MaskColumns = ["email"]), input));
+                within($"objects {language}: {name}", () => P.ObjectsError(Opts(language, o => o.AllowedObjects = ["t"]), input));
+            }
+            foreach (var d in PolicyHelpers.Dialects) within($"split {d}: {name}", () => P.SplitSqlStatements(input, d));
+            var cut = input.Length > N ? input[..N] : input;
+            foreach (var language in new[] { L.Sql, L.Json, L.Shell, L.Redis, L.Elasticsearch })
+            {
+                within($"kind {language} (cut): {name}", () => P.StatementKind(language, cut));
+                within($"readOnly {language} (cut): {name}", () => P.ReadOnlyError(language, cut));
+                within($"masked {language} (cut): {name}", () => P.MaskedColumnError(Opts(language, o => o.MaskColumns = ["email"]), cut));
+                within($"objects {language} (cut): {name}", () => P.ObjectsError(Opts(language, o => o.AllowedObjects = ["t"]), cut));
+            }
+            foreach (var d in PolicyHelpers.Dialects) within($"split {d} (cut): {name}", () => P.SplitSqlStatements(cut, d));
+            foreach (var d in PolicyHelpers.Dialects.Where(d => d != DataExplorerDialect.Sqlite)) within($"estimate {d} (cut): {name}", () => P.WriteEstimateQuery(L.Sql, cut, d));
+            within($"estimate mongo (cut): {name}", () => P.WriteEstimateQuery(L.Json, cut));
+        }
+    }
+}
+
+/// <summary>The hostile inputs of <see cref="DataExplorerPolicyTimingTests.HostileInputsOfTwoHundredThousandCharacters"/> at a few thousand characters: the same shapes and checks, in the normal run.</summary>
+public class DataExplorerPolicyHostileSmallTests
+{
+    [Fact]
+    public void HostileInputsOfTwoThousandCharacters()
+    {
+        HostileInputCases.Run(2_000, (label, call) =>
+        {
+            var ms = PolicyHelpers.Time(call);
+            Assert.True(ms < TimingGate.HangGuardMs, $"{label} took {ms:F0} ms");
+        });
+    }
+}
+
+/// <summary>Scale and timing by purpose: inputs of 100,000 to 200,000 characters and ratios of timings. Heavy: run by <c>--filter Category=Heavy</c>, not on every pull request.</summary>
+[Trait("Category", "Heavy")]
 [Collection(DataExplorerTimingCollection.Name)]
 public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
 {
@@ -1107,72 +1197,7 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void HostileInputsOfTwoHundredThousandCharacters()
-    {
-        const int n = 200_000;
-        var inputs = new Dictionary<string, string>
-        {
-            ["unterminated string"] = "SELECT '" + new string('a', n),
-            ["unterminated block comment"] = "SELECT /*" + new string(' ', n),
-            ["unterminated nested comment"] = "SELECT " + string.Concat(Enumerable.Repeat("/*", n / 2)),
-            ["unterminated dollar quote"] = "SELECT $$" + new string('a', n),
-            ["many dollar signs"] = "SELECT " + new string('$', n),
-            ["many dollar tags"] = "SELECT " + string.Concat(Enumerable.Repeat("$a$ ", n / 4)),
-            ["run of semicolons"] = new string(';', n),
-            ["run of parentheses"] = "SELECT " + new string('(', n),
-            ["run of closing parentheses"] = "SELECT " + new string(')', n),
-            ["nested calls"] = "SELECT " + string.Concat(Enumerable.Repeat("a(", n / 2)),
-            ["run of single quotes"] = "SELECT " + new string('\'', n),
-            ["run of double quotes"] = "SELECT " + new string('"', n),
-            ["run of backticks"] = "SELECT " + new string('`', n),
-            ["run of backslashes"] = "SELECT '" + new string('\\', n),
-            ["run of brackets"] = "SELECT " + new string('[', n),
-            ["run of block comments"] = string.Concat(Enumerable.Repeat("/**/", n / 4)) + "SELECT 1",
-            ["run of mysql executable comments"] = string.Concat(Enumerable.Repeat("/*!", n / 3)),
-            ["run of line comments"] = string.Concat(Enumerable.Repeat("-- x\n", n / 5)),
-            ["run of statements"] = string.Concat(Enumerable.Repeat("DELETE FROM t WHERE a = 1; ", n / 27)),
-            ["long where"] = "DELETE FROM t WHERE " + string.Concat(Enumerable.Repeat("a = 1 AND ", n / 10)) + "b = 2",
-            ["many ctes"] = "WITH " + string.Concat(Enumerable.Repeat("a AS (SELECT 1), ", n / 17)) + "z AS (SELECT 1) SELECT 1",
-            ["repeated FROM ("] = "SELECT " + string.Concat(Enumerable.Repeat("FROM (", n / 6)),
-            ["keyword in a dotted chain"] = "SELECT * FROM a" + string.Concat(Enumerable.Repeat(".FROM.a", n / 7)),
-            ["long table list"] = "SELECT * FROM " + string.Concat(Enumerable.Repeat("t, ", n / 3)),
-            ["cte name used many times"] = "WITH a AS (SELECT 1) SELECT * FROM " + string.Concat(Enumerable.Repeat("a, ", n / 3)),
-            ["same cte name many times"] = "WITH " + string.Concat(Enumerable.Repeat("a AS (SELECT 1), ", n / 17)) + "b AS (SELECT 1) SELECT * FROM a, a, a",
-            ["many closing parentheses after cte"] = "WITH a AS (" + string.Concat(Enumerable.Repeat("SELECT (", n / 9)) + new string(')', n / 9),
-            ["mongo nesting"] = "db.u.find(" + string.Concat(Enumerable.Repeat("{a:", n / 3)),
-            ["mongo brackets"] = "db.u.aggregate(" + new string('[', n),
-            ["mongo stage names"] = "db.u.aggregate([" + string.Concat(Enumerable.Repeat("{$lookup: {from: \"x\"}},", n / 23)) + "])",
-            ["mongo escapes"] = "db.u.find({a: '" + string.Concat(Enumerable.Repeat("\\u0041", n / 6)),
-            ["mongo quotes"] = "db.u.find(" + new string('"', n),
-            ["redis quotes"] = "GET " + new string('"', n),
-            ["redis words"] = "MGET " + string.Concat(Enumerable.Repeat("a ", n / 2)),
-            ["elasticsearch lines"] = "POST /a/_search\n" + string.Concat(Enumerable.Repeat("{}\n", n / 3)),
-            ["elasticsearch slashes"] = "GET " + new string('/', n),
-        };
-        foreach (var (name, input) in inputs)
-        {
-            // Over the bound: the checks answer at once; and the bound itself, read for real
-            foreach (var language in new[] { L.Sql, L.Json, L.Shell, L.Redis, L.Elasticsearch })
-            {
-                Within($"kind {language}: {name}", () => P.StatementKind(language, input));
-                Within($"readOnly {language}: {name}", () => P.ReadOnlyError(language, input));
-                Within($"masked {language}: {name}", () => P.MaskedColumnError(Opts(language, o => o.MaskColumns = ["email"]), input));
-                Within($"objects {language}: {name}", () => P.ObjectsError(Opts(language, o => o.AllowedObjects = ["t"]), input));
-            }
-            foreach (var d in PolicyHelpers.Dialects) Within($"split {d}: {name}", () => P.SplitSqlStatements(input, d));
-            var cut = input.Length > N ? input[..N] : input;
-            foreach (var language in new[] { L.Sql, L.Json, L.Shell, L.Redis, L.Elasticsearch })
-            {
-                Within($"kind {language} (cut): {name}", () => P.StatementKind(language, cut));
-                Within($"readOnly {language} (cut): {name}", () => P.ReadOnlyError(language, cut));
-                Within($"masked {language} (cut): {name}", () => P.MaskedColumnError(Opts(language, o => o.MaskColumns = ["email"]), cut));
-                Within($"objects {language} (cut): {name}", () => P.ObjectsError(Opts(language, o => o.AllowedObjects = ["t"]), cut));
-            }
-            foreach (var d in PolicyHelpers.Dialects) Within($"split {d} (cut): {name}", () => P.SplitSqlStatements(cut, d));
-            foreach (var d in PolicyHelpers.Dialects.Where(d => d != DataExplorerDialect.Sqlite)) Within($"estimate {d} (cut): {name}", () => P.WriteEstimateQuery(L.Sql, cut, d));
-            Within($"estimate mongo (cut): {name}", () => P.WriteEstimateQuery(L.Json, cut));
-        }
-    }
+    public void HostileInputsOfTwoHundredThousandCharacters() => HostileInputCases.Run(200_000, Within);
 
     [Fact]
     public void KeywordRunsAreReadInOnePass()

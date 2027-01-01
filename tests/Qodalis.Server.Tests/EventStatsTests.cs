@@ -304,15 +304,22 @@ public sealed class EventStatsTests
         Assert.Equal(1, time.ActiveTimers);
     }
 
+    /// <summary>200,000 publishes, three rounds a side (20 s on CI): scale and timing by purpose, run by <c>--filter Category=Heavy</c>; the 5,000 publishes below are the same check on every pull request.</summary>
     [Fact]
-    public async Task Counting_AddsLittleToAPublish_200000PublishesWithAHandler()
+    [Trait("Category", "Heavy")]
+    public Task Counting_AddsLittleToAPublish_200000PublishesWithAHandler() => CountingAddsLittleToAPublish(200_000);
+
+    [Fact]
+    public Task Counting_AddsLittleToAPublish_5000PublishesWithAHandler() => CountingAddsLittleToAPublish(5_000);
+
+    private static async Task CountingAddsLittleToAPublish(int publishes)
     {
-        static async Task<double> Run(bool stats)
+        async Task<double> Run(bool stats)
         {
             var bus = new QdEventBus(null, null, new QdEventBusOptions { Stats = stats });
             bus.Subscribe("perf:*", (_, _) => Task.CompletedTask, new QdEventSubscribeOptions { Source = "core" });
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (var i = 0; i < 200_000; i++) await bus.PublishAsync("perf:tick");
+            for (var i = 0; i < publishes; i++) await bus.PublishAsync("perf:tick");
             return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         }
         await Run(true); // warm up
