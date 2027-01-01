@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.PublicApi</RootNamespace>
-    <Version>3.6.0</Version>
+    <Version>3.6.1</Version>
     <Description>Public API plugin for Qodalis Server: host routes guarded by host tokens with per-account quotas, usage per token, the public OpenAPI document and Swagger UI</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

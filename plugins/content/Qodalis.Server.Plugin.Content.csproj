@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Content</RootNamespace>
-    <Version>3.6.0</Version>
+    <Version>3.6.1</Version>
     <Description>Content plugin for Qodalis Server: articles and news links with categories, tags, taxonomies, revisions, scheduling, RSS/Atom feed importers, moderated comments, a public read API with feeds and a sitemap, commands, MCP tools and a Console page</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

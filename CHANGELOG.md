@@ -3,6 +3,21 @@
 Notable changes to the .NET server packages (`Qodalis.Server`, `Qodalis.Server.Abstractions`, `Qodalis.Server.Plugin.*`; before 3.1.0 `Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 3.6.1
+
+### Changed
+
+- The site engine and the ten bundled site themes are at 3.6.1 (`plugins/site/bundled-themes`, the demo site's build).
+- The embedded Qodalis Console is at 3.6.1: different words in several languages for Jobs, Tasks and other terms, and Reports moved into the Data section of the menu.
+
+### Fixed
+
+- A compiled Python file (`scripts/rename-qd/__pycache__`) that was tracked by mistake is gone, and Python bytecode is ignored.
+
+### Upgrading
+
+- Nothing to do.
+
 ## 3.6.0
 
 ### Added

@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Reports.Xlsx</RootNamespace>
-    <Version>3.6.0</Version>
+    <Version>3.6.1</Version>
     <Description>Excel (xlsx) export for the reports plugin of Qodalis Server: a Summary sheet and a sheet per dataset with typed cells, number formats, a frozen header and an autofilter (ClosedXML)</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
