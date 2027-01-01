@@ -272,7 +272,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
 {
     /// <summary>
     /// The Console API this server offers to Console modules; versions needing a newer one are refused.
-    /// 2 = modules built for the Console's shared runtime (Console 3.7.0 and later);
+    /// 2 = modules built for the Console's shared runtime (Console 3.8.0 and later);
     /// 1 = modules that bundle their own React and kit, which still run.
     /// </summary>
     public const int ConsoleApiVersion = 2;
