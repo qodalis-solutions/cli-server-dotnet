@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Ai</RootNamespace>
-    <Version>3.6.1</Version>
+    <Version>3.8.0</Version>
     <Description>AI assistant core plugin for Qodalis Server: the contract of a model provider, the conversation stores, the turn that calls the server's tools as the person with their approval, and who a turn runs as</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

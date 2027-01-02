@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.DataExplorer.Sql</RootNamespace>
-    <Version>3.6.1</Version>
+    <Version>3.8.0</Version>
     <Description>SQLite data explorer provider plugin for Qodalis Server</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

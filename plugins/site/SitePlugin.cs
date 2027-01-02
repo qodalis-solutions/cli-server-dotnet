@@ -218,7 +218,7 @@ public static class QdBuilderSiteExtensions
         {
             Store = sp.GetRequiredService<ISiteStore>(),
             Files = () => sp.GetService<QdPluginServices>()?.Get<Qodalis.Server.FileSystem.FileService>(Qodalis.Server.FileSystem.FileService.ServiceName),
-            Version = (assemblyVersion ??= typeof(SiteService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "3.6.1"),
+            Version = (assemblyVersion ??= typeof(SiteService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "3.8.0"),
             MaxUploadMb = options.MaxUploadMb,
             CacheSeconds = options.CacheSeconds,
             SubmissionsPerHour = options.SubmissionsPerHour,

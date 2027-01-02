@@ -5,6 +5,6 @@
   "description": "Fetches the prebuilt portal site embedded by Qodalis.Server.Plugin.Portal when the sibling Console repo (qodalis-console) is absent",
   "license": "MIT",
   "dependencies": {
-    "@qodalis/server-portal": "^3.1.0"
+    "@qodalis/server-portal": "^3.8.0"
   }
 }

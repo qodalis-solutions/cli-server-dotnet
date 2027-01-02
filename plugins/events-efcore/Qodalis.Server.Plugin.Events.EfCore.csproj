@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Server.Plugin.Events.EfCore</RootNamespace>
-    <Version>3.6.1</Version>
+    <Version>3.8.0</Version>
     <Description>Database events transport for the Qodalis Server over Entity Framework Core: every server copy sees every event, a group handler acts once, failed deliveries are retried and kept as dead letters</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
