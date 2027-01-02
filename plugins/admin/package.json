@@ -11,6 +11,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@qodalis/console": "^3.1.0"
+    "@qodalis/console": "^3.8.0"
   }
 }
